@@ -1,3 +1,11 @@
+// JUBBIO PATCH: libc >= 0.2.190 no longer defines ENOATTR on Linux/Android (it was an alias of ENODATA).
+#[cfg(any(target_os = "linux", target_os = "android"))]
+#[allow(dead_code)]
+const NO_ATTR: ::libc::c_int = ::libc::ENODATA;
+#[cfg(all(unix, not(any(target_os = "linux", target_os = "android"))))]
+#[allow(dead_code)]
+const NO_ATTR: ::libc::c_int = ::libc::ENOATTR;
+
 macro_rules! platforms {
     ($($($platform:expr);* => $module:ident),*) => {
         $(
@@ -9,11 +17,7 @@ macro_rules! platforms {
             pub use self::$module::*;
 
             #[cfg(any($(target_os = $platform),*))]
-            // JUBBIO PATCH: libc >= 0.2.190 no longer defines ENOATTR on Linux/Android (it was an alias of ENODATA).
-            #[cfg(any(target_os = "linux", target_os = "android"))]
-            pub const ENOATTR: ::libc::c_int = ::libc::ENODATA;
-            #[cfg(not(any(target_os = "linux", target_os = "android")))]
-            pub const ENOATTR: ::libc::c_int = ::libc::ENOATTR;
+            pub const ENOATTR: ::libc::c_int = NO_ATTR;
         )*
 
         #[cfg(all(feature = "unsupported", not(any($($(target_os = $platform),*),*))))]
