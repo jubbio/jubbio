@@ -1,0 +1,65 @@
+name: macOS signing test
+
+# Manual only. Imports the signing certificate the way release-macos.yml does and signs a copy of /bin/echo, so a
+# signing problem shows up in a few minutes instead of after the one-hour release build. Nothing is published.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  sign-test:
+    runs-on: macos-latest
+    timeout-minutes: 15
+    steps:
+      - name: Import macOS Code Signing Certificate
+        env:
+          MACOS_CERTIFICATE: ${{ secrets.MACOS_CERTIFICATE }}
+          MACOS_CERTIFICATE_PWD: ${{ secrets.MACOS_CERTIFICATE_PWD }}
+        run: |
+          KEYCHAIN_PWD="$(openssl rand -base64 32)"
+          security create-keychain -p "$KEYCHAIN_PWD" build.keychain
+          security default-keychain -s build.keychain
+          security list-keychains -d user -s build.keychain login.keychain
+          security unlock-keychain -p "$KEYCHAIN_PWD" build.keychain
+          security set-keychain-settings -t 3600 -u build.keychain
+          echo "$MACOS_CERTIFICATE" | base64 --decode > certificate.p12
+          security import certificate.p12 -k build.keychain -P "$MACOS_CERTIFICATE_PWD" -T /usr/bin/codesign -T /usr/bin/productsign
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$KEYCHAIN_PWD" build.keychain
+          rm -f certificate.p12
+
+      - name: Keychain state
+        run: |
+          sw_vers
+          security list-keychains -d user
+          security show-keychain-info build.keychain || true
+          security find-identity -v -p codesigning
+          security find-certificate -a -c "Developer ID" -Z build.keychain | grep -E '^(SHA-1 hash|    "labl")' || true
+
+      - name: Timestamp server reachable
+        run: |
+          curl -sS -m 20 -o /dev/null -w "timestamp.apple.com http %{http_code} in %{time_total}s\n" http://timestamp.apple.com/ts01 || echo "timestamp.apple.com not reachable"
+
+      - name: Sign without a timestamp (60 s)
+        run: |
+          identity="$(security find-identity -v -p codesigning | sed -n 's/.*"\(Developer ID Application:[^"]*\)".*/\1/p' | head -n 1)"
+          cp /bin/echo "$RUNNER_TEMP/test-a"
+          status=0
+          perl -e 'alarm shift; exec @ARGV' 60 codesign -vv --force --options runtime --sign "$identity" "$RUNNER_TEMP/test-a" || status=$?
+          echo "codesign without timestamp: exit $status (142 = timed out)"
+          exit "$status"
+
+      - name: Sign with a timestamp (60 s)
+        if: always()
+        run: |
+          identity="$(security find-identity -v -p codesigning | sed -n 's/.*"\(Developer ID Application:[^"]*\)".*/\1/p' | head -n 1)"
+          cp /bin/echo "$RUNNER_TEMP/test-b"
+          status=0
+          perl -e 'alarm shift; exec @ARGV' 60 codesign -vv --force --options runtime --timestamp --sign "$identity" "$RUNNER_TEMP/test-b" || status=$?
+          echo "codesign with timestamp: exit $status (142 = timed out)"
+          exit "$status"
+
+      - name: Cleanup macOS Keychain
+        if: always()
+        run: security delete-keychain build.keychain || true

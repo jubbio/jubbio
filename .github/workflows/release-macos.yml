@@ -43,6 +43,8 @@ jobs:
         uses: Swatinem/rust-cache@v2
         with:
           key: macos-release
+          # the build takes over an hour; keep it even when a later signing step fails
+          cache-on-failure: true
           workspaces: jubbio-desktop
 
       - name: Read the release version
