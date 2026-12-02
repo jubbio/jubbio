@@ -9,6 +9,7 @@ components below are third-party and keep their own licenses.
 |---|---|---|
 | GPUI (patched, see "JUBBIO PATCH" comments) | `vendor/gpui` | Apache-2.0 (`vendor/gpui/LICENSE-APACHE`) |
 | webrtc-sys (patched) | `vendor/webrtc-sys` | Apache-2.0 (LiveKit) |
+| xattr 0.2.3 (patched, ENOATTR on Linux) | `vendor/xattr` | MIT or Apache-2.0 (`LICENSE-MIT`, `LICENSE-APACHE`) |
 | glib, proc-macro-error2 (patched) | `vendor/` | their upstream licenses (see each folder) |
 | Rust crates | `Cargo.lock` | each crate's own license; run `cargo about` / `cargo deny` for the full list |
 
