@@ -51,6 +51,7 @@ pub struct State {
     pub interactive: bool,
     pub main_active: bool,
     /// The main window's native handle (Windows): the tick compares it with the window that has the system focus.
+    #[cfg_attr(not(windows), allow(dead_code))]
     pub(crate) main_hwnd: Option<usize>,
     pub(super) window: Option<WindowHandle<OverlayView>>,
     pub(super) opening: bool,

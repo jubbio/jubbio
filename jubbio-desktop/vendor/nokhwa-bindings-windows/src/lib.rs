@@ -27,6 +27,7 @@
 //!
 //! No support or API stability will be given. Subject to change at any time.
 
+#[cfg_attr(not(windows), allow(dead_code))]
 mod read_queue;
 #[cfg(all(windows, not(feature = "docs-only")))]
 mod async_reader;

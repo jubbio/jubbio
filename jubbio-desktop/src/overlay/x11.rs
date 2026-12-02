@@ -3,7 +3,6 @@
 use x11rb::connection::Connection;
 use x11rb::protocol::shape::{self, ConnectionExt as _};
 use x11rb::protocol::xproto::{ClientMessageEvent, ConnectionExt as _, EventMask};
-use x11rb::wrapper::ConnectionExt as _;
 
 pub fn style(window: u32, passive: bool) {
     let _ = apply(window, passive);

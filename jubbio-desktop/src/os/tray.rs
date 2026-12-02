@@ -459,6 +459,7 @@ pub fn available() -> bool {
     }
 }
 
+#[cfg_attr(not(windows), allow(dead_code))]
 pub fn set_main_window(hwnd: isize) {
     #[cfg(windows)]
     imp::set_main_window(hwnd);

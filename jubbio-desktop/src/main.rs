@@ -208,8 +208,8 @@ fn main() {
                             #[cfg(target_os = "macos")]
                             {
                                 Some(gpui::Point {
-                                    x: px(12.0),
-                                    y: px(10.0),
+                                    x: gpui::px(12.0),
+                                    y: gpui::px(10.0),
                                 })
                             }
                             #[cfg(not(target_os = "macos"))]

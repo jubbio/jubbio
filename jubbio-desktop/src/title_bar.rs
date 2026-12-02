@@ -244,6 +244,8 @@ impl HomeView {
         (icon, title.into())
     }
     pub fn title_bar(&mut self, in_app: bool, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        // only the Windows/Linux caption buttons use it; macOS keeps its native traffic lights
+        #[cfg(not(target_os = "macos"))]
         let maximized = window.is_maximized();
         let height = if in_app { 40.0 } else { 32.0 };
 

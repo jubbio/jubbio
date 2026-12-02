@@ -364,8 +364,8 @@ impl wry::raw_window_handle::HasWindowHandle for Hwnd {
 thread_local! {
     static LAST: RefCell<Option<(String, (f32, f32, f32, f32))>> = const { RefCell::new(None) };
 }
-/// Screen origin (Linux) or viewport size (macOS) the last `Show` used, so a moved or resized
-/// GPUI window repositions the platform host even when the video itself did not change.
+// Screen origin (Linux) or viewport size (macOS) the last `Show` used, so a moved or resized
+// GPUI window repositions the platform host even when the video itself did not change.
 #[cfg(not(windows))]
 thread_local! {
     static LAST_HOST: RefCell<Option<(f32, f32, f32, f32)>> = const { RefCell::new(None) };
@@ -1307,6 +1307,7 @@ fn follow_owner() {
 }
 
 /// Corner radius of the player in logical px (the video frame of the gallery).
+#[cfg_attr(not(windows), allow(dead_code))]
 const CORNER: f32 = 12.0;
 
 #[cfg(windows)]

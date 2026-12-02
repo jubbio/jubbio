@@ -63,6 +63,8 @@ pub trait PlanarImage: Send + Sync + fmt::Debug {
 }
 
 #[derive(Clone, Debug)]
+// `stream_id` and `content_id` are read by the Windows renderer only.
+#[cfg_attr(not(windows), allow(dead_code))]
 pub(crate) struct PlanarFrame {
     pub stream_id: u64,
     pub content_id: ImageId,
