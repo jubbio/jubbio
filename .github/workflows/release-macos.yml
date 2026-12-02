@@ -1,6 +1,8 @@
 name: Build native macOS release
 
 on:
+  # also runnable on its own (Actions > Run workflow) to rebuild and sign macOS without Windows and Linux
+  workflow_dispatch:
   workflow_call:
     secrets:
       JUBBIO_UPDATE_SIGNING_KEY:
@@ -70,7 +72,8 @@ jobs:
           security default-keychain -s build.keychain
           security list-keychains -d user -s build.keychain login.keychain
           security unlock-keychain -p "$KEYCHAIN_PWD" build.keychain
-          security set-keychain-settings -t 3600 -u build.keychain
+          # 6 h, not 1 h: the keychain locks itself after this idle time and the build before signing can take over an hour
+          security set-keychain-settings -t 21600 -u build.keychain
 
           # Import certificate
           echo "$MACOS_CERTIFICATE" | base64 --decode > certificate.p12
