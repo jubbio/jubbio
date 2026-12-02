@@ -26,6 +26,16 @@ entitlements="$root/packaging/macos/entitlements.plist"
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 
+# A signing tool that waits for a keychain prompt or an unreachable timestamp server never returns on a CI runner:
+# stop it after `secs` seconds so the job fails with a message instead of hanging for hours.
+run_limited() {
+  secs="$1"; shift
+  status=0
+  perl -e 'alarm shift; exec @ARGV' "$secs" "$@" || status=$?
+  if [ "$status" -eq 142 ]; then echo "timed out after ${secs}s: $*" >&2; fi
+  return "$status"
+}
+
 if [ "${MACOS_SIGN:-1}" != "0" ]; then
   : "${APPLE_ID:?APPLE_ID is required to notarize}"
   : "${APPLE_APP_SPECIFIC_PASSWORD:?APPLE_APP_SPECIFIC_PASSWORD is required to notarize}"
@@ -33,14 +43,18 @@ if [ "${MACOS_SIGN:-1}" != "0" ]; then
   identity="${MACOS_IDENTITY:-$(security find-identity -v -p codesigning | sed -n 's/.*"\(Developer ID Application:[^"]*\)".*/\1/p' | head -n 1)}"
   [ -n "$identity" ] || { echo "no Developer ID Application identity in the keychain" >&2; exit 1; }
 
+  echo "signing identity: $identity"
+  security list-keychains -d user >&2
+  security find-identity -v -p codesigning >&2
+
   # hardened runtime + timestamp, the entitlements of the app (camera, microphone, network, screen capture)
-  codesign --force --options runtime --timestamp --entitlements "$entitlements" --sign "$identity" "$app"
+  run_limited 900 codesign -vv --force --options runtime --timestamp --entitlements "$entitlements" --sign "$identity" "$app"
   codesign --verify --deep --strict --verbose=2 "$app"
 
   # notarize the app, then staple the ticket to it so it opens offline
   ditto -c -k --keepParent "$app" "$work/notarize.zip"
-  xcrun notarytool submit "$work/notarize.zip" \
-    --apple-id "$APPLE_ID" --password "$APPLE_APP_SPECIFIC_PASSWORD" --team-id "$APPLE_TEAM_ID" --wait
+  run_limited 2700 xcrun notarytool submit "$work/notarize.zip" \
+    --apple-id "$APPLE_ID" --password "$APPLE_APP_SPECIFIC_PASSWORD" --team-id "$APPLE_TEAM_ID" --wait --timeout 40m
   xcrun stapler staple "$app"
   xcrun stapler validate "$app"
 else
@@ -58,7 +72,7 @@ cp -R "$app" "$work/dmg/Jubbio.app"
 ln -s /Applications "$work/dmg/Applications"
 hdiutil create -volname "Jubbio" -srcfolder "$work/dmg" -ov -format UDZO "$dmg"
 if [ "${MACOS_SIGN:-1}" != "0" ]; then
-  codesign --force --timestamp --sign "$identity" "$dmg"
+  run_limited 900 codesign -vv --force --timestamp --sign "$identity" "$dmg"
 fi
 echo "$zip"
 echo "$dmg"
