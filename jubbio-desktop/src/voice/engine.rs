@@ -1413,6 +1413,8 @@ fn apply_devices(audio: &PlatformAudio, input: &str, output: &str) -> Result<(),
             };
             #[cfg(windows)]
             let id = resolved.as_str();
+            #[cfg(not(windows))]
+            let id = saved_id;
             if is_input {
                 // which endpoint the microphone is opened on, and what the ADM offers
                 eprintln!("voice: microphone endpoint {id:?}");
@@ -1420,8 +1422,6 @@ fn apply_devices(audio: &PlatformAudio, input: &str, output: &str) -> Result<(),
                     eprintln!("voice:   recording device #{} {:?} id={}", device.index, device.name, device.id.as_str());
                 }
             }
-            #[cfg(not(windows))]
-            let id = saved_id;
             // Use stop/select/reinitialize even at join: acquiring the ADM may
             // already have initialized playback. Cold setters then fail.
             let result = if id == super::prefs::DEFAULT {

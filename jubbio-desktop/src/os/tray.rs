@@ -303,10 +303,10 @@ fn icon_rgba(size: u32) -> Option<Vec<u8>> {
 #[cfg(not(windows))]
 fn menu_text() -> [String; 4] {
     [
-        crate::i18n::tr("tray.show"),
-        crate::i18n::tr("tray.autoLaunch"),
-        crate::i18n::tr("tray.checkUpdates"),
-        crate::i18n::tr("tray.quit"),
+        crate::i18n::tr("tray.show").to_owned(),
+        crate::i18n::tr("tray.autoLaunch").to_owned(),
+        crate::i18n::tr("tray.checkUpdates").to_owned(),
+        crate::i18n::tr("tray.quit").to_owned(),
     ]
 }
 

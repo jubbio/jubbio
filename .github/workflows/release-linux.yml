@@ -58,7 +58,7 @@ jobs:
             libx11-dev libxcb1-dev libxcb-xkb-dev libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev \
             libxext-dev libxrandr-dev libxdamage-dev libxfixes-dev libxcomposite-dev libxtst-dev libxt-dev libxdo-dev \
             libgbm-dev libdrm-dev libvulkan-dev libfontconfig-dev libfreetype-dev \
-            libasound2-dev libpulse-dev libv4l-dev \
+            libasound2-dev libpulse-dev libv4l-dev libva-dev \
             libglib2.0-dev libgtk-3-dev libwebkit2gtk-4.1-dev
 
       - name: Install clang 21 from apt.llvm.org
@@ -70,8 +70,25 @@ jobs:
           sudo apt-get install -y --no-install-recommends clang-21
           clang++-21 --version
 
+      # Hardware video codecs are required, not optional. VAAPI needs libva headers; NVENC/NVDEC load libcuda at run time,
+      # so only cuda.h is needed at build time (webrtc-sys/build.rs reads CUDA_HOME/include/cuda.h).
+      - name: Install the hardware codec headers
+        run: |
+          sudo apt-get install -y --no-install-recommends nvidia-cuda-dev
+          cuda_h="$(dpkg -L nvidia-cuda-dev | grep -m1 '/include/cuda.h$')"
+          test -n "$cuda_h" || { echo '::error::cuda.h not found in nvidia-cuda-dev'; exit 1; }
+          echo "CUDA_HOME=${cuda_h%/include/cuda.h}" >> "$GITHUB_ENV"
+          pkg-config --exists libva || { echo '::error::libva not found'; exit 1; }
+
       - name: Build the app
-        run: cargo build --locked --release
+        shell: bash
+        run: |
+          set -o pipefail
+          cargo build --locked --release 2>&1 | tee build.log
+          if grep -E 'building without hardware accelerated|cuda.h not found' build.log; then
+            echo '::error::hardware accelerated video codecs were not built'
+            exit 1
+          fi
 
       # Pinned releases of the two packaging tools, each checked against its SHA-256 before it runs.
       - name: Fetch the AppImage tools

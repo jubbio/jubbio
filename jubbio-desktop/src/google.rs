@@ -131,11 +131,20 @@ pub(crate) fn open_in_browser(url: &str) -> Result<(), String> {
     if !crate::platform::is_web_url(url) {
         return Err("not a web address".to_owned());
     }
-    std::process::Command::new(crate::platform::system_program("rundll32.exe"))
-        .args(["url.dll,FileProtocolHandler", url])
-        .spawn()
-        .map(|_| ())
-        .map_err(|e| crate::i18n::format("referrals.openFailed", &[("e", &(e).to_string())]))
+    #[cfg(windows)]
+    {
+        std::process::Command::new(crate::platform::system_program("rundll32.exe"))
+            .args(["url.dll,FileProtocolHandler", url])
+            .spawn()
+            .map(|_| ())
+            .map_err(|e| crate::i18n::format("referrals.openFailed", &[("e", &(e).to_string())]))
+    }
+    #[cfg(not(windows))]
+    {
+        // `open` (macOS) / `xdg-open` (Linux); the address was checked above.
+        crate::platform::open_url(url);
+        Ok(())
+    }
 }
 
 fn enc(s: &str) -> String {
