@@ -22,7 +22,52 @@ permissions:
   contents: read
 
 jobs:
-  build-macos:
+  # One runner per architecture: the two compiles run side by side instead of one after the other.
+  build:
+    name: Build ${{ matrix.arch }}
+    runs-on: macos-latest
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - arch: arm64
+            target: aarch64-apple-darwin
+          - arch: x64
+            target: x86_64-apple-darwin
+    defaults:
+      run:
+        working-directory: jubbio-desktop
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@v2
+        with:
+          key: macos-release-${{ matrix.arch }}
+          # keep the cache even when the build fails late
+          cache-on-failure: true
+          workspaces: jubbio-desktop
+
+      - name: Build
+        run: cargo build --locked --release --target ${{ matrix.target }}
+
+      - name: Upload the binary
+        uses: actions/upload-artifact@v4
+        with:
+          name: macos-binary-${{ matrix.arch }}
+          path: jubbio-desktop/target/${{ matrix.target }}/release/Jubbio
+          if-no-files-found: error
+          retention-days: 1
+
+  package:
+    name: Bundle, sign and notarize
+    needs: build
     runs-on: macos-latest
     defaults:
       run:
@@ -36,18 +81,18 @@ jobs:
         with:
           node-version: '24'
 
-      - name: Setup Rust (Apple Silicon + Intel targets)
-        uses: dtolnay/rust-toolchain@stable
+      - name: Download the binaries
+        uses: actions/download-artifact@v4
         with:
-          targets: aarch64-apple-darwin,x86_64-apple-darwin
+          pattern: macos-binary-*
+          path: ${{ runner.temp }}/bin
 
-      - name: Cache cargo
-        uses: Swatinem/rust-cache@v2
-        with:
-          key: macos-release
-          # the build takes over an hour; keep it even when a later signing step fails
-          cache-on-failure: true
-          workspaces: jubbio-desktop
+      - name: Put the binaries where bundle.sh expects them
+        run: |
+          mkdir -p target/aarch64-apple-darwin/release target/x86_64-apple-darwin/release
+          cp "$RUNNER_TEMP/bin/macos-binary-arm64/Jubbio" target/aarch64-apple-darwin/release/Jubbio
+          cp "$RUNNER_TEMP/bin/macos-binary-x64/Jubbio" target/x86_64-apple-darwin/release/Jubbio
+          chmod +x target/*/release/Jubbio
 
       - name: Read the release version
         id: version
@@ -72,7 +117,7 @@ jobs:
           security default-keychain -s build.keychain
           security list-keychains -d user -s build.keychain login.keychain
           security unlock-keychain -p "$KEYCHAIN_PWD" build.keychain
-          # 6 h, not 1 h: the keychain locks itself after this idle time and the build before signing can take over an hour
+          # 6 h: the keychain locks itself after this idle time; notarization can take a while
           security set-keychain-settings -t 21600 -u build.keychain
 
           # Import certificate
@@ -82,11 +127,6 @@ jobs:
 
           # Cleanup
           rm -f certificate.p12
-
-      - name: Build (Apple Silicon + Intel)
-        run: |
-          cargo build --locked --release --target aarch64-apple-darwin
-          cargo build --locked --release --target x86_64-apple-darwin
 
       - name: Bundle, sign, notarize and package each architecture
         env:

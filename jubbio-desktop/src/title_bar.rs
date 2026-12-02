@@ -18,6 +18,7 @@ use gpui::{
 const FEEDBACK_URL: &str = "https://forms.gle/zJJBPQGbuuWNYRFQ9";
 
 #[derive(Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(target_os = "macos", allow(dead_code))]
 enum Control {
     Minimize,
     Maximize,
@@ -25,14 +26,17 @@ enum Control {
 }
 
 /// Window button colours: the title bar surface behind tertiary-text symbols (theme tokens, not the Slint slate literals).
+#[cfg_attr(target_os = "macos", allow(dead_code))]
 fn overlay_background() -> gpui::Rgba {
     Theme::surface_base()
 }
 
+#[cfg_attr(target_os = "macos", allow(dead_code))]
 fn overlay_symbol() -> gpui::Rgba {
     Theme::text_tertiary()
 }
 
+#[cfg_attr(target_os = "macos", allow(dead_code))]
 fn win_button(kind: Control, maximized: bool, height: f32, cx: &mut Context<HomeView>) -> impl IntoElement {
     let (id, hover_bg) = match kind {
         Control::Minimize => ("win-min", Theme::interactive_active()),
@@ -243,6 +247,7 @@ impl HomeView {
         };
         (icon, title.into())
     }
+    #[cfg_attr(target_os = "macos", allow(unused_variables))]
     pub fn title_bar(&mut self, in_app: bool, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         // only the Windows/Linux caption buttons use it; macOS keeps its native traffic lights
         #[cfg(not(target_os = "macos"))]
