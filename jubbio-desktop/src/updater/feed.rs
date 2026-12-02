@@ -1,12 +1,12 @@
 //! The update feed: the `latest.yml` family electron-builder publishes next to the installers, read the way
 //! `electron-updater` reads it — version, the files with their SHA-512 (base64) and size. The client reads the assets of
-//! the newest GitHub release of `jubbio/jubbio-desktop` (`releases/latest/download/latest.yml`, `latest-mac.yml`,
+//! the newest GitHub release of `jubbio/jubbio` (`releases/latest/download/latest.yml`, `latest-mac.yml`,
 //! `latest-linux.yml` and the installer files, all flat in one release), so the Electron build's installers are never
 //! offered to it. The feed is signed (`latest.yml.sig`, see `public_key`); a development build can point
 //! `JUBBIO_UPDATE_URL` elsewhere.
 
-pub const DEFAULT_BASE: &str = "https://github.com/jubbio/jubbio-desktop/releases/latest/download";
-const TAG_BASE: &str = "https://github.com/jubbio/jubbio-desktop/releases/download";
+pub const DEFAULT_BASE: &str = "https://github.com/jubbio/jubbio/releases/latest/download";
+const TAG_BASE: &str = "https://github.com/jubbio/jubbio/releases/download";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Release {
@@ -237,9 +237,9 @@ mod tests {
         let release = parse(SAMPLE, Platform::Windows).unwrap();
         let tagged = release_base(DEFAULT_BASE, &release.version).unwrap();
         assert_eq!(signature_url(&feed_url(&tagged, Platform::Windows)),
-            "https://github.com/jubbio/jubbio-desktop/releases/download/v3.10.0/latest.yml.sig");
+            "https://github.com/jubbio/jubbio/releases/download/v3.10.0/latest.yml.sig");
         assert_eq!(release_url(DEFAULT_BASE, &release).unwrap(),
-            "https://github.com/jubbio/jubbio-desktop/releases/download/v3.10.0/Jubbio-Setup-3.10.0.exe");
+            "https://github.com/jubbio/jubbio/releases/download/v3.10.0/Jubbio-Setup-3.10.0.exe");
         assert_eq!(release_base(DEFAULT_BASE, "1.2/../3"), None);
         assert_eq!(release_base("http://localhost:8080", &release.version).as_deref(), Some("http://localhost:8080"));
     }
