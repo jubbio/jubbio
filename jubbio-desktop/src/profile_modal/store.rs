@@ -1,0 +1,279 @@
+use super::*;
+use crate::profile_store::{Section, Update};
+
+impl HomeView {
+    pub(crate) fn ensure_open_profile_sections(&mut self, cx: &mut Context<Self>) {
+        let mut targets: std::collections::HashMap<i64, Vec<Section>> = Default::default();
+        if let Some(state) = &self.profile_modal {
+            let sections = targets.entry(state.user_id).or_default();
+            sections.extend([Section::Badges, Section::Guilds, Section::Connections, Section::Note]);
+            if !state.is_bot {
+                sections.push(Section::Friends);
+            }
+            if let Some(guild) = &state.guild_id {
+                sections.push(Section::MemberDetails(guild.clone()));
+            }
+        }
+        if let Some(state) = &self.user_popover {
+            let sections = targets.entry(state.user_id).or_default();
+            sections.extend([Section::Badges, Section::Friends]);
+            if let Some(guild) = &state.member_guild {
+                sections.push(Section::MemberDetails(guild.clone()));
+            }
+        }
+        if let Some(user) = self.dm.as_ref().map(|state| state.profile.user_id).filter(|id| *id > 0) {
+            let sections = targets.entry(user).or_default();
+            sections.extend([Section::Badges, Section::Note]);
+            if self.participant_from_any(user).is_some_and(|p| p.is_bot != Some(true)) {
+                sections.push(Section::Friends);
+            }
+        }
+        for (user, sections) in targets {
+            self.ensure_profile_sections(user, sections, cx);
+        }
+    }
+
+    /// Blocked users are the only ones whose profile data is hidden, self included (React loads the
+    /// own-profile badges).
+    pub(crate) fn profile_blocked(&self, user: i64) -> bool {
+        self.stores.blocked_users.contains_key(&user.to_string())
+            || self
+                .data()
+                .is_some_and(|data| data.friends.iter().any(|friend| friend.friend_id == user && friend.is_blocked))
+    }
+
+    fn profile_access(&self, user: i64) -> (bool, bool) {
+        let Some(data) = self.data() else {
+            return (false, false);
+        };
+        let blocked = self.profile_blocked(user);
+        let allowed = data.me.id != user && !blocked;
+        (
+            allowed,
+            allowed
+                && data
+                    .friends
+                    .iter()
+                    .any(|friend| friend.friend_id == user && !friend.is_blocked),
+        )
+    }
+
+    /// `friend_removed`: they are not friends any more, so there are no mutual friends to show (nothing is requested).
+    pub(crate) fn profile_friend_removed(&mut self, user: i64, cx: &mut Context<Self>) {
+        if let Some(profile) = self.stores.profiles.users.get_mut(&user) {
+            profile.friends = Some((Vec::new(), 0));
+        }
+        self.sync_profile_views(user, cx);
+    }
+
+    pub(crate) fn refresh_profile_relations(&mut self, cx: &mut Context<Self>) {
+        self.stores.profiles.invalidate_relations();
+        let mut targets = std::collections::HashMap::<i64, bool>::new();
+        if let Some(state) = &self.profile_modal {
+            targets.insert(state.user_id, true);
+        }
+        if let Some(state) = &self.user_popover {
+            targets.entry(state.user_id).or_default();
+        }
+        if let Some(state) = &self.dm {
+            if state.profile.user_id > 0 {
+                targets.entry(state.profile.user_id).or_default();
+            }
+        }
+        for (user, guilds) in targets {
+            // no request for what is already shown: the relation of the two people changed, not their mutual friends or servers; only a
+            // section that was not allowed before (a blocked person unblocked) and has nothing yet is loaded
+            let cache = self.stores.profiles.users.get(&user).cloned().unwrap_or_default();
+            let mut sections = Vec::new();
+            if cache.friends.is_none()
+                && self
+                    .participant_from_any(user)
+                    .is_some_and(|person| person.is_bot != Some(true))
+            {
+                sections.push(Section::Friends);
+            }
+            if guilds && cache.guilds.is_none() {
+                sections.push(Section::Guilds);
+            }
+            self.ensure_profile_sections(user, sections, cx);
+        }
+    }
+
+    pub(crate) fn ensure_profile_sections(&mut self, user: i64, sections: Vec<Section>, cx: &mut Context<Self>) {
+        if self.data().is_none() {
+            return;
+        }
+        let (allowed, note_allowed) = self.profile_access(user);
+        let badges_allowed = !self.profile_blocked(user);
+        for section in sections {
+            let permitted = match &section {
+                Section::Badges => badges_allowed,
+                Section::MemberDetails(_) => true,
+                _ => allowed,
+            };
+            if !permitted {
+                continue;
+            }
+            if section == Section::Note && !note_allowed {
+                continue;
+            }
+            if section == Section::Friends && self.participant_from_any(user).is_some_and(|p| p.is_bot == Some(true)) {
+                continue;
+            }
+            let Some(revision) = self.stores.profiles.reserve(user, section.clone()) else {
+                continue;
+            };
+            let target = section.clone();
+            self.run_in_background(
+                move |api| match &target {
+                    Section::Badges => {
+                        crate::rest::badge::get_user_badges(&api, user).map(|r| Update::Badges(r.badges))
+                    }
+                    Section::Friends => crate::rest::friends::get_mutual_friends(&api, user)
+                        .map(|r| Update::Friends(r.mutual_friends, r.count)),
+                    Section::Guilds => crate::rest::guilds::get_mutual_guilds(&api, user)
+                        .map(|r| Update::Guilds(r.mutual_guilds, r.count)),
+                    Section::Connections => crate::rest::connections::get_user_public_connections(&api, user)
+                        .map(|rows| Update::Connections(rows.into_iter().filter(|row| row.is_visible).collect())),
+                    Section::Note => crate::rest::friends::get_friend_note(&api, user).map(|r| Update::Note(r.note)),
+                    Section::MemberDetails(guild) => {
+                        crate::rest::guilds::get_guild_member_detail(&api, guild, &user.to_string(), None)
+                            .map(|detail| Update::MemberDetail(guild.clone(), Box::new(detail)))
+                    }
+                },
+                move |this, result, cx| {
+                    this.stores.profiles.finish(user, section, revision, result.ok());
+                    this.sync_profile_views(user, cx);
+                    cx.notify();
+                },
+                cx,
+            );
+        }
+        self.sync_profile_views(user, cx);
+        cx.notify();
+    }
+
+    pub(crate) fn sync_profile_views(&mut self, user: i64, cx: &mut Context<Self>) {
+        let (allowed, note_allowed) = self.profile_access(user);
+        let badges_allowed = !self.profile_blocked(user);
+        let cache = self.stores.profiles.users.get(&user).cloned().unwrap_or_default();
+        let loading = |section: Section| self.stores.profiles.loading(user, &section);
+        let badges_loading = badges_allowed && cache.badges.is_none() && loading(Section::Badges);
+        let mutual_loading = allowed && cache.friends.is_none() && loading(Section::Friends);
+        let guilds_loading = allowed && cache.guilds.is_none() && loading(Section::Guilds);
+        let connections_loading = allowed && cache.connections.is_none() && loading(Section::Connections);
+        let note_loading = loading(Section::Note);
+        if let Some(state) = self.profile_modal.as_mut().filter(|state| state.user_id == user) {
+            state.badges_loading = badges_loading;
+            state.mutual_loading = mutual_loading;
+            state.guilds_loading = guilds_loading;
+            state.connections_loading = connections_loading;
+            if badges_allowed {
+                if let Some(rows) = &cache.badges {
+                    state.badges = rows.clone();
+                }
+            } else {
+                state.badges.clear();
+            }
+            if allowed {
+                if let Some((rows, count)) = &cache.friends {
+                    state.mutual = rows.clone();
+                    state.mutual_count = *count;
+                }
+                if let Some((rows, count)) = &cache.guilds {
+                    state.guilds = rows.clone();
+                    state.guilds_count = *count;
+                }
+                if let Some(rows) = &cache.connections {
+                    state.connections = rows.clone();
+                }
+            } else {
+                state.mutual.clear();
+                state.mutual_count = 0;
+                state.guilds.clear();
+                state.guilds_count = 0;
+                state.connections.clear();
+            }
+            if !note_allowed {
+                state.note.close(Instant::now());
+            }
+            if let Some((joined, created)) = state.guild_id.as_ref().and_then(|guild| cache.dates.get(guild)) {
+                state.guild_joined_at = joined.clone();
+                state.account_created_at = created.clone();
+            }
+            if note_allowed && !state.note.busy && state.note_cache_revision != Some(cache.note_revision) {
+                if let Some(note) = &cache.note {
+                    state.note_cache_revision = Some(cache.note_revision);
+                    if state
+                        .note
+                        .loaded(note.clone(), state.note.write_version, Instant::now())
+                    {
+                        if let Some(input) = state.note_input.clone() {
+                            input.update(cx, |input, cx| input.set_text(&state.note.text, cx));
+                        }
+                    }
+                } else if !note_loading {
+                    state.note.requested = false;
+                }
+            }
+        }
+        if let Some(state) = self
+            .dm
+            .as_mut()
+            .map(|dm| &mut dm.profile)
+            .filter(|state| state.user_id == user)
+        {
+            state.badges_loading = badges_loading;
+            state.mutual_loading = mutual_loading;
+            if badges_allowed {
+                if let Some(rows) = &cache.badges {
+                    state.badges = rows.clone();
+                }
+            } else {
+                state.badges.clear();
+            }
+            if allowed {
+                if let Some((rows, count)) = &cache.friends {
+                    state.mutual = rows.clone();
+                    state.mutual_count = *count;
+                }
+            } else {
+                state.mutual.clear();
+                state.mutual_count = 0;
+            }
+            if note_allowed
+                && state.note.is_some()
+                && !state.note_busy
+                && !state.note_dirty
+                && state.note_cache_revision != Some(cache.note_revision)
+            {
+                if let Some(note) = &cache.note {
+                    state.note_cache_revision = Some(cache.note_revision);
+                    state.note_saved = note.as_ref().is_some_and(|text| !text.is_empty());
+                    state.note_text = note.clone().unwrap_or_default();
+                    if let Some(input) = state.note.clone() {
+                        input.update(cx, |input, cx| input.set_text(&state.note_text, cx));
+                    }
+                }
+            }
+        }
+        if let Some(state) = self.user_popover.as_mut().filter(|state| state.user_id == user) {
+            state.badges_loading = badges_loading;
+            state.mutual_loading = mutual_loading;
+            if badges_allowed {
+                if let Some(rows) = &cache.badges {
+                    state.badges = rows.clone();
+                }
+            } else {
+                state.badges.clear();
+            }
+            if allowed {
+                if let Some((rows, _)) = &cache.friends {
+                    state.mutual = rows.clone();
+                }
+            } else {
+                state.mutual.clear();
+            }
+        }
+    }
+}

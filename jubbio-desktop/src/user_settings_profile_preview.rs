@@ -1,0 +1,463 @@
+//! The sticky preview card of the Profile tab (web `ProfileSettings.tsx` `<aside>`): the themed
+//! frame, the cover, the overlapping avatar with its presence badge, the custom status bubble
+//! (`CustomStatusBubble.tsx`), the name, the bio and the account creation date.
+use crate::home::HomeView;
+use crate::profile_theme::Palette;
+use crate::theme::{alpha, tw, Theme};
+use crate::ui::icon;
+use gpui::{div, img, prelude::*, px, AnyElement, Context, FontWeight, SharedString};
+
+impl HomeView {
+    pub(crate) fn profile_preview_card(&mut self, cx: &mut Context<Self>) -> AnyElement {
+        let Some(draft) = self.settings.as_ref().and_then(|s| s.profile.as_ref()) else {
+            return div().into_any_element();
+        };
+        let theme = draft.theme.clone();
+        let banner = draft.banner.clone();
+        let (editing, status_input, status_emoji) = (draft.status_editing, draft.status_input.clone(), draft.status_emoji.clone());
+        let typed_name = draft.display_name.read(cx).text().trim().to_owned();
+        let bio = draft.bio.read(cx).text().trim().to_owned();
+        let avatar_removed = draft.avatar_removed;
+        let avatar_pick = draft.avatar_preview.clone();
+        let banner_pick = draft.banner_preview.clone();
+        let banner_removed = draft.banner_removed;
+        let Some((username, avatar_url, banner_url, created, status, user_id)) = self.data().map(|d| {
+            (
+                d.me.username.clone(),
+                d.me.avatar_url.clone(),
+                d.me.banner_url.clone(),
+                d.me.created_at.clone().unwrap_or_default(),
+                d.me.custom_status.clone().filter(|v| v.is_object() && !v["text"].as_str().unwrap_or("").is_empty()),
+                d.me.id,
+            )
+        }) else {
+            return div().into_any_element();
+        };
+        let palette = Palette::new(Some(theme.as_str()).filter(|t| !t.is_empty()));
+        let display = if typed_name.is_empty() { username.clone() } else { typed_name };
+        let letters: String = display.split(' ').filter_map(|w| w.chars().next()).take(2).collect::<String>().to_uppercase();
+
+        // ---- cover (aspect 16/6) ----
+        // Corner radii must sit on the PAINTING elements: GPUI's overflow_hidden does not clip
+        // absolutely-positioned children at the corners, and the card's inner frame is 14 — 12
+        // left a square sliver of the cover poking out of the card's top corners.
+        let cover_corner = px(14.0);
+        let fill = super::user_settings_profile::banner_fill(&banner);
+        let cover_inner: AnyElement = if let Some(image) = banner_pick {
+            img(image).absolute().inset_0().size_full().rounded_t(cover_corner).object_fit(gpui::ObjectFit::Cover).into_any_element()
+        } else if let Some(stops) = &fill {
+            // the fill box paints multi-stop presets as in-flow halves: clip them here
+            div().absolute().inset_0().rounded_t(cover_corner).overflow_hidden().child(super::user_settings_profile::fill_box(stops)).into_any_element()
+        } else if let Some(url) = banner_url.as_deref().filter(|u| !banner_removed && u.starts_with("http") && banner == *u) {
+            match self.images.get_fit_animated(url, 548, cx) {
+                Some(image) => img(image).absolute().inset_0().size_full().rounded_t(cover_corner).object_fit(gpui::ObjectFit::Cover).into_any_element(),
+                None => div().into_any_element(),
+            }
+        } else {
+            div().into_any_element()
+        };
+        let mut cover = div()
+            .relative()
+            .w_full()
+            .rounded_t(cover_corner)
+            .overflow_hidden()
+            .bg(gpui::linear_gradient(
+                135.0,
+                gpui::linear_color_stop(alpha(Theme::accent_primary(), 0.4), 0.0),
+                gpui::linear_color_stop(alpha(Theme::accent_primary(), 0.1), 1.0),
+            ))
+            .child(cover_inner);
+        cover.style().aspect_ratio = Some(16.0 / 6.0);
+
+        // ---- avatar + presence ----
+        let url = if avatar_removed { None } else { avatar_url.as_deref() };
+        let face = if let Some(image) = avatar_pick {
+            img(image).size_full().rounded_full().object_fit(gpui::ObjectFit::Cover).into_any_element()
+        } else { self.avatar(url, &letters, 60.0, 20.0, cx) };
+        let status_value = self.status;
+        let avatar = div()
+            .relative()
+            .flex_none()
+            .child(
+                div()
+                    .size(px(68.0))
+                    .rounded_full()
+                    .border_4()
+                    .border_color(if palette.themed { alpha(palette.raised, 0.95) } else { alpha(Theme::surface_raised(), 0.95) })
+                    .bg(Theme::surface_raised())
+                    .shadow_lg()
+                    .overflow_hidden()
+                    .child(face),
+            )
+            .child(
+                div()
+                    .absolute()
+                    .bottom(px(-4.0))
+                    .right(px(-2.0))
+                    .rounded_full()
+                    .border_3()
+                    .border_color(palette.raised)
+                    .bg(palette.raised)
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .child(crate::ui::presence::presence_badge(status_value as i32, false, 16.0, 1.0, palette.raised)),
+            );
+
+        // ---- custom status bubble ----
+        let bubble_bg = if palette.themed { crate::profile_theme::bubble_background((palette.top, palette.bottom)) } else { Theme::surface_overlay() };
+        let bubble = self.profile_status_bubble(status, editing, status_input, status_emoji, bubble_bg, palette.themed, cx);
+
+        let name_row = div()
+            .mt(px(12.0))
+            .min_w_0()
+            .child(
+                div()
+                    .truncate()
+                    .text_size(px(14.0))
+                    .line_height(px(19.25))
+                    .font(crate::theme::inter(FontWeight::SEMIBOLD))
+                    .text_color(palette.ink)
+                    .child(SharedString::from(display)),
+            )
+            .child(
+                div()
+                    .truncate()
+                    .text_size(px(12.0))
+                    .line_height(px(16.0))
+                    .text_color(palette.tertiary())
+                    .child(SharedString::from(format!("@{username}"))),
+            );
+        let date = chrono::DateTime::parse_from_rfc3339(&created)
+            .ok()
+            .map(|d| crate::dates::date(&d.with_timezone(&chrono::Local), crate::dates::DateStyle::Short))
+            .unwrap_or_else(|| crate::i18n::tr("profile.unknown").to_owned());
+
+        let body = div()
+            .relative()
+            .flex()
+            .flex_col()
+            .child(cover)
+            .child(
+                div()
+                    .px(px(16.0))
+                    .pb(px(12.0))
+                    .child(
+                        div()
+                            .relative()
+                            .mt(px(-40.0))
+                            .flex()
+                            .items_start()
+                            .child(avatar)
+                            .child(div().flex_1().min_w_0().mt(px(28.0)).ml(px(16.0)).child(bubble)),
+                    )
+                    .child(name_row),
+            )
+            .children((!bio.is_empty()).then(|| {
+                div()
+                    .px(px(16.0))
+                    .pb(px(8.0))
+                    .child(
+                        div()
+                            .max_h(px(48.0))
+                            .overflow_hidden()
+                            .text_size(px(12.0))
+                            .line_height(px(16.0))
+                            .text_color(palette.tertiary())
+                            .child(crate::chat::text::pre_line(self, cx, "settings-profile-preview-bio", &crate::server_settings::decode_entities(&bio),
+                                crate::chat::text::Style { size: 12.0, color: palette.tertiary(), link_color: Some(palette.link), ..crate::chat::text::Style::body() }, 16.0)),
+                    )
+            }))
+            .child(
+                div()
+                    .px(px(16.0))
+                    .pb(px(12.0))
+                    .mt(px(12.0))
+                    .flex()
+                    .items_center()
+                    .gap(px(4.0))
+                    .child(icon("icons/solar-calendar-bold-duotone.svg", 16.0, palette.tertiary()))
+                    .child(
+                        div()
+                            .text_size(px(11.0))
+                            .line_height(px(16.5))
+                            .text_color(palette.secondary())
+                            .child(SharedString::from(date)),
+                    ),
+            );
+        let _ = user_id;
+
+        crate::ui::setting_panel::preview_card(body, &palette)
+    }
+
+    /// `CustomStatusBubble`: the display, edit and empty states.
+    #[allow(clippy::too_many_arguments)]
+    fn profile_status_bubble(
+        &mut self,
+        status: Option<serde_json::Value>,
+        editing: bool,
+        input: gpui::Entity<crate::input::TextInput>,
+        emoji: String,
+        bubble_bg: gpui::Rgba,
+        themed: bool,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let ink = if themed { tw::white() } else { Theme::text_primary() };
+        if editing {
+            let picture = (!emoji.is_empty()).then(|| crate::chat::messages::reaction_url(&emoji)).flatten().and_then(|u| self.images.get(&u, 16, cx));
+            let can_save = !input.read(cx).text().trim().is_empty();
+            return div()
+                .rounded(px(16.0))
+                .overflow_hidden()
+                .bg(bubble_bg)
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(8.0))
+                        .px(px(8.0))
+                        .py(px(6.0))
+                        .child(
+                            div()
+                                .id("status-emoji-button")
+                                .relative()
+                                .size(px(28.0))
+                                .flex_none()
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .rounded(px(10.0))
+                                .bg(alpha(Theme::surface_overlay(), 0.5))
+                                .cursor_pointer()
+                                .hover(|s| s.bg(alpha(Theme::surface_overlay(), 0.8)))
+                                .child(crate::ui::anchor::surface_probe("status-emoji-button"))
+                                .child(match picture {
+                                    Some(image) => img(image).size(px(16.0)).into_any_element(),
+                                    None => icon("icons/solar-emoji-funny-circle-bold.svg", 16.0, if themed { alpha(ink, 0.5) } else { Theme::text_muted() }).into_any_element(),
+                                })
+                                .on_click(cx.listener(|this, _, _, cx| this.toggle_status_emoji_picker(cx))),
+                        )
+                        .child(div().flex_1().min_w_0().h(px(28.0)).child(input.clone())),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .border_t_1()
+                        .border_color(alpha(Theme::border_default(), 0.5))
+                        .child(
+                            div()
+                                .id("status-cancel")
+                                .flex_1()
+                                .h(px(24.0))
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .text_size(px(10.0))
+                                .line_height(px(15.0))
+                                .font(crate::theme::inter(FontWeight::MEDIUM))
+                                .text_color(if themed { alpha(ink, 0.7) } else { Theme::text_secondary() })
+                                .cursor_pointer()
+                                .hover(|s| s.bg(alpha(Theme::surface_overlay(), 0.4)))
+                                .child(SharedString::from(crate::i18n::tr("userProfileMenu.cancel").to_owned()))
+                                .on_click(cx.listener(|this, _, _, cx| this.profile_status_cancel(cx))),
+                        )
+                        .child(
+                            div()
+                                .id("status-save")
+                                .flex_1()
+                                .h(px(24.0))
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .bg(Theme::accent_primary())
+                                .text_size(px(10.0))
+                                .line_height(px(15.0))
+                                .font(crate::theme::inter(FontWeight::SEMIBOLD))
+                                .text_color(Theme::on_accent_button())
+                                .when(can_save, |d| d.cursor_pointer().hover(|s| s.bg(Theme::accent_primary_hover())))
+                                .when(!can_save, |d| d.opacity(0.4))
+                                .child(SharedString::from(crate::i18n::tr("userProfileMenu.save").to_owned()))
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    if can_save {
+                                        this.profile_status_submit(cx);
+                                    }
+                                })),
+                        ),
+                )
+                .into_any_element();
+        }
+        if let Some(status) = status {
+            let text = status["text"].as_str().unwrap_or("").to_owned();
+            let emoji = status["emoji"].as_str().unwrap_or("").to_owned();
+            let picture = (!emoji.is_empty()).then(|| crate::chat::messages::reaction_url(&emoji)).flatten().and_then(|u| self.images.get(&u, 16, cx));
+            return div()
+                .id("status-bubble")
+                .group("status-bubble")
+                .flex()
+                .items_center()
+                .gap(px(8.0))
+                .pl(px(12.0))
+                .pr(px(6.0))
+                .py(px(8.0))
+                .min_h(px(40.0))
+                .rounded(px(16.0))
+                .bg(bubble_bg)
+                .children(picture.map(|image| div().mt(px(2.0)).child(img(image).size(px(16.0)))))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .text_size(px(13.0))
+                        .line_height(px(19.5))
+                        .text_color(if themed { ink } else { Theme::text_secondary() })
+                        .child(SharedString::from(text)),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .flex_none()
+                        .rounded(px(10.0))
+                        .overflow_hidden()
+                        .bg(alpha(Theme::surface_inset(), 0.3))
+                        .opacity(0.0)
+                        .group_hover("status-bubble", |s| s.opacity(1.0))
+                        .child(
+                            div()
+                                .id("status-edit")
+                                .size(px(24.0))
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .cursor_pointer()
+                                .hover(|s| s.bg(alpha(Theme::surface_inset(), 0.5)))
+                                .child(icon("icons/solar-pen-bold-duotone.svg", 16.0, Theme::text_primary()))
+                                .on_click(cx.listener(|this, _, _, cx| this.profile_status_edit(cx))),
+                        )
+                        .child(
+                            div()
+                                .id("status-clear")
+                                .size(px(24.0))
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .cursor_pointer()
+                                .hover(|s| s.bg(alpha(tw::red_500(), 0.15)))
+                                .child(icon("icons/solar-trash-bin-trash-bold-duotone.svg", 16.0, Theme::text_primary()))
+                                .on_click(cx.listener(|this, _, _, cx| this.profile_status_clear(cx))),
+                        ),
+                )
+                .into_any_element();
+        }
+        div()
+            .id("status-empty")
+            .flex()
+            .items_center()
+            .gap(px(8.0))
+            .px(px(12.0))
+            .h(px(40.0))
+            .w_full()
+            .rounded(px(16.0))
+            .bg(bubble_bg)
+            .cursor_pointer()
+            .child(icon("icons/solar-emoji-funny-circle-bold.svg", 16.0, if themed { alpha(ink, 0.6) } else { Theme::text_muted() }))
+            .child(
+                div()
+                    .flex_1()
+                    .truncate()
+                    .text_size(px(13.0))
+                    .line_height(px(19.5))
+                    .text_color(if themed { alpha(ink, 0.6) } else { Theme::text_muted() })
+                    .child(SharedString::from(crate::i18n::tr("userProfileMenu.customStatusPlaceholder").to_owned())),
+            )
+            .on_click(cx.listener(|this, _, _, cx| this.profile_status_edit(cx)))
+            .into_any_element()
+    }
+
+    pub(crate) fn profile_status_edit(&mut self, cx: &mut Context<Self>) {
+        let (text, emoji) = self
+            .data()
+            .and_then(|d| d.me.custom_status.clone())
+            .filter(|v| v.is_object())
+            .map(|v| (v["text"].as_str().unwrap_or("").to_owned(), v["emoji"].as_str().unwrap_or("").to_owned()))
+            .unwrap_or_default();
+        if let Some(draft) = self.settings.as_mut().and_then(|s| s.profile.as_mut()) {
+            draft.status_editing = true;
+            draft.status_emoji = emoji;
+            let input = draft.status_input.clone();
+            input.update(cx, |input, cx| input.set_text(&text, cx));
+            cx.notify();
+        }
+    }
+
+    pub(crate) fn profile_status_cancel(&mut self, cx: &mut Context<Self>) {
+        if let Some(draft) = self.settings.as_mut().and_then(|s| s.profile.as_mut()) {
+            draft.status_editing = false;
+            draft.status_emoji.clear();
+            cx.notify();
+        }
+    }
+
+    pub(crate) fn profile_status_submit(&mut self, cx: &mut Context<Self>) {
+        let Some(draft) = self.settings.as_mut().and_then(|s| s.profile.as_mut()) else { return };
+        let text = draft.status_input.read(cx).text().trim().to_owned();
+        if text.is_empty() {
+            return;
+        }
+        let emoji = std::mem::take(&mut draft.status_emoji);
+        draft.status_editing = false;
+        let previous = self.data().and_then(|d| d.me.custom_status.clone());
+        let Some(session) = self.data().map(|d| d.session.clone()) else { return };
+        if let Some(data) = self.data_mut() {
+            data.me.custom_status = Some(serde_json::json!({ "text": text, "emoji": emoji }));
+        }
+        let (send_text, send_emoji) = (text, emoji);
+        let work = cx.background_spawn(async move {
+            let api = crate::app_api::AppApi::for_session(session, 0)?;
+            crate::rest::user::set_custom_status(&api, &send_text, &send_emoji).map(|_| ())
+        });
+        cx.spawn(async move |this, cx| {
+            let ok = work.await.is_ok();
+            let _ = this.update(cx, |this, cx| {
+                if !ok {
+                    if let Some(data) = this.data_mut() {
+                        data.me.custom_status = previous;
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+
+    fn profile_status_clear(&mut self, cx: &mut Context<Self>) {
+        let previous = self.data().and_then(|d| d.me.custom_status.clone());
+        let Some(session) = self.data().map(|d| d.session.clone()) else { return };
+        if let Some(data) = self.data_mut() {
+            data.me.custom_status = None;
+        }
+        let work = cx.background_spawn(async move {
+            let api = crate::app_api::AppApi::for_session(session, 0)?;
+            crate::rest::user::clear_custom_status(&api).map(|_| ())
+        });
+        cx.spawn(async move |this, cx| {
+            let ok = work.await.is_ok();
+            let _ = this.update(cx, |this, cx| {
+                if !ok {
+                    if let Some(data) = this.data_mut() {
+                        data.me.custom_status = previous;
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+
+    fn toggle_status_emoji_picker(&mut self, cx: &mut Context<Self>) {
+        let anchor = crate::ui::anchor::bounds("status-emoji-button").unwrap_or_default();
+        self.open_status_emoji_picker(anchor, cx);
+    }
+}

@@ -1,0 +1,577 @@
+//! Global input hook (React `useVoiceShortcuts` + Electron `global-hook-*` IPC): push-to-talk,
+//! mute and deafen shortcuts keep working while the window is not focused.
+//!
+//! One dedicated thread owns the Win32 low-level hooks and forwards only the configured combos over a
+//! Tokio channel; the GPUI view consumes them on its own thread. The filters are the user's bindings in
+//! the web's `KeyboardEvent.code` form, so `VoiceSettings.tsx` and this hook share one parser.
+use crate::voice::prefs::{parse_combo, Combo};
+use std::sync::{Arc, Mutex, OnceLock};
+use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender};
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Event {
+    Ptt(bool),
+    Mute,
+    Deafen,
+    /// The overlay shortcut (`settings.overlay.shortcut`).
+    Overlay,
+}
+
+#[derive(Clone, Default)]
+pub struct Filters {
+    pub ptt: Option<String>,
+    pub mute: Option<String>,
+    pub deafen: Option<String>,
+    pub overlay: Option<String>,
+}
+
+impl Filters {
+    fn overlay_combo(&self) -> Option<Combo> {
+        parse_combo(self.overlay.as_deref())
+    }
+    fn ptt_combo(&self) -> Option<Combo> {
+        parse_combo(self.ptt.as_deref())
+    }
+    fn mute_combo(&self) -> Option<Combo> {
+        parse_combo(self.mute.as_deref())
+    }
+    fn deafen_combo(&self) -> Option<Combo> {
+        parse_combo(self.deafen.as_deref())
+    }
+    pub fn is_empty(&self) -> bool {
+        self.ptt.is_none() && self.mute.is_none() && self.deafen.is_none() && self.overlay.is_none()
+    }
+}
+
+struct Inner {
+    filters: Mutex<Filters>,
+    tx: Mutex<Option<UnboundedSender<Event>>>,
+    ctrl: std::sync::atomic::AtomicBool,
+    shift: std::sync::atomic::AtomicBool,
+    alt: std::sync::atomic::AtomicBool,
+    ptt_active: std::sync::atomic::AtomicBool,
+}
+
+impl Inner {
+    fn filters(&self) -> Filters {
+        self.filters.lock().map(|f| f.clone()).unwrap_or_default()
+    }
+    fn send(&self, event: Event) {
+        if let Ok(tx) = self.tx.lock() {
+            if let Some(tx) = tx.as_ref() {
+                let _ = tx.send(event);
+            }
+        }
+    }
+}
+
+static STATE: OnceLock<Arc<Inner>> = OnceLock::new();
+
+/// Starts (or re-attaches to) the app-wide hook. The returned `Hook` owns the event receiver; dropping
+/// it only stops delivery, the OS hook stays installed until the process exits.
+pub struct Hook {
+    inner: Arc<Inner>,
+}
+
+impl Hook {
+    pub fn set_filters(&self, filters: Filters) {
+        if let Ok(mut current) = self.inner.filters.lock() {
+            *current = filters;
+        }
+        // A binding change while the key is held would otherwise leave the microphone open.
+        if self.inner.ptt_active.swap(false, std::sync::atomic::Ordering::SeqCst) {
+            self.inner.send(Event::Ptt(false));
+        }
+    }
+}
+
+pub fn start() -> (Hook, UnboundedReceiver<Event>) {
+    let inner = STATE.get_or_init(|| {
+        let inner = Arc::new(Inner {
+            filters: Mutex::new(Filters::default()),
+            tx: Mutex::new(None),
+            ctrl: Default::default(),
+            shift: Default::default(),
+            alt: Default::default(),
+            ptt_active: Default::default(),
+        });
+        install(inner.clone());
+        inner
+    });
+    let (tx, events) = tokio::sync::mpsc::unbounded_channel();
+    if let Ok(mut current) = inner.tx.lock() {
+        *current = Some(tx);
+    }
+    (Hook { inner: inner.clone() }, events)
+}
+
+#[cfg(windows)]
+mod platform {
+    use super::*;
+    use std::sync::atomic::Ordering;
+    use windows_sys::Win32::Foundation::{LPARAM, LRESULT, WPARAM};
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        CallNextHookEx, GetMessageW, KBDLLHOOKSTRUCT, MSLLHOOKSTRUCT, MSG, SetWindowsHookExW,
+        WH_KEYBOARD_LL, WH_MOUSE_LL, WM_KEYDOWN, WM_KEYUP, WM_LBUTTONDOWN, WM_LBUTTONUP,
+        WM_MBUTTONDOWN, WM_MBUTTONUP, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SYSKEYDOWN, WM_SYSKEYUP,
+        WM_XBUTTONDOWN, WM_XBUTTONUP,
+    };
+
+    const HC_ACTION: i32 = 0;
+
+    fn down(message: u32) -> bool {
+        matches!(message, WM_KEYDOWN | WM_SYSKEYDOWN)
+    }
+    fn up(message: u32) -> bool {
+        matches!(message, WM_KEYUP | WM_SYSKEYUP)
+    }
+
+    fn combo_matches(combo: &Combo, code: &str, inner: &Inner) -> bool {
+        !combo.mouse
+            && combo.key == code
+            && combo.ctrl == inner.ctrl.load(Ordering::SeqCst)
+            && combo.shift == inner.shift.load(Ordering::SeqCst)
+            && combo.alt == inner.alt.load(Ordering::SeqCst)
+    }
+
+    fn track_modifier(vk: u32, pressed: bool, inner: &Inner) {
+        match vk {
+            0xA0 | 0xA1 | 0x10 => inner.shift.store(pressed, Ordering::SeqCst),
+            0xA2 | 0xA3 | 0x11 => inner.ctrl.store(pressed, Ordering::SeqCst),
+            0xA4 | 0xA5 | 0x12 => inner.alt.store(pressed, Ordering::SeqCst),
+            _ => {}
+        }
+    }
+
+    unsafe extern "system" fn keyboard(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+        if code < HC_ACTION {
+            return CallNextHookEx(std::ptr::null_mut(), code, wparam, lparam);
+        }
+        let Some(inner) = STATE.get() else {
+            return CallNextHookEx(std::ptr::null_mut(), code, wparam, lparam);
+        };
+        let event = unsafe { &*(lparam as *const KBDLLHOOKSTRUCT) };
+        let vk = event.vkCode;
+        let message = wparam as u32;
+        track_modifier(vk, down(message), inner);
+        let filters = inner.filters();
+        if let Some(key) = vk_code(vk) {
+            if down(message) {
+                if let Some(combo) = filters.ptt_combo() {
+                    if combo_matches(&combo, key, inner)
+                        && !inner.ptt_active.swap(true, Ordering::SeqCst)
+                    {
+                        inner.send(Event::Ptt(true));
+                    }
+                }
+                if let Some(combo) = filters.mute_combo() {
+                    if combo_matches(&combo, key, inner) {
+                        inner.send(Event::Mute);
+                    }
+                }
+                if let Some(combo) = filters.deafen_combo() {
+                    if combo_matches(&combo, key, inner) {
+                        inner.send(Event::Deafen);
+                    }
+                }
+                if let Some(combo) = filters.overlay_combo() {
+                    if combo_matches(&combo, key, inner) {
+                        inner.send(Event::Overlay);
+                    }
+                }
+            } else if up(message) && inner.ptt_active.load(Ordering::SeqCst) {
+                let released = filters.ptt_combo().is_some_and(|combo| {
+                    combo.key == key
+                        || (combo.ctrl && matches!(vk, 0xA2 | 0xA3 | 0x11))
+                        || (combo.shift && matches!(vk, 0xA0 | 0xA1 | 0x10))
+                        || (combo.alt && matches!(vk, 0xA4 | 0xA5 | 0x12))
+                });
+                if released {
+                    inner.ptt_active.store(false, Ordering::SeqCst);
+                    inner.send(Event::Ptt(false));
+                }
+            }
+        }
+        CallNextHookEx(std::ptr::null_mut(), code, wparam, lparam)
+    }
+
+    unsafe extern "system" fn mouse(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+        if code < HC_ACTION {
+            return CallNextHookEx(std::ptr::null_mut(), code, wparam, lparam);
+        }
+        let Some(inner) = STATE.get() else {
+            return CallNextHookEx(std::ptr::null_mut(), code, wparam, lparam);
+        };
+        let message = wparam as u32;
+        let event = unsafe { &*(lparam as *const MSLLHOOKSTRUCT) };
+        let button = match message {
+            WM_LBUTTONDOWN | WM_LBUTTONUP => "Mouse0",
+            WM_MBUTTONDOWN | WM_MBUTTONUP => "Mouse1",
+            WM_RBUTTONDOWN | WM_RBUTTONUP => "Mouse2",
+            WM_XBUTTONDOWN | WM_XBUTTONUP => match (event.mouseData >> 16) & 0xFFFF {
+                1 => "Mouse3",
+                2 => "Mouse4",
+                _ => return CallNextHookEx(std::ptr::null_mut(), code, wparam, lparam),
+            },
+            _ => return CallNextHookEx(std::ptr::null_mut(), code, wparam, lparam),
+        };
+        let pressed = matches!(message, WM_LBUTTONDOWN | WM_MBUTTONDOWN | WM_RBUTTONDOWN | WM_XBUTTONDOWN);
+        let filters = inner.filters();
+        let matches = |combo: &Combo| combo.mouse && combo.key == button && {
+            let ctrl = inner.ctrl.load(Ordering::SeqCst);
+            let shift = inner.shift.load(Ordering::SeqCst);
+            let alt = inner.alt.load(Ordering::SeqCst);
+            combo.ctrl == ctrl && combo.shift == shift && combo.alt == alt
+        };
+        if pressed {
+            if let Some(combo) = filters.ptt_combo() {
+                if matches(&combo) && !inner.ptt_active.swap(true, Ordering::SeqCst) {
+                    inner.send(Event::Ptt(true));
+                }
+            }
+            if filters.mute_combo().is_some_and(|combo| matches(&combo)) {
+                inner.send(Event::Mute);
+            }
+            if filters.deafen_combo().is_some_and(|combo| matches(&combo)) {
+                inner.send(Event::Deafen);
+            }
+            if filters.overlay_combo().is_some_and(|combo| matches(&combo)) {
+                inner.send(Event::Overlay);
+            }
+        } else if inner.ptt_active.load(Ordering::SeqCst)
+            && filters
+                .ptt_combo()
+                .is_some_and(|combo| combo.mouse && combo.key == button)
+        {
+            inner.ptt_active.store(false, Ordering::SeqCst);
+            inner.send(Event::Ptt(false));
+        }
+        CallNextHookEx(std::ptr::null_mut(), code, wparam, lparam)
+    }
+
+    /// `KeyboardEvent.code` names, as stored by the web settings page.
+    fn vk_code(vk: u32) -> Option<&'static str> {
+        Some(match vk {
+            0x41..=0x5A => match vk {
+                0x41 => "KeyA",
+                0x42 => "KeyB",
+                0x43 => "KeyC",
+                0x44 => "KeyD",
+                0x45 => "KeyE",
+                0x46 => "KeyF",
+                0x47 => "KeyG",
+                0x48 => "KeyH",
+                0x49 => "KeyI",
+                0x4A => "KeyJ",
+                0x4B => "KeyK",
+                0x4C => "KeyL",
+                0x4D => "KeyM",
+                0x4E => "KeyN",
+                0x4F => "KeyO",
+                0x50 => "KeyP",
+                0x51 => "KeyQ",
+                0x52 => "KeyR",
+                0x53 => "KeyS",
+                0x54 => "KeyT",
+                0x55 => "KeyU",
+                0x56 => "KeyV",
+                0x57 => "KeyW",
+                0x58 => "KeyX",
+                0x59 => "KeyY",
+                _ => "KeyZ",
+            },
+            0x30..=0x39 => match vk {
+                0x30 => "Digit0",
+                0x31 => "Digit1",
+                0x32 => "Digit2",
+                0x33 => "Digit3",
+                0x34 => "Digit4",
+                0x35 => "Digit5",
+                0x36 => "Digit6",
+                0x37 => "Digit7",
+                0x38 => "Digit8",
+                _ => "Digit9",
+            },
+            0x60..=0x69 => match vk {
+                0x60 => "Numpad0",
+                0x61 => "Numpad1",
+                0x62 => "Numpad2",
+                0x63 => "Numpad3",
+                0x64 => "Numpad4",
+                0x65 => "Numpad5",
+                0x66 => "Numpad6",
+                0x67 => "Numpad7",
+                0x68 => "Numpad8",
+                _ => "Numpad9",
+            },
+            0x70..=0x7B => match vk {
+                0x70 => "F1",
+                0x71 => "F2",
+                0x72 => "F3",
+                0x73 => "F4",
+                0x74 => "F5",
+                0x75 => "F6",
+                0x76 => "F7",
+                0x77 => "F8",
+                0x78 => "F9",
+                0x79 => "F10",
+                0x7A => "F11",
+                _ => "F12",
+            },
+            0x20 => "Space",
+            0x0D => "Enter",
+            0x09 => "Tab",
+            0x14 => "CapsLock",
+            0x1B => "Escape",
+            0x08 => "Backspace",
+            0xC0 => "Backquote",
+            0xBD => "Minus",
+            0xBB => "Equal",
+            0xDB => "BracketLeft",
+            0xDD => "BracketRight",
+            0xDC => "Backslash",
+            0xBA => "Semicolon",
+            0xDE => "Quote",
+            0xBC => "Comma",
+            0xBE => "Period",
+            0xBF => "Slash",
+            0x25 => "ArrowLeft",
+            0x26 => "ArrowUp",
+            0x27 => "ArrowRight",
+            0x28 => "ArrowDown",
+            0x2D => "Insert",
+            0x2E => "Delete",
+            0x24 => "Home",
+            0x23 => "End",
+            0x21 => "PageUp",
+            0x22 => "PageDown",
+            0xA0 => "ShiftLeft",
+            0xA1 => "ShiftRight",
+            0xA2 => "ControlLeft",
+            0xA3 => "ControlRight",
+            0xA4 => "AltLeft",
+            0xA5 => "AltRight",
+            0x6B => "NumpadAdd",
+            0x6D => "NumpadSubtract",
+            0x6A => "NumpadMultiply",
+            0x6F => "NumpadDivide",
+            0x6E => "NumpadDecimal",
+            0x0C => "NumpadEnter",
+            _ => return None,
+        })
+    }
+
+    pub fn install(_inner: Arc<Inner>) {
+        std::thread::Builder::new()
+            .name("jubbio-global-hook".into())
+            .spawn(move || unsafe {
+                let keyboard = SetWindowsHookExW(WH_KEYBOARD_LL, Some(super::platform::keyboard), std::ptr::null_mut(), 0);
+                let mouse_hook = SetWindowsHookExW(WH_MOUSE_LL, Some(super::platform::mouse), std::ptr::null_mut(), 0);
+                if keyboard.is_null() && mouse_hook.is_null() {
+                    return;
+                }
+                let mut message: MSG = std::mem::zeroed();
+                while GetMessageW(&mut message, std::ptr::null_mut(), 0, 0) > 0 {
+                    // Low-level hooks deliver through the callback; the loop only keeps the thread alive.
+                }
+            })
+            .ok();
+    }
+}
+
+#[cfg(not(windows))]
+mod platform {
+    use super::*;
+    pub fn install(inner: Arc<Inner>) {
+        super::rdev_hook::install(inner);
+    }
+}
+
+/// The same hook for macOS and Linux (Electron's `uiohook-napi`): `rdev` listens to every key and mouse button of the
+/// session, the combos are matched exactly like the Windows hook does. macOS asks for the Accessibility permission once;
+/// without it (or without X11 on Linux) the listener fails and only the focused window gets the shortcuts. The module is
+/// built on every platform so Windows type-checks it; only the non-Windows install uses it.
+#[cfg(any(not(windows), test))]
+#[allow(dead_code)]
+mod rdev_hook {
+    use super::*;
+    use rdev::{Button, EventType, Key};
+    use std::sync::atomic::Ordering;
+
+    /// `KeyboardEvent.code` of a key, as the web settings page stores it.
+    pub(super) fn dom_code(key: Key) -> Option<&'static str> {
+        Some(match key {
+            Key::Escape => "Escape",
+            Key::F1 => "F1", Key::F2 => "F2", Key::F3 => "F3", Key::F4 => "F4", Key::F5 => "F5", Key::F6 => "F6",
+            Key::F7 => "F7", Key::F8 => "F8", Key::F9 => "F9", Key::F10 => "F10", Key::F11 => "F11", Key::F12 => "F12",
+            Key::BackQuote => "Backquote",
+            Key::Num1 => "Digit1", Key::Num2 => "Digit2", Key::Num3 => "Digit3", Key::Num4 => "Digit4", Key::Num5 => "Digit5",
+            Key::Num6 => "Digit6", Key::Num7 => "Digit7", Key::Num8 => "Digit8", Key::Num9 => "Digit9", Key::Num0 => "Digit0",
+            Key::Minus => "Minus", Key::Equal => "Equal", Key::Backspace => "Backspace", Key::Tab => "Tab",
+            Key::KeyQ => "KeyQ", Key::KeyW => "KeyW", Key::KeyE => "KeyE", Key::KeyR => "KeyR", Key::KeyT => "KeyT",
+            Key::KeyY => "KeyY", Key::KeyU => "KeyU", Key::KeyI => "KeyI", Key::KeyO => "KeyO", Key::KeyP => "KeyP",
+            Key::LeftBracket => "BracketLeft", Key::RightBracket => "BracketRight", Key::Return => "Enter",
+            Key::CapsLock => "CapsLock",
+            Key::KeyA => "KeyA", Key::KeyS => "KeyS", Key::KeyD => "KeyD", Key::KeyF => "KeyF", Key::KeyG => "KeyG",
+            Key::KeyH => "KeyH", Key::KeyJ => "KeyJ", Key::KeyK => "KeyK", Key::KeyL => "KeyL",
+            Key::SemiColon => "Semicolon", Key::Quote => "Quote", Key::BackSlash => "Backslash", Key::IntlBackslash => "IntlBackslash",
+            Key::KeyZ => "KeyZ", Key::KeyX => "KeyX", Key::KeyC => "KeyC", Key::KeyV => "KeyV", Key::KeyB => "KeyB",
+            Key::KeyN => "KeyN", Key::KeyM => "KeyM", Key::Comma => "Comma", Key::Dot => "Period", Key::Slash => "Slash",
+            Key::Space => "Space",
+            Key::ShiftLeft => "ShiftLeft", Key::ShiftRight => "ShiftRight",
+            Key::ControlLeft => "ControlLeft", Key::ControlRight => "ControlRight",
+            Key::Alt => "AltLeft", Key::AltGr => "AltRight",
+            Key::MetaLeft => "MetaLeft", Key::MetaRight => "MetaRight",
+            Key::UpArrow => "ArrowUp", Key::DownArrow => "ArrowDown", Key::LeftArrow => "ArrowLeft", Key::RightArrow => "ArrowRight",
+            Key::Home => "Home", Key::End => "End", Key::PageUp => "PageUp", Key::PageDown => "PageDown",
+            Key::Insert => "Insert", Key::Delete => "Delete",
+            Key::PrintScreen => "PrintScreen", Key::ScrollLock => "ScrollLock", Key::Pause => "Pause", Key::NumLock => "NumLock",
+            Key::KpReturn => "NumpadEnter", Key::KpMinus => "NumpadSubtract", Key::KpPlus => "NumpadAdd",
+            Key::KpMultiply => "NumpadMultiply", Key::KpDivide => "NumpadDivide", Key::KpDelete => "NumpadDecimal",
+            Key::Kp0 => "Numpad0", Key::Kp1 => "Numpad1", Key::Kp2 => "Numpad2", Key::Kp3 => "Numpad3", Key::Kp4 => "Numpad4",
+            Key::Kp5 => "Numpad5", Key::Kp6 => "Numpad6", Key::Kp7 => "Numpad7", Key::Kp8 => "Numpad8", Key::Kp9 => "Numpad9",
+            _ => return None,
+        })
+    }
+
+    /// `Mouse0`…`Mouse4` as the web names them: left, middle, right, back, forward.
+    pub(super) fn mouse_name(button: Button) -> Option<&'static str> {
+        Some(match button {
+            Button::Left => "Mouse0",
+            Button::Middle => "Mouse1",
+            Button::Right => "Mouse2",
+            // the side buttons are numbered per platform: 4 / 5 (macOS, Windows), 8 / 9 (X11)
+            Button::Unknown(4) | Button::Unknown(8) => "Mouse3",
+            Button::Unknown(5) | Button::Unknown(9) => "Mouse4",
+            Button::Unknown(_) => return None,
+        })
+    }
+
+    fn modifier(key: Key, pressed: bool, inner: &Inner) {
+        match key {
+            Key::ShiftLeft | Key::ShiftRight => inner.shift.store(pressed, Ordering::SeqCst),
+            Key::ControlLeft | Key::ControlRight => inner.ctrl.store(pressed, Ordering::SeqCst),
+            Key::Alt | Key::AltGr => inner.alt.store(pressed, Ordering::SeqCst),
+            _ => {}
+        }
+    }
+
+    fn modifiers_match(combo: &Combo, inner: &Inner) -> bool {
+        combo.ctrl == inner.ctrl.load(Ordering::SeqCst) && combo.shift == inner.shift.load(Ordering::SeqCst) && combo.alt == inner.alt.load(Ordering::SeqCst)
+    }
+
+    /// A key or mouse button went down (`code`, `mouse`) or up: the push-to-talk, mute and deafen bindings fire.
+    pub(super) fn press(inner: &Inner, code: &str, mouse: bool, pressed: bool, key: Option<Key>) {
+        let filters = inner.filters();
+        let matches = |combo: &Combo| combo.mouse == mouse && combo.key == code && modifiers_match(combo, inner);
+        if pressed {
+            if let Some(combo) = filters.ptt_combo() {
+                if matches(&combo) && !inner.ptt_active.swap(true, Ordering::SeqCst) {
+                    inner.send(Event::Ptt(true));
+                }
+            }
+            if filters.mute_combo().is_some_and(|combo| matches(&combo)) {
+                inner.send(Event::Mute);
+            }
+            if filters.deafen_combo().is_some_and(|combo| matches(&combo)) {
+                inner.send(Event::Deafen);
+            }
+            if filters.overlay_combo().is_some_and(|combo| matches(&combo)) {
+                inner.send(Event::Overlay);
+            }
+        } else if inner.ptt_active.load(Ordering::SeqCst) {
+            let released = filters.ptt_combo().is_some_and(|combo| {
+                combo.key == code
+                    || key.is_some_and(|key| {
+                        (combo.ctrl && matches!(key, Key::ControlLeft | Key::ControlRight))
+                            || (combo.shift && matches!(key, Key::ShiftLeft | Key::ShiftRight))
+                            || (combo.alt && matches!(key, Key::Alt | Key::AltGr))
+                    })
+            });
+            if released {
+                inner.ptt_active.store(false, Ordering::SeqCst);
+                inner.send(Event::Ptt(false));
+            }
+        }
+    }
+
+    pub(super) fn handle(inner: &Inner, event: EventType) {
+        match event {
+            EventType::KeyPress(key) | EventType::KeyRelease(key) => {
+                let pressed = matches!(event, EventType::KeyPress(_));
+                modifier(key, pressed, inner);
+                if let Some(code) = dom_code(key) {
+                    press(inner, code, false, pressed, Some(key));
+                }
+            }
+            EventType::ButtonPress(button) | EventType::ButtonRelease(button) => {
+                let pressed = matches!(event, EventType::ButtonPress(_));
+                if let Some(name) = mouse_name(button) {
+                    press(inner, name, true, pressed, None);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    pub fn install(inner: Arc<Inner>) {
+        std::thread::Builder::new()
+            .name("jubbio-global-hook".into())
+            .spawn(move || {
+                if let Err(error) = rdev::listen(move |event| handle(&inner, event.event_type)) {
+                    eprintln!("voice: the global shortcut listener could not start: {error:?}");
+                }
+            })
+            .ok();
+    }
+}
+
+fn install(inner: Arc<Inner>) {
+    platform::install(inner);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    #[cfg(any(not(windows), test))]
+    fn the_non_windows_listener_maps_keys_to_web_codes_and_fires_the_bindings() {
+        use rdev::{Button, EventType, Key};
+        assert_eq!(rdev_hook::dom_code(Key::KeyV), Some("KeyV"));
+        assert_eq!(rdev_hook::dom_code(Key::Num5), Some("Digit5"));
+        assert_eq!(rdev_hook::dom_code(Key::Dot), Some("Period"));
+        assert_eq!(rdev_hook::mouse_name(Button::Unknown(8)), Some("Mouse3"));
+        let inner = Inner {
+            filters: Mutex::new(Filters { ptt: Some("Ctrl+KeyV".into()), mute: Some("F10".into()), deafen: None, overlay: None }),
+            tx: Mutex::new(None),
+            ctrl: Default::default(),
+            shift: Default::default(),
+            alt: Default::default(),
+            ptt_active: Default::default(),
+        };
+        let (tx, mut events) = tokio::sync::mpsc::unbounded_channel();
+        *inner.tx.lock().unwrap() = Some(tx);
+        rdev_hook::handle(&inner, EventType::KeyPress(Key::ControlLeft));
+        rdev_hook::handle(&inner, EventType::KeyPress(Key::KeyV));
+        rdev_hook::handle(&inner, EventType::KeyRelease(Key::KeyV));
+        rdev_hook::handle(&inner, EventType::KeyRelease(Key::ControlLeft));
+        rdev_hook::handle(&inner, EventType::KeyPress(Key::F10));
+        assert_eq!(events.try_recv().ok(), Some(Event::Ptt(true)));
+        assert_eq!(events.try_recv().ok(), Some(Event::Ptt(false)));
+        assert_eq!(events.try_recv().ok(), Some(Event::Mute));
+    }
+
+    #[test]
+    fn filters_are_parsed_from_the_web_combo_strings() {
+        let filters = Filters {
+            ptt: Some("Ctrl+Space".into()),
+            mute: Some("Mouse3".into()),
+            deafen: Some(String::new()),
+            overlay: None,
+        };
+        assert!(filters.ptt_combo().is_some_and(|combo| combo.ctrl && combo.key == "Space"));
+        assert!(filters.mute_combo().is_some_and(|combo| combo.mouse));
+        assert!(filters.deafen_combo().is_none());
+    }
+}

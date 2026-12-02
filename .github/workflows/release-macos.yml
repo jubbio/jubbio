@@ -1,0 +1,138 @@
+name: Build native macOS release
+
+on:
+  workflow_call:
+    secrets:
+      JUBBIO_UPDATE_SIGNING_KEY:
+        required: true
+      MACOS_CERTIFICATE:
+        required: true
+      MACOS_CERTIFICATE_PWD:
+        required: true
+      APPLE_ID:
+        required: true
+      APPLE_APP_SPECIFIC_PASSWORD:
+        required: true
+      APPLE_TEAM_ID:
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  build-macos:
+    runs-on: macos-latest
+    defaults:
+      run:
+        working-directory: jubbio-desktop
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+
+      - name: Setup Rust (Apple Silicon + Intel targets)
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin,x86_64-apple-darwin
+
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@v2
+        with:
+          key: macos-release
+          workspaces: jubbio-desktop
+
+      - name: Read the release version
+        id: version
+        run: node tools/release-version.cjs
+
+      - name: Check the release signing key
+        env:
+          JUBBIO_UPDATE_SIGNING_KEY: ${{ secrets.JUBBIO_UPDATE_SIGNING_KEY }}
+        run: node tools/update-sign.cjs check-key
+
+      - name: Import macOS Code Signing Certificate
+        env:
+          MACOS_CERTIFICATE: ${{ secrets.MACOS_CERTIFICATE }}
+          MACOS_CERTIFICATE_PWD: ${{ secrets.MACOS_CERTIFICATE_PWD }}
+        run: |
+          # The temporary keychain password is generated on every run (not tied to a secret;
+          # an empty KEYCHAIN_PWD made set-key-partition-list fail with "passphrase not correct")
+          KEYCHAIN_PWD="$(openssl rand -base64 32)"
+
+          # Create keychain
+          security create-keychain -p "$KEYCHAIN_PWD" build.keychain
+          security default-keychain -s build.keychain
+          security list-keychains -d user -s build.keychain login.keychain
+          security unlock-keychain -p "$KEYCHAIN_PWD" build.keychain
+          security set-keychain-settings -t 3600 -u build.keychain
+
+          # Import certificate
+          echo "$MACOS_CERTIFICATE" | base64 --decode > certificate.p12
+          security import certificate.p12 -k build.keychain -P "$MACOS_CERTIFICATE_PWD" -T /usr/bin/codesign -T /usr/bin/productsign
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$KEYCHAIN_PWD" build.keychain
+
+          # Cleanup
+          rm -f certificate.p12
+
+      - name: Build (Apple Silicon + Intel)
+        run: |
+          cargo build --locked --release --target aarch64-apple-darwin
+          cargo build --locked --release --target x86_64-apple-darwin
+
+      - name: Bundle, sign, notarize and package each architecture
+        env:
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          # The signing identity is found in build.keychain (imported above), as electron-builder does.
+        run: |
+          VERSION="${{ steps.version.outputs.version }}"
+          mkdir -p release
+          bash tools/macos/bundle.sh aarch64-apple-darwin arm64 "$VERSION" release
+          bash tools/macos/bundle.sh x86_64-apple-darwin x64 "$VERSION" release
+          bash tools/macos/sign-and-package.sh arm64 release
+          bash tools/macos/sign-and-package.sh x64 release
+
+      - name: Write the update manifest
+        run: node tools/macos/feed.cjs "${{ steps.version.outputs.version }}" release
+
+      - name: Verify both macOS architectures, signatures and the manifest
+        run: node tools/macos/verify.cjs release
+
+      - name: Sign and verify the update manifest
+        shell: bash
+        env:
+          JUBBIO_UPDATE_SIGNING_KEY: ${{ secrets.JUBBIO_UPDATE_SIGNING_KEY }}
+        run: |
+          node tools/update-sign.cjs sign --file release/latest-mac.yml
+          node tools/update-sign.cjs verify --file release/latest-mac.yml --public "$(tr -d '[:space:]' < src/updater/update_key.pub)"
+
+      # The Electron app's updater reads https://cdn.jubbio.com/downloads/latest-mac.yml, unpacks the .zip it names and swaps the app
+      # bundle, which works because this bundle has the same id and is signed with the same identity (tools/electron-bridge-feed.cjs).
+      # Upload release-macos/electron-feed-mac/v<version>/ to the CDN first and latest-mac.yml last.
+      - name: Write the feed that moves the Electron app's users to this client
+        run: |
+          node tools/electron-bridge-feed.cjs --mac release --version "${{ steps.version.outputs.version }}" --out release/electron-feed-mac
+          node tools/electron-bridge-feed.cjs --check release/electron-feed-mac/latest-mac.yml
+
+      - name: Cleanup macOS Keychain
+        if: always()
+        run: |
+          security delete-keychain build.keychain || true
+
+      - name: Upload artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-macos
+          path: |
+            jubbio-desktop/release/*.dmg
+            jubbio-desktop/release/*.zip
+            jubbio-desktop/release/latest-mac.yml
+            jubbio-desktop/release/latest-mac.yml.sig
+            jubbio-desktop/release/electron-feed-mac
+          if-no-files-found: error
+          retention-days: 30

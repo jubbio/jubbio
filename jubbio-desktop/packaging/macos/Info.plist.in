@@ -1,0 +1,51 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>CFBundleDevelopmentRegion</key>
+    <string>en</string>
+    <key>CFBundleDisplayName</key>
+    <string>Jubbio</string>
+    <key>CFBundleExecutable</key>
+    <string>Jubbio</string>
+    <key>CFBundleIconFile</key>
+    <string>icon.icns</string>
+    <key>CFBundleIdentifier</key>
+    <string>com.jubbio.desktop</string>
+    <key>CFBundleInfoDictionaryVersion</key>
+    <string>6.0</string>
+    <key>CFBundleName</key>
+    <string>Jubbio</string>
+    <key>CFBundlePackageType</key>
+    <string>APPL</string>
+    <key>CFBundleShortVersionString</key>
+    <string>@VERSION@</string>
+    <key>CFBundleVersion</key>
+    <string>@VERSION@</string>
+    <key>LSApplicationCategoryType</key>
+    <string>public.app-category.social-networking</string>
+    <key>LSMinimumSystemVersion</key>
+    <string>13.0.0</string>
+    <key>NSHighResolutionCapable</key>
+    <true/>
+    <key>NSSupportsAutomaticGraphicsSwitching</key>
+    <true/>
+    <!-- The prompts macOS shows before the first microphone / camera use (calls, screen-share audio is a separate Screen Recording grant). -->
+    <key>NSMicrophoneUsageDescription</key>
+    <string>Jubbio sesli ve görüntülü görüşmeler için mikrofonunu kullanır.</string>
+    <key>NSCameraUsageDescription</key>
+    <string>Jubbio görüntülü görüşmeler için kameranı kullanır.</string>
+    <!-- jubbio:// links (invites, templates) open the app, like electron-builder's `protocols`. -->
+    <key>CFBundleURLTypes</key>
+    <array>
+        <dict>
+            <key>CFBundleURLName</key>
+            <string>Jubbio</string>
+            <key>CFBundleURLSchemes</key>
+            <array>
+                <string>jubbio</string>
+            </array>
+        </dict>
+    </array>
+</dict>
+</plist>

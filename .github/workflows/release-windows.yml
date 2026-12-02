@@ -1,0 +1,103 @@
+name: Build native Windows release
+
+on:
+  workflow_call:
+    secrets:
+      JUBBIO_UPDATE_SIGNING_KEY:
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: jubbio-desktop
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@v2
+        with:
+          key: windows-release
+          workspaces: |
+            jubbio-desktop
+            jubbio-desktop/updater
+
+      - name: Read the release version
+        id: version
+        run: node tools/release-version.cjs
+
+      - name: Check the release signing key
+        env:
+          JUBBIO_UPDATE_SIGNING_KEY: ${{ secrets.JUBBIO_UPDATE_SIGNING_KEY }}
+        run: node tools/update-sign.cjs check-key
+
+      - name: Build the app and the updater
+        run: |
+          cargo build --locked --release
+          cargo build --locked --release --manifest-path updater/Cargo.toml
+
+      - name: Write the update feed
+        shell: bash
+        run: |
+          node tools/update-feed.cjs --exe target/release/Jubbio.exe --version "${{ steps.version.outputs.version }}" --out release
+          cp updater/target/release/Jubbio-Updater.exe release/Jubbio-Updater.exe
+
+      - name: Sign and verify the update manifest
+        shell: bash
+        env:
+          JUBBIO_UPDATE_SIGNING_KEY: ${{ secrets.JUBBIO_UPDATE_SIGNING_KEY }}
+        run: |
+          node tools/update-sign.cjs sign --file release/latest.yml
+          node tools/update-sign.cjs verify --file release/latest.yml --public "$(tr -d '[:space:]' < src/updater/update_key.pub)"
+
+      - name: Create the first-install ZIP
+        env:
+          RELEASE_VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          Compress-Archive -Path target/release/Jubbio.exe,release/Jubbio-Updater.exe -DestinationPath "release/Jubbio-Windows-$env:RELEASE_VERSION.zip"
+
+      - name: Install NSIS
+        run: choco install nsis --no-progress -y
+
+      - name: Build the Windows installer
+        env:
+          RELEASE_VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          $root = (Get-Location).Path
+          & "${env:ProgramFiles(x86)}\NSIS\makensis.exe" -V2 `
+            "/DVERSION=$env:RELEASE_VERSION" `
+            "/DAPP_EXE=$root\target\release\Jubbio.exe" `
+            "/DUPDATER_EXE=$root\release\Jubbio-Updater.exe" `
+            "/DICON=$root\assets\jubbio.ico" `
+            "/DOUT_FILE=$root\release\Jubbio-Setup.exe" `
+            "$root\packaging\windows\installer.nsi"
+          if ($LASTEXITCODE -ne 0) { throw "makensis failed with $LASTEXITCODE" }
+
+      # The Electron app's updater reads https://cdn.jubbio.com/downloads/latest.yml and runs the installer it names.
+      # Upload release-windows/electron-feed/v<version>/ to the CDN first and latest.yml last (tools/electron-bridge-feed.cjs).
+      - name: Write the feed that moves the Electron app's users to this client
+        shell: bash
+        run: |
+          node tools/electron-bridge-feed.cjs --installer release/Jubbio-Setup.exe --version "${{ steps.version.outputs.version }}" --out release/electron-feed
+          node tools/electron-bridge-feed.cjs --check release/electron-feed/latest.yml
+
+      - name: Upload artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-windows
+          path: jubbio-desktop/release/*
+          if-no-files-found: error
+          retention-days: 30

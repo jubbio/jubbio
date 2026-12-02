@@ -1,0 +1,347 @@
+use super::*;
+use crate::app_api::{AppInstallation, CreateChannelBody};
+use crate::input::TextInput;
+use crate::rest::channels::{self, CloneChannelPayload, CreateCategoryPayload};
+mod form;
+
+use crate::ui::dialog::{
+    dialog_body, dialog_description, dialog_footer, dialog_header, dialog_title, Dialog, DialogButton,
+};
+
+#[derive(Clone)]
+pub(super) enum Operation {
+    CreateChannel(Option<String>),
+    CreateCategory,
+    CloneChannel { id: String, name: String, kind: String },
+    DeleteChannel { id: String, name: String },
+    DeleteCategory { id: String, name: String },
+}
+
+impl Operation {
+    fn title(&self) -> &'static str {
+        tr(match self {
+            Self::CreateChannel(_) => "server.createChannel.title",
+            Self::CreateCategory => "server.createCategory.title",
+            Self::CloneChannel { .. } => "server.duplicateChannel.title",
+            Self::DeleteChannel { .. } => "server.deleteChannelTitle",
+            Self::DeleteCategory { .. } => "server.deleteCategoryTitle",
+        })
+    }
+
+    fn allowed(&self, access: crate::permissions::GuildAccess) -> bool {
+        access.has(MANAGE_CHANNELS) || matches!(self, Self::CreateCategory) && access.has(MANAGE_GUILD)
+    }
+}
+
+pub(crate) struct SidebarDialog {
+    operation: Operation,
+    input: Entity<TextInput>,
+    channel_type: &'static str,
+    private: bool,
+    busy: bool,
+    installations: Option<Fetch<Vec<AppInstallation>>>,
+    installation: Option<(String, String)>,
+    install: Option<form::InstallDialog>,
+}
+
+impl HomeView {
+    fn channel_dialog_guild(&self) -> Option<String> {
+        self.server_settings.as_ref().map(|s| s.guild_id.clone()).or_else(|| self.channel_sidebar_guild())
+    }
+    fn channel_dialog_slot(&mut self) -> Option<&mut Option<SidebarDialog>> {
+        if let Some(settings) = self.server_settings.as_mut() { return Some(&mut settings.create_channel); }
+        Some(&mut self.server.as_mut()?.channel_sidebar_dialog)
+    }
+    fn channel_dialog_ref(&self) -> Option<&SidebarDialog> {
+        if let Some(settings) = self.server_settings.as_ref() { return settings.create_channel.as_ref(); }
+        self.server.as_ref()?.channel_sidebar_dialog.as_ref()
+    }
+    fn channel_dialog_mut(&mut self) -> Option<&mut SidebarDialog> { self.channel_dialog_slot()?.as_mut() }
+    pub(crate) fn ss_open_rules_channel(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.set_sidebar_dialog(Operation::CreateChannel(None), cx);
+        self.select_sidebar_channel_type("rules", cx);
+        if let Some(dialog) = self.channel_dialog_ref() { dialog.input.read(cx).focus(window); }
+    }
+    pub(crate) fn ss_close_create_channel(&mut self, cx: &mut Context<Self>) { self.dismiss_sidebar_dialog(cx); }
+
+    pub(super) fn set_sidebar_dialog(&mut self, operation: Operation, cx: &mut Context<Self>) {
+        let Some(guild) = self.channel_dialog_guild() else {
+            return;
+        };
+        if !operation.allowed(self.resolved_guild_access(&guild)) {
+            return;
+        }
+        let placeholder = tr(match &operation {
+            Operation::CreateCategory => "server.createCategory.placeholder",
+            Operation::CloneChannel { .. } => "server.duplicateChannel.copyChannelName",
+            _ => "server.createChannel.placeholders.text",
+        });
+        let input = cx.new(|cx| TextInput::new(placeholder, false, cx).with_max_len(50));
+        cx.subscribe(&input, |_, _, _: &crate::input::Edited, cx| cx.notify())
+            .detach();
+        if !matches!(operation, Operation::CloneChannel { .. }) {
+            cx.subscribe(&input, |this, _, _: &crate::input::Submit, cx| {
+                if this.sidebar_form_valid(cx) {
+                    this.submit_sidebar_dialog(cx);
+                }
+            })
+            .detach();
+        }
+        if let Operation::CloneChannel { name, .. } = &operation {
+            let suggestion = format!("{name}-{}", tr("server.duplicateChannel.copySuffix"));
+            input.update(cx, |input, cx| {
+                input.set_placeholder(suggestion.clone(), cx);
+                input.set_text(&suggestion, cx);
+            });
+        }
+        let Some(slot) = self.channel_dialog_slot() else {
+            return;
+        };
+        *slot = Some(SidebarDialog {
+            operation,
+            input,
+            channel_type: "text",
+            private: false,
+            busy: false,
+            installations: None,
+            installation: None,
+            install: None,
+        });
+        cx.notify();
+    }
+
+    pub(super) fn open_sidebar_dialog(&mut self, operation: Operation, window: &mut Window, cx: &mut Context<Self>) {
+        self.set_sidebar_dialog(operation, cx);
+        if let Some(dialog) = self.channel_dialog_ref()
+        {
+            dialog.input.read(cx).focus(window);
+        }
+    }
+
+    fn dismiss_sidebar_dialog(&mut self, cx: &mut Context<Self>) {
+        if let Some(slot) = self.channel_dialog_slot() {
+            if slot.as_ref().is_some_and(|dialog| !dialog.busy) {
+                *slot = None;
+                cx.notify();
+            }
+        }
+    }
+
+    pub(crate) fn channel_sidebar_dialog(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let dialog = self.channel_dialog_ref()?;
+        if !matches!(dialog.operation, Operation::DeleteChannel { .. } | Operation::DeleteCategory { .. }) {
+            return self.sidebar_form_dialog(cx);
+        }
+        let busy = dialog.busy;
+        let operation = dialog.operation.clone();
+        let weak = cx.entity().downgrade();
+        let mut body = dialog_body();
+        let (name, channel) = match &operation {
+            Operation::DeleteChannel { name, .. } => (name.clone(), true),
+            Operation::DeleteCategory { name, .. } => (name.clone(), false),
+            _ => return None,
+        };
+        let (about, warning, label) = if channel {
+            ("server.deleteChannelAbout", "server.deleteChannelWarning", "server.deleteChannelTitle")
+        } else {
+            ("server.deleteCategoryAbout", "server.deleteCategoryWarning", "server.deleteCategoryTitle")
+        };
+        let mut box_body = div()
+            .flex()
+            .flex_col()
+            .gap(px(5.0))
+            .p(px(12.0))
+            .rounded(px(10.0))
+            .bg(alpha(Theme::danger(), 0.06))
+            .border_1()
+            .border_color(alpha(Theme::danger(), 0.2))
+            .child(
+                div()
+                    .text_sm()
+                    .text_color(Theme::danger())
+                    .child(crate::i18n::lookup(&format!("{warning}Title")).unwrap_or_default()),
+            );
+        for index in 1..=3 {
+            box_body = box_body.child(
+                div()
+                    .text_sm()
+                    .text_color(Theme::text_secondary())
+                    .child(crate::i18n::lookup(&format!("{warning}{index}")).unwrap_or_default()),
+            );
+        }
+        body = body.child(box_body);
+        let description = format!("{name} {}", tr(about));
+        let cancel = DialogButton::new("channel-sidebar-cancel", tr("common.cancel"))
+            .disabled(busy)
+            .on_click(cx.listener(|this, _, _, cx| this.dismiss_sidebar_dialog(cx)));
+        let confirm = crate::ui::Btn::new("channel-sidebar-confirm", tr(label))
+            .kind(crate::ui::BtnKind::Danger)
+            .loading(busy)
+            .on_click(cx.listener(|this, _, _, cx| this.submit_sidebar_dialog(cx)));
+        Some(
+            Dialog::new("channel-sidebar-dialog")
+                .max_width(448.0)
+                .on_dismiss(move |_, cx| {
+                    let _ = weak.update(cx, |this, cx| this.dismiss_sidebar_dialog(cx));
+                })
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .child(
+                            dialog_header()
+                                .gap(px(6.0))
+                                .child(dialog_title(operation.title(), 18.0))
+                                .child(dialog_description(description, 14.0)),
+                        )
+                        .child(body)
+                        .child(
+                            dialog_footer()
+                                .child(cancel)
+                                .child(div().flex_1().min_w_0().child(confirm)),
+                        ),
+                )
+                .into_any_element(),
+        )
+    }
+
+    fn select_sidebar_channel_type(&mut self, kind: &'static str, cx: &mut Context<Self>) {
+        let Some(guild) = self.channel_dialog_guild() else {
+            return;
+        };
+        let Some(dialog) = self.channel_dialog_mut()
+            .filter(|dialog| !dialog.busy)
+        else {
+            return;
+        };
+        dialog.channel_type = kind;
+        let placeholder = crate::i18n::lookup(&format!("server.createChannel.placeholders.{kind}"))
+            .unwrap_or_else(|| tr("server.createChannel.placeholders.default"));
+        dialog
+            .input
+            .update(cx, |input, cx| input.set_placeholder(placeholder, cx));
+        cx.notify();
+        if kind != "app" {
+            return;
+        }
+        // React reloads the installations (and clears the choice) every time the app type is picked.
+        let key = dialog.input.entity_id();
+        dialog.installation = None;
+        dialog.installations = Some(Fetch::Loading);
+        self.run_in_background(
+            move |api| api.app_installations(&guild),
+            move |this, result, cx| {
+                let Some(dialog) = this.channel_dialog_mut()
+                    .filter(|dialog| dialog.input.entity_id() == key && dialog.channel_type == "app")
+                else {
+                    return;
+                };
+                dialog.installations = Some(match result {
+                    Ok(mut items) => {
+                        let mut slugs = HashSet::new();
+                        items.retain(|app| app.builtin_slug.as_ref().is_none_or(|slug| slugs.insert(slug.clone())));
+                        Fetch::Ready(items)
+                    }
+                    Err(error) => Fetch::Failed(error.message),
+                });
+                cx.notify();
+            },
+            cx,
+        );
+    }
+
+    fn submit_sidebar_dialog(&mut self, cx: &mut Context<Self>) {
+        let Some(guild) = self.channel_dialog_guild() else {
+            return;
+        };
+        let access = self.resolved_guild_access(&guild);
+        let Some(dialog) = self.channel_dialog_ref()
+        else {
+            return;
+        };
+        if dialog.busy || !dialog.operation.allowed(access) {
+            return;
+        }
+        let operation = dialog.operation.clone();
+        let name = dialog.input.read(cx).text().trim().to_owned();
+        let channel_type = dialog.channel_type.to_owned();
+        let installation = if channel_type == "app" {
+            let Some(installation) = dialog.installation.clone() else {
+                return;
+            };
+            Some(installation)
+        } else {
+            None
+        };
+        let private = dialog.private;
+        let dialog_id = dialog.input.entity_id();
+        if installation.is_some() && !self.guard_moderation(crate::moderation_ui::Action::AppManage, Some(&guild), cx) { return; }
+        if !matches!(
+            operation,
+            Operation::DeleteChannel { .. } | Operation::DeleteCategory { .. }
+        ) && crate::rules::validate_general_name(
+            &name,
+            if matches!(operation, Operation::CreateCategory) { crate::i18n::tr("server.createCategory.categoryName") } else { crate::i18n::tr("server.createChannel.channelName") },
+        )
+        .is_some()
+        {
+            return;
+        }
+        if let Some(dialog) = self.channel_dialog_mut() {
+            dialog.busy = true;
+        }
+        cx.notify();
+        let request_guild = guild.clone();
+        self.run_in_background(
+            move |api| {
+                let guild = &request_guild;
+                match operation {
+                    Operation::CreateChannel(category_id) => api
+                        .create_channel(
+                            guild,
+                            &CreateChannelBody {
+                                name,
+                                user_limit: (channel_type == "voice").then_some(4),
+                                channel_type,
+                                is_private: private,
+                                category_id,
+                                app_installation_id: installation.as_ref().map(|(id, _)| id.clone()),
+                                app_version: installation.map(|(_, version)| version),
+                                ..Default::default()
+                            },
+                        )
+                        .map(|channel| Some(channel.id)),
+                    Operation::CreateCategory => {
+                        channels::create_category(&api, guild, &CreateCategoryPayload { name }).map(|_| None)
+                    }
+                    Operation::CloneChannel { id, .. } => {
+                        channels::clone_channel(&api, guild, &id, Some(&CloneChannelPayload { name: Some(name) }))
+                            .map(|_| None)
+                    }
+                    Operation::DeleteChannel { id, .. } => channels::delete_channel(&api, guild, &id).map(|_| None),
+                    Operation::DeleteCategory { id, .. } => channels::delete_category(&api, guild, &id).map(|_| None),
+                }
+            },
+            move |this, result, cx| {
+                if this.channel_dialog_guild().as_deref() != Some(guild.as_str()) {
+                    return;
+                }
+                let from_settings = this.server_settings.is_some();
+                let Some(dialog) = this.channel_dialog_mut()
+                    .filter(|dialog| dialog.input.entity_id() == dialog_id)
+                else {
+                    return;
+                };
+                match result {
+                    Ok(new_channel) => {
+                        if let Some(slot) = this.channel_dialog_slot() { *slot = None; }
+                        if !from_settings { if let Some(channel) = new_channel { this.open_channel_by_user(channel, cx); } }
+                    }
+                    Err(_) => dialog.busy = false,
+                }
+                cx.notify();
+            },
+            cx,
+        );
+    }
+}

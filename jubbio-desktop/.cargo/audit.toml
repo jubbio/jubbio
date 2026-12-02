@@ -1,0 +1,26 @@
+# `cargo audit` settings. Every ignored advisory below has no patched version, or sits in a dependency
+# of GPUI / LiveKit / wry that this project cannot change; none is a reachable vulnerability here.
+# Review this list whenever those dependencies are updated (`cargo audit` without this file lists them all).
+
+[advisories]
+ignore = [
+    # unmaintained, no fix: replacements would have to be adopted by the crates that depend on them
+    "RUSTSEC-2025-0052", # async-std (discontinued)         <- zed-async-tar <- gpui_http_client <- gpui
+    "RUSTSEC-2026-0441", # pin-utils                        <- async-std
+    "RUSTSEC-2024-0384", # instant                          <- fastrand 1.x <- futures-lite 1.x <- gpui_util
+    "RUSTSEC-2024-0436", # paste                            <- metal <- gpui (macOS rendering)
+    "RUSTSEC-2024-0370", # proc-macro-error                 <- glib-macros 0.18 <- gtk 0.18 (Linux only)
+    "RUSTSEC-2025-0134", # rustls-pemfile                   <- zed-reqwest <- gpui_http_client
+    "RUSTSEC-2026-0206", # rustybuzz                        <- gpui text shaping
+    "RUSTSEC-2026-0192", # ttf-parser                       <- gpui / resvg / fontdb font parsing
+    "RUSTSEC-2026-0370", # zvariant                         <- zbus 5 <- ashpd / oo7 <- gpui (Linux only)
+    "RUSTSEC-2026-0371", # zbus_names                       <- zbus 5
+    "RUSTSEC-2026-0372", # zvariant_derive                  <- zbus 5
+    # chrono is a direct dependency: the maintained alternatives (jiff, time) have no equivalent of the
+    # `unstable-locales` month/day names `dates.rs` formats the 13 interface languages with
+    "RUSTSEC-2026-0543", # chrono
+    # unsound APIs this program never calls
+    "RUSTSEC-2026-0183", # git2 Remote::list()              <- gpui_util (repository lookup only)
+    "RUSTSEC-2026-0184", # git2 BlameHunk from a buffer     <- gpui_util
+    "RUSTSEC-2024-0429", # glib VariantStrIter              <- gtk 0.18 (wry / tray-icon, Linux only)
+]

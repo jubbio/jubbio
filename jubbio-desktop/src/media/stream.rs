@@ -1,0 +1,213 @@
+use super::{
+    buffer::{Buffer, Packet},
+    geometry::{aspect_rect, bgra, fitted},
+    progressive, Done, Job, Pool,
+};
+use gpui::{ImageStream, RenderImage, StreamFrame};
+use image::{AnimationDecoder, Frame};
+use std::{
+    io::{BufReader, Read, Seek, SeekFrom},
+    sync::{Arc, Condvar, Mutex},
+    time::{Duration, Instant},
+};
+
+struct Shared {
+    buffer: Mutex<Buffer<Arc<RenderImage>>>,
+    changed: Condvar,
+}
+pub(super) struct Player {
+    shared: Arc<Shared>,
+}
+impl Drop for Player {
+    fn drop(&mut self) {
+        if let Ok(mut buffer) = self.shared.buffer.lock() {
+            buffer.closed = true;
+            self.shared.changed.notify_all();
+        }
+    }
+}
+impl ImageStream for Player {
+    fn frame(&self, now: Instant, playing: bool) -> StreamFrame {
+        let mut buffer = self.shared.buffer.lock().unwrap_or_else(|e| e.into_inner());
+        let repaint_after = if playing {
+            buffer.paint(now)
+        } else {
+            buffer.pause();
+            None
+        };
+        let image = buffer.current.value.clone();
+        if buffer.can_decode(now) {
+            self.shared.changed.notify_one();
+        }
+        StreamFrame { image, repaint_after }
+    }
+}
+
+fn frames(download: &Arc<progressive::Download>) -> Result<Option<image::Frames<'static>>, String> {
+    let mut reader = download.reader();
+    let mut header = [0; 16];
+    reader.read_exact(&mut header).map_err(|e| e.to_string())?;
+    reader.seek(SeekFrom::Start(0)).map_err(|e| e.to_string())?;
+    let reader = BufReader::new(reader);
+    Ok(Some(match image::guess_format(&header).ok() {
+        Some(image::ImageFormat::Gif) => image::codecs::gif::GifDecoder::new(reader)
+            .map_err(|e| e.to_string())?
+            .into_frames(),
+        Some(image::ImageFormat::WebP) => {
+            let decoder = image::codecs::webp::WebPDecoder::new(reader).map_err(|e| e.to_string())?;
+            if !decoder.has_animation() {
+                return Ok(None);
+            }
+            decoder.into_frames()
+        }
+        Some(image::ImageFormat::Png) => {
+            let decoder = image::codecs::png::PngDecoder::new(reader).map_err(|e| e.to_string())?;
+            if !decoder.is_apng().map_err(|e| e.to_string())? {
+                return Ok(None);
+            }
+            decoder.apng().map_err(|e| e.to_string())?.into_frames()
+        }
+        _ => return Ok(None),
+    }))
+}
+fn fitted_frame(frame: Frame, job: &Job, target: &mut Option<(u32, u32)>) -> Option<Frame> {
+    let delay = frame.delay();
+    let buffer = frame.into_buffer();
+    if buffer.width() == 0 || buffer.height() == 0 {
+        return None;
+    }
+    let buffer = match job
+        .aspect
+        .map(|ratio| aspect_rect(buffer.width(), buffer.height(), ratio))
+    {
+        Some((x, y, w, h)) if (w, h) != buffer.dimensions() => {
+            image::imageops::crop_imm(&buffer, x, y, w, h).to_image()
+        }
+        _ => buffer,
+    };
+    let (w, h) = *target.get_or_insert_with(|| {
+        let (mut w, mut h) = fitted(buffer.width(), buffer.height(), job.max_side);
+        let pixels = w as f64 * h as f64;
+        if pixels > 2_000_000.0 {
+            let scale = (2_000_000.0 / pixels).sqrt();
+            w = (w as f64 * scale).floor().max(1.0) as u32;
+            h = (h as f64 * scale).floor().max(1.0) as u32;
+        }
+        (w, h)
+    });
+    let buffer = if buffer.dimensions() == (w, h) {
+        buffer
+    } else {
+        image::imageops::resize(&buffer, w, h, image::imageops::FilterType::Triangle)
+    };
+    Some(Frame::from_parts(bgra(buffer), 0, 0, delay))
+}
+fn packet(frame: Frame) -> Packet<Arc<RenderImage>> {
+    let delay = Duration::from(frame.delay()).max(Duration::from_millis(10));
+    let bytes = frame.buffer().len();
+    Packet {
+        value: Arc::new(RenderImage::new(vec![frame])),
+        delay,
+        bytes,
+    }
+}
+
+/// A pool job only starts this worker; a parked animation never occupies a general image worker.
+pub(super) fn start(pool: Arc<Pool>, job: Job) {
+    let failure_key = job.key.clone();
+    let failure_pool = pool.clone();
+    if let Err(error) = std::thread::Builder::new()
+        .name("image-animation".into())
+        .spawn(move || {
+            let bootstrap = (|| -> Result<Option<_>, String> {
+                let download = pool.downloads.get(&pool, &job.url).map_err(|e| e.to_string())?;
+                let Some(mut decoder) = frames(&download)? else {
+                    return Ok(None);
+                };
+                let Some(first) = decoder.next() else { return Ok(None) };
+                let mut target = None;
+                let first = fitted_frame(first.map_err(|e| e.to_string())?, &job, &mut target)
+                    .ok_or("invalid animation frame")?;
+                let poster = first.clone();
+                let shared = Arc::new(Shared {
+                    buffer: Mutex::new(Buffer::new(packet(first))),
+                    changed: Condvar::new(),
+                });
+                let player = Arc::new(Player { shared: shared.clone() });
+                pool.done.lock().unwrap().push(Done {
+                    key: job.key.clone(),
+                    frames: Some(vec![poster]),
+                    animated: true,
+                    retryable: false,
+                    stream: Some(player),
+                });
+                Ok(Some((download, decoder, shared, target)))
+            })();
+            let (download, mut decoder, shared, mut target) = match bootstrap {
+                Ok(Some(value)) => value,
+                result => {
+                    pool.done.lock().unwrap().push(Done {
+                        key: job.key,
+                        frames: None,
+                        animated: true,
+                        retryable: result.is_err(),
+                        stream: None,
+                    });
+                    return;
+                }
+            };
+            let mut pass_frames = 1usize;
+            loop {
+                {
+                    let mut buffer = shared.buffer.lock().unwrap_or_else(|e| e.into_inner());
+                    while !buffer.closed && !buffer.can_decode(Instant::now()) {
+                        buffer = shared.changed.wait(buffer).unwrap_or_else(|e| e.into_inner());
+                    }
+                    if buffer.closed {
+                        return;
+                    }
+                }
+                match decoder.next() {
+                    Some(Ok(frame)) => {
+                        let Some(frame) = fitted_frame(frame, &job, &mut target) else {
+                            shared.buffer.lock().unwrap().finish();
+                            return;
+                        };
+                        pass_frames += 1;
+                        shared.buffer.lock().unwrap().push(packet(frame));
+                    }
+                    Some(Err(_)) => {
+                        shared.buffer.lock().unwrap().finish();
+                        return;
+                    }
+                    None => {
+                        if pass_frames < 2 {
+                            shared.buffer.lock().unwrap().finish();
+                            return;
+                        }
+                        shared.buffer.lock().unwrap().primed = true;
+                        match frames(&download) {
+                            Ok(Some(next)) => {
+                                decoder = next;
+                                pass_frames = 0;
+                            }
+                            _ => {
+                                shared.buffer.lock().unwrap().finish();
+                                return;
+                            }
+                        }
+                    }
+                }
+            }
+        })
+    {
+        failure_pool.done.lock().unwrap().push(Done {
+            key: failure_key,
+            frames: None,
+            animated: true,
+            retryable: true,
+            stream: None,
+        });
+        super::trace_failure(&format!("stream worker: {error}"), "");
+    }
+}

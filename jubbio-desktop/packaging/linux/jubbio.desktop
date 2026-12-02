@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Jubbio
+Comment=Jubbio Desktop App
+Exec=Jubbio %U
+Icon=jubbio
+Terminal=false
+Categories=Network;InstantMessaging;Chat;
+MimeType=x-scheme-handler/jubbio;
+StartupWMClass=Jubbio

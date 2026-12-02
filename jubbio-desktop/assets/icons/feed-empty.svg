@@ -1,0 +1,51 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 220 150">
+  <!-- Ground shadow -->
+  <ellipse cx="110" cy="140" rx="74" ry="6" fill="#fafafa" opacity=".08"/>
+
+  <!-- TV stand neck -->
+  <path d="M88 108h44l8 22H80Z" fill="#27272a" opacity=".8"/>
+
+  <!-- TV stand base -->
+  <rect x="70" y="128" width="80" height="6" rx="3" fill="#3f3f46" opacity=".7"/>
+
+  <!-- Monitor body (slightly rotated –3° around its centre 110,66) -->
+  <g transform="rotate(-3, 110, 66)">
+    <!-- Outer bezel -->
+    <rect x="40" y="24" width="140" height="88" rx="16"
+          fill="#1c1c1f" stroke="#27272a" stroke-width="1.5"/>
+    <!-- Screen glass tint -->
+    <rect x="48" y="32" width="124" height="72" rx="10"
+          fill="#52960e" opacity=".2"/>
+    <!-- Gradient wave at bottom of screen -->
+    <path d="M48 86c22-14 40-8 60-2s40 8 64-8v24a10 10 0 0 1-10 10H58a10 10 0 0 1-10-10Z"
+          fill="#52960e" opacity=".22"/>
+    <!-- Play-button circle -->
+    <circle cx="110" cy="72" r="18" fill="#78e609"/>
+    <!-- Play triangle -->
+    <path d="M104.8 64v16l14-8Z"
+          fill="#141416" stroke="#141416" stroke-linejoin="round" stroke-width="2"/>
+    <!-- LIVE badge -->
+    <rect x="55" y="37" width="48" height="14" rx="7" fill="#ac3552"/>
+    <circle cx="63" cy="44" r="2.4" fill="#ffffff"/>
+    <text x="68.5" y="47.5"
+          fill="#ffffff" font-size="8.5" font-weight="700"
+          letter-spacing="0.4" font-family="system-ui, sans-serif">LIVE</text>
+  </g>
+
+  <!-- Signal / broadcast arcs (right side, centred approx. at 184,46) -->
+  <g fill="none" stroke="#78e609" stroke-width="2.4" stroke-linecap="round">
+    <path d="M190.3 39.7 A9 9 0 0 1 190.3 52.3"/>
+    <path d="M195.9 34.1 A17 17 0 0 1 195.9 57.9"/>
+    <path d="M201.5 28.5 A25 25 0 0 1 201.5 63.5"/>
+  </g>
+
+  <!-- Floating person avatar (lower-left) -->
+  <circle cx="34" cy="104" r="11" fill="#78e609" opacity=".5"/>
+  <circle cx="34" cy="101" r="3.6" fill="#141416"/>
+  <path d="M27.5 111a6.5 5.5 0 0 1 13 0Z" fill="#141416"/>
+
+  <!-- Decorative sparkle dots -->
+  <circle cx="20" cy="40" r="2.2" fill="#78e609" opacity=".5"/>
+  <circle cx="200" cy="112" r="2"   fill="#78e609" opacity=".5"/>
+  <circle cx="24"  cy="72" r="1.6" fill="#78e609" opacity=".5"/>
+</svg>

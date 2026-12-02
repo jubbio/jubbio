@@ -1,0 +1,138 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<style>
+@font-face{font-family:Inter;src:url(/font/inter) format("truetype");font-weight:100 900}
+:root{--accent:__ACCENT__;--on-accent:__ON_ACCENT__;--raised:__RAISED__;--border:__BORDER__;--tertiary:__TERTIARY__;--idle:rgba(148,163,184,.3)}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%;overflow:hidden;background:var(--raised);font-family:Inter,system-ui,sans-serif;-webkit-user-select:none;user-select:none}
+.pill{display:flex;align-items:center;gap:10px;height:100%;width:100%;padding:0 12px;border:1px solid var(--border);border-radius:9999px;background:var(--raised)}
+button{all:unset;flex:none;width:36px;height:36px;border-radius:9999px;background:var(--accent);display:flex;align-items:center;justify-content:center;cursor:pointer;transition:transform .1s,background-color .15s}
+button:hover{background:color-mix(in srgb,var(--accent) 85%,transparent)}
+button:active{transform:scale(.95)}
+button svg{width:16px;height:16px;fill:var(--on-accent);stroke:var(--on-accent);stroke-width:2;stroke-linejoin:round}
+button .play{margin-left:2px}
+button .pause{display:none}
+button.playing .play{display:none}
+button.playing .pause{display:block}
+canvas{flex:1;min-width:0;height:28px;cursor:pointer}
+.time{flex:none;min-width:32px;text-align:right;font-size:12px;line-height:16px;color:var(--tertiary);font-variant-numeric:tabular-nums}
+</style>
+<div class="pill">
+  <button id="toggle" aria-label="play">
+    <svg class="play" viewBox="0 0 24 24"><polygon points="6 3 20 12 6 21 6 3"/></svg>
+    <svg class="pause" viewBox="0 0 24 24"><rect x="14" y="4" width="4" height="16" rx="1"/><rect x="6" y="4" width="4" height="16" rx="1"/></svg>
+  </button>
+  <canvas id="wave"></canvas>
+  <span class="time" id="time">0:00</span>
+</div>
+<script>
+(() => {
+  const SRC = __SRC__;
+  const N = 32;
+  const MAX_DECODE = 30 * 1024 * 1024;
+  const accent = getComputedStyle(document.documentElement).getPropertyValue('--accent').trim();
+  const idle = getComputedStyle(document.documentElement).getPropertyValue('--idle').trim();
+
+  // Same placeholder bars as the native pill drawn before the player opens (FNV-1a seed + LCG).
+  const placeholder = () => {
+    let h = 0x811c9dc5;
+    for (const b of new TextEncoder().encode(SRC)) { h ^= b; h = Math.imul(h, 0x01000193) >>> 0; }
+    let x = h >>> 0;
+    return Array.from({ length: N }, () => { x = (Math.imul(x, 1664525) + 1013904223) >>> 0; return 0.2 + 0.6 * (x / 4294967296); });
+  };
+  let bars = placeholder();
+
+  const audio = new Audio();
+  audio.preload = 'metadata';
+  audio.src = SRC;
+  const canvas = document.getElementById('wave');
+  const toggle = document.getElementById('toggle');
+  const timeEl = document.getElementById('time');
+  let playing = false, raf = 0, lastLabel = '';
+
+  const fmt = (s) => {
+    if (!isFinite(s) || s < 0) return '0:00';
+    return Math.floor(s / 60) + ':' + String(Math.floor(s % 60)).padStart(2, '0');
+  };
+
+  const draw = () => {
+    const ctx = canvas.getContext('2d');
+    const dpr = window.devicePixelRatio || 1;
+    const rect = canvas.getBoundingClientRect();
+    const w = Math.floor(rect.width * dpr), h = Math.floor(rect.height * dpr);
+    if (w <= 0 || h <= 0) return;
+    if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
+    ctx.clearRect(0, 0, w, h);
+    const progress = audio.duration > 0 ? audio.currentTime / audio.duration : 0;
+    const barW = Math.max(2 * dpr, w / N - 2 * dpr);
+    const gap = (w - barW * N) / Math.max(N - 1, 1);
+    const r = Math.min(barW / 2, 1.5 * dpr);
+    for (let i = 0; i < N; i++) {
+      const barH = Math.max(3 * dpr, bars[i] * h * 0.85);
+      ctx.fillStyle = i / N < progress ? accent : idle;
+      ctx.beginPath();
+      ctx.roundRect(i * (barW + gap), (h - barH) / 2, barW, barH, r);
+      ctx.fill();
+    }
+    const remaining = audio.duration - audio.currentTime;
+    const label = audio.duration > 0 ? fmt(remaining > 0.5 ? remaining : 0) : '0:00';
+    if (label !== lastLabel) { lastLabel = label; timeEl.textContent = label; }
+  };
+
+  // only animates while playing: no timer runs when paused
+  const tick = () => { draw(); if (playing) raf = requestAnimationFrame(tick); };
+  const setPlaying = (value) => {
+    playing = value;
+    toggle.classList.toggle('playing', value);
+    cancelAnimationFrame(raf);
+    if (value) raf = requestAnimationFrame(tick); else draw();
+  };
+
+  toggle.addEventListener('click', () => {
+    if (playing) { audio.pause(); setPlaying(false); }
+    else audio.play().then(() => setPlaying(true)).catch(() => {});
+  });
+  canvas.addEventListener('click', (e) => {
+    if (!audio.duration) return;
+    const rect = canvas.getBoundingClientRect();
+    audio.currentTime = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width)) * audio.duration;
+    draw();
+  });
+  audio.addEventListener('loadedmetadata', draw);
+  audio.addEventListener('ended', () => { audio.currentTime = 0; setPlaying(false); });
+  window.addEventListener('resize', draw);
+
+  // real waveform from the PCM data; skipped for big files or when the host refuses the read
+  const decode = async () => {
+    try {
+      const res = await fetch(SRC);
+      const length = Number(res.headers.get('content-length') || 0);
+      if (length > MAX_DECODE) return;
+      const buffer = await res.arrayBuffer();
+      if (buffer.byteLength > MAX_DECODE) return;
+      const context = new AudioContext();
+      const decoded = await context.decodeAudioData(buffer);
+      await context.close();
+      const raw = decoded.getChannelData(0);
+      const step = Math.max(1, Math.floor(raw.length / N));
+      const out = [];
+      let max = 0;
+      for (let i = 0; i < N; i++) {
+        let sum = 0;
+        for (let j = i * step; j < (i + 1) * step && j < raw.length; j++) sum += Math.abs(raw[j]);
+        const avg = sum / step;
+        out.push(avg);
+        if (avg > max) max = avg;
+      }
+      bars = out.map((v) => (max > 0 ? 0.1 + (v / max) * 0.9 : 0.2));
+      draw();
+    } catch (_) { /* keep the placeholder bars */ }
+  };
+
+  draw();
+  // the chat row was clicked: start right away (the button still toggles if the host blocks autoplay)
+  audio.play().then(() => setPlaying(true)).catch(() => {});
+  decode();
+})();
+</script>

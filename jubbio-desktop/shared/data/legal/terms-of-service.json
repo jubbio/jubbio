@@ -1,0 +1,278 @@
+{
+  "title": "Kullanım Şartları (ToS)",
+  "description": "Jubbio'yu kullanmadan önce lütfen bu şartları okuyun.",
+  "lastUpdated": "18 Ekim 2026",
+  "icon": "terms",
+  "sections": [
+    {
+      "id": "acceptance",
+      "title": "1. Kabul ve Uygunluk",
+      "content": [
+        {
+          "type": "paragraph",
+          "text": "Jubbio hizmetlerini kullanarak işbu Kullanım Şartları'nı kabul etmiş sayılırsınız."
+        },
+        {
+          "type": "list",
+          "items": [
+            "Hizmeti kullanabilmek için en az 13 yaşında olmanız gerekmektedir",
+            "Yasal mevzuat gereği ebeveyn veya veli onayı gereken durumlarda, bu onayın alınmasından kullanıcı sorumludur"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "account",
+      "title": "2. Hesap Sorumlulukları",
+      "content": [
+        {
+          "type": "paragraph",
+          "text": "Hesabınızın güvenliği tamamen sizin sorumluluğunuzdadır:"
+        },
+        {
+          "type": "list",
+          "items": [
+            "Şifrenizi üçüncü kişilerle paylaşmamalısınız",
+            "Hesabınız üzerinden gerçekleştirilen tüm işlemlerden siz sorumlusunuz",
+            "Kötüye kullanım amacıyla birden fazla hesap oluşturmak yasaktır"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "usage-rules",
+      "title": "3. Kullanım Kuralları",
+      "content": [
+        {
+          "type": "highlight",
+          "color": "red",
+          "text": "Jubbio, sakıncalı veya uygunsuz içerik (objectionable content) ve kötü niyetli ya da tacizci kullanıcılar (abusive users) için sıfır tolerans politikası uygular. Bu tür içerik veya davranış tespit edildiğinde ilgili içerik derhal kaldırılır ve sorumlu kullanıcının hesabı askıya alınır veya kalıcı olarak kapatılır."
+        },
+        {
+          "type": "paragraph",
+          "text": "Aşağıdaki davranışlar kesin olarak yasaktır:"
+        },
+        {
+          "type": "list",
+          "items": [
+            "Spam veya otomatik mesaj gönderimi",
+            "Taciz, tehdit, zorbalık veya nefret söylemi",
+            "Müstehcen, pornografik veya cinsel içerikli materyal paylaşımı",
+            "Şiddet içeren, rahatsız edici veya sakıncalı içerik paylaşımı",
+            "Yasadışı içerik paylaşımı",
+            "Başkalarına ait kişisel verilerin izinsiz paylaşılması",
+            "Platformun güvenliğini veya işleyişini tehlikeye atacak faaliyetler",
+            "Sahte kimlik veya yanıltıcı bilgi kullanımı",
+            "Telif hakkı ihlali",
+            "Diğer kullanıcılara yönelik her türlü kötü niyetli veya taciz edici davranış"
+          ]
+        },
+        {
+          "type": "paragraph",
+          "text": "Kullanıcılar, sakıncalı içerik veya kötü niyetli davranışları uygulama içi bildirim mekanizması aracılığıyla raporlayabilir. Tüm raporlar 24 saat içinde incelenir ve gerekli aksiyonlar alınır."
+        },
+        {
+          "type": "paragraph",
+          "text": "Çocuk güvenliği politikamız ayrıca geçerlidir."
+        },
+        {
+          "type": "link",
+          "text": "Çocuk Güvenliği Politikası",
+          "href": "/child-safety"
+        }
+      ]
+    },
+    {
+      "id": "content",
+      "title": "4. İçerik Politikası",
+      "content": [
+        {
+          "type": "paragraph",
+          "text": "Paylaşılan tüm içeriklerin sorumluluğu kullanıcıya aittir. Jubbio, gerekli gördüğü durumlarda içerikleri önceden bildirimde bulunmaksızın inceleme, kaldırma veya erişimi kısıtlama hakkını saklı tutar."
+        }
+      ]
+    },
+    {
+      "id": "developers",
+      "title": "5. Geliştiriciler",
+      "content": [
+        {
+          "type": "paragraph",
+          "text": "Bot veya uygulama geliştiren kullanıcılar için:"
+        },
+        {
+          "type": "list",
+          "items": [
+            "API ve geliştirici kullanım kurallarına uyulması zorunludur",
+            "Bot token'larının güvenliğinden geliştirici sorumludur",
+            "Kötü amaçlı, zararlı veya platformu istismar eden botlar yasaktır",
+            "Bazı özellikler için ek onay veya sınırlamalar uygulanabilir"
+          ]
+        },
+        {
+          "type": "paragraph",
+          "text": "Jubbio, geliştirici erişimlerini önceden bildirimde bulunmaksızın sınırlandırabilir veya sonlandırabilir."
+        }
+      ]
+    },
+    {
+      "id": "service",
+      "title": "6. Hizmet Durumu",
+      "content": [
+        {
+          "type": "paragraph",
+          "text": "Jubbio, bakım, güncelleme veya teknik gereklilikler nedeniyle hizmeti geçici olarak durdurabilir. Planlı bakım çalışmaları mümkün olduğunca önceden duyurulur."
+        }
+      ]
+    },
+    {
+      "id": "termination",
+      "title": "7. Hesap Sonlandırma",
+      "content": [
+        {
+          "type": "paragraph",
+          "text": "Aşağıdaki durumlarda hesabınız askıya alınabilir veya kalıcı olarak kapatılabilir:"
+        },
+        {
+          "type": "list",
+          "items": [
+            "Kullanım şartlarının ihlali",
+            "Yasadışı faaliyet şüphesi",
+            "Diğer kullanıcıların güvenliğini tehlikeye atan davranışlar"
+          ]
+        },
+        {
+          "type": "paragraph",
+          "text": "Jubbio, gerekli gördüğü durumlarda herhangi bir gerekçe göstermeksizin hesabı sonlandırma hakkını saklı tutar. Kullanıcılar diledikleri zaman hesaplarını kendileri silebilir."
+        },
+        {
+          "type": "link",
+          "text": "Hesap silme hakkında bilgi",
+          "href": "/account-deletion"
+        }
+      ]
+    },
+    {
+      "id": "payment",
+      "title": "8. Ödeme ve Fiyatlandırma",
+      "content": [
+        {
+          "type": "paragraph",
+          "text": "Jubbio üzerinde sunulan bazı özellikler ücretlidir. Geçerli fiyatlar ve ödeme periyotları ödeme sayfasında açıkça belirtilir."
+        },
+        {
+          "type": "paragraph",
+          "text": "Tüm ödemeler, yetkili ödeme hizmeti sağlayıcısı Paddle aracılığıyla gerçekleştirilir. Ödeme işlemleri sırasında kredi kartı bilgileri Jubbio tarafından saklanmaz veya işlenmez."
+        }
+      ]
+    },
+    {
+      "id": "subscription",
+      "title": "9. Abonelik Süresi ve Yenileme",
+      "content": [
+        {
+          "type": "paragraph",
+          "text": "Nexus 1, 3 ve 12 aylık süre paketleri tek seferlik ödeme ile sunulur ve otomatik yenilenmez. Mevcut Nexus süresi varken satın alınan ek süre, ödeme onayından sonra mevcut bitiş tarihine eklenir."
+        },
+        {
+          "type": "paragraph",
+          "text": "Otomatik yenilenen mevcut web aboneliklerinde süre ekleme ödemesine devam edilmeden önce yenileme kapatılır ve kalan erişim süresi korunur. Ödeme tamamlanmasa da otomatik yenileme kapalı kalır. Diğer otomatik yenilenen abonelikler, ilgili abonelik ayarlarından yönetilir."
+        }
+      ]
+    },
+    {
+      "id": "cancellation",
+      "title": "10. İptal ve İade Politikası",
+      "content": [
+        {
+          "type": "paragraph",
+          "text": "Aboneliğinizi istediğiniz zaman kullanıcı ayarları üzerinden iptal edebilirsiniz. İptal işlemi, mevcut fatura döneminin sonunda yürürlüğe girer."
+        },
+        {
+          "type": "paragraph",
+          "text": "Dijital hizmet sunulması nedeniyle, yürürlükteki mevzuat kapsamında ücret iadesi yapılmamaktadır. Yasal zorunluluk bulunan durumlar saklıdır."
+        }
+      ]
+    },
+    {
+      "id": "nexus",
+      "title": "11. Nexus (Ücretli Paket) Kapsamı",
+      "content": [
+        {
+          "type": "paragraph",
+          "text": "Nexus, Jubbio üzerinde ek özellikler ve avantajlar sunan ücretli bir abonelik paketidir."
+        },
+        {
+          "type": "paragraph",
+          "text": "Nexus kapsamında sunulan özellikler zaman içinde güncellenebilir, değiştirilebilir veya sonlandırılabilir. Jubbio, platform güvenliği veya hizmet kalitesi gereği belirli özellikler için kullanım sınırlamaları uygulayabilir."
+        }
+      ]
+    },
+    {
+      "id": "disclaimer",
+      "title": "12. Sorumluluğun Sınırlandırılması",
+      "content": [
+        {
+          "type": "paragraph",
+          "text": "Jubbio hizmeti \"olduğu gibi\" sunulmaktadır. Hizmetin kullanımından doğabilecek dolaylı, tesadüfi veya sonuçsal zararlardan Jubbio sorumlu tutulamaz."
+        }
+      ]
+    },
+    {
+      "id": "intellectual-property",
+      "title": "13. Fikri Mülkiyet",
+      "content": [
+        {
+          "type": "paragraph",
+          "text": "Jubbio'ya ait marka, yazılım ve altyapı üzerindeki tüm haklar saklıdır. Kullanıcılar tarafından paylaşılan içeriklerin fikri mülkiyet hakları kullanıcıya aittir."
+        }
+      ]
+    },
+    {
+      "id": "service-changes",
+      "title": "14. Hizmet Değişiklikleri",
+      "content": [
+        {
+          "type": "paragraph",
+          "text": "Jubbio, ücretli veya ücretsiz hizmetlerde teknik veya operasyonel nedenlerle değişiklik yapma hakkını saklı tutar. Önemli değişiklikler kullanıcılara makul süre içerisinde bildirilir."
+        }
+      ]
+    },
+    {
+      "id": "changes",
+      "title": "15. Şartlarda Değişiklik",
+      "content": [
+        {
+          "type": "paragraph",
+          "text": "Bu Kullanım Şartları zaman zaman güncellenebilir. Önemli değişiklikler kullanıcıya e-posta yoluyla bildirilebilir."
+        }
+      ]
+    },
+    {
+      "id": "jurisdiction",
+      "title": "16. Uygulanacak Hukuk",
+      "content": [
+        {
+          "type": "paragraph",
+          "text": "İşbu şartlar Türkiye Cumhuriyeti hukukuna tabidir. Doğabilecek uyuşmazlıklarda İstanbul Mahkemeleri ve İcra Daireleri yetkilidir."
+        }
+      ]
+    },
+    {
+      "id": "contact",
+      "title": "17. İletişim",
+      "content": [
+        {
+          "type": "paragraph",
+          "text": "Her türlü soru ve hukuki bildirim için:"
+        },
+        {
+          "type": "info",
+          "items": [
+            { "label": "E-posta", "value": "legal@jubbio.com", "link": "mailto:legal@jubbio.com" }
+          ]
+        }
+      ]
+    }
+  ]
+}

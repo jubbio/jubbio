@@ -1,0 +1,1600 @@
+//! Live updates from the gateway (web `websocket.worker.ts`; Slint client `realtime/mod.rs`): new,
+//! edited and deleted messages in the open channel or conversation, DM order, and presence.
+//! The gateway runs on its own thread; this polls its event queue from the UI side.
+use crate::app_api::{AppApi, Message, Presence};
+use crate::gateway::{Gateway, GatewayEvent};
+use crate::home::{Fetch, HomeView};
+use gpui::{AppContext, Context};
+use std::time::{Duration, Instant};
+
+pub(crate) struct RealtimeState {
+    pub generation: u64,
+    pub history_epoch: u64,
+    pub task: Option<gpui::Task<()>>,
+    auth_task: Option<gpui::Task<()>>,
+    typing_task: Option<gpui::Task<()>>,
+    pub activation: Option<gpui::Subscription>,
+    pub status: crate::gateway::ConnectionStatus,
+    pub snapshot_ready: bool,
+    pub error: Option<String>,
+    pending: Vec<GatewayEvent>,
+    leases: std::collections::BTreeMap<&'static str, crate::gateway::SubscriptionLease>,
+    refreshing: bool,
+    guild: Option<String>,
+    channel: Option<(String, String)>,
+    dm: Option<String>,
+}
+impl Default for RealtimeState {
+    fn default() -> Self {
+        Self {
+            generation: 0,
+            history_epoch: 0,
+            task: None,
+            auth_task: None,
+            typing_task: None,
+            activation: None,
+            status: crate::gateway::ConnectionStatus::Disconnected,
+            snapshot_ready: false,
+            error: None,
+            pending: Vec::new(),
+            leases: Default::default(),
+            refreshing: false,
+            guild: None,
+            channel: None,
+            dm: None,
+        }
+    }
+}
+
+impl HomeView {
+    /// Connects the gateway for the signed-in session and starts applying its events.
+    pub fn start_gateway(&mut self, cx: &mut Context<Self>) {
+        if !self.moderation_can_connect() {
+            return;
+        }
+        self.stop_gateway();
+        let Some(session) = self.data().map(|data| data.session.clone()) else {
+            return;
+        };
+        let generation = self.realtime.generation;
+        let work = cx.background_spawn(async move { session.access() });
+        cx.spawn(async move |this, cx| {
+            let result = work.await;
+            let _ = this.update(cx, |this, cx| {
+                if this.realtime.generation != generation {
+                    return;
+                }
+                match result {
+                    Ok(access) => this.connect_gateway(access, cx),
+                    Err(error) => {
+                        if crate::session_refresh::rejected_refresh(&error) {
+                            this.sign_out_expired(cx);
+                        } else {
+                            this.realtime.error = Some(error.message);
+                            cx.notify();
+                        }
+                    }
+                }
+            });
+        })
+        .detach();
+    }
+
+    fn connect_gateway(&mut self, access: crate::session_refresh::Access, cx: &mut Context<Self>) {
+        if !self.moderation_can_connect() {
+            return;
+        }
+        let base = crate::platform::env_endpoint("JUBBIO_WEBSOCKET_URL", "wss://realtime.jubbio.com/");
+        let Ok(url) = crate::gateway::gateway_url(&base, crate::gateway::GATEWAY_ENCODING) else {
+            self.realtime.error = Some(crate::i18n::tr("auth.networkError").into());
+            cx.notify();
+            return;
+        };
+        let gateway = Gateway::connect_versioned(url, access.token, access.revision);
+        let presence = match self.status {
+            3 => "idle",
+            2 => "dnd",
+            4 => "invisible",
+            _ => "online",
+        };
+        gateway.set_presence(presence, None);
+        let events = gateway.events();
+        let token_events = self.data().and_then(|data| data.session.watch_tokens());
+        self.gateway = Some(gateway);
+        self.start_token_maintenance(cx);
+        self.realtime.status = crate::gateway::ConnectionStatus::Connecting;
+        let generation = self.realtime.generation;
+        self.sync_gateway_subscriptions();
+        // the overlay chat widget's channel (when the overlay and the widget are on) is subscribed as soon as there is a gateway
+        self.overlay_chat_sync();
+        self.realtime.task = Some(cx.spawn(async move |this, cx| loop {
+            cx.background_executor().timer(Duration::from_millis(50)).await;
+            let tokens_changed = token_events
+                .as_ref()
+                .is_some_and(|events| events.try_iter().take(32).count() > 0);
+            let mut batch = Vec::new();
+            let mut ended = false;
+            for _ in 0..128 {
+                match events.try_recv() {
+                    Ok(event) => batch.push(event),
+                    Err(std::sync::mpsc::TryRecvError::Empty) => break,
+                    Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                        ended = true;
+                        break;
+                    }
+                }
+            }
+            if batch.is_empty() && !tokens_changed {
+                if ended {
+                    break;
+                }
+                continue;
+            }
+            if this
+                .update(cx, |this, cx| {
+                    if this.realtime.generation != generation {
+                        return false;
+                    }
+                    if tokens_changed {
+                        this.check_session_expiry(cx);
+                    }
+                    this.apply(batch, cx);
+                    true
+                })
+                .ok()
+                != Some(true)
+            {
+                break;
+            }
+            if ended {
+                break;
+            }
+        }));
+        cx.notify();
+    }
+
+    pub(crate) fn stop_gateway(&mut self) {
+        self.guild_actions = Default::default();
+        self.guild_access_sync = Default::default();
+        self.message_ui.emoji_picker = None;
+        self.message_ui.components.cancel_requests();
+        self.message_ui.moderation = None;
+        self.message_ui.selection.dragging = false;
+        self.message_ui.bookmarks_pending.clear();
+        self.message_ui.deletes_pending.clear();
+        self.open_menu = None;
+        self.stores.profiles.cancel_pending();
+        self.store_oauth = None;
+        self.realtime.generation = self.realtime.generation.wrapping_add(1);
+        self.realtime.task = None;
+        self.realtime.typing_task = None;
+        self.typing.clear();
+        self.realtime.auth_task = None;
+        self.realtime.leases.clear();
+        // the overlay chat widget's subscription belongs to the gateway that is going away: it is taken again on the next one
+        self.overlay_chat_release();
+        if let Some(gateway) = self.gateway.take() {
+            gateway.shutdown();
+        }
+        self.realtime.refreshing = false;
+        self.realtime.snapshot_ready = false;
+        self.realtime.error = None;
+        self.realtime.pending.clear();
+        self.realtime.status = crate::gateway::ConnectionStatus::Disconnected;
+        self.realtime.guild = None;
+        self.realtime.channel = None;
+        self.realtime.dm = None;
+    }
+
+    /// Scheduled, focus-triggered, HTTP and websocket refreshes share the session coordinator.
+    fn start_token_maintenance(&mut self, cx: &mut Context<Self>) {
+        let generation = self.realtime.generation;
+        self.realtime.auth_task = Some(cx.spawn(async move |this, cx| loop {
+            let Ok(Some(session)) = this.update(cx, |this, _| {
+                if this.realtime.generation == generation {
+                    this.data().map(|data| data.session.clone())
+                } else {
+                    None
+                }
+            }) else {
+                break;
+            };
+            cx.background_executor().timer(session.next_refresh_in()).await;
+            let work = cx.background_spawn(async move { session.renew_if_due().and_then(|_| session.access()) });
+            let result = work.await;
+            if this
+                .update(cx, |this, cx| {
+                    if this.realtime.generation != generation {
+                        return false;
+                    }
+                    this.apply_auth_result(result, cx)
+                })
+                .ok()
+                != Some(true)
+            {
+                break;
+            }
+        }));
+    }
+    pub(crate) fn check_session_expiry(&mut self, cx: &mut Context<Self>) {
+        let Some(session) = self.data().map(|data| data.session.clone()) else {
+            return;
+        };
+        let generation = self.realtime.generation;
+        let work = cx.background_spawn(async move { session.renew_if_due().and_then(|_| session.access()) });
+        cx.spawn(async move |this, cx| {
+            let result = work.await;
+            let _ = this.update(cx, |this, cx| {
+                if this.realtime.generation == generation {
+                    this.apply_auth_result(result, cx);
+                }
+            });
+        })
+        .detach();
+    }
+    fn apply_auth_result(
+        &mut self,
+        result: Result<crate::session_refresh::Access, crate::api::ApiError>,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        match result {
+            Ok(access) => {
+                if let Some(gateway) = &self.gateway {
+                    gateway.update_token(access.token, access.revision);
+                }
+                true
+            }
+            Err(error) if crate::session_refresh::rejected_refresh(&error) => {
+                self.sign_out_expired(cx);
+                false
+            }
+            // Transport failures retain the account and credentials; the coordinator owns cooldown/retry.
+            Err(_) => true,
+        }
+    }
+
+    /// Navigation owns these intents; the protocol owns replay and acknowledgment.
+    pub(crate) fn sync_gateway_subscriptions(&mut self) {
+        let Some(gateway) = &self.gateway else {
+            return;
+        };
+        let guild = self
+            .server
+            .as_ref()
+            .and_then(|state| self.data()?.guilds.get(state.guild).map(|guild| guild.id.clone()));
+        let channel = guild
+            .clone()
+            .zip(self.server.as_ref().and_then(|state| state.channel.clone()));
+        let dm = if self.server.is_none() {
+            self.dm
+                .as_ref()
+                .and_then(|state| self.data()?.dms.get(state.index).map(|dm| dm.channel_id.clone()))
+        } else {
+            None
+        };
+        if self.realtime.channel != channel {
+            self.realtime.leases.remove("channel");
+        }
+        if self.realtime.dm != dm {
+            self.realtime.leases.remove("dm");
+        }
+        if self.realtime.guild != guild {
+            self.realtime.leases.remove("guild");
+            if let Some(guild) = &guild {
+                if let Ok(lease) = gateway.subscribe("GUILD_PRESENCE_SUBSCRIBE", serde_json::json!({"guild_id":guild}))
+                {
+                    self.realtime.leases.insert("guild", lease);
+                }
+            }
+        }
+        if self.realtime.channel != channel {
+            if let Some((guild, channel)) = &channel {
+                if let Ok(lease) = gateway.subscribe(
+                    "CHANNEL_PRESENCE_SUBSCRIBE",
+                    serde_json::json!({"guild_id":guild,"channel_id":channel}),
+                ) {
+                    self.realtime.leases.insert("channel", lease);
+                }
+            }
+        }
+        if self.realtime.dm != dm {
+            if let Some(dm) = &dm {
+                if let Ok(lease) = gateway.subscribe("DM_CHANNEL_SUBSCRIBE", serde_json::json!({"channel_id":dm})) {
+                    self.realtime.leases.insert("dm", lease);
+                }
+            }
+        }
+        self.realtime.guild = guild;
+        self.realtime.channel = channel;
+        self.realtime.dm = dm;
+    }
+
+    /// The open channel's or conversation's messages, when it is `channel`.
+    fn open_messages(&mut self, channel: &str) -> Option<&mut crate::chat::messages::ChatHistory> {
+        let server_channel = self.server.as_ref().and_then(|state| state.channel.clone());
+        if server_channel.as_deref() == Some(channel) {
+            return match self.server.as_mut().map(|state| &mut state.messages) {
+                Some(Fetch::Ready(rows)) => Some(rows),
+                _ => None,
+            };
+        }
+        let dm_channel = self.dm.as_ref().and_then(|state| {
+            self.data()
+                .and_then(|data| data.dms.get(state.index))
+                .map(|dm| dm.channel_id.clone())
+        });
+        if dm_channel.as_deref() == Some(channel) {
+            return match self.dm.as_mut().map(|state| &mut state.messages) {
+                Some(Fetch::Ready(rows)) => Some(rows),
+                _ => None,
+            };
+        }
+        None
+    }
+
+    /// Whether `channel` is the open server channel or conversation.
+    fn is_open(&self, channel: &str) -> bool {
+        if self.server.as_ref().and_then(|state| state.channel.as_deref()) == Some(channel) {
+            return true;
+        }
+        self.dm
+            .as_ref()
+            .and_then(|state| self.data().and_then(|data| data.dms.get(state.index)))
+            .is_some_and(|dm| dm.channel_id == channel)
+    }
+
+    /// Reads the open channel up to `message`: locally, and on the server so other devices follow.
+    pub fn acknowledge(&mut self, guild: Option<String>, channel: String, message: String, cx: &mut Context<Self>) {
+        self.unread.clear(&channel);
+        self.inbox_clear_channel(&channel);
+        let Some(session) = self.data().map(|data| data.session.clone()) else {
+            return;
+        };
+        let work = cx.background_spawn(async move {
+            let api = AppApi::for_session(session, 0)?;
+            match &guild {
+                Some(guild) => {
+                    crate::rest::unread::acknowledge_message(&api, guild, &channel, &message, Some(false)).map(|_| ())
+                }
+                None => crate::rest::unread::acknowledge_dm_message(&api, &channel, Some(&message)).map(|_| ()),
+            }
+        });
+        cx.spawn(async move |_, _| {
+            let _ = work.await;
+        })
+        .detach();
+    }
+
+    fn scroll_down(&self) {
+        if let Some(state) = &self.server {
+            state.scroll.scroll_to_bottom();
+        }
+        if let Some(state) = &self.dm {
+            state.scroll.scroll_to_bottom();
+        }
+    }
+
+    pub(crate) fn apply(&mut self, batch: Vec<GatewayEvent>, cx: &mut Context<Self>) {
+        self.apply_events(batch, false, cx);
+    }
+
+    fn apply_events(&mut self, batch: Vec<GatewayEvent>, replaying_history: bool, cx: &mut Context<Self>) {
+        self.message_ui.permission_cache = None;
+        let mut changed = false;
+        let mut dm_sidebar_changed = false;
+        for event in batch {
+            if let GatewayEvent::Dispatch { event_type, data } = &event {
+                let kind = event_type.to_ascii_lowercase();
+                if self.ss_role_event(&kind, data, cx) { changed = true; }
+                if self.ss_emoji_event(&kind, data, cx) { changed = true; }
+                if self.ss_invite_event(&kind, data, cx) { changed = true; }
+                if self.moderation_member_event(&kind, data, cx) { changed = true; }
+                // `user_moderation` banned / sessions_ended of my own account: the session is gone, leave at once
+                if self.account_moderation_event(&kind, data, cx) { return; }
+                if self.moderation_event(&kind, data, cx) {
+                    if !self.moderation_transport_allowed() { return; }
+                    continue;
+                }
+                if kind == "app_resumed" { self.moderation_refresh(cx); }
+                if self.changelog_event(&kind, data, cx) { changed = true; }
+                if self.nexus_subscription_event(&kind, cx) { changed = true; }
+                if self.fuel_inventory_event(&kind, data, cx) { changed = true; }
+                if self.forum_unread_event(&kind, data) { changed = true; }
+                if self.forum_live_event(&kind, data, cx) { changed = true; }
+                if self.guild_fuel_event(&kind, data, cx) { changed = true; }
+                if self.updater_client_version_event(&kind, cx) { changed = true; }
+                if kind == "friend_request_sent" && self.status != 2 {
+                    if let Some(account) = self.data().filter(|account| {
+                        crate::wire::id(&data["to_user_id"]).as_deref() == Some(account.me.id.to_string().as_str())
+                    }) {
+                        let name = data["peer"]["display_name"]
+                            .as_str()
+                            .or_else(|| data["peer"]["username"].as_str())
+                            .unwrap_or("Jubbio");
+                        let description = crate::i18n::format("tray.friendRequestBody", &[("name", name)]);
+                        let title = crate::i18n::tr("tray.friendRequest");
+                        if let Some(id) = crate::wire::id(&data["request_id"]) {
+                            crate::os::notifications::friend_history(account.me.id, &id, title, &description);
+                        }
+                        if crate::os::notifications::sound_enabled(&account.me.settings, self.status) {
+                            crate::voice::sfx::notification(70.0);
+                        }
+                        self.desktop_notification(
+                            jubbio_ui::DesktopNotification::new(name.to_owned(), description, title),
+                            None,
+                            cx,
+                        );
+                    }
+                }
+                if self.guild_permission_event(&kind, data, cx) { changed = true; }
+                if matches!(kind.as_str(), "channel_delete" | "channel_deleted") || data["has_access"] == false {
+                    if let Some(channel) = crate::wire::id(&data["channel_id"]).or_else(|| crate::wire::id(&data["id"])) {
+                        self.inbox_remove_scope(None, Some(&channel));
+                        changed = true;
+                    }
+                }
+                if matches!(kind.as_str(), "guild_delete" | "guild_deleted") {
+                    if let Some(guild) = crate::wire::id(&data["guild_id"]).or_else(|| crate::wire::id(&data["id"])) {
+                        self.inbox_remove_scope(Some(&guild), None);
+                        changed = true;
+                    }
+                }
+            }
+            if !replaying_history {
+                // The sidebar can update even while the open channel buffers history events.
+                if let GatewayEvent::MessageCreated(created) = &event {
+                    let channel = &created.channel_id;
+                    let mut typing_stopped = false;
+                    if let Some(author) = &created.author_id {
+                        if let Some(users) = self.typing.get_mut(channel) {
+                            typing_stopped = users.remove(author).is_some();
+                            if users.is_empty() { self.typing.remove(channel); }
+                        }
+                    }
+                    changed |= typing_stopped;
+                    if created.guild_id.as_deref().is_none_or(|id| id.is_empty() || id == "0") {
+                        dm_sidebar_changed |= typing_stopped;
+                        if self.apply_dm_message(&created.raw, channel) {
+                            self.bump_dm(channel);
+                            dm_sidebar_changed = true;
+                        }
+                    }
+                } else if let GatewayEvent::MessageDeleted(deleted) = &event {
+                    dm_sidebar_changed |= self.revert_dm_last_message(&deleted.channel_id, &deleted.message_id, cx);
+                }
+            }
+            let channel = match &event {
+                GatewayEvent::MessageCreated(event) => Some(&event.channel_id),
+                GatewayEvent::MessageUpdated(event) => Some(&event.channel_id),
+                GatewayEvent::MessageDeleted(event) => Some(&event.channel_id),
+                _ => None,
+            };
+            if channel.is_some_and(|channel| self.is_open(channel) && self.open_messages_loading()) {
+                if self.realtime.pending.len() >= 1024 {
+                    self.realtime.pending.clear();
+                    // Recover a bounded history buffer through the normal channel load after a fresh snapshot.
+                    if let Some(gateway) = &self.gateway {
+                        gateway.fresh_snapshot();
+                    }
+                }
+                self.realtime.pending.push(event);
+                continue;
+            }
+            match event {
+                GatewayEvent::TokenRequired(revision) => {
+                    if self.realtime.refreshing {
+                        continue;
+                    }
+                    let Some(session) = self.data().map(|data| data.session.clone()) else {
+                        continue;
+                    };
+                    let work = cx.background_spawn(async move { session.refresh(revision) });
+                    self.realtime.refreshing = true;
+                    let generation = self.realtime.generation;
+                    cx.spawn(async move |this, cx| {
+                        let result = work.await;
+                        let _ = this.update(cx, |this, cx| {
+                            if this.realtime.generation != generation {
+                                return;
+                            }
+                            this.realtime.refreshing = false;
+                            if let Some(gateway) = &this.gateway {
+                                match result {
+                                    Ok(access) => gateway.update_token(access.token, access.revision),
+                                    Err(error) => {
+                                        let permanent = crate::session_refresh::rejected_refresh(&error);
+                                        gateway.token_refresh_failed(revision, permanent);
+                                        if permanent {
+                                            this.sign_out_expired(cx);
+                                        }
+                                    }
+                                }
+                            }
+                        });
+                    })
+                    .detach();
+                }
+                GatewayEvent::MessageCreated(created) => {
+                    // nothing else redraws the overlay window for a message of a channel the main window does not show
+                    if self.overlay_chat_message(&created.raw) {
+                        changed = true;
+                    }
+                    let Some(message) = parse_realtime_message(&created.raw) else {
+                        continue;
+                    };
+                    let channel = created.channel_id.clone();
+                    let me = self.data().map(|data| data.me.id);
+                    let own = me.is_some_and(|me| created.author_id.as_deref() == Some(me.to_string().as_str())
+                        || message.author.as_ref().is_some_and(|author| author.id == me));
+                    if own {
+                        if let Some(nonce) = &created.nonce { self.acknowledge_failed_send(&channel, nonce); }
+                    }
+                    if self.is_open(&channel) {
+                        // Reading it right away: tell the server.
+                        self.acknowledge(
+                            created.guild_id.clone().filter(|guild| !guild.is_empty()),
+                            channel.clone(),
+                            created.message_id.clone(),
+                            cx,
+                        );
+                    } else if !own {
+                        let mention = me.is_some_and(|me| crate::unread::mentions_me(&created.raw, me));
+                        self.unread.message(&channel, created.guild_id.as_deref(), mention);
+                    }
+                    if !own && !self.is_open(&channel) {
+                        let mention = me.is_some_and(|me| crate::unread::mentions_me(&created.raw, me));
+                        self.inbox_receive_message(created.raw.clone(), mention);
+                    }
+                    if !own && !replaying_history && (!self.is_open(&channel) || !self.auth.window_active) {
+                        let mention = me.is_some_and(|me| crate::unread::mentions_me(&created.raw, me));
+                        let guild = created.guild_id.clone().filter(|guild| !guild.is_empty() && guild != "0");
+                        let guild_settings = guild.as_deref().and_then(|guild| self.stores.guild_notifications.get(guild));
+                        let channel_settings = self.stores.channel_notifications.get(&channel);
+                        let default_level = guild
+                            .as_ref()
+                            .and_then(|guild| self.data().and_then(|data| data.guilds.iter().find(|item| &item.id == guild)))
+                            .and_then(|guild| guild.default_notification_level)
+                            .unwrap_or(2);
+                        let level = channel_settings.and_then(|row| row["notification_level"].as_i64())
+                            .filter(|level| *level >= 0)
+                            .or_else(|| guild_settings.and_then(|row| row["notification_level"].as_i64()))
+                            .unwrap_or(default_level);
+                        let allowed = self.status != 2
+                            && !crate::server::mute_state(guild_settings).0
+                            && !crate::server::mute_state(channel_settings).0
+                            && (guild.is_none() || level == 0 || (level == 1 && mention));
+                        if allowed {
+                            let author = message
+                                .author
+                                .as_ref()
+                                .and_then(|author| author.display_name.clone().or_else(|| Some(author.username.clone())))
+                                .unwrap_or_else(|| "Jubbio".into());
+                            let body: String = message
+                                .content
+                                .replace(['\n', '\r'], " ")
+                                .chars()
+                                .take(140)
+                                .collect();
+                            let server = guild.as_ref().and_then(|guild| {
+                                self.data().and_then(|data| data.guilds.iter().find(|item| &item.id == guild)).map(|item| item.name.clone())
+                            });
+                            let (username, avatar) = message
+                                .author
+                                .as_ref()
+                                .map(|author| (author.username.clone(), author.avatar_url.clone()))
+                                .unwrap_or_default();
+                            self.message_banner(&created.message_id, author, username, body, server, avatar, (guild, channel.clone()), cx);
+                        }
+                    }
+                    let mut appended = false;
+                    if let Some(rows) = self.open_messages(&channel) {
+                        // The reload after a send may already have brought it in.
+                        if !rows.iter().any(|row| row.id == message.id) {
+                            rows.edit().push(message);
+                            appended = true;
+                        }
+                    }
+                    if appended {
+                        self.scroll_down();
+                    }
+                    changed = true;
+                }
+                GatewayEvent::MessageUpdated(updated) => {
+                    let (id, content) = (updated.message_id.clone(), updated.content.clone());
+                    if let Some(rows) = self.open_messages(&updated.channel_id) {
+                        if let Some(index) = rows.iter().position(|row| row.id == id) {
+                            let row = &mut rows.edit()[index];
+                            if let Some(content) = content {
+                                row.content = content;
+                            }
+                            row.is_edited = true;
+                            changed = true;
+                        }
+                    }
+                }
+                GatewayEvent::MessageDeleted(deleted) => {
+                    self.inbox_delete_message(&deleted.message_id);
+                    if let Some(rows) = self.open_messages(&deleted.channel_id) {
+                        if rows.iter().any(|row| row.id == deleted.message_id) {
+                            rows.edit().retain(|row| row.id != deleted.message_id);
+                            changed = true;
+                        }
+                        // replies to the deleted message keep their quote, marked as deleted (web useChatMessages)
+                        if rows.iter().any(|row| crate::chat::messages::quotes_message(row, &deleted.message_id)) {
+                            changed |= crate::chat::messages::mark_quotes_deleted(rows.edit(), &deleted.message_id);
+                        }
+                    }
+                }
+                GatewayEvent::PresenceUpdate(update) => {
+                    if !self.stores.set_presence(&update.user_id, &update.raw) {
+                        continue;
+                    }
+                    changed |= self.set_presence(&update.user_id, &update.state);
+                    self.rebuild_group_members(cx);
+                    // the member list of the open server follows the event as it is (the web ignores one without this server's id)
+                    let open_guild = self
+                        .server
+                        .as_ref()
+                        .and_then(|state| self.data().and_then(|d| d.guilds.get(state.guild)).map(|guild| (state.guild, guild.id.clone())));
+                    if let Some((index, open)) = open_guild {
+                        if update.guild_id.as_deref() == Some(open.as_str()) && self.apply_presence_to_members(&update.raw, index, cx) {
+                            changed = true;
+                        }
+                    }
+                }
+                GatewayEvent::TypingStart(typing) => {
+                    // Track who is typing in each channel; entries expire after 10 s.
+                    let now = Instant::now();
+                    let users = self.typing.entry(typing.channel_id.clone()).or_default();
+                    for uid in &typing.user_ids {
+                        users.insert(uid.clone(), now);
+                    }
+                    // Purge stale entries (across all channels).
+                    for channel_users in self.typing.values_mut() {
+                        channel_users.retain(|_, t| now.duration_since(*t).as_secs() < 10);
+                    }
+                    self.typing.retain(|_, users| !users.is_empty());
+                    if self.realtime.typing_task.is_none() {
+                        let generation = self.realtime.generation;
+                        self.realtime.typing_task = Some(cx.spawn(async move |this, cx| loop {
+                            cx.background_executor().timer(Duration::from_secs(1)).await;
+                            let keep = this.update(cx, |this, cx| {
+                                if this.realtime.generation != generation { return false; }
+                                let before: usize = this.typing.values().map(std::collections::HashMap::len).sum();
+                                for users in this.typing.values_mut() { users.retain(|_, at| at.elapsed() < Duration::from_secs(10)); }
+                                this.typing.retain(|_, users| !users.is_empty());
+                                if before != this.typing.values().map(std::collections::HashMap::len).sum::<usize>() {
+                                    this.invalidate_dm_sidebar(cx);
+                                    cx.notify();
+                                }
+                                if this.typing.is_empty() { this.realtime.typing_task = None; return false; }
+                                true
+                            }).unwrap_or(false);
+                            if !keep { break; }
+                        }));
+                    }
+                    dm_sidebar_changed |= self.data().is_some_and(|data| data.dms.iter().any(|dm| dm.channel_id == typing.channel_id));
+                    changed = true;
+                }
+                GatewayEvent::Session { data, .. } => {
+                    // a restricted account's READY carries only its `moderation` state (realtime-service
+                    // `prepareModerationReady`): the restriction page is built from it
+                    if data["moderation"].is_object() {
+                        self.moderation_ready(&data["moderation"], cx);
+                        if !self.moderation_transport_allowed() { return; }
+                    }
+                    if data["ready_supplemental_version"] != 2
+                        && (data.get("guilds").is_some() || data.get("private_channels").is_some())
+                    {
+                        self.account_snapshot(&data, &Default::default(), cx);
+                    }
+                    changed = true;
+                }
+                GatewayEvent::SnapshotReady { core, parts } => {
+                    if !self.account_snapshot(&core, &parts, cx) {
+                        continue;
+                    }
+                    let me = self.data().map(|data| data.me.id.to_string());
+                    self.stores.snapshot(&core);
+                    self.unread.seed(&core);
+                    for row in core["read_states"].as_array().into_iter().flatten() {
+                        if let Some(channel) = crate::wire::id(&row["channel_id"]).filter(|id| !id.is_empty()) {
+                            self.stores.set_read(&channel, row);
+                        }
+                    }
+                    self.refresh_inbox(false,cx);
+                    for (kind, part) in &parts {
+                        if part["status"] == "ok" {
+                            self.stores.dispatch(kind, part, me.as_deref());
+                        }
+                    }
+                    changed = true;
+                }
+                GatewayEvent::Dispatch { event_type, data }
+                    if event_type.eq_ignore_ascii_case("reaction_added")
+                        || event_type.eq_ignore_ascii_case("reaction_removed") =>
+                {
+                    self.reaction_event(event_type.eq_ignore_ascii_case("reaction_added"), &data, cx);
+                }
+                GatewayEvent::Dispatch { event_type, data } if event_type.eq_ignore_ascii_case("reaction_error") => {
+                    self.reaction_error(&data, cx);
+                }
+                GatewayEvent::Dispatch { event_type, data } if event_type.eq_ignore_ascii_case("message_create_error") => {
+                    if let Some(channel) = crate::wire::id(&data["channel_id"]) {
+                        if let Some(code) = data["error_code"].as_str() {
+                            self.record_dm_send_denial(&channel, code, cx);
+                        }
+                        if let Some(delay) = crate::app_api::ApiError::retry_after(&data) {
+                            self.start_composer_retry(channel, delay, cx);
+                        }
+                    }
+                }
+                GatewayEvent::Dispatch { event_type, data }
+                    if matches!(event_type.to_ascii_lowercase().as_str(), "poll_vote_add" | "poll_vote_remove" | "poll_ended") =>
+                {
+                    self.apply_poll_event(&event_type.to_ascii_lowercase(), &data, cx);
+                }
+                // Channel structure changes → reload open server channel list.
+                GatewayEvent::Dispatch { event_type, data }
+                    if matches!(
+                        event_type.to_ascii_lowercase().as_str(),
+                        "channel_created"
+                            | "channel_updated"
+                            | "channel_deleted"
+                            | "category_created"
+                            | "category_updated"
+                            | "category_deleted"
+                            | "permission_updated"
+                    ) =>
+                {
+                    let kind = event_type.to_ascii_lowercase();
+                    let me = self.data().map(|d| d.me.id.to_string());
+                    self.stores.dispatch(&kind, &data, me.as_deref());
+                    let event_guild = crate::wire::id(&data["guild_id"]);
+                    let _ = event_guild;
+                    self.channel_event(&kind, &data, cx);
+                    self.settings_channel_event(&kind, &data, cx);
+                    changed = true;
+                }
+                // DM list changes.
+                GatewayEvent::Dispatch { event_type, data }
+                    if matches!(
+                        event_type.to_ascii_lowercase().as_str(),
+                        "dm_created" | "dm_unhidden" | "dm_updated" | "dm_deleted"
+                    ) =>
+                {
+                    let kind = event_type.to_ascii_lowercase();
+                    self.group_members_event(&kind, &data, cx);
+                    match kind.as_str() {
+                        "dm_created" | "dm_unhidden" => {
+                            // React adds the channel from the event; no list refetch.
+                            let mut value = data.clone();
+                            if value.get("channel_id").is_none() {
+                                value["channel_id"] = value["id"].clone();
+                            }
+                            // a group is flagged `is_group` or typed 4 / 3; its people may come as `recipients`
+                            let me = self.data().map(|data| data.me.id).unwrap_or_default();
+                            value["is_group"] = serde_json::json!(crate::realtime_data::is_group_row(&data, me));
+                            if let Ok(mut dm) = serde_json::from_value::<crate::app_api::DMChannel>(value) {
+                                if dm.participants.is_empty() {
+                                    dm.participants = data["recipients"]
+                                        .as_array()
+                                        .into_iter()
+                                        .flatten()
+                                        .filter_map(|row| {
+                                            let mut row = row.clone();
+                                            row["user_id"] = row.get("id").cloned().unwrap_or_default();
+                                            serde_json::from_value::<crate::app_api::DMParticipant>(row).ok()
+                                        })
+                                        .collect();
+                                }
+                                if !dm.is_group && dm.participant.is_none() {
+                                    dm.participant = dm.participants.iter().find(|user| user.user_id != me).cloned();
+                                }
+                                if dm.last_message_at.is_none() {
+                                    dm.last_message_at = Some(dm.created_at.clone());
+                                }
+                                self.insert_dm(dm, cx);
+                            }
+                        }
+                        "dm_updated" => {
+                            let channel_id = crate::wire::id(&data["channel_id"]);
+                            if let (Some(cid), Some(home)) = (channel_id, self.data_mut()) {
+                                if let Some(dm) = home.dms.iter_mut().find(|d| d.channel_id == cid) {
+                                    if let Some(v) = data["name"].as_str() {
+                                        dm.name = Some(v.to_owned());
+                                    }
+                                    if let Some(v) = data["icon"].as_str() {
+                                        dm.icon = Some(v.to_owned());
+                                    }
+                                    if let Some(v) = data["last_message_at"].as_str() {
+                                        dm.last_message_at = Some(v.to_owned());
+                                    }
+                                }
+                            }
+                        }
+                        "dm_deleted" => {
+                            if let Some(channel) = crate::wire::id(&data["channel_id"]) {
+                                self.remove_dm_card(&channel, cx);
+                            }
+                        }
+                        _ => {}
+                    }
+                    changed = true;
+                }
+                // Guild list changes (server rename, avatar, delete).
+                GatewayEvent::Dispatch { event_type, data }
+                    if matches!(
+                        event_type.to_ascii_lowercase().as_str(),
+                        "guild_updated" | "guild_deleted"
+                    ) =>
+                {
+                    let kind = event_type.to_ascii_lowercase();
+                    let gid = crate::wire::id(&data["guild_id"]).or_else(|| crate::wire::id(&data["id"]));
+                    if let Some(gid) = gid {
+                        if kind == "guild_deleted" {
+                            let open_matches = self
+                                .server
+                                .as_ref()
+                                .and_then(|s| self.data()?.guilds.get(s.guild))
+                                .is_some_and(|g| g.id == gid);
+                            self.stores.remove_guild(&gid);
+                            if let Some(home) = self.data_mut() {
+                                home.guilds.retain(|g| g.id != gid);
+                            }
+                            if open_matches {
+                                self.server = None;
+                                self.selected = None;
+                            }
+                        } else {
+                            let patch = crate::guild_update::fields(&data);
+                            self.ss_general_patch(&gid, patch, cx);
+                            self.feed_live_event(&gid, patch, cx);
+                            if let Some(guilds) = self.data_mut().map(|d| &mut d.guilds) {
+                                if let Some(g) = guilds.iter_mut().find(|g| g.id == gid) {
+                                    if let Some(v) = patch["name"].as_str() {
+                                        g.name = v.to_owned();
+                                    }
+                                    crate::guild_update::image(&mut g.avatar_url, patch, "avatar_url");
+                                    crate::guild_update::image(&mut g.banner_url, patch, "banner_url");
+                                    if let Some(v) = patch["member_count"].as_i64() {
+                                        g.member_count = Some(v);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    changed = true;
+                }
+                // Member kick / ban / moderation affecting the current user → leave guild.
+                GatewayEvent::Dispatch { event_type, data }
+                    if matches!(
+                        event_type.to_ascii_lowercase().as_str(),
+                        "member_kick" | "member_ban"
+                    ) =>
+                {
+                    let me = self.data().map(|d| d.me.id);
+                    let target = crate::wire::id(&data["user_id"])
+                        .and_then(|s| s.parse::<i64>().ok())
+                        .or_else(|| data["user_id"].as_i64());
+                    if me.zip(target).is_some_and(|(me, t)| me == t) {
+                        let gid = crate::wire::id(&data["guild_id"]);
+                        if let Some(gid) = &gid {
+                            let open = self
+                                .server
+                                .as_ref()
+                                .and_then(|s| self.data()?.guilds.get(s.guild))
+                                .is_some_and(|g| &g.id == gid);
+                            self.stores.remove_guild(gid);
+                            if let Some(home) = self.data_mut() {
+                                home.guilds.retain(|g| &g.id != gid);
+                            }
+                            if open {
+                                self.server = None;
+                                self.selected = None;
+                            }
+                        }
+                    }
+                    let me = self.data().map(|d| d.me.id.to_string());
+                    self.stores
+                        .dispatch(&event_type.to_ascii_lowercase(), &data, me.as_deref());
+                    changed = true;
+                }
+                // READY supplemental parts that arrive separately when the server did NOT use the
+                // v2 snapshot handshake (this server sends READY inline, then the parts as their
+                // own events). React applies them to the already-hydrated records
+                // (readyHydration.ts `apply`); do the same here. Without this, DM `last_message`
+                // previews stay empty because the core private_channels rows omit `last_message`.
+                GatewayEvent::Dispatch { event_type, data }
+                    if matches!(
+                        event_type.as_str(),
+                        "READY_DM_PREVIEWS" | "READY_PRESENCES" | "READY_VOICE_STATES"
+                    ) =>
+                {
+                    if data["status"] == "ok" || data["status"].is_null() {
+                        if event_type == "READY_DM_PREVIEWS" {
+                            // Merge each row's `last_message` into the matching DM.
+                            if let Some(rows) = data["private_channels"].as_array() {
+                                let updates: std::collections::HashMap<String, serde_json::Value> = rows
+                                    .iter()
+                                    .filter(|r| r.get("last_message").is_some())
+                                    .filter_map(|r| crate::wire::id(&r["id"]).map(|id| (id, r["last_message"].clone())))
+                                    .collect();
+                                if let Some(home) = self.data_mut() {
+                                    for dm in home.dms.iter_mut() {
+                                        if let Some(value) = updates.get(&dm.channel_id) {
+                                            match serde_json::from_value::<Option<crate::app_api::DMLastMessage>>(
+                                                value.clone(),
+                                            ) {
+                                                Ok(decoded) => dm.last_message = decoded,
+                                                Err(_) => {}
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        let me = self.data().map(|d| d.me.id.to_string());
+                        self.stores.dispatch(&event_type, &data, me.as_deref());
+                    }
+                    changed = true;
+                }
+                // Friend list changes.
+                GatewayEvent::Dispatch { event_type, data }
+                    if matches!(
+                        event_type.to_ascii_lowercase().as_str(),
+                        "friend_added" | "friend_removed"
+                    ) =>
+                {
+                    self.friends_ui.socket_changed();
+                    let kind = event_type.to_ascii_lowercase();
+                    let me = self.data().map(|d| d.me.id.to_string());
+                    self.stores.dispatch(&kind, &data, me.as_deref());
+                    let other = me.as_deref().and_then(|me| me.parse::<i64>().ok()).and_then(|me| crate::friend_events::other_user(&data, me));
+                    if kind == "friend_removed" {
+                        if let (Some(fid), Some(home)) = (other, self.data_mut()) {
+                            home.friends.retain(|f| f.friend_id != fid);
+                        }
+                        if let Some(fid) = other {
+                            self.profile_friend_removed(fid, cx);
+                        }
+                    } else if other.is_some_and(|fid| !self.data().is_some_and(|home| home.friends.iter().any(|f| f.friend_id == fid))) {
+                        // `friend_added` only carries ids: the person came with `friend_request_responded`. Only a list that lacks them is loaded.
+                        self.reload_friends(cx);
+                    }
+                    self.refresh_profile_relations(cx);
+                    changed = true;
+                }
+                GatewayEvent::Dispatch { event_type, data } if event_type.eq_ignore_ascii_case("dm_pins_updated") => {
+                    if self.data().is_some_and(|d| crate::wire::id(&data["user_id"]) == Some(d.me.id.to_string())) {
+                        for value in data["pins"].as_array().into_iter().flatten() {
+                            if let Ok(pin) = serde_json::from_value(value.clone()) { self.apply_dm_pin(pin); }
+                        }
+                        changed = true;
+                    }
+                }
+                GatewayEvent::Dispatch { event_type, data }
+                    if matches!(event_type.to_ascii_lowercase().as_str(), "message_pinned" | "message_unpinned" | "pinned" | "unpinned") => {
+                    let pinned = matches!(event_type.to_ascii_lowercase().as_str(), "message_pinned" | "pinned");
+                    if crate::wire::id(&data["channel_id"]).is_some_and(|channel| self.open_scope().is_some_and(|(_, open)| open == channel)) {
+                        if let Some(id) = crate::wire::id(&data["message_id"]).or_else(|| crate::wire::id(&data["id"])) {
+                            if let Some(rows) = self.open_rows_mut() { if let Some(row) = rows.iter_mut().find(|row| row.id == id) {
+                                row.is_pinned = pinned;
+                                row.pinned_at = pinned.then(|| data["pinned_at"].as_str().map(str::to_owned)).flatten();
+                                row.pinned_by = if pinned { crate::wire::id(&data["pinned_by"]) } else { None };
+                            } }
+                        }
+                        if self.message_pins.open { self.load_pins(cx); }
+                        changed = true;
+                    }
+                }
+                GatewayEvent::Dispatch { event_type, data } if !event_type.eq_ignore_ascii_case("message_ack") => {
+                    let me = self.data().map(|data| data.me.id.to_string());
+                    let kind = event_type.to_ascii_lowercase();
+                    if matches!(kind.as_str(), "guild_created" | "guild_create") {
+                        if let Some(home) = self.data_mut() {
+                            crate::realtime_data::add_joined_guild(&mut home.guilds, &data, home.me.id);
+                        }
+                    }
+                    if matches!(kind.as_str(), "interaction_response" | "interaction_followup") {
+                        if kind == "interaction_response" { self.composer_command_choices(&data, cx); }
+                        self.message_interaction_event(&kind, &data, cx);
+                    }
+                    if kind.starts_with("friend") || kind.contains("block") {
+                        self.friends_ui.socket_changed();
+                    }
+                    // an accepted request brings the person into the list (the event carries them)
+                    if kind == "friend_request_responded" {
+                        self.add_accepted_friend(&data);
+                    }
+                    self.stores.dispatch(&kind, &data, me.as_deref());
+                    if matches!(kind.as_str(), "member_update" | "member_updated" | "guild_member_updated")
+                        && data["changes"].get("timeout_until").is_some()
+                        && me.is_some() && crate::wire::id(&data["user_id"]) == me
+                    {
+                        self.voice_enforce_moderation(cx);
+                    }
+                    self.dm_list_group_event(&kind, &data, cx);
+                    self.group_members_event(&kind, &data, cx);
+                    self.sidebar_socket_event(&kind, &data);
+                    if kind.starts_with("friend") || kind.contains("block") { self.refresh_profile_relations(cx); }
+                    if kind.starts_with("friend_request_") { self.inbox_sync_friends(); }
+                    if matches!(kind.as_str(), "app_notification" | "community_invite_received" | "invite_deleted" | "inbox_state_updated") {
+                        self.inbox_invalidate(cx);
+                    }
+                    self.on_voice_event(&kind, &data, cx);
+                    self.dm_call_event(&kind, &data, cx);
+                    if kind == "user_updated" {
+                        self.update_self_profile_from_socket(&data);
+                        self.update_people_from_socket(&data);
+                        self.reset_dm_send_denials();
+                    }
+                    // The member list follows joins, leaves and role changes of the open server.
+                    let open_guild = self
+                        .server
+                        .as_ref()
+                        .and_then(|state| self.data().and_then(|d| d.guilds.get(state.guild)))
+                        .map(|guild| guild.id.clone());
+                    if kind.starts_with("member_")
+                        && open_guild.is_some()
+                        && data["guild_id"]
+                            .as_str()
+                            .map(str::to_owned)
+                            .or_else(|| data["guild_id"].as_i64().map(|id| id.to_string()))
+                            == open_guild
+                    {
+                        self.refresh_members_soon(cx);
+                    }
+                    changed = true;
+                }
+                GatewayEvent::Dispatch { event_type, data } if event_type.eq_ignore_ascii_case("message_ack") => {
+                    let mine = self.data().map(|data| data.me.id.to_string());
+                    if data["user_id"]
+                        .as_str()
+                        .map(str::to_owned)
+                        .or_else(|| data["user_id"].as_i64().map(|id| id.to_string()))
+                        == mine
+                    {
+                        if let Some(channel) = data["channel_id"].as_str() {
+                            self.inbox_clear_channel(channel);
+                            changed |= self.unread.clear(channel);
+                        }
+                    }
+                }
+                GatewayEvent::Status(status) => {
+                    self.realtime.status = status;
+                    if status == crate::gateway::ConnectionStatus::Connecting {
+                        self.realtime.error = None;
+                    }
+                    changed = true;
+                }
+                GatewayEvent::Diagnostic(text) => eprintln!("gateway: {text}"),
+                GatewayEvent::Error(text) => {
+                    self.realtime.error = Some(text);
+                    // the gateway stops for good on 1008 "account restricted": read the status
+                    self.moderation_refresh(cx);
+                    changed = true;
+                }
+                _ => {}
+            }
+        }
+        if dm_sidebar_changed {
+            self.invalidate_dm_sidebar(cx);
+        }
+        if changed || dm_sidebar_changed {
+            cx.notify();
+        }
+    }
+
+    fn account_snapshot(
+        &mut self,
+        core: &serde_json::Value,
+        parts: &std::collections::BTreeMap<String, serde_json::Value>,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some(data) = self.data() else { return false };
+        let guild = self
+            .server
+            .as_ref()
+            .and_then(|state| data.guilds.get(state.guild))
+            .map(|guild| guild.id.clone());
+        let dm = self
+            .dm
+            .as_ref()
+            .and_then(|state| data.dms.get(state.index))
+            .map(|dm| dm.channel_id.clone());
+        let parsed = match crate::realtime_data::snapshot(core, parts, data.me.id) {
+            Ok(value) => value,
+            Err(error) => {
+                eprintln!("{error}");
+                if let Some(gateway) = &self.gateway {
+                    gateway.fresh_snapshot();
+                }
+                return false;
+            }
+        };
+        self.store_guild_rows(core);
+        if let Some(changelog) = core["changelog"].as_object().cloned().or_else(|| parts.values().find_map(|part| part["changelog"].as_object().cloned())) {
+            if let Some(current) = changelog.get("current_version").and_then(|v| v.as_i64()) {
+                self.changelog_versions(current, changelog.get("last_seen_version").and_then(|v| v.as_i64()), cx);
+            }
+        }
+        let Some(data) = self.data_mut() else { return false };
+        if let Some(rows) = parsed.guilds {
+            data.guilds = rows;
+        }
+        if let Some(rows) = parsed.dms {
+            data.dms = rows;
+        }
+        if let Some(rows) = parsed.friends {
+            data.friends = rows;
+        }
+        let guild_index = guild.and_then(|id| data.guilds.iter().position(|guild| guild.id == id));
+        let dm_index = dm.and_then(|id| data.dms.iter().position(|dm| dm.channel_id == id));
+        if let Some(state) = self.server.as_mut() {
+            if let Some(index) = guild_index {
+                state.guild = index;
+            } else {
+                self.server = None;
+            }
+        }
+        if let Some(state) = self.dm.as_mut() {
+            if let Some(index) = dm_index {
+                state.index = index;
+            } else {
+                self.dm = None;
+            }
+        }
+        self.selected = guild_index;
+        self.merge_dm_pins();
+        self.realtime.snapshot_ready = true;
+        self.moderation_refresh(cx);
+        self.ensure_open_profile_sections(cx);
+        self.sync_gateway_subscriptions();
+        if let Some(channel) = self.server.as_ref().and_then(|state| state.channel.clone()) {
+            self.open_channel(channel, cx);
+        } else if let Some(index) = self.dm.as_ref().map(|state| state.index) {
+            self.open_dm(index, cx);
+        }
+        true
+    }
+
+    fn open_messages_loading(&self) -> bool {
+        self.server
+            .as_ref()
+            .is_some_and(|state| matches!(state.messages, Fetch::Loading))
+            || self
+                .dm
+                .as_ref()
+                .is_some_and(|state| matches!(state.messages, Fetch::Loading))
+    }
+    pub(crate) fn replay_pending_messages(&mut self, channel: &str, cx: &mut Context<Self>) {
+        self.restore_local_interaction_messages(channel);
+        let pending = std::mem::take(&mut self.realtime.pending)
+            .into_iter()
+            .filter(|event| match event {
+                GatewayEvent::MessageCreated(event) => event.channel_id == channel,
+                GatewayEvent::MessageUpdated(event) => event.channel_id == channel,
+                GatewayEvent::MessageDeleted(event) => event.channel_id == channel,
+                _ => false,
+            })
+            .collect();
+        self.apply_events(pending, true, cx);
+    }
+
+    /// Reloads the member list shortly after presence or membership changes, once per burst.
+    pub(crate) fn refresh_members_soon(&mut self, cx: &mut Context<Self>) {
+        if self.members_stale {
+            return;
+        }
+        self.members_stale = true;
+        let generation = self.realtime.generation;
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(Duration::from_secs(3)).await;
+            let _ = this.update(cx, |this, cx| {
+                if this.realtime.generation != generation {
+                    return;
+                }
+                this.members_stale = false;
+                let Some((index, channel)) = this
+                    .server
+                    .as_ref()
+                    .and_then(|state| state.channel.clone().map(|channel| (state.guild, channel)))
+                else {
+                    return;
+                };
+                if let Some(state) = this.server.as_mut() {
+                    state.members_target = match &state.members {
+                        crate::home::Fetch::Ready(rows) => rows.iter().filter(|line| matches!(line, crate::server::Line::Member(_))).count(),
+                        _ => 0,
+                    };
+                }
+                this.load_members(index, channel, cx);
+            });
+        })
+        .detach();
+    }
+
+    /// `handleMessageCreatedEvent` for a DM: the card's preview (`last_message`) and time (`last_message_at`, only when newer) come
+    /// from the event (`dmLastMessageFromEvent`). A message of a conversation that is not known yet is kept until it is added.
+    fn apply_dm_message(&mut self, raw: &serde_json::Value, channel: &str) -> bool {
+        let preview = dm_last_message_from_event(raw);
+        let stamp = event_time(raw);
+        let known = self.data().is_some_and(|data| data.dms.iter().any(|dm| dm.channel_id == channel));
+        if crate::gateway::event_logging() {
+            eprintln!("DM: message of {channel}: the card is {}", if known { "known, its preview is set from the event" } else { "NOT in the list, the preview waits for dm_created / dm_unhidden" });
+        }
+        if !known {
+            // React keeps these only for messages with an author, newest wins, at most 50
+            if raw.get("author").is_some() || raw.get("author_id").is_some() || raw.get("user_id").is_some() {
+                self.pending_dm_previews.retain(|(waiting, _)| waiting != channel);
+                self.pending_dm_previews.push((channel.to_owned(), preview));
+                if self.pending_dm_previews.len() > 50 {
+                    self.pending_dm_previews.remove(0);
+                }
+            }
+            return false;
+        }
+        if let Some(dm) = self.data_mut().and_then(|data| data.dms.iter_mut().find(|dm| dm.channel_id == channel)) {
+            if dm.last_message.as_ref().is_some_and(|current| {
+                let old_time = crate::wire::id(&current.created_at)
+                    .map_or(0, |value| crate::dm_cards::to_ms(&value));
+                old_time > crate::dm_cards::to_ms(&stamp)
+            }) {
+                return false;
+            }
+            dm.last_message = Some(preview);
+            let newer = dm.last_message_at.as_deref().map_or(true, |old| crate::dm_cards::to_ms(&stamp) > crate::dm_cards::to_ms(old));
+            if newer {
+                dm.last_message_at = Some(stamp);
+            }
+            return true;
+        }
+        false
+    }
+
+    /// Mark the sidebar preview immediately, then fetch the latest remaining DM message.
+    fn revert_dm_last_message(&mut self, channel: &str, deleted: &str, cx: &mut Context<Self>) -> bool {
+        let Some(message) = self.data_mut()
+            .and_then(|data| data.dms.iter_mut().find(|dm| dm.channel_id == channel))
+            .and_then(|dm| dm.last_message.as_mut())
+            .filter(|message| message.id == deleted && message.message_type != crate::dm_cards::DELETED_PREVIEW)
+        else {
+            self.pending_dm_previews.retain(|(id, preview)| id != channel || preview.id != deleted);
+            return false;
+        };
+        message.message_type = crate::dm_cards::DELETED_PREVIEW.to_owned();
+        message.content.clear();
+        message.has_attachments = Some(false);
+
+        let (channel, deleted) = (channel.to_owned(), deleted.to_owned());
+        let (request_channel, request_deleted) = (channel.clone(), deleted.clone());
+        self.run_in_background(
+            move |api| {
+                // two, because the server may still list the deleted one
+                let query = crate::app_api::MessageQuery { limit: Some(2), ..Default::default() };
+                let page = api.list_dm_messages(&request_channel, &query)?;
+                Ok(previous_message(page.messages, &request_deleted))
+            },
+            move |this, result, cx| {
+                let Ok(previous) = result else { return };
+                let Some(dm) = this.data_mut().and_then(|data| data.dms.iter_mut().find(|dm| dm.channel_id == channel)) else { return };
+                if dm.last_message.as_ref().is_none_or(|message| message.id != deleted || message.message_type != crate::dm_cards::DELETED_PREVIEW) {
+                    return;
+                }
+                match previous {
+                    Some(message) => {
+                        if !message.created_at.is_empty() {
+                            dm.last_message_at = Some(message.created_at.clone());
+                        }
+                        dm.last_message = Some(dm_last_message_from_message(&message));
+                    }
+                    None => dm.last_message = None,
+                }
+                this.invalidate_dm_sidebar(cx);
+                cx.notify();
+            },
+            cx,
+        );
+        true
+    }
+
+    /// `user_updated` of somebody else (a friend, a DM contact): what changed (`changes`, e.g. `allow_direct_messages`) is applied to
+    /// the DM cards' people and the friend list, so the composer of an open DM follows a changed "who may message me" setting.
+    fn update_people_from_socket(&mut self, event: &serde_json::Value) {
+        let Some(user) = crate::wire::id(&event["userId"]).or_else(|| crate::wire::id(&event["user_id"])).or_else(|| crate::wire::id(&event["id"])).and_then(|id| id.parse::<i64>().ok()) else {
+            return;
+        };
+        let patch = event.get("changes").filter(|changes| changes.is_object()).unwrap_or(event);
+        if let Some(data) = self.data_mut() {
+            if data.me.id != user {
+                apply_user_patch(&mut data.dms, &mut data.friends, user, patch);
+            }
+        }
+    }
+
+    fn bump_dm(&mut self, channel: &str) {
+        let Some(position) = self
+            .data()
+            .and_then(|data| data.dms.iter().position(|dm| dm.channel_id == channel))
+        else {
+            return;
+        };
+        if position == 0 {
+            return;
+        }
+        if let Some(data) = self.data_mut() {
+            let dm = data.dms.remove(position);
+            data.dms.insert(0, dm);
+        }
+        if let Some(state) = self.dm.as_mut() {
+            if state.index == position {
+                state.index = 0;
+            } else if state.index < position {
+                state.index += 1;
+            }
+        }
+    }
+
+    fn set_presence(&mut self, user: &str, state: &str) -> bool {
+        let Ok(user) = user.parse::<i64>() else { return false };
+        let status = if state == "invisible" { "offline" } else { state }.to_owned();
+        let Some(data) = self.data_mut() else { return false };
+        let mut changed = false;
+        for friend in data.friends.iter_mut().filter(|friend| friend.friend_id == user) {
+            friend.presence = Some(Presence {
+                status: status.clone(),
+                ..friend.presence.clone().unwrap_or_default()
+            });
+            changed = true;
+        }
+        for dm in data.dms.iter_mut() {
+            for participant in dm
+                .participant
+                .iter_mut()
+                .chain(dm.participants.iter_mut())
+                .filter(|participant| participant.user_id == user)
+            {
+                participant.presence = Some(Presence {
+                    status: status.clone(),
+                    ..participant.presence.clone().unwrap_or_default()
+                });
+                changed = true;
+            }
+        }
+        changed
+    }
+}
+
+/// A changed profile of `user` in every place the lists hold it: the person of each DM and the metadata of the friend.
+pub(crate) fn apply_user_patch(dms: &mut [crate::app_api::DMChannel], friends: &mut [crate::app_api::Friend], user: i64, patch: &serde_json::Value) {
+    for dm in dms.iter_mut() {
+        for person in dm.participant.iter_mut().chain(dm.participants.iter_mut()).filter(|person| person.user_id == user) {
+            crate::profile_store::overlay_identity(person, patch);
+        }
+    }
+    for friend in friends.iter_mut().filter(|friend| friend.friend_id == user) {
+        let meta = &mut friend.friend_metadata;
+        for (key, target) in [("username", &mut meta.username), ("display_name", &mut meta.display_name)] {
+            if let Some(value) = patch.get(key).and_then(|value| value.as_str()) {
+                *target = value.to_owned();
+            }
+        }
+        for (key, target) in [
+            ("avatar_url", &mut meta.avatar_url),
+            ("banner_url", &mut meta.banner_url),
+            ("bio", &mut meta.bio),
+            ("profile_theme", &mut meta.profile_theme),
+            ("allow_direct_messages", &mut meta.allow_direct_messages),
+        ] {
+            if let Some(value) = patch.get(key).filter(|value| value.is_null() || value.is_string()) {
+                *target = value.as_str().map(str::to_owned);
+            }
+        }
+    }
+}
+
+/// The newest of `messages` that is not `deleted`.
+pub(crate) fn previous_message(messages: Vec<Message>, deleted: &str) -> Option<Message> {
+    messages.into_iter().filter(|message| message.id != deleted).max_by_key(|message| message.id.parse::<u64>().unwrap_or(0))
+}
+
+/// A card's preview made of a message the REST history returned.
+pub(crate) fn dm_last_message_from_message(message: &Message) -> crate::app_api::DMLastMessage {
+    crate::app_api::DMLastMessage {
+        id: message.id.clone(),
+        content: message.content.clone(),
+        message_type: if message.message_type.is_empty() { "default".to_owned() } else { message.message_type.clone() },
+        created_at: serde_json::Value::String(message.created_at.clone()),
+        has_attachments: Some(!message.attachments.is_empty()),
+        author: message.author.clone(),
+        mentions: message.mentions.clone(),
+    }
+}
+
+/// When the message was created, as the card's time wants it (an RFC 3339 text or a unix time); now when the event has none.
+fn event_time(raw: &serde_json::Value) -> String {
+    match &raw["created_at"] {
+        serde_json::Value::String(text) if !text.is_empty() => text.clone(),
+        serde_json::Value::Number(number) => number.as_f64().map_or_else(now_text, |time| {
+            // seconds or milliseconds, like `created_at < 1e12 ? created_at * 1000 : created_at`
+            let ms = if time < 1e12 { time * 1000.0 } else { time };
+            (ms as i64).to_string()
+        }),
+        _ => now_text(),
+    }
+}
+
+fn now_text() -> String {
+    chrono::Utc::now().to_rfc3339()
+}
+
+/// `dmLastMessageFromEvent`: the sidebar preview of a DM, built from a realtime `message_created` payload.
+pub(crate) fn dm_last_message_from_event(raw: &serde_json::Value) -> crate::app_api::DMLastMessage {
+    use crate::app_api::{DMLastMessage, UserMeta};
+    let text = |value: &serde_json::Value| value.as_str().filter(|text| !text.is_empty()).map(str::to_owned);
+    let author = raw.get("author").filter(|author| author.is_object());
+    let from_author = |key: &str| author.and_then(|author| text(&author[key]));
+    let username = text(&raw["username"]).or_else(|| from_author("username")).unwrap_or_default();
+    let display_name = text(&raw["display_name"]).or_else(|| text(&raw["username"])).or_else(|| from_author("display_name")).or_else(|| from_author("username")).unwrap_or_default();
+    let id = crate::wire::id(&raw["user_id"])
+        .or_else(|| crate::wire::id(&raw["author_id"]))
+        .or_else(|| author.and_then(|author| crate::wire::id(&author["id"])))
+        .and_then(|id| id.parse::<i64>().ok())
+        .unwrap_or_default();
+    let attachments = raw["attachments"].as_array().is_some_and(|rows| !rows.is_empty());
+    DMLastMessage {
+        id: crate::wire::id(&raw["message_id"]).or_else(|| crate::wire::id(&raw["id"])).unwrap_or_default(),
+        content: raw["content"].as_str().unwrap_or_default().to_owned(),
+        message_type: text(&raw["type"]).unwrap_or_else(|| "default".to_owned()),
+        created_at: raw.get("created_at").filter(|value| !value.is_null()).cloned().unwrap_or_else(|| serde_json::json!(chrono::Utc::now().timestamp_millis())),
+        has_attachments: Some(raw["has_attachments"].as_bool().unwrap_or(false) || attachments),
+        author: Some(UserMeta {
+            id,
+            username,
+            display_name: Some(display_name),
+            avatar_url: text(&raw["avatar_url"]).or_else(|| from_author("avatar_url")),
+            ..Default::default()
+        }),
+        mentions: raw.get("mentions").filter(|value| !value.is_null()).cloned().unwrap_or(serde_json::Value::Null),
+    }
+}
+
+/// A `message_created` payload as a `Message`. The gateway sends explicit `null`s (system messages, DMs) for
+/// fields the REST responses leave out, and serde's `default` only covers missing keys, so a `null` in a
+/// `Vec` / number / string field made the whole message fail to parse and vanish until the channel was reloaded.
+/// Retry without the nulls before giving up.
+pub(crate) fn parse_realtime_message(raw: &serde_json::Value) -> Option<Message> {
+    match serde_json::from_value::<Message>(raw.clone()) {
+        Ok(message) => Some(message),
+        Err(first) => {
+            let mut cleaned = raw.clone();
+            if let Some(map) = cleaned.as_object_mut() {
+                map.retain(|_, value| !value.is_null());
+            }
+            match serde_json::from_value::<Message>(cleaned) {
+                Ok(message) => Some(message),
+                Err(error) => {
+                    eprintln!("realtime: dropped an unreadable message_created ({first}; {error})");
+                    None
+                }
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod realtime_message_tests {
+    use super::parse_realtime_message;
+
+    /// A real DM `message_created` of the gateway: numbers as floats, `participants`, an empty `guild_id`.
+    #[test]
+    fn a_dm_message_created_of_the_gateway_parses_and_makes_a_card_preview() {
+        let raw = serde_json::json!({
+            "activity_excluded": false,
+            "author": {"username": "polatalemdars", "avatar_url": "https://cdn.jubbio.com/a.png", "display_name": "Tester", "id": "145"},
+            "content": "bbbbb", "flags": 0.0, "id": "650110094968635392", "nonce": "1795993523946-kh7q7s9wp",
+            "participants": ["1", "145"], "user_id": 145.0, "channel_id": "518781410962583552",
+            "created_at": 1795993525.0, "expires_at": null, "guild_id": "", "type": "default"
+        });
+        let message = parse_realtime_message(&raw).expect("the message parses");
+        assert_eq!(message.content, "bbbbb");
+        let preview = super::dm_last_message_from_event(&raw);
+        assert_eq!((preview.id.as_str(), preview.content.as_str()), ("650110094968635392", "bbbbb"));
+        assert_eq!(preview.author.unwrap().id, 145);
+    }
+
+    /// The gateway sends picture sizes as floats (`533.0`) and leaves strings of attachments / authors / reactions `null`.
+    #[test]
+    fn float_sizes_and_nested_nulls_do_not_drop_a_message() {
+        let raw = serde_json::json!({
+            "id": "1", "channel_id": "2", "content": "", "type": "default",
+            "author": {"id": 7, "username": null, "color": 255.0},
+            "attachments": [{"id": "9", "filename": null, "content_type": null, "url": null, "size": 1024.0, "width": 533.0, "height": 300.0}],
+            "reactions": [{"emoji": null, "count": 2.0, "me": false}]
+        });
+        let message = parse_realtime_message(&raw).expect("the message parses");
+        assert_eq!(message.attachments[0].width, Some(533));
+        assert_eq!(message.attachments[0].height, Some(300));
+        assert_eq!(message.attachments[0].size, 1024);
+        assert_eq!(message.attachments[0].filename, "");
+        assert_eq!(message.author.unwrap().color, Some(255));
+        assert_eq!(message.reactions[0].count, 2);
+    }
+
+    #[test]
+    fn a_dm_message_event_gives_the_cards_preview() {
+        let raw = serde_json::json!({
+            "id": "99", "channel_id": "20", "content": "selam", "type": "default", "created_at": 1_800_000_000.0,
+            "author": {"id": 7, "username": "ali", "display_name": "Ali", "avatar_url": "a.png"},
+            "attachments": [{"id": "1"}], "mentions": {"users": [{"id": "1", "username": "me"}]}
+        });
+        let preview = super::dm_last_message_from_event(&raw);
+        assert_eq!((preview.id.as_str(), preview.content.as_str(), preview.message_type.as_str()), ("99", "selam", "default"));
+        assert_eq!(preview.has_attachments, Some(true));
+        let author = preview.author.unwrap();
+        assert_eq!((author.id, author.username.as_str(), author.display_name.as_deref()), (7, "ali", Some("Ali")));
+        assert_eq!(preview.mentions["users"][0]["username"], "me");
+        // the card's time: a unix time in seconds becomes milliseconds
+        assert_eq!(super::event_time(&raw), "1800000000000");
+        assert_eq!(super::event_time(&serde_json::json!({"created_at": "2026-11-29T10:00:00Z"})), "2026-11-29T10:00:00Z");
+    }
+
+    /// The backend sends `user_updated { userId, changes: { allow_direct_messages } }` to DM contacts and friends.
+    #[test]
+    fn a_changed_dm_setting_reaches_the_dm_person_and_the_friend() {
+        use crate::app_api::{DMChannel, DMParticipant, Friend};
+        let person = |id: i64, allow: &str| DMParticipant { user_id: id, allow_direct_messages: Some(allow.to_owned()), ..Default::default() };
+        let mut dms = vec![
+            DMChannel { channel_id: "1".into(), participant: Some(person(7, "none")), participants: vec![person(7, "none")], ..Default::default() },
+            DMChannel { channel_id: "2".into(), participant: Some(person(8, "none")), ..Default::default() },
+        ];
+        let mut friends = vec![Friend { friend_id: 7, ..Default::default() }];
+        friends[0].friend_metadata.allow_direct_messages = Some("none".into());
+        super::apply_user_patch(&mut dms, &mut friends, 7, &serde_json::json!({"allow_direct_messages": "all"}));
+        assert_eq!(dms[0].participant.as_ref().unwrap().allow_direct_messages.as_deref(), Some("all"));
+        assert_eq!(dms[0].participants[0].allow_direct_messages.as_deref(), Some("all"));
+        assert_eq!(friends[0].friend_metadata.allow_direct_messages.as_deref(), Some("all"));
+        // somebody else's DM is not touched
+        assert_eq!(dms[1].participant.as_ref().unwrap().allow_direct_messages.as_deref(), Some("none"));
+        // an explicit null clears the setting, a patch without the key leaves it
+        super::apply_user_patch(&mut dms, &mut friends, 7, &serde_json::json!({"display_name": "Yeni"}));
+        assert_eq!(dms[0].participant.as_ref().unwrap().allow_direct_messages.as_deref(), Some("all"));
+        assert_eq!(dms[0].participant.as_ref().unwrap().display_name, "Yeni");
+    }
+
+    #[test]
+    fn the_card_goes_back_to_the_message_before_a_deleted_one() {
+        let row = |id: &str, content: &str| serde_json::from_value::<crate::app_api::Message>(serde_json::json!({"id": id, "channel_id": "2", "content": content, "created_at": "2026-11-29T10:00:00Z", "author": {"id": 3, "username": "ali"}})).unwrap();
+        // the server may still list the deleted one: the newest of the others is the card's message
+        let previous = super::previous_message(vec![row("90", "silindi"), row("85", "bir önceki")], "90").unwrap();
+        assert_eq!(previous.id, "85");
+        let preview = super::dm_last_message_from_message(&previous);
+        assert_eq!((preview.id.as_str(), preview.content.as_str(), preview.message_type.as_str()), ("85", "bir önceki", "default"));
+        assert_eq!(preview.has_attachments, Some(false));
+        assert_eq!(preview.author.unwrap().username, "ali");
+        // nothing else left: no preview
+        assert!(super::previous_message(vec![row("90", "silindi")], "90").is_none());
+        assert!(super::previous_message(Vec::new(), "90").is_none());
+    }
+
+    #[test]
+    fn flat_event_fields_and_missing_type_still_give_a_preview() {
+        let raw = serde_json::json!({"message_id": 5, "channel_id": "3", "user_id": "12", "username": "veli", "content": null});
+        let preview = super::dm_last_message_from_event(&raw);
+        assert_eq!(preview.id, "5");
+        assert_eq!(preview.message_type, "default");
+        assert_eq!(preview.content, "");
+        let author = preview.author.unwrap();
+        assert_eq!((author.id, author.display_name.as_deref()), (12, Some("veli")));
+    }
+
+    #[test]
+    fn null_fields_do_not_drop_a_message() {
+        let raw = serde_json::json!({
+            "id": "1", "channel_id": "2", "content": "x", "type": "system", "content_type": null,
+            "flags": null, "reactions": null, "is_edited": null, "attachments": null,
+        });
+        assert_eq!(parse_realtime_message(&raw).map(|message| message.id), Some("1".to_owned()));
+    }
+}

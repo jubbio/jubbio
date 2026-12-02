@@ -1,0 +1,6 @@
+Language flags: Twemoji graphics by Twitter, Inc. and other contributors.
+Source: emoji-datasource-twitter/img/twitter/64 (the same Twemoji image set used by the React client).
+Images are copied without modifications.
+Project: https://github.com/jdecked/twemoji
+License: Creative Commons Attribution 4.0 International (CC BY 4.0)
+https://creativecommons.org/licenses/by/4.0/

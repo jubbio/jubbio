@@ -1,0 +1,221 @@
+#![allow(dead_code)]
+//! REST client for the main app (after login). Ports the web app's `src/api/*.ts` modules
+//! (`user.ts`, `guilds.ts`, `channels.ts`, `message.ts`, `dm.ts`, `friends.ts`, `inbox.ts`)
+//! to blocking reqwest calls. Base URL, `X-Client-Type: desktop-app` header and Bearer auth
+//! follow `src/api.rs`. Each endpoint function in `endpoints.rs` documents the route it calls.
+
+#[cfg(test)]
+mod auth_tests;
+mod endpoints;
+pub mod expr;
+mod messaging;
+mod models;
+pub mod react;
+
+pub use crate::api::ApiError;
+#[allow(unused_imports)]
+pub use messaging::{ChatScope, OutgoingMessage};
+pub use models::*;
+
+use reqwest::blocking::{Client, RequestBuilder};
+use reqwest::Method;
+use serde::de::DeserializeOwned;
+use serde_json::Value;
+use std::time::Duration;
+
+pub const CLIENT_TYPE_HEADER: &str = "desktop-app";
+
+/// Authenticated API client. Cheap to clone (the reqwest client is reference counted).
+#[derive(Clone)]
+pub struct AppApi {
+    client: Client,
+    base: String,
+    token: String,
+    session: Option<(crate::C, u64)>,
+    feedback_epoch: u64,
+}
+
+impl AppApi {
+    pub(crate) fn session_user(&self) -> Result<crate::api::Me, ApiError> {
+        let me: crate::api::Me = self.get("/api/v1/auth/me", vec![])?;
+        if me.id <= 0 || me.username.trim().is_empty() {
+            return Err(ApiError::local(crate::i18n::tr("auth.unexpectedError")));
+        }
+        Ok(me)
+    }
+    /// Uses `JUBBIO_API_URL` (default `https://gateway.jubbio.com`), same as `crate::api::base_url`.
+    pub fn new(access_token: impl Into<String>) -> Result<Self, ApiError> {
+        Self::with_base(crate::api::base_url(), access_token)
+    }
+
+    pub fn with_base(base: impl Into<String>, access_token: impl Into<String>) -> Result<Self, ApiError> {
+        let client = Client::builder()
+            .timeout(Duration::from_secs(20))
+            .user_agent(crate::api::user_agent())
+            .build()
+            .map_err(|e| ApiError::local(crate::i18n::format("auth.unexpectedError", &[("e", &(e).to_string())])))?;
+        let base: String = base.into();
+        Ok(Self {
+            client,
+            base: base.trim_end_matches('/').to_string(),
+            token: access_token.into(),
+            session: None,
+            feedback_epoch: crate::api_feedback::epoch(),
+        })
+    }
+
+    pub(crate) fn for_session(c: crate::C, generation: u64) -> Result<Self, ApiError> {
+        let mut api = Self::with_base(c.base(), String::new())?;
+        api.session = Some((c, generation));
+        Ok(api)
+    }
+
+    pub fn base(&self) -> &str {
+        &self.base
+    }
+
+    /// Builds a request for `path` (must start with `/`). Auth and client headers are added in `exec`.
+    fn request(&self, method: Method, path: &str) -> RequestBuilder {
+        self.client.request(method, format!("{}{}", self.base, path))
+    }
+
+    pub(crate) fn request_json<T: DeserializeOwned>(&self, method: Method, path: &str, body: &Value) -> Result<T, ApiError> {
+        let mut request = self.request(method, path).json(body);
+        if let Some(id) = crate::store::installation_id() {
+            request = request.header("X-Installation-ID", id);
+        }
+        self.run(request)
+    }
+
+    fn get<T: DeserializeOwned>(&self, path: &str, query: Vec<(&str, String)>) -> Result<T, ApiError> {
+        self.run(self.request(Method::GET, path).query(&query))
+    }
+
+    /// Sends the request with `X-Client-Type` and (when set) the Bearer token, returns the body text on 2xx.
+    fn exec(&self, req: RequestBuilder) -> Result<String, ApiError> {
+        let mut req = req
+            .header("X-Client-Type", CLIENT_TYPE_HEADER)
+            .header(reqwest::header::ACCEPT_LANGUAGE, crate::i18n::language());
+        if !self.token.is_empty() {
+            req = req.bearer_auth(&self.token);
+        }
+        let response = self.send(req, true, Default::default())?;
+        let text = String::from_utf8_lossy(&response.body);
+        if response.status.is_success() {
+            Ok(text.into_owned())
+        } else {
+            Err(http_error(response.status.as_u16(), &text))
+        }
+    }
+
+    fn send(&self, request: RequestBuilder, use_session: bool, options: crate::api_feedback::Options) -> Result<react::Response, ApiError> {
+        let request = request.build().map_err(network)?;
+        let method = request.method().as_str().to_owned();
+        let path = request.url().path().to_owned();
+        let response = self.send_raw(RequestBuilder::from_parts(self.client.clone(), request), use_session)?;
+        let owner = self.session.as_ref().map(|(session,_)| crate::api_feedback::Owner::Session(crate::api_feedback::session_key(session)))
+            .unwrap_or(crate::api_feedback::Owner::Scope(self.feedback_epoch));
+        crate::api_feedback::response(owner, &method, &path, response.status.as_u16(), &response.body, options);
+        Ok(response)
+    }
+
+    fn send_raw(&self, request: RequestBuilder, use_session: bool) -> Result<react::Response, ApiError> {
+        fn send_once(request: RequestBuilder) -> Result<react::Response, ApiError> {
+            let response = request.send().map_err(|error| network(error.without_url()))?;
+            Ok(react::Response {
+                status: response.status(),
+                headers: response.headers().clone(),
+                body: response.bytes().map_err(|error| network(error.without_url()))?.to_vec(),
+            })
+        }
+
+        let Some((c, generation)) = self.session.as_ref().filter(|_| use_session) else {
+            return send_once(request);
+        };
+        let access = crate::session_refresh::access(c, *generation).map_err(crate::session_refresh::public_error)?;
+        let retry = request.try_clone();
+        let first = send_once(request.bearer_auth(access.token))?;
+        let rejected = |response: &react::Response| {
+            matches!(response.status.as_u16(), 401 | 403)
+                && http_error(response.status.as_u16(), &String::from_utf8_lossy(&response.body))
+                    .rejected_access_token()
+        };
+        if !rejected(&first) {
+            return Ok(first);
+        }
+
+        let fresh = crate::session_refresh::refresh(c, *generation, access.revision).map_err(crate::session_refresh::public_error)?;
+        let retry = retry.ok_or_else(|| ApiError::local(crate::i18n::tr("dm.operationFailed")))?;
+        let response = send_once(retry.bearer_auth(fresh.token))?;
+        if rejected(&response) {
+            return Err(ApiError::local(crate::i18n::tr("dm.operationFailed")));
+        }
+        Ok(response)
+    }
+
+    /// Sends and decodes the JSON body into `T`. An empty body decodes as `null`.
+    fn run<T: DeserializeOwned>(&self, req: RequestBuilder) -> Result<T, ApiError> {
+        let text = self.exec(req)?;
+        let src: &str = if text.trim().is_empty() { "null" } else { text.as_str() };
+        serde_json::from_str(src)
+            .map_err(|e| ApiError::local(crate::i18n::format("auth.unexpectedError", &[("e", &(e).to_string())])))
+    }
+
+    /// Sends and ignores the response body (for endpoints whose result the app does not use).
+    fn run_unit(&self, req: RequestBuilder) -> Result<(), ApiError> {
+        self.exec(req).map(|_| ())
+    }
+
+    /// `PUT /api/v1/guilds/{id}/ownership` — transfers ownership to `new_owner_id`
+    /// (`OwnershipSettings.tsx`, a raw REST call with no gateway op). Password / Google token / 2FA
+    /// code are included when present. Returns the raw JSON body so the caller can detect a
+    /// `requires2FA` challenge or an error message.
+    pub fn transfer_ownership(
+        &self,
+        guild_id: &str,
+        new_owner_id: &str,
+        password: Option<&str>,
+        google_id_token: Option<&str>,
+        two_factor_code: Option<&str>,
+    ) -> Result<Value, ApiError> {
+        let mut body = serde_json::Map::new();
+        body.insert("new_owner_id".into(), Value::String(new_owner_id.to_owned()));
+        if let Some(p) = password {
+            body.insert("password".into(), Value::String(p.to_owned()));
+        }
+        if let Some(g) = google_id_token {
+            body.insert("google_id_token".into(), Value::String(g.to_owned()));
+        }
+        if let Some(c) = two_factor_code {
+            body.insert("two_factor_code".into(), Value::String(c.to_owned()));
+        }
+        let path = format!("/api/v1/guilds/{guild_id}/ownership");
+        self.run(self.request(Method::PUT, &path).json(&Value::Object(body)))
+    }
+}
+
+fn network(e: reqwest::Error) -> ApiError {
+    ApiError::local(crate::i18n::format("auth.networkError", &[("e", &(e).to_string())]))
+}
+
+/// Same error mapping as `crate::api::read_json`: 429 gets a fixed message, otherwise `message` or `error`.
+fn http_error(code: u16, text: &str) -> ApiError {
+    let body: Value = serde_json::from_str(text).unwrap_or(Value::Null);
+    let server_code = body.get("code").or_else(|| body.get("error_code")).and_then(Value::as_str).map(str::to_string);
+    let message = match code {
+        429 => crate::i18n::tr("template.settings.rateLimited").to_string(),
+        _ => body
+            .get("message")
+            .or_else(|| body.get("error"))
+            .and_then(Value::as_str)
+            .map(str::to_string)
+            .unwrap_or_else(|| crate::i18n::format("dm.operationFailed", &[("code", &(code).to_string())])),
+    };
+    ApiError {
+        status: Some(code),
+        code: server_code,
+        message,
+        retry_after: (code == 429).then(|| ApiError::retry_after(&body)).flatten(),
+        details: body,
+    }
+}

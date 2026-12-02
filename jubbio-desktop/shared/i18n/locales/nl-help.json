@@ -1,0 +1,426 @@
+{
+  "general": {
+    "what-is-jubbio": {
+      "title": "Wat is Jubbio?",
+      "giris": {
+        "title": "Introductie",
+        "content": "Jubbio is een modern communicatieplatform waarmee u met uw vrienden kunt communiceren via spraak, video en tekst. Het is een ideale communicatieoplossing voor gamers, gemeenschappen en vriendengroepen."
+      },
+      "temel-ozellikler": {
+        "title": "Belangrijkste functies",
+        "content": "- Direct messaging\n- Spraak- en videogesprekken\n- Server- en kanaalsysteem\n- Bestanden delen\n- Aanpasbare profielen"
+      }
+    },
+    "create-account": {
+      "title": "Hoe maak ik een account aan?",
+      "adimlar": {
+        "title": "Registratiestappen",
+        "content": "1. Ga naar jubbio.com\n2. Klik op de knop \"Aanmelden\"\n3. Voer uw e-mailadres in\n4. Kies een gebruikersnaam en wachtwoord\n5. Voltooi de e-mailverificatie"
+      },
+      "onemli-not": {
+        "title": "Belangrijke opmerking",
+        "content": "Uw account is klaar! U kunt nu vrienden toevoegen en servers joinen. U moet minimaal 13 jaar oud zijn om de service te gebruiken."
+      }
+    },
+    "download-app": {
+      "title": "Hoe download ik de app?",
+      "masaustu": {
+        "title": "Desktop",
+        "content": "U kunt de app voor Windows, macOS en Linux downloaden van onze [downloadpagina](/download)."
+      },
+      "mobil": {
+        "title": "Mobiel",
+        "content": "- Via de App Store voor iOS\n- Via de Google Play Store voor Android"
+      },
+      "web": {
+        "title": "Web",
+        "content": "U kunt het gebruiken vanuit elke browser op jubbio.com/app."
+      }
+    },
+    "messaging-features": {
+      "title": "Berichtfuncties",
+      "metin-bicimlendirme": {
+        "title": "Tekstopmaak",
+        "content": "- **Vetgedrukte** tekst met **tekst**\n- *Cursief* met *tekst*"
+      },
+      "medya-paylasimi": {
+        "title": "Media delen",
+        "content": "- Verstuur afbeeldingen, video's en bestanden\n- GIF-ondersteuning (Tenor-integratie)\n- Emoji en aangepaste emoji's"
+      },
+      "diger-ozellikler": {
+        "title": "Overige functies",
+        "content": "- Berichten bewerken en verwijderen\n- Antwoorden en citeren\n- Berichtreacties"
+      }
+    },
+    "voice-video": {
+      "title": "Spraak- en videogesprekken",
+      "sesli-gorusme": {
+        "title": "Spraakgesprek",
+        "content": "- Kristalheldere audiokwaliteit\n- Ruisonderdrukking\n- Microfoongevoeligheidsaanpassing"
+      },
+      "goruntulu-gorusme": {
+        "title": "Videogesprek",
+        "content": "- HD-videokwaliteit\n- Scherm delen"
+      },
+      "grup-gorusmeleri": {
+        "title": "Groepsgesprekken",
+        "content": "- Bel meerdere mensen tegelijk\n- Server spraakkanalen"
+      }
+    }
+  },
+  "account": {
+    "edit-profile": {
+      "title": "Hoe bewerk ik mijn profiel?",
+      "adimlar": {
+        "title": "Stappen",
+        "content": "1. Klik op het gebruikersinstellingenpictogram linksonder\n2. Ga naar het tabblad \"Profiel\"\n3. Selecteer het veld dat u wilt bewerken"
+      },
+      "duzenlenebilir-alanlar": {
+        "title": "Bewerkbare velden",
+        "content": "- Profielfoto (maximaal 10MB)\n- Omslagafbeelding (1920×480 aanbevolen)\n- Weergavenaam\n- Over mij-sectie"
+      },
+      "desteklenen-formatlar": {
+        "title": "Ondersteunde formaten",
+        "content": "JPG, JPEG, PNG en WebP-formaten worden geaccepteerd. Klik op de knop \"Opslaan\" om uw wijzigingen op te slaan."
+      }
+    },
+    "change-username": {
+      "title": "Hoe wijzig ik mijn gebruikersnaam?",
+      "adimlar": {
+        "title": "Stappen",
+        "content": "1. Ga naar Instellingen > Profiel\n2. Klik op de knop \"Bewerken\" naast het gebruikersnaamveld\n3. Voer uw nieuwe gebruikersnaam in\n4. Bevestig uw wachtwoord"
+      },
+      "kurallar": {
+        "title": "Gebruikersnaamregels",
+        "content": "- Alleen kleine letters, cijfers en underscores zijn toegestaan\n- Spaties en speciale tekens zijn niet toegestaan\n- De gebruikersnaam moet uniek zijn"
+      }
+    },
+    "privacy-settings": {
+      "title": "Mijn privacy-instellingen",
+      "dm-izinleri": {
+        "title": "Directe berichten toestaan",
+        "content": "- Iedereen\n- Alleen vrienden\n- Niemand"
+      },
+      "veri-gizliligi": {
+        "title": "Gegevensprivacy",
+        "content": "- Analytische tracking aan/uit\n- Marketing-e-mails aan/uit"
+      },
+      "veri-indirme": {
+        "title": "Uw gegevens downloaden",
+        "content": "U kunt al uw persoonlijke gegevens in JSON-formaat downloaden via Instellingen > Privacy & Beveiliging."
+      }
+    },
+    "block-user": {
+      "title": "Hoe blokkeer ik iemand?",
+      "adimlar": {
+        "title": "Stappen",
+        "content": "1. Klik op het profiel van de gebruiker\n2. Open het driepuntsmenu\n3. Klik op \"Blokkeren\""
+      },
+      "engelleme-etkileri": {
+        "title": "Wat doet blokkeren?",
+        "content": "- De geblokkeerde persoon kan u geen berichten sturen\n- Ze kunnen u niet als vriend toevoegen\n- Hun berichten worden verborgen in gedeelde servers\n\nVolg dezelfde stappen om te deblokkeren."
+      }
+    },
+    "delete-account": {
+      "title": "Hoe verwijder ik mijn account?",
+      "adimlar": {
+        "title": "Stappen",
+        "content": "1. Ga naar Instellingen > Privacy & Beveiliging\n2. Klik op de knop \"Mijn account verwijderen\" onderaan de pagina\n3. Voer uw wachtwoord in en bevestig\n4. Voer de verificatiecode in als 2FA actief is"
+      },
+      "onemli-uyarilar": {
+        "title": "Belangrijke waarschuwingen",
+        "content": "- Deze actie kan niet ongedaan worden gemaakt\n- Al uw gegevens worden permanent verwijderd\n- Uw actieve abonnementen worden geannuleerd\n- Servers waarvan u eigenaar bent, worden verwijderd of overgedragen\n\nBekijk voor meer informatie de pagina [Accountverwijderingsbeleid](/account-deletion)."
+      }
+    },
+    "verify-email": {
+      "title": "Hoe verifieer ik mijn e-mailadres?",
+      "adimlar": {
+        "title": "Stappen",
+        "content": "1. Ga naar Instellingen > Profiel\n2. Als u het label \"Niet geverifieerd\" ziet in het e-mailveld\n3. Klik op de knop \"Verifiëren\"\n4. Klik op de verificatielink die naar uw e-mail is verzonden"
+      },
+      "sorun-giderme": {
+        "title": "E-mail niet ontvangen?",
+        "content": "- Controleer uw spam-/ongewenste map\n- Wacht een paar minuten en probeer het opnieuw"
+      }
+    }
+  },
+  "friends-servers": {
+    "add-friend": {
+      "title": "Hoe voeg ik een vriend toe?",
+      "kullanici-adi-ile": {
+        "title": "Op gebruikersnaam",
+        "content": "1. Ga naar het tabblad Vrienden\n2. Klik op de knop \"Vriend toevoegen\"\n3. Voer de gebruikersnaam in"
+      },
+      "profil-uzerinden": {
+        "title": "Via profiel",
+        "content": "1. Klik op het profiel van de gebruiker\n2. Klik op de knop \"Vriend toevoegen\""
+      },
+      "onerilen-arkadaslar": {
+        "title": "Voorgestelde vrienden",
+        "content": "Mensen van gedeelde servers worden voorgesteld op de startpagina. U ontvangt een melding wanneer een vriendschapsverzoek wordt geaccepteerd."
+      }
+    },
+    "manage-friends": {
+      "title": "Hoe beheer ik mijn vriendenlijst?",
+      "goruntuleme": {
+        "title": "Vrienden bekijken",
+        "content": "- Klik op het tabblad Vrienden in het linkermenu\n- Filter op online, alle of lopende verzoeken"
+      },
+      "silme": {
+        "title": "Een vriend verwijderen",
+        "content": "1. Klik met de rechtermuisknop op de vriend\n2. Klik op \"Vriend verwijderen\""
+      },
+      "dm-baslatma": {
+        "title": "Een DM starten",
+        "content": "- Klik op uw vriend om een direct bericht te starten\n- Maak een groeps-DM om met meerdere mensen te chatten"
+      }
+    },
+    "create-server": {
+      "title": "Hoe maak ik een server aan?",
+      "adimlar": {
+        "title": "Stappen",
+        "content": "1. Klik op de \"+\"-knop in het linkermenu\n2. Selecteer \"Server aanmaken\"\n3. Stel de servernaam en het pictogram in"
+      },
+      "sunucu-ayarlari": {
+        "title": "Serverinstellingen",
+        "content": "- Maak tekst- en spraakkanalen aan\n- Organiseer kanalen met categorieën\n- Stel rollen en machtigingen in\n- Maak een uitnodigingslink aan\n\nUw server is klaar! U kunt uw vrienden uitnodigen."
+      }
+    },
+    "join-server": {
+      "title": "Hoe join ik een server?",
+      "davet-linki": {
+        "title": "Met uitnodigingslink",
+        "content": "1. Klik op de uitnodigingslink\n2. Klik op de knop \"Server joinen\""
+      },
+      "sunucu-kesfet": {
+        "title": "Servers ontdekken",
+        "content": "1. Klik op het kompaspictogram in het linkermenu\n2. Blader door categorieën\n3. Join een server die u interesseert"
+      },
+      "not": {
+        "title": "Opmerking",
+        "content": "Sommige servers kunnen goedkeuring vereisen om te joinen."
+      }
+    },
+    "server-roles": {
+      "title": "Hoe werken rollen en machtigingen?",
+      "rol-olusturma": {
+        "title": "Een rol aanmaken",
+        "content": "1. Ga naar Serverinstellingen > Rollen\n2. Klik op de knop \"Rol aanmaken\"\n3. Stel de rolnaam en kleur in\n4. Configureer machtigingen"
+      },
+      "yaygin-izinler": {
+        "title": "Veelvoorkomende machtigingen",
+        "content": "- Berichten versturen/verwijderen\n- Kanaalbeheer\n- Ledenbeheer\n- Beheerdersrechten"
+      },
+      "ozel-izinler": {
+        "title": "Speciale machtigingen",
+        "content": "- Beheerder (alle machtigingen)\n- Webhookbeheer\n\nRollen werken hiërarchisch - hogere rollen kunnen de machtigingen van lagere rollen overschrijven."
+      }
+    }
+  },
+  "security": {
+    "change-password": {
+      "title": "Hoe wijzig ik mijn wachtwoord?",
+      "adimlar": {
+        "title": "Stappen",
+        "content": "1. Ga naar Instellingen > Privacy & Beveiliging\n2. Klik op de knop \"Wachtwoord wijzigen\"\n3. Voer uw huidige wachtwoord in\n4. Voer uw nieuwe wachtwoord twee keer in\n5. Voer de verificatiecode in als 2FA actief is"
+      },
+      "guclu-sifre": {
+        "title": "Eisen voor een sterk wachtwoord",
+        "content": "- Minimaal 8 tekens\n- Hoofdletters en kleine letters\n- Minimaal één cijfer\n- Minimaal één speciaal teken"
+      },
+      "not": {
+        "title": "Opmerking",
+        "content": "U moet opnieuw inloggen na het wijzigen van uw wachtwoord."
+      }
+    },
+    "forgot-password": {
+      "title": "Ik ben mijn wachtwoord vergeten",
+      "adimlar": {
+        "title": "Stappen",
+        "content": "1. Klik op de link \"Wachtwoord vergeten\" op de inlogpagina\n2. Voer uw geregistreerde e-mailadres in\n3. Klik op de resetlink die naar uw e-mail is verzonden\n4. Stel uw nieuwe wachtwoord in"
+      },
+      "sorun-giderme": {
+        "title": "E-mail niet ontvangen?",
+        "content": "- Controleer uw spam-/ongewenste map\n- Zorg ervoor dat u het juiste e-mailadres hebt ingevoerd\n- Wacht een paar minuten en probeer het opnieuw"
+      }
+    },
+    "enable-2fa": {
+      "title": "Hoe schakel ik 2FA in?",
+      "uygulama-ile": {
+        "title": "Instellen met app",
+        "content": "1. Ga naar Instellingen > Privacy & Beveiliging\n2. Klik op de knop \"Tweefactorauthenticatie\"\n3. Selecteer de optie \"App\"\n4. Scan de QR-code met uw authenticator-app\n5. Voer de gegenereerde 6-cijferige code in"
+      },
+      "eposta-ile": {
+        "title": "Instellen met e-mail",
+        "content": "1. Selecteer de optie \"E-mail\"\n2. Voer de code in die naar uw e-mail is verzonden"
+      },
+      "onerilen-uygulamalar": {
+        "title": "Aanbevolen apps",
+        "content": "- Google Authenticator\n- Microsoft Authenticator\n- Authy\n\nBelangrijk: Bewaar uw back-upcodes op een veilige plek!"
+      }
+    },
+    "backup-codes": {
+      "title": "Wat zijn back-upcodes?",
+      "goruntuleme": {
+        "title": "Back-upcodes bekijken",
+        "content": "1. Ga naar Instellingen > Privacy & Beveiliging\n2. Klik op de knop \"Back-upcodes bekijken\"\n3. Bevestig uw wachtwoord en 2FA-code"
+      },
+      "kullanim": {
+        "title": "Gebruik",
+        "content": "- Elke code kan slechts één keer worden gebruikt\n- Bewaar codes op een veilige plek\n- U kunt nieuwe codes genereren wanneer ze op zijn"
+      },
+      "uyari": {
+        "title": "Waarschuwing",
+        "content": "Deel uw back-upcodes nooit met iemand!"
+      }
+    },
+    "device-management": {
+      "title": "Apparaatbeheer",
+      "aktif-oturumlar": {
+        "title": "Actieve sessies bekijken",
+        "content": "1. Ga naar Instellingen > Privacy & Beveiliging\n2. Open de sectie \"Apparaatbeheer\"\n3. Bekijk alle actieve sessies"
+      },
+      "oturum-sonlandirma": {
+        "title": "Een sessie beëindigen",
+        "content": "- Klik op de knop naast een apparaat om die sessie te beëindigen\n- Gebruik de knop \"Alles beëindigen\" om uit te loggen van alle apparaten"
+      },
+      "supheli-aktivite": {
+        "title": "Verdachte activiteit",
+        "content": "Als u een apparaat ziet dat u niet herkent, wijzig dan onmiddellijk uw wachtwoord en schakel 2FA in."
+      }
+    }
+  },
+  "technical": {
+    "connection-issues": {
+      "title": "Ik heb verbindingsproblemen",
+      "temel-kontroller": {
+        "title": "Basiscontroles",
+        "content": "1. Controleer uw internetverbinding\n2. Start de applicatie opnieuw\n3. Start uw apparaat opnieuw op"
+      },
+      "gelismis-cozumler": {
+        "title": "Geavanceerde oplossingen",
+        "content": "- Wijzig uw DNS-instellingen (8.8.8.8 of 1.1.1.1)\n- Schakel VPN uit als u die gebruikt\n- Controleer firewallinstellingen\n- Installeer de applicatie opnieuw\n\nAls het probleem aanhoudt, neem dan contact op met ons ondersteuningsteam."
+      }
+    },
+    "slow-performance": {
+      "title": "De app is traag",
+      "uygulama-ayarlari": {
+        "title": "App-instellingen",
+        "content": "1. Wis de browsercache\n2. Sluit achtergrondapplicaties\n3. Verminder het aantal tabbladen als u een browser gebruikt"
+      },
+      "ag-optimizasyonu": {
+        "title": "Netwerkoptimalisatie",
+        "content": "- Geef de voorkeur aan een bekabelde verbinding\n- Start uw router opnieuw op\n- Test uw internetsnelheid"
+      }
+    },
+    "audio-issues": {
+      "title": "Audioproblemen",
+      "mikrofon-calismiyor": {
+        "title": "Microfoon werkt niet",
+        "content": "1. Controleer browser-/app-machtigingen\n2. Zorg ervoor dat u de juiste microfoon hebt geselecteerd\n3. Voer een microfoontest uit\n4. Pas de microfoongevoeligheid aan"
+      },
+      "ses-duyulmuyor": {
+        "title": "Kan geen geluid horen",
+        "content": "1. Controleer het uitvoerapparaat\n2. Controleer het volumeniveau\n3. Zorg ervoor dat de gebruiker niet gedempt is"
+      },
+      "ses-kalitesi": {
+        "title": "Lage geluidskwaliteit",
+        "content": "- Controleer uw internetverbinding\n- Pas de microfoongevoeligheid aan"
+      }
+    },
+    "video-issues": {
+      "title": "Cameraproblemen",
+      "kamera-gorunmuyor": {
+        "title": "Camera wordt niet weergegeven",
+        "content": "1. Controleer browser-/app-machtigingen\n2. Selecteer de juiste camera\n3. Zorg ervoor dat geen andere applicaties de camera gebruiken"
+      },
+      "goruntu-kalitesi": {
+        "title": "Lage videokwaliteit",
+        "content": "- Verbeter de verlichting\n- Test uw internetsnelheid"
+      },
+      "ekran-paylasimi": {
+        "title": "Scherm delen werkt niet",
+        "content": "- Controleer browsermachtigingen\n- Selecteer het venster dat u wilt delen"
+      }
+    }
+  },
+  "developers": {
+    "api-getting-started": {
+      "title": "Aan de slag met de API",
+      "baslangic": {
+        "title": "Aan de slag",
+        "content": "1. Ga naar het [Developer Portal](/dev)\n2. Maak een nieuwe applicatie aan\n3. Haal uw Client ID en Secret op"
+      },
+      "temel-bilgiler": {
+        "title": "Basisinformatie",
+        "content": "- RESTful API-structuur\n- Gegevensuitwisseling in JSON-formaat\n- OAuth2-authenticatie"
+      },
+      "dokumantasyon": {
+        "title": "Documentatie",
+        "content": "Bezoek de pagina [API-documentatie](/dev/docs) voor gedetailleerde informatie."
+      }
+    },
+    "oauth2": {
+      "title": "OAuth2-integratie",
+      "desteklenen-akislar": {
+        "title": "Ondersteunde flows",
+        "content": "- Authorization Code Flow - Implicit Flow"
+      },
+      "kapsamlar": {
+        "title": "Scopes",
+        "content": "- identify: Toegang tot gebruikersinformatie\n- guilds: Toegang tot serverlijst\n- messages: Berichten versturen"
+      },
+      "yetkilendirme": {
+        "title": "Autorisatie-URL",
+        "content": "Krijg gebruikerstoestemming via de /oauth2/authorize-pagina."
+      }
+    },
+    "create-bot": {
+      "title": "Hoe maak ik een bot?",
+      "adimlar": {
+        "title": "Stappen",
+        "content": "1. Ga naar het [Developer Portal](/dev)\n2. Klik op de knop \"Nieuwe applicatie\"\n3. Voer de applicatienaam in\n4. Maak een bot aan via het Bot-tabblad\n5. Kopieer uw Token"
+      },
+      "sunucuya-ekleme": {
+        "title": "Bot aan server toevoegen",
+        "content": "1. Ga naar het OAuth2-tabblad\n2. Selecteer de vereiste machtigingen\n3. Nodig de bot uit met de gegenereerde URL"
+      },
+      "onemli": {
+        "title": "Belangrijk",
+        "content": "Deel uw Token nooit en bewaar deze veilig!"
+      }
+    },
+    "bot-permissions": {
+      "title": "Botmachtigingen",
+      "temel-izinler": {
+        "title": "Basismachtigingen",
+        "content": "- Berichten lezen/versturen\n- Kanalen bekijken\n- Reacties toevoegen"
+      },
+      "yonetim-izinleri": {
+        "title": "Beheermachtigingen",
+        "content": "- Berichten verwijderen\n- Ledenbeheer\n- Kanaalbeheer"
+      },
+      "ozel-izinler": {
+        "title": "Speciale machtigingen",
+        "content": "- Beheerder (alle machtigingen)\n- Webhookbeheer\n\nVolg het principe van minimale rechten - vraag alleen de machtigingen aan die u nodig hebt."
+      }
+    }
+  },
+  "soundboard": {
+    "name": "Sound name",
+    "emoji": "Emoji (optional)",
+    "tooLarge": "Audio file must be at most 512 KB",
+    "imageTooLarge": "Image must be at most 512 KB",
+    "imageFormat": "Only PNG, JPG, GIF or WebP",
+    "unreadable": "Could not read audio file",
+    "tooLong": "Audio must be at most 5 seconds",
+    "added": "Sound added",
+    "pick": "Choose audio file",
+    "image": "Image",
+    "addTitle": "Add sound",
+    "addDescription": "At most 5 seconds, 512 KB. An image will appear above your tile during playback.",
+    "add": "Add",
+    "empty": "No sounds yet.",
+    "emptyManage": "No sounds yet — use “Add” to upload the first one."
+  }
+}

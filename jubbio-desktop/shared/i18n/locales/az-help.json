@@ -1,0 +1,426 @@
+{
+  "general": {
+    "what-is-jubbio": {
+      "title": "Jubbio nədir?",
+      "giris": {
+        "title": "Giriş",
+        "content": "Jubbio, dostlarınızla səsli, videolu və yazılı ünsiyyət qurmağınızı təmin edən müasir bir ünsiyyət platformasıdır. Oyunçular, icmalar və dost qrupları üçün ideal bir ünsiyyət həllidir."
+      },
+      "temel-ozellikler": {
+        "title": "Əsas Xüsusiyyətlər",
+        "content": "- Ani mesajlaşma\n- Səsli və videolu zənglər\n- Server və kanal sistemi\n- Fayl paylaşımı\n- Fərdiləşdirilə bilən profillər"
+      }
+    },
+    "create-account": {
+      "title": "Hesab necə yarada bilərəm?",
+      "adimlar": {
+        "title": "Qeydiyyat Addımları",
+        "content": "1. jubbio.com ünvanına daxil olun\n2. \"Qeydiyyat\" düyməsinə klikləyin\n3. E-poçt ünvanınızı daxil edin\n4. İstifadəçi adı və şifrə təyin edin\n5. E-poçt doğrulamasını tamamlayın"
+      },
+      "onemli-not": {
+        "title": "Vacib Qeyd",
+        "content": "Hesabınız hazırdır! Artıq dostlarınızı əlavə edə və serverlərə qoşula bilərsiniz. Xidmətdən istifadə etmək üçün ən azı 13 yaşında olmalısınız."
+      }
+    },
+    "download-app": {
+      "title": "Tətbiqi necə yükləyə bilərəm?",
+      "masaustu": {
+        "title": "Masaüstü",
+        "content": "Windows, macOS və Linux üçün [yükləmə səhifəmizdən](/download) tətbiqi yükləyə bilərsiniz."
+      },
+      "mobil": {
+        "title": "Mobil",
+        "content": "- iOS üçün App Store-dan\n- Android üçün Google Play Store-dan"
+      },
+      "web": {
+        "title": "Web",
+        "content": "İstənilən brauzerdən jubbio.com/app ünvanından istifadə edə bilərsiniz."
+      }
+    },
+    "messaging-features": {
+      "title": "Mesajlaşma xüsusiyyətləri",
+      "metin-bicimlendirme": {
+        "title": "Mətn Formatlaması",
+        "content": "- **Qalın** yazı üçün **mətn**\n- *Kursiv* üçün *mətn*"
+      },
+      "medya-paylasimi": {
+        "title": "Media Paylaşımı",
+        "content": "- Şəkil, video və fayl göndərmə\n- GIF dəstəyi (Tenor inteqrasiyası)\n- Emoji və xüsusi emojilər"
+      },
+      "diger-ozellikler": {
+        "title": "Digər Xüsusiyyətlər",
+        "content": "- Mesaj redaktə etmə və silmə\n- Cavablama və sitat gətirmə\n- Mesaj reaksiyaları"
+      }
+    },
+    "voice-video": {
+      "title": "Səsli və videolu zənglər",
+      "sesli-gorusme": {
+        "title": "Səsli Zəng",
+        "content": "- Kristal aydınlığında səs keyfiyyəti\n- Səs-küy aradan qaldırma\n- Mikrofon həssaslığı tənzimləməsi"
+      },
+      "goruntulu-gorusme": {
+        "title": "Videolu Zəng",
+        "content": "- HD video keyfiyyəti\n- Ekran paylaşımı"
+      },
+      "grup-gorusmeleri": {
+        "title": "Qrup Zəngləri",
+        "content": "- Eyni anda bir neçə nəfərlə zəng\n- Server səsli kanalları"
+      }
+    }
+  },
+  "account": {
+    "edit-profile": {
+      "title": "Profilimi necə redaktə edərəm?",
+      "adimlar": {
+        "title": "Addımlar",
+        "content": "1. Sol altdakı istifadəçi parametrləri ikonuna klikləyin\n2. \"Profil\" bölməsinə keçin\n3. Redaktə etmək istədiyiniz sahəni seçin"
+      },
+      "duzenlenebilir-alanlar": {
+        "title": "Redaktə Edilə Bilən Sahələr",
+        "content": "- Profil şəkli (maksimum 10MB)\n- Üz qabığı şəkli (1920×480 tövsiyə olunur)\n- Görünən ad\n- Haqqımda bölməsi"
+      },
+      "desteklenen-formatlar": {
+        "title": "Dəstəklənən Formatlar",
+        "content": "JPG, JPEG, PNG və WebP formatları qəbul edilir. Dəyişikliklərinizi saxlamaq üçün \"Saxla\" düyməsinə klikləyin."
+      }
+    },
+    "change-username": {
+      "title": "İstifadəçi adımı necə dəyişdirərəm?",
+      "adimlar": {
+        "title": "Addımlar",
+        "content": "1. Parametrlər > Profil bölməsinə keçin\n2. İstifadəçi adı sahəsinin yanındakı \"Redaktə et\" düyməsinə klikləyin\n3. Yeni istifadəçi adınızı daxil edin\n4. Şifrənizi təsdiqləyin"
+      },
+      "kurallar": {
+        "title": "İstifadəçi Adı Qaydaları",
+        "content": "- Yalnız kiçik hərf, rəqəm və alt xətt istifadə edilə bilər\n- Boşluq və xüsusi simvollar istifadə edilə bilməz\n- İstifadəçi adı unikal olmalıdır"
+      }
+    },
+    "privacy-settings": {
+      "title": "Məxfilik parametrlərim",
+      "dm-izinleri": {
+        "title": "Birbaşa Mesajlara İcazə Ver",
+        "content": "- Hamı\n- Yalnız dostlar\n- Heç kim"
+      },
+      "veri-gizliligi": {
+        "title": "Məlumat Məxfiliyi",
+        "content": "- Analitik izləmə açma/bağlama\n- Marketinq e-poçtları açma/bağlama"
+      },
+      "veri-indirme": {
+        "title": "Məlumatlarınızı Yükləyin",
+        "content": "Parametrlər > Məxfilik & Təhlükəsizlik bölməsindən bütün şəxsi məlumatlarınızı JSON formatında yükləyə bilərsiniz."
+      }
+    },
+    "block-user": {
+      "title": "Birini necə bloklayaram?",
+      "adimlar": {
+        "title": "Addımlar",
+        "content": "1. İstifadəçinin profilinə klikləyin\n2. Üç nöqtə menyusunu açın\n3. \"Blokla\" seçimini klikləyin"
+      },
+      "engelleme-etkileri": {
+        "title": "Bloklama Nə Edir?",
+        "content": "- Bloklanan şəxs sizə mesaj göndərə bilməz\n- Sizi dost kimi əlavə edə bilməz\n- Ortaq serverlərdə mesajları gizlədilir\n\nBloku aradan qaldırmaq üçün eyni addımları izləyin."
+      }
+    },
+    "delete-account": {
+      "title": "Hesabımı necə silə bilərəm?",
+      "adimlar": {
+        "title": "Addımlar",
+        "content": "1. Parametrlər > Məxfilik & Təhlükəsizlik bölməsinə keçin\n2. Səhifənin altındakı \"Hesabımı Sil\" düyməsinə klikləyin\n3. Şifrənizi daxil edin və təsdiqləyin\n4. 2FA aktivdirsə doğrulama kodunu daxil edin"
+      },
+      "onemli-uyarilar": {
+        "title": "Vacib Xəbərdarlıqlar",
+        "content": "- Bu əməliyyat geri qaytarıla bilməz\n- Bütün məlumatlarınız həmişəlik silinəcək\n- Aktiv abunəlikləriniz ləğv ediləcək\n- Sahib olduğunuz serverlər silinəcək və ya ötürüləcək\n\nƏtraflı məlumat üçün [Hesab Silmə Siyasəti](/account-deletion) səhifəsinə baxın."
+      }
+    },
+    "verify-email": {
+      "title": "E-poçt ünvanımı necə doğrulayaram?",
+      "adimlar": {
+        "title": "Addımlar",
+        "content": "1. Parametrlər > Profil bölməsinə keçin\n2. E-poçt sahəsində \"Doğrulanmamış\" etiketi görünürsə\n3. \"Doğrula\" düyməsinə klikləyin\n4. E-poçtunuza gələn doğrulama linkinə klikləyin"
+      },
+      "sorun-giderme": {
+        "title": "E-poçt Gəlmədi?",
+        "content": "- Spam/lazımsız qovluğunu yoxlayın\n- Bir neçə dəqiqə gözləyin və yenidən cəhd edin"
+      }
+    }
+  },
+  "friends-servers": {
+    "add-friend": {
+      "title": "Dost necə əlavə edərəm?",
+      "kullanici-adi-ile": {
+        "title": "İstifadəçi Adı ilə",
+        "content": "1. Dostlar bölməsinə keçin\n2. \"Dost Əlavə Et\" düyməsinə klikləyin\n3. İstifadəçi adını daxil edin"
+      },
+      "profil-uzerinden": {
+        "title": "Profil Üzərindən",
+        "content": "1. İstifadəçinin profilinə klikləyin\n2. \"Dost Əlavə Et\" düyməsinə klikləyin"
+      },
+      "onerilen-arkadaslar": {
+        "title": "Təklif Olunan Dostlar",
+        "content": "Ana səhifədə ortaq serverlərdəki şəxslər təklif olunur. Dostluq istəyi qəbul edildikdə bildiriş alacaqsınız."
+      }
+    },
+    "manage-friends": {
+      "title": "Dost siyahımı necə idarə edərəm?",
+      "goruntuleme": {
+        "title": "Dostları Görüntüləmə",
+        "content": "- Sol menyudan Dostlar bölməsinə klikləyin\n- Onlayn, hamısı və ya gözləyən istəkləri filtrləyin"
+      },
+      "silme": {
+        "title": "Dostu Silmə",
+        "content": "1. Dostun üzərinə sağ klikləyin\n2. \"Dostluqdan Çıxar\" seçimini klikləyin"
+      },
+      "dm-baslatma": {
+        "title": "DM Başlatma",
+        "content": "- Dostunuza klikləyərək birbaşa mesaj başlada bilərsiniz\n- Qrup DM yaradaraq bir neçə nəfərlə söhbət edə bilərsiniz"
+      }
+    },
+    "create-server": {
+      "title": "Server necə yaradaram?",
+      "adimlar": {
+        "title": "Addımlar",
+        "content": "1. Sol menyudakı \"+\" düyməsinə klikləyin\n2. \"Server Yarat\" seçimini seçin\n3. Server adını və ikonunu təyin edin"
+      },
+      "sunucu-ayarlari": {
+        "title": "Server Parametrləri",
+        "content": "- Mətn və səsli kanallar yaradın\n- Kateqoriyalar ilə kanalları təşkil edin\n- Rollar və icazələr təyin edin\n- Dəvət linki yaradın\n\nServeriniz hazırdır! Dostlarınızı dəvət edə bilərsiniz."
+      }
+    },
+    "join-server": {
+      "title": "Serverə necə qoşularam?",
+      "davet-linki": {
+        "title": "Dəvət Linki ilə",
+        "content": "1. Dəvət linkinə klikləyin\n2. \"Serverə Qoşul\" düyməsinə klikləyin"
+      },
+      "sunucu-kesfet": {
+        "title": "Server Kəşf Et",
+        "content": "1. Sol menyudakı pusula ikonuna klikləyin\n2. Kateqoriyalara göz gəzdirin\n3. Maraqlandığınız serverə qoşulun"
+      },
+      "not": {
+        "title": "Qeyd",
+        "content": "Bəzi serverlər qoşulmaq üçün təsdiq tələb edə bilər."
+      }
+    },
+    "server-roles": {
+      "title": "Rollar və icazələr necə işləyir?",
+      "rol-olusturma": {
+        "title": "Rol Yaratma",
+        "content": "1. Server Parametrləri > Rollar bölməsinə keçin\n2. \"Rol Yarat\" düyməsinə klikləyin\n3. Rol adını və rəngini təyin edin\n4. İcazələri tənzimləyin"
+      },
+      "yaygin-izinler": {
+        "title": "Ümumi İcazələr",
+        "content": "- Mesaj göndərmə/silmə\n- Kanal idarəetməsi\n- Üzv idarəetməsi\n- Administrator səlahiyyətləri"
+      },
+      "ozel-izinler": {
+        "title": "Xüsusi İcazələr",
+        "content": "- Administrator (bütün icazələr)\n- Webhook idarəetməsi\n\nRollar iyerarxik işləyir - yuxarı rollar aşağı rolların səlahiyyətlərini ləğv edə bilər."
+      }
+    }
+  },
+  "security": {
+    "change-password": {
+      "title": "Şifrəmi necə dəyişdirərəm?",
+      "adimlar": {
+        "title": "Addımlar",
+        "content": "1. Parametrlər > Məxfilik & Təhlükəsizlik bölməsinə keçin\n2. \"Şifrəni Dəyişdir\" düyməsinə klikləyin\n3. Cari şifrənizi daxil edin\n4. Yeni şifrənizi iki dəfə daxil edin\n5. 2FA aktivdirsə doğrulama kodunu daxil edin"
+      },
+      "guclu-sifre": {
+        "title": "Güclü Şifrə Tələbləri",
+        "content": "- Ən azı 8 simvol\n- Böyük və kiçik hərflər\n- Ən azı bir rəqəm\n- Ən azı bir xüsusi simvol"
+      },
+      "not": {
+        "title": "Qeyd",
+        "content": "Şifrəni dəyişdirdikdən sonra yenidən daxil olmalısınız."
+      }
+    },
+    "forgot-password": {
+      "title": "Şifrəmi unutdum",
+      "adimlar": {
+        "title": "Addımlar",
+        "content": "1. Giriş səhifəsində \"Şifrəmi Unutdum\" linkinə klikləyin\n2. Qeydiyyatlı e-poçt ünvanınızı daxil edin\n3. E-poçtunuza gələn sıfırlama linkinə klikləyin\n4. Yeni şifrənizi təyin edin"
+      },
+      "sorun-giderme": {
+        "title": "E-poçt Gəlmədi?",
+        "content": "- Spam/lazımsız qovluğunu yoxlayın\n- Doğru e-poçt ünvanını daxil etdiyinizdən əmin olun\n- Bir neçə dəqiqə gözləyin və yenidən cəhd edin"
+      }
+    },
+    "enable-2fa": {
+      "title": "2FA necə aktivləşdirərəm?",
+      "uygulama-ile": {
+        "title": "Tətbiq ilə Quraşdırma",
+        "content": "1. Parametrlər > Məxfilik & Təhlükəsizlik bölməsinə keçin\n2. \"İki Faktorlu Kimlik Doğrulama\" düyməsinə klikləyin\n3. \"Tətbiq\" seçimini seçin\n4. Authenticator tətbiqinizlə QR kodu skan edin\n5. Yaradılan 6 rəqəmli kodu daxil edin"
+      },
+      "eposta-ile": {
+        "title": "E-poçt ilə Quraşdırma",
+        "content": "1. \"E-poçt\" seçimini seçin\n2. E-poçtunuza gələn kodu daxil edin"
+      },
+      "onerilen-uygulamalar": {
+        "title": "Tövsiyə Olunan Tətbiqlər",
+        "content": "- Google Authenticator\n- Microsoft Authenticator\n- Authy\n\nVacib: Ehtiyat kodlarınızı təhlükəsiz bir yerdə saxlayın!"
+      }
+    },
+    "backup-codes": {
+      "title": "Ehtiyat kodlar nədir?",
+      "goruntuleme": {
+        "title": "Ehtiyat Kodları Görüntüləmə",
+        "content": "1. Parametrlər > Məxfilik & Təhlükəsizlik bölməsinə keçin\n2. \"Ehtiyat Kodları Görüntülə\" düyməsinə klikləyin\n3. Şifrənizi və 2FA kodunuzu təsdiqləyin"
+      },
+      "kullanim": {
+        "title": "İstifadə",
+        "content": "- Hər kod yalnız bir dəfə istifadə edilə bilər\n- Kodları təhlükəsiz bir yerdə saxlayın\n- Kodlar bitdikdə yenilərini yarada bilərsiniz"
+      },
+      "uyari": {
+        "title": "Xəbərdarlıq",
+        "content": "Ehtiyat kodlarınızı heç kimlə paylaşmayın!"
+      }
+    },
+    "device-management": {
+      "title": "Cihaz idarəetməsi",
+      "aktif-oturumlar": {
+        "title": "Aktiv Sessiyaları Görüntüləmə",
+        "content": "1. Parametrlər > Məxfilik & Təhlükəsizlik bölməsinə keçin\n2. \"Cihaz İdarəetməsi\" bölməsini açın\n3. Bütün aktiv sessiyaları görün"
+      },
+      "oturum-sonlandirma": {
+        "title": "Sessiyanı Sonlandırma",
+        "content": "- Tək bir cihazı sonlandırmaq üçün yanındakı düyməyə klikləyin\n- Bütün cihazlardan çıxış etmək üçün \"Hamısını Sonlandır\" düyməsini istifadə edin"
+      },
+      "supheli-aktivite": {
+        "title": "Şübhəli Fəaliyyət",
+        "content": "Tanımadığınız bir cihaz görsəniz dərhal şifrənizi dəyişdirin və 2FA-nı aktivləşdirin."
+      }
+    }
+  },
+  "technical": {
+    "connection-issues": {
+      "title": "Bağlantı problemləri yaşayıram",
+      "temel-kontroller": {
+        "title": "Əsas Yoxlamalar",
+        "content": "1. İnternet bağlantınızı yoxlayın\n2. Tətbiqi yenidən başladın\n3. Cihazınızı yenidən başladın"
+      },
+      "gelismis-cozumler": {
+        "title": "Qabaqcıl Həllər",
+        "content": "- DNS parametrlərini dəyişdirin (8.8.8.8 və ya 1.1.1.1)\n- VPN istifadə edirsinizsə deaktiv edin\n- Firewall parametrlərini yoxlayın\n- Tətbiqi yenidən quraşdırın\n\nProblem davam edərsə dəstək komandamızla əlaqə saxlayın."
+      }
+    },
+    "slow-performance": {
+      "title": "Tətbiq yavaş işləyir",
+      "uygulama-ayarlari": {
+        "title": "Tətbiq Parametrləri",
+        "content": "1. Brauzer keşini təmizləyin\n2. Arxa planda işləyən tətbiqləri bağlayın\n3. Brauzer istifadə edirsinizsə tab sayını azaldın"
+      },
+      "ag-optimizasyonu": {
+        "title": "Şəbəkə Optimallaşdırması",
+        "content": "- Kabel bağlantısını üstün tutun\n- Router-inizi yenidən başladın\n- İnternet sürətinizi test edin"
+      }
+    },
+    "audio-issues": {
+      "title": "Səs problemləri",
+      "mikrofon-calismiyor": {
+        "title": "Mikrofon İşləmir",
+        "content": "1. Brauzer/tətbiq icazələrini yoxlayın\n2. Doğru mikrofonu seçdiyinizdən əmin olun\n3. Mikrofon testini aparın\n4. Mikrofon həssaslığını tənzimləyin"
+      },
+      "ses-duyulmuyor": {
+        "title": "Səs Eşidilmir",
+        "content": "1. Çıxış cihazını yoxlayın\n2. Səs səviyyəsini yoxlayın\n3. İstifadəçinin səssizə alınmadığından əmin olun"
+      },
+      "ses-kalitesi": {
+        "title": "Səs Keyfiyyəti Aşağıdır",
+        "content": "- İnternet bağlantınızı yoxlayın\n- Mikrofon həssaslığını tənzimləyin"
+      }
+    },
+    "video-issues": {
+      "title": "Kamera problemləri",
+      "kamera-gorunmuyor": {
+        "title": "Kamera Görünmür",
+        "content": "1. Brauzer/tətbiq icazələrini yoxlayın\n2. Doğru kameranı seçin\n3. Başqa tətbiqlərin kameranı istifadə etmədiyindən əmin olun"
+      },
+      "goruntu-kalitesi": {
+        "title": "Görüntü Keyfiyyəti Aşağıdır",
+        "content": "- İşıqlandırmanı yaxşılaşdırın\n- İnternet sürətinizi test edin"
+      },
+      "ekran-paylasimi": {
+        "title": "Ekran Paylaşımı İşləmir",
+        "content": "- Brauzer icazələrini yoxlayın\n- Paylaşmaq istədiyiniz pəncərəni seçin"
+      }
+    }
+  },
+  "developers": {
+    "api-getting-started": {
+      "title": "API istifadəsinə başlama",
+      "baslangic": {
+        "title": "Başlanğıc",
+        "content": "1. [Tərtibatçı Portalına](/dev) daxil olun\n2. Yeni bir tətbiq yaradın\n3. Client ID və Secret əldə edin"
+      },
+      "temel-bilgiler": {
+        "title": "Əsas Məlumatlar",
+        "content": "- RESTful API strukturu\n- JSON formatında məlumat mübadiləsi\n- OAuth2 kimlik doğrulama"
+      },
+      "dokumantasyon": {
+        "title": "Sənədləşdirmə",
+        "content": "Ətraflı məlumat üçün [API Sənədləşdirməsi](/dev/docs) səhifəsini ziyarət edin."
+      }
+    },
+    "oauth2": {
+      "title": "OAuth2 inteqrasiyası",
+      "desteklenen-akislar": {
+        "title": "Dəstəklənən Axınlar",
+        "content": "- Authorization Code Flow\n- Implicit Flow"
+      },
+      "kapsamlar": {
+        "title": "Əhatə Dairələri (Scopes)",
+        "content": "- identify: İstifadəçi məlumatlarına giriş\n- guilds: Server siyahısına giriş\n- messages: Mesaj göndərmə"
+      },
+      "yetkilendirme": {
+        "title": "Yetkiləndirmə URL",
+        "content": "/oauth2/authorize səhifəsindən istifadəçi icazəsi alın."
+      }
+    },
+    "create-bot": {
+      "title": "Bot necə yaradaram?",
+      "adimlar": {
+        "title": "Addımlar",
+        "content": "1. [Tərtibatçı Portalına](/dev) daxil olun\n2. \"Yeni Tətbiq\" düyməsinə klikləyin\n3. Tətbiq adını daxil edin\n4. Bot bölməsindən bot yaradın\n5. Token-inizi kopyalayın"
+      },
+      "sunucuya-ekleme": {
+        "title": "Botu Serverə Əlavə Etmə",
+        "content": "1. OAuth2 bölməsinə keçin\n2. Lazımi icazələri seçin\n3. Yaradılan URL ilə botu dəvət edin"
+      },
+      "onemli": {
+        "title": "Vacib",
+        "content": "Token-inizi heç vaxt paylaşmayın və təhlükəsiz saxlayın!"
+      }
+    },
+    "bot-permissions": {
+      "title": "Bot icazələri",
+      "temel-izinler": {
+        "title": "Əsas İcazələr",
+        "content": "- Mesaj oxuma/göndərmə\n- Kanal görüntüləmə\n- Reaksiya əlavə etmə"
+      },
+      "yonetim-izinleri": {
+        "title": "İdarəetmə İcazələri",
+        "content": "- Mesaj silmə\n- Üzv idarəetməsi\n- Kanal idarəetməsi"
+      },
+      "ozel-izinler": {
+        "title": "Xüsusi İcazələr",
+        "content": "- Administrator (bütün icazələr)\n- Webhook idarəetməsi\n\nƏn az səlahiyyət prinsipi ilə işləyin - yalnız lazımi icazələri tələb edin."
+      }
+    }
+  },
+  "soundboard": {
+    "name": "Sound name",
+    "emoji": "Emoji (optional)",
+    "tooLarge": "Audio file must be at most 512 KB",
+    "imageTooLarge": "Image must be at most 512 KB",
+    "imageFormat": "Only PNG, JPG, GIF or WebP",
+    "unreadable": "Could not read audio file",
+    "tooLong": "Audio must be at most 5 seconds",
+    "added": "Sound added",
+    "pick": "Choose audio file",
+    "image": "Image",
+    "addTitle": "Add sound",
+    "addDescription": "At most 5 seconds, 512 KB. An image will appear above your tile during playback.",
+    "add": "Add",
+    "empty": "No sounds yet.",
+    "emptyManage": "No sounds yet — use “Add” to upload the first one."
+  }
+}

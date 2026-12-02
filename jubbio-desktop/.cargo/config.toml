@@ -1,0 +1,11 @@
+# Do not inherit the machine-wide sccache daemon: on this Windows installation
+# its socket is blocked (WSAEACCES/10013). Cargo's incremental cache stays enabled.
+[build]
+rustc-wrapper = ""
+
+# LiveKit's Windows libwebrtc archive uses the static MSVC runtime (/MT).
+# Match it in Rust and all C/C++ bridges to avoid LNK2038/LNK2005 CRT conflicts.
+[target.x86_64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"]
+# LLVM's linker is several times faster than MSVC's link.exe on these big debug binaries.
+linker = "rust-lld"

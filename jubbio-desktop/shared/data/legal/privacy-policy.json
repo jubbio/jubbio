@@ -1,0 +1,198 @@
+{
+  "title": "Gizlilik Politikası",
+  "description": "Jubbio olarak gizliliğinize önem veriyoruz. Bu sayfa, verilerinizi nasıl koruduğumuzu ve kullandığımızı açıklar.",
+  "lastUpdated": "1 Ocak 2026",
+  "icon": "privacy",
+  "sections": [
+    {
+      "id": "intro",
+      "title": "1. Giriş",
+      "content": [
+        {
+          "type": "paragraph",
+          "text": "Jubbio olarak kullanıcılarımızın gizliliğini korumayı öncelik olarak görüyoruz. Bu politika, hizmetlerimizi kullanırken hangi bilgilerin toplandığını ve nasıl kullanıldığını basit bir şekilde açıklar."
+        }
+      ]
+    },
+    {
+      "id": "data-collection",
+      "title": "2. Topladığımız Bilgiler",
+      "content": [
+        {
+          "type": "subsection",
+          "title": "Hesap Bilgileri (Zorunlu)",
+          "items": [
+            "E-posta adresi (güvenli ve şifreli şekilde saklanır)",
+            "Kullanıcı adı",
+            "Doğum tarihi (yaş doğrulama için)",
+            "Şifre (geri döndürülemez şekilde güvenli saklanır)"
+          ]
+        },
+        {
+          "type": "subsection",
+          "title": "Profil Bilgileri (İsteğe Bağlı)",
+          "items": [
+            "Görünen ad",
+            "Profil fotoğrafı",
+            "Biyografi"
+          ],
+          "note": "Bu bilgiler tamamen isteğe bağlıdır ve istediğiniz zaman değiştirebilir veya kaldırabilirsiniz."
+        },
+        {
+          "type": "subsection",
+          "title": "İletişim İçerikleri",
+          "items": [
+            "Mesajlar ve paylaşılan içerikler",
+            "Ses ve video görüşme verileri"
+          ],
+          "note": "Bu veriler yalnızca hizmetin sağlanması için kullanılır."
+        },
+        {
+          "type": "subsection",
+          "title": "Teknik Bilgiler",
+          "items": [
+            "Cihaz ve tarayıcı bilgileri",
+            "Yaklaşık konum (ülke/şehir düzeyinde)",
+            "Güvenlik amaçlı oturum bilgileri"
+          ],
+          "note": "Bu bilgiler platform güvenliği ve hizmet kalitesi için kullanılır."
+        }
+      ]
+    },
+    {
+      "id": "data-usage",
+      "title": "3. Bilgilerin Kullanımı",
+      "content": [
+        {
+          "type": "paragraph",
+          "text": "Topladığımız bilgileri şu amaçlarla kullanıyoruz:"
+        },
+        {
+          "type": "list",
+          "items": [
+            "Hesabınızı oluşturmak ve yönetmek",
+            "Mesajlaşma hizmetlerini sağlamak",
+            "Platform güvenliğini korumak",
+            "Hizmet kalitesini iyileştirmek"
+          ]
+        },
+        {
+          "type": "paragraph",
+          "text": "Verilerinizi reklam veya pazarlama amacıyla kullanmıyoruz."
+        }
+      ]
+    },
+    {
+      "id": "data-security",
+      "title": "4. Veri Güvenliği",
+      "content": [
+        {
+          "type": "paragraph",
+          "text": "Verilerinizi korumak için güçlü güvenlik önlemleri uyguluyoruz:"
+        },
+        {
+          "type": "list",
+          "items": [
+            "Şifreli veri iletimi (SSL/TLS)",
+            "E-posta adreslerinin şifreli depolanması",
+            "Güvenli şifre saklama",
+            "İki faktörlü kimlik doğrulama seçeneği",
+            "Düzenli güvenlik kontrolleri"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "data-sharing",
+      "title": "5. Veri Paylaşımı",
+      "content": [
+        {
+          "type": "paragraph",
+          "text": "Kişisel verilerinizi satmıyoruz. Yalnızca hizmetin sağlanması için gerekli olan teknik altyapı sağlayıcılarıyla (dosya depolama, e-posta gönderimi) sınırlı paylaşım yapılabilir."
+        }
+      ]
+    },
+    {
+      "id": "payment",
+      "title": "6. Ödeme Bilgileri",
+      "content": [
+        {
+          "type": "paragraph",
+          "text": "Ödeme işlemleri, yetkili ödeme hizmeti sağlayıcısı Paddle aracılığıyla gerçekleştirilir. Kredi kartı ve ödeme bilgileriniz doğrudan Paddle tarafından işlenir ve Jubbio tarafından saklanmaz."
+        },
+        {
+          "type": "paragraph",
+          "text": "Ödeme sürecinin tamamlanabilmesi için, işlemle sınırlı olmak üzere gerekli bazı bilgiler (ödeme tutarı, işlem zamanı, kullanıcıya ait teknik bilgiler) Paddle ile paylaşılabilir."
+        },
+        {
+          "type": "paragraph",
+          "text": "Jubbio, ödeme bilgilerinizi kendi sistemlerinde depolamaz veya işlemez."
+        }
+      ]
+    },
+    {
+      "id": "user-rights",
+      "title": "7. Haklarınız",
+      "content": [
+        {
+          "type": "paragraph",
+          "text": "Verileriniz üzerinde tam kontrole sahipsiniz:"
+        },
+        {
+          "type": "list",
+          "items": [
+            "Verilerinize erişebilir ve indirebilirsiniz",
+            "Bilgilerinizi düzeltebilirsiniz",
+            "Hesabınızı ve verilerinizi silebilirsiniz"
+          ]
+        },
+        {
+          "type": "link",
+          "text": "Hesap silme hakkında bilgi",
+          "href": "/account-deletion"
+        }
+      ]
+    },
+    {
+      "id": "cookies",
+      "title": "8. Çerezler",
+      "content": [
+        {
+          "type": "paragraph",
+          "text": "Oturum yönetimi ve güvenlik için temel çerezler kullanıyoruz. Reklam veya takip amaçlı çerez kullanmıyoruz."
+        },
+        {
+          "type": "link",
+          "text": "Çerez Politikası",
+          "href": "/cookie-policy"
+        }
+      ]
+    },
+    {
+      "id": "contact",
+      "title": "9. İletişim",
+      "content": [
+        {
+          "type": "paragraph",
+          "text": "Gizlilik ile ilgili sorularınız için bize ulaşabilirsiniz:"
+        },
+        {
+          "type": "info",
+          "items": [
+            { "label": "E-posta", "value": "privacy@jubbio.com", "link": "mailto:privacy@jubbio.com" }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "changes",
+      "title": "10. Güncellemeler",
+      "content": [
+        {
+          "type": "paragraph",
+          "text": "Bu politikayı zaman zaman güncelleyebiliriz. Önemli değişikliklerde sizi bilgilendiririz."
+        }
+      ]
+    }
+  ]
+}

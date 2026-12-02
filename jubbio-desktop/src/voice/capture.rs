@@ -1,0 +1,532 @@
+//! Native camera/desktop capture feeding LiveKit's I420 source. No WebView is involved.
+use livekit::webrtc::{
+    desktop_capturer::{DesktopCaptureSourceType, DesktopCapturer, DesktopCapturerOptions},
+    native::yuv_helper,
+    video_frame::{I420Buffer, VideoFrame, VideoRotation},
+    video_source::{native::NativeVideoSource, RtcVideoSource, VideoResolution},
+};
+use std::sync::{
+    atomic::{AtomicBool, Ordering},
+    Arc,
+};
+use std::time::{Duration, Instant};
+
+#[derive(Clone, Copy)]
+struct CaptureClock { origin: Instant, epoch_us: i64 }
+impl CaptureClock {
+    fn new() -> Self {
+        Self { origin: Instant::now(), epoch_us: std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_micros() as i64 }
+    }
+    fn timestamp_us(self) -> i64 { self.epoch_us.saturating_add(self.origin.elapsed().as_micros() as i64) }
+}
+
+/// Pace against absolute deadlines, so conversion/capture time does not accumulate as FPS drift.
+struct FramePacer { next: Instant, period: Duration }
+impl FramePacer {
+    fn new(fps: u32) -> Self { Self { next: Instant::now(), period: Duration::from_secs_f64(1.0 / fps.max(1) as f64) } }
+    fn wait(&mut self) {
+        self.next += self.period;
+        let now = Instant::now();
+        if self.next < now { self.next = now; }
+        std::thread::park_timeout(self.next.saturating_duration_since(now));
+    }
+}
+
+fn camera_mode_score(format: nokhwa::utils::CameraFormat, limits: VideoLimits) -> (u64, bool, u32, u8) {
+    use nokhwa::utils::FrameFormat;
+    let res = format.resolution();
+    let distance = u64::from(res.width().abs_diff(limits.width)) + u64::from(res.height().abs_diff(limits.height));
+    let smaller = res.width() < limits.width || res.height() < limits.height;
+    let format_cost = match format.format() { FrameFormat::NV12 => 0, FrameFormat::YUYV => 1, FrameFormat::RAWRGB | FrameFormat::RAWBGR => 2, _ => 3 };
+    (distance * if smaller { 2 } else { 1 }, format.frame_rate() < limits.fps, format.frame_rate().abs_diff(limits.fps), format_cost)
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Source {
+    Camera { id: String, name: String },
+    Screen { id: u64, name: String, window: bool },
+}
+impl Source {
+    pub fn screen(&self) -> bool {
+        matches!(self, Self::Screen { .. })
+    }
+    pub fn name(&self) -> &str {
+        match self {
+            Self::Camera { name, .. } | Self::Screen { name, .. } => name,
+        }
+    }
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct VideoLimits {
+    pub width: u32,
+    pub height: u32,
+    pub fps: u32,
+    pub bitrate: u32,
+}
+impl Default for VideoLimits {
+    fn default() -> Self {
+        Self {
+            width: 1280,
+            height: 720,
+            fps: 30,
+            bitrate: 2500,
+        }
+    }
+}
+impl VideoLimits {
+    pub fn new(w: i64, h: i64, fps: i64, bitrate: i64) -> Self {
+        let d = Self::default();
+        Self {
+            width: if w > 0 { w.clamp(2, 3840) as u32 } else { d.width },
+            height: if h > 0 { h.clamp(2, 2160) as u32 } else { d.height },
+            fps: if fps > 0 { fps.clamp(1, 60) as u32 } else { d.fps },
+            bitrate: if bitrate > 0 {
+                bitrate.clamp(64, 20000) as u32
+            } else {
+                d.bitrate
+            },
+        }
+    }
+    pub fn fit(&self, w: u32, h: u32) -> (u32, u32) {
+        let scale = (self.width as f64 / w.max(1) as f64)
+            .min(self.height as f64 / h.max(1) as f64)
+            .min(1.0);
+        (
+            ((w as f64 * scale) as u32 / 2 * 2).max(2),
+            ((h as f64 * scale) as u32 / 2 * 2).max(2),
+        )
+    }
+}
+pub fn sources() -> Vec<Source> {
+    let mut out = Vec::new();
+    if let Ok(cameras) = nokhwa::query(nokhwa::utils::ApiBackend::Auto) {
+        out.extend(cameras.into_iter().map(|c| Source::Camera {
+            id: c.index().to_string(),
+            name: c.human_name().to_string(),
+        }));
+    }
+    // Virtual cameras (OBS, AMD Privacy View, capture cards) are DirectShow filters that Media Foundation never lists.
+    #[cfg(windows)]
+    for name in super::dshow::list() {
+        if !out.iter().any(|source| matches!(source, Source::Camera { name: known, .. } if *known == name)) {
+            out.push(Source::Camera { id: format!("dshow:{name}"), name });
+        }
+    }
+    for window in [false, true] {
+        let options = DesktopCapturerOptions::new(if window {
+            DesktopCaptureSourceType::Window
+        } else {
+            DesktopCaptureSourceType::Screen
+        });
+        if let Some(capturer) = DesktopCapturer::new(options) {
+            out.extend(
+                capturer
+                    .get_source_list()
+                    .into_iter()
+                    .enumerate()
+                    .map(|(i, s)| Source::Screen {
+                        id: s.id(),
+                        name: if s.title().is_empty() {
+                            format!("{} {}", crate::i18n::tr("voice.screenShare.screens"), i + 1)
+                        } else {
+                            s.title()
+                        },
+                        window,
+                    }),
+            );
+        }
+    }
+    out
+}
+/// A downscaled BGRA still of a screen or window, drawn on the source picker tile (the web shows `thumbnail`).
+pub struct Thumb {
+    pub width: u32,
+    pub height: u32,
+    pub bgra: Vec<u8>,
+}
+
+const THUMB_WIDTH: u32 = 400;
+
+/// One still frame of a desktop source, shrunk to `THUMB_WIDTH`. Blocking: call from a worker thread only.
+fn thumbnail(window: bool, id: u64) -> Option<Thumb> {
+    use std::sync::Mutex;
+    let mut capturer = DesktopCapturer::new(DesktopCapturerOptions::new(if window {
+        DesktopCaptureSourceType::Window
+    } else {
+        DesktopCaptureSourceType::Screen
+    }))?;
+    let selected = capturer.get_source_list().into_iter().find(|s| s.id() == id)?;
+    let still: Arc<Mutex<Option<(u32, u32, Vec<u8>)>>> = Arc::new(Mutex::new(None));
+    let sink = still.clone();
+    capturer.start_capture(Some(selected), move |frame| {
+        if let Ok(frame) = frame {
+            let (w, h, stride) = (frame.width(), frame.height(), frame.stride() as usize);
+            if w <= 0 || h <= 0 || stride < w as usize * 4 {
+                return;
+            }
+            let data = frame.data();
+            let mut packed = Vec::with_capacity(w as usize * h as usize * 4);
+            for row in 0..h as usize {
+                packed.extend_from_slice(&data[row * stride..row * stride + w as usize * 4]);
+            }
+            *sink.lock().unwrap() = Some((w as u32, h as u32, packed));
+        }
+    });
+    for _ in 0..10 {
+        capturer.capture_frame();
+        if still.lock().unwrap().is_some() {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(40));
+    }
+    let (w, h, packed) = still.lock().unwrap().take()?;
+    let full = image::RgbaImage::from_raw(w, h, packed)?;
+    let target_w = THUMB_WIDTH.min(w);
+    let target_h = ((h as f64 * target_w as f64 / w as f64).round() as u32).max(1);
+    // channel order is irrelevant to the resampling, the bytes stay BGRA
+    let small = image::imageops::thumbnail(&full, target_w, target_h);
+    Some(Thumb { width: target_w, height: target_h, bgra: small.into_raw() })
+}
+
+/// Hands each screen and window still to `deliver` as it is captured (screens first, the quick ones).
+pub fn thumbnails(mut deliver: impl FnMut(String, Thumb)) {
+    for window in [false, true] {
+        let Some(capturer) = DesktopCapturer::new(DesktopCapturerOptions::new(if window {
+            DesktopCaptureSourceType::Window
+        } else {
+            DesktopCaptureSourceType::Screen
+        })) else {
+            continue;
+        };
+        let ids: Vec<u64> = capturer.get_source_list().into_iter().map(|s| s.id()).collect();
+        drop(capturer);
+        for id in ids {
+            if let Some(thumb) = thumbnail(window, id) {
+                deliver(format!("screen:{window}:{id}"), thumb);
+            }
+        }
+    }
+}
+
+/// The size and rate of the frames a capture really delivers (after the policy scaling), read once a second.
+pub struct Live {
+    height: std::sync::atomic::AtomicU32,
+    fps: std::sync::atomic::AtomicU32,
+    frames: std::sync::atomic::AtomicU32,
+    window: std::sync::Mutex<Instant>,
+}
+
+impl Live {
+    fn new() -> Arc<Self> {
+        Arc::new(Self { height: Default::default(), fps: Default::default(), frames: Default::default(), window: std::sync::Mutex::new(Instant::now()) })
+    }
+    fn record(&self, height: u32) {
+        self.height.store(height, Ordering::Relaxed);
+        let frames = self.frames.fetch_add(1, Ordering::Relaxed) + 1;
+        let mut window = self.window.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let elapsed = window.elapsed();
+        if elapsed >= Duration::from_secs(1) {
+            self.fps.store((frames as f64 / elapsed.as_secs_f64()).round() as u32, Ordering::Relaxed);
+            self.frames.store(0, Ordering::Relaxed);
+            *window = Instant::now();
+        }
+    }
+}
+
+pub struct Capture {
+    live: Arc<Live>,
+    stop: Arc<AtomicBool>,
+    worker: Option<std::thread::JoinHandle<()>>,
+    source: NativeVideoSource,
+    #[cfg(windows)]
+    camera_cancel: nokhwa_bindings_windows::wmf::ReadCancellation,
+}
+impl Capture {
+    pub fn source(&self) -> RtcVideoSource {
+        RtcVideoSource::Native(self.source.clone())
+    }
+    pub fn resolution(&self) -> VideoResolution { self.source.video_resolution() }
+    /// `(height, frames per second)` of what is being captured right now.
+    pub fn live(&self) -> (u32, u32) {
+        (self.live.height.load(Ordering::Relaxed), self.live.fps.load(Ordering::Relaxed))
+    }
+    pub fn finished(&self) -> bool {
+        self.worker.as_ref().is_none_or(|w| w.is_finished())
+    }
+    /// Release the device before opening its replacement, without blocking the media actor.
+    pub async fn shutdown(&mut self) {
+        self.stop.store(true, Ordering::Release);
+        #[cfg(windows)]
+        self.camera_cancel.cancel();
+        if let Some(worker) = self.worker.take() {
+            worker.thread().unpark();
+            let _ = tokio::task::spawn_blocking(move || worker.join()).await;
+        }
+    }
+}
+impl Drop for Capture {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::Release);
+        #[cfg(windows)]
+        self.camera_cancel.cancel();
+        if let Some(worker) = self.worker.take() {
+            worker.thread().unpark();
+            let _ = worker.join();
+        }
+    }
+}
+pub async fn start(selection: Source, limits: VideoLimits) -> Result<Capture, ()> {
+    let source = NativeVideoSource::new(
+        VideoResolution {
+            width: limits.width,
+            height: limits.height,
+        },
+        selection.screen(),
+    );
+    let stop = Arc::new(AtomicBool::new(false));
+    let (ready, started) = tokio::sync::oneshot::channel();
+    let (source_worker, stop_worker) = (source.clone(), stop.clone());
+    let live = Live::new();
+    let live_worker = live.clone();
+    #[cfg(windows)]
+    let camera_cancel = nokhwa_bindings_windows::wmf::ReadCancellation::new();
+    #[cfg(windows)]
+    let worker_cancel = camera_cancel.clone();
+    let worker = std::thread::Builder::new()
+        .name("jubbio-capture".into())
+        .spawn(move || {
+            #[cfg(windows)]
+            let _read_scope = worker_cancel.enter();
+            if stop_worker.load(Ordering::Acquire) { return; }
+            let mut ready = Some(ready);
+            // Match the SDK's startup keepalive epoch, then advance monotonically.
+            let origin = CaptureClock::new();
+            let mut pacer = FramePacer::new(limits.fps);
+            match selection {
+                Source::Camera { id, .. } => {
+                    #[cfg(windows)]
+                    if let Some(name) = id.strip_prefix("dshow:") {
+                        eprintln!("voice: opening DirectShow camera {name:?} at {}x{}", limits.width, limits.height);
+                        let Some(mut camera) = super::dshow::Camera::open(name, limits.width, limits.height, limits.fps) else {
+                            eprintln!("voice: DirectShow camera {name:?} could not be opened");
+                            return;
+                        };
+                        while !stop_worker.load(Ordering::Acquire) {
+                            if let Some(frame) = camera.frame() {
+                                push(&source_worker, &live_worker, frame.pixels, frame.width, frame.height, frame.stride, PixelFormat::Bgr24 { bottom_up: frame.bottom_up }, limits, origin);
+                                if let Some(ready) = ready.take() {
+                                    let _ = ready.send(());
+                                }
+                            }
+                            pacer.wait();
+                        }
+                        return;
+                    }
+                    use nokhwa::{
+                        pixel_format::RgbFormat,
+                        utils::{
+                            CameraIndex, FrameFormat, RequestedFormat, RequestedFormatType,
+                        },
+                        Camera,
+                    };
+                    let index = id
+                        .parse::<u32>()
+                        .map(CameraIndex::Index)
+                        .unwrap_or(CameraIndex::String(id));
+                    let supported = [FrameFormat::NV12, FrameFormat::YUYV, FrameFormat::MJPEG, FrameFormat::RAWRGB, FrameFormat::RAWBGR];
+                    let requested = RequestedFormat::with_formats(RequestedFormatType::None, &supported);
+                    let Ok(mut camera) = Camera::new(index, requested) else {
+                        return;
+                    };
+                    let mut formats = camera.compatible_camera_formats().unwrap_or_default();
+                    formats.retain(|format| supported.contains(&format.format()));
+                    formats.sort_by_key(|format| camera_mode_score(*format, limits));
+                    let mut opened = false;
+                    for format in formats.into_iter().take(12) {
+                        let request = RequestedFormat::with_formats(RequestedFormatType::Exact(format), &supported);
+                        if camera.set_camera_requset(request).is_ok() && camera.open_stream().is_ok() { opened = true; break; }
+                        let _ = camera.stop_stream();
+                    }
+                    if !opened {
+                        return;
+                    }
+                    eprintln!("voice: camera negotiated {} (requested {}x{} @ {} fps)", camera.camera_format(), limits.width, limits.height, limits.fps);
+                    while !stop_worker.load(Ordering::Acquire) {
+                        let Ok(frame) = camera.frame() else { break };
+                        let res = frame.resolution();
+                        let direct = match frame.source_frame_format() {
+                            FrameFormat::NV12 => Some((PixelFormat::Nv12, res.width())),
+                            FrameFormat::YUYV => Some((PixelFormat::Yuy2, res.width() * 2)),
+                            FrameFormat::RAWRGB => Some((PixelFormat::Rgb24, res.width() * 3)),
+                            FrameFormat::RAWBGR => Some((PixelFormat::Bgr24 { bottom_up: false }, res.width() * 3)),
+                            _ => None,
+                        };
+                        if let Some((format, stride)) = direct {
+                            push(&source_worker, &live_worker, frame.buffer(), res.width(), res.height(), stride, format, limits, origin);
+                        } else {
+                        let Ok(rgb) = frame.decode_image::<RgbFormat>() else {
+                            break;
+                        };
+                        let (w, h) = (rgb.width(), rgb.height());
+                        push(&source_worker, &live_worker, rgb.as_raw(), w, h, w * 3, PixelFormat::Rgb24, limits, origin);
+                        }
+                        if let Some(ready) = ready.take() {
+                            let _ = ready.send(());
+                        }
+                        pacer.wait();
+                    }
+                    let _ = camera.stop_stream();
+                }
+                Source::Screen { id, window, .. } => {
+                    let mut options = DesktopCapturerOptions::new(if window {
+                        DesktopCaptureSourceType::Window
+                    } else {
+                        DesktopCaptureSourceType::Screen
+                    });
+                    options.set_include_cursor(true);
+                    let Some(mut capturer) = DesktopCapturer::new(options) else {
+                        return;
+                    };
+                    let Some(selected) = capturer.get_source_list().into_iter().find(|s| s.id() == id) else {
+                        return;
+                    };
+                    let failed = Arc::new(AtomicBool::new(false));
+                    let capture_failed = failed.clone();
+                    capturer.start_capture(Some(selected), move |frame| match frame {
+                        Ok(frame) => {
+                            if frame.width() <= 0 || frame.height() <= 0 {
+                                return;
+                            }
+                            push(&source_worker, &live_worker,
+                                frame.data(),
+                                frame.width() as u32,
+                                frame.height() as u32,
+                                frame.stride(),
+                                PixelFormat::Bgra,
+                                limits,
+                                origin,
+                            );
+                            if let Some(ready) = ready.take() {
+                                let _ = ready.send(());
+                            }
+                        }
+                        Err(livekit::webrtc::desktop_capturer::CaptureError::Permanent) => {
+                            capture_failed.store(true, Ordering::Release);
+                        }
+                        _ => {}
+                    });
+                    while !stop_worker.load(Ordering::Acquire) && !failed.load(Ordering::Acquire) {
+                        capturer.capture_frame();
+                        pacer.wait();
+                    }
+                }
+            }
+        })
+        .map_err(|_| ())?;
+    // This guard stops the device even when startup is cancelled or times out.
+    let capture = Capture {
+        live,
+        stop,
+        worker: Some(worker),
+        source,
+        #[cfg(windows)]
+        camera_cancel,
+    };
+    tokio::time::timeout(Duration::from_secs(10), started)
+        .await
+        .map_err(|_| eprintln!("voice: the capture source delivered no frame within 10 s"))?
+        .map_err(|_| eprintln!("voice: the capture source stopped before its first frame"))?;
+    Ok(capture)
+}
+#[derive(Clone, Copy)]
+enum PixelFormat { Bgra, Rgb24, Bgr24 { bottom_up: bool }, Yuy2, Nv12 }
+
+fn push(
+    source: &NativeVideoSource,
+    live: &Live,
+    pixels: &[u8],
+    w: u32,
+    h: u32,
+    stride: u32,
+    format: PixelFormat,
+    limits: VideoLimits,
+    origin: CaptureClock,
+) {
+    let timestamp_us = origin.timestamp_us();
+    let Some(mut buffer) = convert_pixels(pixels, w, h, stride, format) else { return };
+    let (target_w, target_h) = limits.fit(w, h);
+    if (w, h) != (target_w, target_h) {
+        buffer = buffer.scale(target_w as i32, target_h as i32);
+    }
+    if source.capture_frame(&VideoFrame {
+        rotation: VideoRotation::VideoRotation0,
+        timestamp_us,
+        frame_metadata: None,
+        buffer,
+    }) { live.record(target_h); }
+}
+
+fn convert_pixels(pixels: &[u8], w: u32, h: u32, stride: u32, format: PixelFormat) -> Option<I420Buffer> {
+    if w == 0 || h == 0 || w > 16384 || h > 16384 { return None; }
+    let bytes_per_pixel = match format { PixelFormat::Bgra => 4, PixelFormat::Rgb24 | PixelFormat::Bgr24 { .. } => 3, PixelFormat::Yuy2 => 2, PixelFormat::Nv12 => 1 };
+    let extra = if matches!(format, PixelFormat::Nv12) { (stride as usize).checked_mul(h.div_ceil(2) as usize)? } else { 0 };
+    let required = (stride as usize).checked_mul(h as usize)?.checked_add(extra)?;
+    if stride < w * bytes_per_pixel || pixels.len() < required || (matches!(format, PixelFormat::Nv12 | PixelFormat::Yuy2) && w % 2 != 0) {
+        return None;
+    }
+    let mut buffer = I420Buffer::new(w, h);
+    let (sy, su, sv) = buffer.strides();
+    let (y, u, v) = buffer.data_mut();
+    match format {
+        PixelFormat::Bgra => yuv_helper::argb_to_i420(pixels, stride, y, sy, u, su, v, sv, w as i32, h as i32),
+        PixelFormat::Nv12 => {
+            let (luma, chroma) = pixels.split_at(stride as usize * h as usize);
+            yuv_helper::nv12_to_i420(luma, stride, chroma, stride, y, sy, u, su, v, sv, w as i32, h as i32);
+        }
+        _ => {
+            let kind = match format { PixelFormat::Rgb24 => 0, PixelFormat::Bgr24 { .. } => 1, _ => 2 };
+            let height = if matches!(format, PixelFormat::Bgr24 { bottom_up: true }) { -(h as i32) } else { h as i32 };
+            // All source and destination lengths/strides were validated above (I420Buffer owns its planes).
+            if unsafe { webrtc_sys::yuv_helper::ffi::packed_to_i420(pixels.as_ptr(), stride as i32, kind, y.as_mut_ptr(), sy as i32, u.as_mut_ptr(), su as i32, v.as_mut_ptr(), sv as i32, w as i32, height) }.is_err() { return None; }
+        }
+    }
+    Some(buffer)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn dimensions_never_exceed_policy_or_stretch() {
+        let limits = VideoLimits::default();
+        assert_eq!(limits.fit(3840, 2160), (1280, 720));
+        assert_eq!(limits.fit(1080, 1920), (404, 720));
+        assert_eq!(limits.fit(640, 480), (640, 480));
+    }
+
+    #[test]
+    fn camera_modes_keep_requested_fps_before_preferring_raw_formats() {
+        use nokhwa::utils::{CameraFormat, FrameFormat, Resolution};
+        let limits = VideoLimits::new(1920, 1080, 60, 8000);
+        let mode = |format, fps| CameraFormat::new(Resolution::new(1920, 1080), format, fps);
+        assert!(camera_mode_score(mode(FrameFormat::MJPEG, 60), limits) < camera_mode_score(mode(FrameFormat::NV12, 30), limits));
+        assert!(camera_mode_score(mode(FrameFormat::NV12, 60), limits) < camera_mode_score(mode(FrameFormat::MJPEG, 60), limits));
+        assert!(camera_mode_score(mode(FrameFormat::MJPEG, 120), limits) < camera_mode_score(mode(FrameFormat::NV12, 30), limits));
+    }
+
+    #[test]
+    fn direct_camera_formats_preserve_colors_and_bottom_up_rows() {
+        let rgb = [255, 0, 0, 255, 0, 0, 0, 255, 0, 0, 255, 0];
+        let direct = convert_pixels(&rgb, 2, 2, 6, PixelFormat::Rgb24).unwrap();
+        // The same two rows as a bottom-up, DWORD-padded BGR DIB.
+        let dib = [0, 255, 0, 0, 255, 0, 0, 0, 0, 0, 255, 0, 0, 255, 0, 0];
+        let flipped = convert_pixels(&dib, 2, 2, 8, PixelFormat::Bgr24 { bottom_up: true }).unwrap();
+        assert_eq!(direct.data(), flipped.data());
+        assert!(direct.data().0[0] < direct.data().0[2]);
+        let nv12 = [81, 81, 81, 81, 90, 240];
+        let yuv = convert_pixels(&nv12, 2, 2, 2, PixelFormat::Nv12).unwrap();
+        assert_eq!(yuv.data(), (&[81, 81, 81, 81][..], &[90][..], &[240][..]));
+        assert!(convert_pixels(&nv12[..5], 2, 2, 2, PixelFormat::Nv12).is_none());
+        assert!(convert_pixels(&rgb, 2, 2, 5, PixelFormat::Rgb24).is_none());
+    }
+}

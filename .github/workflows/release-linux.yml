@@ -1,0 +1,110 @@
+name: Build native Linux release
+
+# Not run on GitHub yet. release.yml does not wait for it: a failure here leaves the Windows and macOS release untouched
+# (and Linux without an update). If the build stops on a missing -dev package, add it to the list below.
+on:
+  workflow_call:
+    secrets:
+      JUBBIO_UPDATE_SIGNING_KEY:
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  build-linux:
+    # The oldest runner image that is still offered: the AppImage runs on systems with at least its glibc.
+    runs-on: ubuntu-22.04
+    defaults:
+      run:
+        working-directory: jubbio-desktop
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@v2
+        with:
+          key: linux-release
+          workspaces: jubbio-desktop
+
+      - name: Read the release version
+        id: version
+        run: node tools/release-version.cjs
+
+      - name: Check the release signing key
+        env:
+          JUBBIO_UPDATE_SIGNING_KEY: ${{ secrets.JUBBIO_UPDATE_SIGNING_KEY }}
+        run: node tools/update-sign.cjs check-key
+
+      - name: Install the build libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential pkg-config cmake clang libclang-dev \
+            libssl-dev libdbus-1-dev libudev-dev \
+            libx11-dev libxcb1-dev libxcb-xkb-dev libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev \
+            libxext-dev libxrandr-dev libxdamage-dev libxfixes-dev libxcomposite-dev libxtst-dev libxt-dev libxdo-dev \
+            libgbm-dev libdrm-dev libvulkan-dev libfontconfig-dev libfreetype-dev \
+            libasound2-dev libpulse-dev libv4l-dev \
+            libglib2.0-dev libgtk-3-dev libwebkit2gtk-4.1-dev
+
+      - name: Build the app
+        run: cargo build --locked --release
+
+      # Pinned releases of the two packaging tools, each checked against its SHA-256 before it runs.
+      - name: Fetch the AppImage tools
+        run: |
+          mkdir -p "$RUNNER_TEMP/tools"
+          fetch() {
+            curl -fsSL --retry 3 -o "$RUNNER_TEMP/tools/$1" "$2"
+            echo "$3  $RUNNER_TEMP/tools/$1" | sha256sum -c -
+            chmod +x "$RUNNER_TEMP/tools/$1"
+          }
+          fetch linuxdeploy-x86_64.AppImage https://github.com/linuxdeploy/linuxdeploy/releases/download/1-alpha-20251107-1/linuxdeploy-x86_64.AppImage c20cd71e3a4e3b80c3483cef793cda3f4e990aca14014d23c544ca3ce1270b4d
+          fetch appimagetool-x86_64.AppImage https://github.com/AppImage/appimagetool/releases/download/1.9.1/appimagetool-x86_64.AppImage ed4ce84f0d9caff66f50bcca6ff6f35aae54ce8135408b3fa33abfc3cb384eb0
+          echo "LINUXDEPLOY=$RUNNER_TEMP/tools/linuxdeploy-x86_64.AppImage" >> "$GITHUB_ENV"
+          echo "APPIMAGETOOL=$RUNNER_TEMP/tools/appimagetool-x86_64.AppImage" >> "$GITHUB_ENV"
+
+      - name: Build the AppImage
+        run: |
+          mkdir -p release
+          bash tools/linux/build-appimage.sh "${{ steps.version.outputs.version }}" release
+
+      - name: Write the update feed
+        run: node tools/linux/feed.cjs "${{ steps.version.outputs.version }}" release
+
+      - name: Sign and verify the update feed
+        shell: bash
+        env:
+          JUBBIO_UPDATE_SIGNING_KEY: ${{ secrets.JUBBIO_UPDATE_SIGNING_KEY }}
+        run: |
+          node tools/update-sign.cjs sign --file release/latest-linux.yml
+          node tools/update-sign.cjs verify --file release/latest-linux.yml --public "$(tr -d '[:space:]' < src/updater/update_key.pub)"
+
+      # The Electron app's updater reads https://cdn.jubbio.com/downloads/latest-linux.yml and replaces its AppImage with this one
+      # (tools/electron-bridge-feed.cjs). Upload release-linux/electron-feed-linux/v<version>/ first and latest-linux.yml last.
+      - name: Write the feed that moves the Electron app's AppImage users to this client
+        run: |
+          node tools/electron-bridge-feed.cjs --linux release --version "${{ steps.version.outputs.version }}" --out release/electron-feed-linux
+          node tools/electron-bridge-feed.cjs --check release/electron-feed-linux/latest-linux.yml
+
+      - name: Upload artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-linux
+          path: |
+            jubbio-desktop/release/Jubbio.AppImage
+            jubbio-desktop/release/latest-linux.yml
+            jubbio-desktop/release/latest-linux.yml.sig
+            jubbio-desktop/release/electron-feed-linux
+          if-no-files-found: error
+          retention-days: 30

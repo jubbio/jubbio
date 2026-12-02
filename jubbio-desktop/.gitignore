@@ -1,0 +1,9 @@
+/target/
+/updater/target/
+/release/
+*.pem
+*.p12
+*.pfx
+*.key
+.env
+.env.*

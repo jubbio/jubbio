@@ -1,0 +1,627 @@
+//! MessageComponents.tsx / ComponentV2Renderer.tsx. Wire nodes stay recursive and retain fields
+//! unknown to this client. Interaction targets never depend on the currently selected channel.
+mod interaction;
+mod select;
+use crate::{
+    app_api::Message,
+    home::HomeView,
+    theme::{alpha, tw, Theme},
+    ui::icon,
+};
+use gpui::{div, img, prelude::*, px, AnyElement, Context, FontWeight, SharedString};
+use serde_json::Value;
+use std::collections::{HashMap, HashSet};
+
+#[derive(Default)]
+pub(crate) struct State {
+    pub pending: HashSet<String>,
+    choices: HashMap<String, Choices>,
+    pub popup: Option<select::Popup>,
+    serial: u64,
+    locals: HashMap<String, Vec<Message>>,
+    modal: Option<interaction::Modal>,
+    long_layouts: HashSet<String>,
+    cache_usage: u64,
+}
+#[derive(Default)]
+struct Choices {
+    snapshot: Value,
+    selected: Vec<String>,
+    labels: HashMap<String, String>,
+    used: u64,
+}
+impl State {
+    pub(crate) fn cancel_requests(&mut self) {
+        self.pending.clear();
+        self.popup = None;
+        self.modal = None;
+    }
+}
+
+pub(crate) fn media_url(raw: &Value, message: &Message) -> Option<String> {
+    let url = raw["url"].as_str()?;
+    let url = if let Some(name) = url.strip_prefix("attachment://") {
+        message
+            .attachments
+            .iter()
+            .find(|attachment| attachment.filename == name)?
+            .url
+            .as_str()
+    } else {
+        url
+    };
+    let parsed = reqwest::Url::parse(url).ok()?;
+    (matches!(parsed.scheme(), "http" | "https") && parsed.username().is_empty() && parsed.password().is_none())
+        .then(|| parsed.to_string())
+}
+
+fn node_key(message: &Message, path: &str) -> String {
+    format!("{}:component:{path}", message.id)
+}
+fn component_target(
+    message: &Message,
+    node: &Value,
+) -> crate::rest::components::app::message::message_components::ComponentTarget {
+    crate::rest::components::app::message::message_components::ComponentTarget {
+        application_id: message.application_id.clone(),
+        custom_id: node["custom_id"].as_str().unwrap_or_default().to_owned(),
+        guild_id: (!message.guild_id.is_empty()).then(|| message.guild_id.clone()),
+        channel_id: message.channel_id.clone(),
+        message_id: message.id.clone(),
+    }
+}
+
+impl HomeView {
+    pub(crate) fn message_components(&mut self, message: &Message, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let nodes = message.components.as_ref().filter(|nodes| !nodes.is_empty())?;
+        let layout = nodes
+            .iter()
+            .any(|node| matches!(node["type"].as_u64(), Some(9..=14 | 17)));
+        let mut message = message.clone();
+        if let Some((guild, channel)) = self.open_scope() {
+            if message.channel_id.is_empty() {
+                message.channel_id = channel;
+            }
+            if message.guild_id.is_empty() {
+                message.guild_id = guild.unwrap_or_default();
+            }
+        }
+        let mut content =
+            div()
+                .w_full()
+                .min_w_0()
+                .flex()
+                .flex_col()
+                .gap(px(8.0))
+                .children(nodes.iter().enumerate().filter_map(|(index, node)| {
+                    self.message_component_node(&message, node, &index.to_string(), 0, layout, cx)
+                }));
+        if layout {
+            let key = format!("component-layout-{}", message.id);
+            let expanded = self.revealed.contains(&key);
+            let long = self.message_ui.components.long_layouts.contains(&key);
+            let probe_key = key.clone();
+            let view = cx.entity().downgrade();
+            content = content.relative().flex_none().child(
+                gpui::canvas(
+                    move |bounds, _, cx| {
+                        let long = bounds.size.height > px(640.0);
+                        let view = view.clone();
+                        let key = probe_key.clone();
+                        cx.defer(move |cx| {
+                            let _ = view.update(cx, |this, cx| {
+                                let changed = if long {
+                                    this.message_ui.components.long_layouts.insert(key)
+                                } else {
+                                    this.message_ui.components.long_layouts.remove(&key)
+                                };
+                                if changed {
+                                    cx.notify();
+                                }
+                            });
+                        });
+                    },
+                    |_, _, _, _| {},
+                )
+                .absolute()
+                .inset_0(),
+            );
+            let preview = div()
+                .w_full()
+                .min_w_0()
+                .when(long && !expanded, |preview| preview.max_h(px(240.0)).overflow_hidden())
+                .child(content);
+            return Some(
+                div()
+                    .mt(px(6.0))
+                    .max_w(px(448.0))
+                    .w_full()
+                    .min_w_0()
+                    .child(preview)
+                    .when(long, |row| {
+                        row.child(
+                            div()
+                                .id(SharedString::from(key.clone()))
+                                .mt(px(8.0))
+                                .px(px(4.0))
+                                .py(px(4.0))
+                                .text_size(px(12.0))
+                                .text_color(Theme::accent_primary_text())
+                                .cursor_pointer()
+                                .hover(|style| style.underline())
+                                .child(SharedString::from(crate::i18n::tr(if expanded {
+                                    "messageComponents.showLess"
+                                } else {
+                                    "messageComponents.showMore"
+                                })))
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    cx.stop_propagation();
+                                    if !this.revealed.remove(&key) {
+                                        this.revealed.insert(key.clone());
+                                    }
+                                    cx.notify();
+                                })),
+                        )
+                    })
+                    .into_any_element(),
+            );
+        }
+        Some(
+            div()
+                .mt(px(if layout { 6.0 } else { 8.0 }))
+                .max_w(px(if layout { 448.0 } else { 640.0 }))
+                .w_full()
+                .min_w_0()
+                .child(content)
+                .into_any_element(),
+        )
+    }
+
+    fn message_component_node(
+        &mut self,
+        message: &Message,
+        node: &Value,
+        path: &str,
+        depth: usize,
+        compact: bool,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        if depth > 4 {
+            return None;
+        }
+        let key = node_key(message, path);
+        if node["spoiler"] == true && !self.revealed.contains(&key) {
+            return Some(
+                div()
+                    .id(SharedString::from(key.clone()))
+                    .w_full()
+                    .min_h(px(48.0))
+                    .px(px(12.0))
+                    .py(px(8.0))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .gap(px(8.0))
+                    .rounded(px(6.0))
+                    .bg(alpha(Theme::surface_inset(), 0.7))
+                    .text_size(px(12.0))
+                    .text_color(Theme::text_tertiary())
+                    .cursor_pointer()
+                    .hover(|style| style.bg(Theme::surface_inset()))
+                    .child(icon("icons/lucide-eye-off.svg", 14.0, Theme::text_tertiary()))
+                    .child(SharedString::from(crate::i18n::tr("messageComponents.revealSpoiler")))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        cx.stop_propagation();
+                        this.revealed.insert(key.clone());
+                        cx.notify();
+                    }))
+                    .into_any_element(),
+            );
+        }
+        let kind = node["type"].as_u64()?;
+        match kind {
+            1 | 9 | 17 => {
+                let children = node["components"]
+                    .as_array()
+                    .map(|children| {
+                        children
+                            .iter()
+                            .enumerate()
+                            .filter_map(|(index, child)| {
+                                self.message_component_node(
+                                    message,
+                                    child,
+                                    &format!("{path}/{index}"),
+                                    depth + 1,
+                                    compact,
+                                    cx,
+                                )
+                            })
+                            .collect::<Vec<_>>()
+                    })
+                    .unwrap_or_default();
+                if kind == 9 {
+                    let accessory = self.message_component_node(
+                        message,
+                        &node["accessory"],
+                        &format!("{path}/accessory"),
+                        depth + 1,
+                        compact,
+                        cx,
+                    );
+                    return Some(
+                        div()
+                            .max_w(px(384.0))
+                            .w_full()
+                            .min_w_0()
+                            .flex()
+                            .items_start()
+                            .gap(px(16.0))
+                            .child(
+                                div()
+                                    .min_w_0()
+                                    .flex_1()
+                                    .flex()
+                                    .flex_col()
+                                    .gap(px(4.0))
+                                    .children(children),
+                            )
+                            .children(
+                                accessory
+                                    .map(|accessory| div().max_w(gpui::relative(0.45)).flex_none().child(accessory)),
+                            )
+                            .into_any_element(),
+                    );
+                }
+                let column = kind != 1
+                    || node["components"]
+                        .as_array()
+                        .is_some_and(|rows| rows.iter().any(|row| row["type"] != 2));
+                let content = div()
+                    .min_w_0()
+                    .flex()
+                    .gap(px(8.0))
+                    .when(column, |row| row.flex_col())
+                    .when(!column, |row| row.flex_wrap())
+                    .children(children);
+                if kind == 17 {
+                    let accent = node["accent_color"]
+                        .as_u64()
+                        .filter(|color| *color <= 0xffffff)
+                        .map(|color| gpui::rgb(color as u32))
+                        .unwrap_or(tw::indigo_500());
+                    Some(
+                        div()
+                            .w_full()
+                            .max_w(px(448.0))
+                            .min_w_0()
+                            .relative()
+                            .child(
+                                div()
+                                    .absolute()
+                                    .left_0()
+                                    .top_0()
+                                    .bottom_0()
+                                    .w(px(4.0))
+                                    .rounded_full()
+                                    .bg(accent),
+                            )
+                            .child(
+                                content
+                                    .ml(px(12.0))
+                                    .p(px(12.0))
+                                    .rounded(px(8.0))
+                                    .border_1()
+                                    .border_color(Theme::border_default())
+                                    .bg(Theme::surface_raised()),
+                            )
+                            .into_any_element(),
+                    )
+                } else {
+                    Some(content.into_any_element())
+                }
+            }
+            2 => Some(self.message_component_button(message, node, key, compact, cx)),
+            3 | 5..=8 => Some(self.message_component_select(message, node, key, cx)),
+            10 => {
+                let text = node["content"].as_str().unwrap_or_default();
+                let mentions = super::text::mentions_of(&message.mentions);
+                let words = super::text::render(self, cx, &key, text, &mentions);
+                Some(
+                    div()
+                        .min_w_0()
+                        .w_full()
+                        .text_size(px(14.0))
+                        .line_height(px(20.0))
+                        .flex()
+                        .flex_wrap()
+                        .items_center()
+                        .children(words)
+                        .into_any_element(),
+                )
+            }
+            11 => self.message_component_media(message, &node["media"], key, true, cx),
+            12 => {
+                let items = node["items"].as_array()?;
+                let mut gallery = div().w_full().min_w_0().flex().flex_col().gap(px(6.0));
+                for (row_index, row) in items.chunks(if items.len() == 1 { 1 } else { 2 }).enumerate() {
+                    let mut line = div().w_full().flex().gap(px(6.0));
+                    for (index, item) in row.iter().enumerate() {
+                        let item_key = format!("{key}/media/{row_index}/{index}");
+                        let rendered = if item["spoiler"] == true && !self.revealed.contains(&item_key) {
+                            let mut hidden = item.clone();
+                            hidden["type"] = 11.into();
+                            self.message_component_node(
+                                message,
+                                &hidden,
+                                &format!("{path}/media/{row_index}/{index}"),
+                                depth + 1,
+                                false,
+                                cx,
+                            )
+                        } else {
+                            self.message_component_media(message, &item["media"], item_key, false, cx)
+                        };
+                        if let Some(rendered) = rendered {
+                            line = line.child(div().flex_1().min_w_0().child(rendered));
+                        }
+                    }
+                    gallery = gallery.child(line);
+                }
+                Some(gallery.into_any_element())
+            }
+            13 => {
+                let url = media_url(&node["file"], message)?;
+                let attachment = message.attachments.iter().find(|attachment| attachment.url == url);
+                let name = node["name"]
+                    .as_str()
+                    .or_else(|| attachment.map(|attachment| attachment.filename.as_str()))
+                    .unwrap_or_else(|| {
+                        url.split(['?', '#'])
+                            .next()
+                            .unwrap_or(&url)
+                            .rsplit('/')
+                            .next()
+                            .unwrap_or("file")
+                    })
+                    .to_owned();
+                let size = node["size"]
+                    .as_u64()
+                    .or_else(|| attachment.and_then(|attachment| u64::try_from(attachment.size).ok()));
+                Some(
+                    div()
+                        .id(SharedString::from(key))
+                        .w_full()
+                        .min_w_0()
+                        .flex()
+                        .items_center()
+                        .gap(px(10.0))
+                        .px(px(10.0))
+                        .py(px(8.0))
+                        .rounded(px(6.0))
+                        .border_1()
+                        .border_color(Theme::border_default())
+                        .bg(alpha(Theme::surface_inset(), 0.3))
+                        .cursor_pointer()
+                        .hover(|style| style.bg(alpha(Theme::surface_inset(), 0.6)))
+                        .child(icon("icons/lucide-file-text.svg", 16.0, Theme::text_tertiary()))
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .truncate()
+                                .text_size(px(13.0))
+                                .font(crate::theme::inter(FontWeight::MEDIUM))
+                                .child(SharedString::from(name.clone())),
+                        )
+                        .children(size.map(|size| {
+                            div()
+                                .text_size(px(11.0))
+                                .text_color(Theme::text_tertiary())
+                                .child(SharedString::from(format!("{} KB", size.div_ceil(1024))))
+                        }))
+                        .child(icon("icons/lucide-download.svg", 14.0, Theme::text_tertiary()))
+                        .on_click(move |_, _, cx| {
+                            cx.stop_propagation();
+                            crate::download::start(&url, Some(&name));
+                        })
+                        .into_any_element(),
+                )
+            }
+            14 => Some(
+                div()
+                    .w_full()
+                    .py(px(if node["spacing"] == 2 { 6.0 } else { 2.0 }))
+                    .when(node["divider"] != false, |row| {
+                        row.child(div().w_full().h(px(1.0)).bg(Theme::border_default()))
+                    })
+                    .into_any_element(),
+            ),
+            _ => None,
+        }
+    }
+
+    fn message_component_media(
+        &mut self,
+        message: &Message,
+        media: &Value,
+        key: String,
+        thumbnail: bool,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let url = media_url(media, message)?;
+        let content_type = media["content_type"]
+            .as_str()
+            .or_else(|| {
+                message
+                    .attachments
+                    .iter()
+                    .find(|attachment| attachment.url == url)
+                    .map(|attachment| attachment.content_type.as_str())
+            })
+            .unwrap_or("");
+        let video = content_type.starts_with("video/")
+            || url.split(['?', '#']).next().is_some_and(|url| {
+                [".mp4", ".webm", ".mov"]
+                    .iter()
+                    .any(|extension| url.to_lowercase().ends_with(extension))
+            });
+        let picture = (!video)
+            .then(|| self.images.get_fit(&url, if thumbnail { 128 } else { 768 }, cx))
+            .flatten();
+        let mut media = div()
+            .id(SharedString::from(key))
+            .relative()
+            .rounded(px(6.0))
+            .overflow_hidden()
+            .bg(alpha(Theme::surface_inset(), 0.4))
+            .cursor_pointer();
+        if thumbnail {
+            media = media.size(px(64.0)).flex_none();
+        } else {
+            media = media.w_full().max_h(px(240.0));
+            media.style().aspect_ratio = Some(4.0 / 3.0);
+        }
+        if let Some(picture) = picture {
+            media = media.child(
+                img(picture)
+                    .size_full()
+                    .rounded(px(6.0))
+                    .object_fit(gpui::ObjectFit::Cover),
+            );
+        }
+        if video {
+            media = media.flex().items_center().justify_center().child(icon(
+                "icons/solar-play-bold.svg",
+                32.0,
+                Theme::text_primary(),
+            ));
+        }
+        let video_attachment = crate::app_api::Attachment {
+            url: url.clone(),
+            content_type: content_type.to_owned(),
+            filename: url
+                .split(['?', '#'])
+                .next()
+                .unwrap_or(&url)
+                .rsplit('/')
+                .next()
+                .unwrap_or("video")
+                .to_owned(),
+            ..Default::default()
+        };
+        Some(
+            media
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    cx.stop_propagation();
+                    if video && !thumbnail {
+                        let mut attachment = video_attachment.clone();
+                        if !attachment.content_type.starts_with("video/") {
+                            attachment.content_type = "video/mp4".into();
+                        }
+                        this.open_gallery(std::rc::Rc::new(vec![attachment]), 0, window, cx);
+                    } else {
+                        cx.open_url(&url);
+                    }
+                }))
+                .into_any_element(),
+        )
+    }
+
+    fn message_component_button(
+        &mut self,
+        message: &Message,
+        node: &Value,
+        key: String,
+        compact: bool,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let style = node["style"].as_u64().unwrap_or(2);
+        let disabled =
+            self.message_ui.read_only || node["disabled"] == true || self.message_ui.components.pending.contains(&key);
+        let color = match style {
+            1 => gpui::rgb(0x4f46e5),
+            3 => tw::emerald_600(),
+            4 => tw::red_600(),
+            _ => Theme::surface_inset(),
+        };
+        let hover = match style {
+            1 => tw::indigo_500(),
+            3 => tw::emerald_500(),
+            4 => tw::red_500(),
+            _ => Theme::interactive_active(),
+        };
+        let target = component_target(message, node);
+        let link = (style == 5)
+            .then(|| media_url(&serde_json::json!({"url":node["url"]}), message))
+            .flatten();
+        let emoji = &node["emoji"];
+        let native = emoji["name"].as_str().unwrap_or("");
+        let image = crate::wire::id(&emoji["id"])
+            .map(|id| super::emoji::guild_emoji_url(&id, emoji["animated"] == true))
+            .or_else(|| {
+                (!native.is_empty()).then(|| super::emoji::twemoji_url(&super::emoji::parse_shortcodes(native)))
+            })
+            .and_then(|url| self.images.get(&url, 20, cx));
+        div()
+            .id(SharedString::from(key.clone()))
+            .min_w_0()
+            .max_w_full()
+            .min_h(px(if compact { 28.0 } else { 32.0 }))
+            .px(px(if compact { 10.0 } else { 16.0 }))
+            .py(px(if compact { 4.0 } else { 6.0 }))
+            .flex()
+            .items_center()
+            .justify_center()
+            .gap(px(if compact { 6.0 } else { 8.0 }))
+            .rounded(px(if compact { 6.0 } else { 8.0 }))
+            .text_size(px(if compact { 13.0 } else { 14.0 }))
+            .line_height(px(20.0))
+            .font(crate::theme::inter(FontWeight::MEDIUM))
+            .text_color(if matches!(style, 1 | 3 | 4) {
+                Theme::text_primary()
+            } else {
+                Theme::text_secondary()
+            })
+            .bg(color)
+            .when(disabled, |button| button.opacity(0.5))
+            .when(!disabled, |button| {
+                button.cursor_pointer().hover(move |style| style.bg(hover))
+            })
+            .children(image.map(|image| img(image).size(px(20.0))))
+            .child(SharedString::from(node["label"].as_str().unwrap_or("").to_owned()))
+            .when(style == 5, |button| {
+                button.child(icon(
+                    "icons/solar-square-arrow-right-up-bold-duotone.svg",
+                    16.0,
+                    Theme::text_secondary(),
+                ))
+            })
+            .when(!disabled, |button| {
+                button.on_click(cx.listener(move |this, _, _, cx| {
+                    cx.stop_propagation();
+                    if let Some(url) = &link {
+                        cx.open_url(url);
+                        return;
+                    }
+                    if target.custom_id.is_empty() || !this.message_ui.components.pending.insert(key.clone()) {
+                        return;
+                    }
+                    let pending = key.clone();
+                    let target = target.clone();
+                    this.run_in_background(
+                        move |api| {
+                            crate::rest::components::app::message::message_components::press_button(&api, &target)
+                        },
+                        move |this, _, cx| {
+                            this.message_ui.components.pending.remove(&pending);
+                            cx.notify();
+                        },
+                        cx,
+                    );
+                    cx.notify();
+                }))
+            })
+            .into_any_element()
+    }
+}

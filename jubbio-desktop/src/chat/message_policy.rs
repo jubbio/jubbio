@@ -1,0 +1,256 @@
+//! Pure rules of React MessageItemLite / MessageContextMenu.
+use super::emoji;
+use crate::app_api::Message;
+
+pub(crate) const VIEW_CHANNEL: u64 = 1024;
+pub(crate) const SEND_MESSAGES: u64 = 2048;
+pub(crate) const READ_MESSAGE_HISTORY: u64 = 65536;
+pub(crate) const ADD_REACTIONS: u64 = 64;
+pub(crate) const MANAGE_MESSAGES: u64 = 8192;
+pub(crate) const ADMINISTRATOR: u64 = 8;
+pub(crate) fn selection_belongs_to_message(key: &str, id: &str) -> bool {
+    key == id
+        || key
+            .strip_prefix(id)
+            .is_some_and(|suffix| suffix.starts_with(":component:"))
+}
+
+pub(crate) fn channel_has_permission(mask: Option<u64>, permission: u64) -> bool {
+    mask.is_some_and(|bits| bits & ADMINISTRATOR != 0 || bits & VIEW_CHANNEL != 0 && bits & permission != 0)
+}
+
+pub(crate) fn message_author_id(message: &Message) -> String {
+    message
+        .author
+        .as_ref()
+        .filter(|author| author.id > 0)
+        .map(|author| author.id.to_string())
+        .unwrap_or_else(|| message.author_id.clone())
+}
+
+pub(crate) fn patch_interaction_message(
+    message: &mut Message,
+    response: &serde_json::Value,
+    interaction: &serde_json::Value,
+) {
+    if let Some(content) = response.get("content") {
+        message.content = content.as_str().unwrap_or_default().to_owned();
+    }
+    if let Some(embeds) = response.get("embeds") {
+        message.embeds = embeds.clone();
+    }
+    if let Some(components) = response.get("components") {
+        message.components = components.as_array().cloned();
+    }
+    if let Some(flags) = response["flags"].as_i64() {
+        message.flags = flags | (message.flags & (64 | 32768));
+    }
+    message.interaction_id = crate::wire::id(&interaction["interaction_id"]);
+    message.deferred = false;
+}
+
+pub(crate) fn system_message(message: &Message) -> bool {
+    message.content_type == "system" || matches!(
+        message.message_type.as_str(),
+        "member_join" | "member_leave" | "system" | "boost" | "message_pinned"
+            | "call_started" | "call_missed" | "call_ended"
+    )
+}
+
+/// React utils/messageText.ts: only content and type-10 component text, in wire order.
+pub(crate) fn message_text(message: &Message) -> String {
+    fn visit(nodes: &[serde_json::Value], parts: &mut Vec<String>) {
+        for node in nodes {
+            if node["type"] == 10 {
+                if let Some(text) = node["content"].as_str().filter(|text| !text.trim().is_empty()) {
+                    parts.push(text.to_owned());
+                }
+            }
+            if let Some(children) = node["components"].as_array() {
+                visit(children, parts);
+            }
+        }
+    }
+    let mut parts = Vec::new();
+    if !message.content.trim().is_empty() {
+        parts.push(message.content.clone());
+    }
+    if let Some(nodes) = &message.components {
+        visit(nodes, &mut parts);
+    }
+    parts.join("\n\n")
+}
+
+pub(crate) fn guild_emojis(text: &str) -> Vec<(String, String)> {
+    let mut found = Vec::new();
+    let mut rest = text;
+    while let Some(start) = rest.find('<') {
+        rest = &rest[start..];
+        if let Some((id, _, len)) = emoji::guild_emoji(rest) {
+            let token = &rest[..len];
+            let name = token
+                .trim_start_matches('<')
+                .trim_start_matches("a:")
+                .trim_start_matches(':')
+                .split(':')
+                .next()
+                .unwrap_or("");
+            found.push((id.to_owned(), name.to_owned()));
+            rest = &rest[len..];
+        } else {
+            rest = &rest[1..];
+        }
+    }
+    found
+}
+
+pub(crate) fn mentions_user(message: &Message, user: i64) -> bool {
+    let id = user.to_string();
+    let mentions = &message.mentions;
+    if ["everyone", "mention_here", "mention_everyone"]
+        .iter()
+        .any(|key| mentions[*key] == true)
+    {
+        return true;
+    }
+    let users = if mentions.is_array() {
+        mentions.as_array()
+    } else {
+        mentions["users"].as_array()
+    };
+    if users.is_some_and(|users| {
+        users
+            .iter()
+            .any(|user| crate::wire::id(&user["id"]).as_deref() == Some(&id))
+    }) {
+        return true;
+    }
+    if mentions["roles"]
+        .as_array()
+        .is_some_and(|roles| roles.iter().any(|role| role["name"] == "all"))
+    {
+        return true;
+    }
+    if message
+        .reply_to
+        .as_ref()
+        .is_some_and(|reply| crate::wire::id(&reply["author"]["id"]).as_deref() == Some(&id))
+        && message.author_id != id
+        && !message.author.as_ref().is_some_and(|author| author.id == user)
+    {
+        return true;
+    }
+    // Code examples do not ping the reader.
+    let mut visible = String::new();
+    let mut rest = message.content.as_str();
+    while let Some(open) = rest.find('`') {
+        visible.push_str(&rest[..open]);
+        rest = &rest[open..];
+        let fence = if rest.starts_with("```") { "```" } else { "`" };
+        let tail = &rest[fence.len()..];
+        if let Some(close) = tail.find(fence) {
+            rest = &tail[close + fence.len()..];
+        } else {
+            visible.push_str(rest);
+            rest = "";
+        }
+    }
+    visible.push_str(rest);
+    visible.contains(&format!("<@{id}>")) || visible.contains(&format!("<@!{id}>"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn unknown_or_denied_channel_masks_do_not_inherit_guild_access() {
+        assert!(!channel_has_permission(None, SEND_MESSAGES));
+        assert!(!channel_has_permission(Some(SEND_MESSAGES), SEND_MESSAGES));
+        assert!(!channel_has_permission(Some(VIEW_CHANNEL), SEND_MESSAGES));
+        assert!(channel_has_permission(
+            Some(VIEW_CHANNEL | SEND_MESSAGES),
+            SEND_MESSAGES
+        ));
+        assert!(!channel_has_permission(
+            Some(VIEW_CHANNEL | SEND_MESSAGES),
+            MANAGE_MESSAGES
+        ));
+        assert!(channel_has_permission(Some(ADMINISTRATOR), MANAGE_MESSAGES));
+    }
+
+    #[test]
+    fn copying_keeps_component_text_order_and_excludes_button_labels() {
+        let message = Message {
+            content: "hello".into(),
+            components: Some(vec![json!({"type":17,"components":[
+                {"type":10,"content":"nested"}, {"type":1,"components":[{"type":2,"label":"not message text"},{"type":10,"content":"last"}]}
+            ]})]),
+            ..Default::default()
+        };
+        assert_eq!(message_text(&message), "hello\n\nnested\n\nlast");
+    }
+
+    #[test]
+    fn mentions_handle_wire_ids_reply_and_code_examples() {
+        let mut message = Message {
+            content: "`<@77>` ```<@!77>```".into(),
+            ..Default::default()
+        };
+        assert!(!mentions_user(&message, 77));
+        message.content.push_str(" <@77>");
+        assert!(mentions_user(&message, 77));
+        message.content.clear();
+        message.mentions = json!({"users":[{"id":77}]});
+        assert!(mentions_user(&message, 77));
+        message.mentions = json!({});
+        message.reply_to = Some(json!({"author":{"id":"77"}}));
+        message.author_id = "88".into();
+        assert!(mentions_user(&message, 77));
+        message.author_id = "77".into();
+        assert!(!mentions_user(&message, 77));
+    }
+
+    #[test]
+    fn developer_emoji_ids_include_static_and_animated_tokens() {
+        assert_eq!(
+            guild_emojis("<:one:12> text <a:two:34> <invalid>"),
+            vec![("12".into(), "one".into()), ("34".into(), "two".into())]
+        );
+    }
+
+    #[test]
+    fn embedded_author_identifies_rest_rows_without_author_id() {
+        let message: Message =
+            serde_json::from_value(json!({"id":"1", "author":{"id":"77","username":"peer"}})).unwrap();
+        assert_eq!(message_author_id(&message), "77");
+    }
+
+    #[test]
+    fn partial_interaction_updates_keep_omitted_fields_and_clear_explicit_nulls() {
+        let mut message = Message {
+            content: "old".into(),
+            flags: 64 | 32768,
+            components: Some(vec![json!({"type":2,"custom_id":"test"})]),
+            deferred: true,
+            ..Default::default()
+        };
+        patch_interaction_message(
+            &mut message,
+            &json!({"content":"new", "flags":4}),
+            &json!({"interaction_id":"9007199254740993"}),
+        );
+        assert_eq!(message.content, "new");
+        assert!(message.components.is_some());
+        assert_eq!(message.flags, 64 | 32768 | 4);
+        assert!(!message.deferred);
+        patch_interaction_message(
+            &mut message,
+            &json!({"components":null}),
+            &json!({"interaction_id":"2"}),
+        );
+        assert!(message.components.is_none());
+        assert_eq!(message.content, "new");
+    }
+}

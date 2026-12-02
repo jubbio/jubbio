@@ -1,0 +1,85 @@
+name: Release native desktop
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+concurrency:
+  group: desktop-release-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    uses: ./.github/workflows/release-windows.yml
+    secrets: inherit
+
+  macos:
+    uses: ./.github/workflows/release-macos.yml
+    secrets: inherit
+
+  # Not run on GitHub yet, so the release does not wait for it: see `publish`.
+  linux:
+    uses: ./.github/workflows/release-linux.yml
+    secrets: inherit
+
+  publish:
+    # Windows and macOS decide whether there is a release; Linux is added when it built (a Linux failure shows in this run
+    # as a failed job but does not hold the other platforms back).
+    if: ${{ !cancelled() && github.ref_type == 'tag' && needs.windows.result == 'success' && needs.macos.result == 'success' }}
+    needs: [windows, macos, linux]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: release-*
+          path: release
+          merge-multiple: true
+
+      - name: Publish the complete signed release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          version="${RELEASE_TAG#v}"
+          files=(
+            "release/Jubbio-${version}.exe"
+            "release/Jubbio-Updater.exe"
+            "release/Jubbio-Windows-${version}.zip"
+            "release/Jubbio-Setup.exe"
+            "release/latest.yml" "release/latest.yml.sig"
+            "release/Jubbio-arm64.dmg" "release/Jubbio-x64.dmg"
+            "release/Jubbio-arm64.zip" "release/Jubbio-x64.zip"
+            "release/latest-mac.yml" "release/latest-mac.yml.sig"
+          )
+          for file in "${files[@]}"; do
+            test -s "$file" || { echo "::error::Missing release asset $file"; exit 1; }
+          done
+
+          if [ "${{ needs.linux.result }}" = success ]; then
+            for file in release/Jubbio.AppImage release/latest-linux.yml release/latest-linux.yml.sig; do
+              test -s "$file" || { echo "::error::Missing release asset $file"; exit 1; }
+              files+=("$file")
+            done
+          else
+            echo "::warning::The Linux build did not succeed (${{ needs.linux.result }}); this release has no Linux files"
+          fi
+
+          if draft="$(gh release view "$RELEASE_TAG" --json isDraft --jq .isDraft)"; then
+            if [ "$draft" != true ]; then
+              echo "::error::Release $RELEASE_TAG is already published"
+              exit 1
+            fi
+          else
+            gh release create "$RELEASE_TAG" --draft --verify-tag --title "$RELEASE_TAG"
+          fi
+          gh release upload "$RELEASE_TAG" --clobber "${files[@]}"
+          gh release edit "$RELEASE_TAG" --draft=false --latest

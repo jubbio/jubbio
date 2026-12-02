@@ -1,0 +1,16 @@
+[package]
+name = "jubbio-ui"
+version = "0.1.0"
+description = "Jubbio's GPUI component kit: design tokens, layout helpers and the twins of the web app's components/ui"
+edition = "2021"
+publish = false
+
+[dependencies]
+gpui = { path = "../../vendor/gpui" }
+
+[target.'cfg(windows)'.dependencies]
+raw-window-handle = "0.6"
+windows-sys = { version = "0.61", features = ["Win32_Graphics_Dwm", "Win32_Graphics_Gdi", "Win32_UI_WindowsAndMessaging"] }
+
+[dev-dependencies]
+gpui = { path = "../../vendor/gpui", features = ["test-support"] }

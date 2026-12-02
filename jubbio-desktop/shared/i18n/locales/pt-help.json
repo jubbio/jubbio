@@ -1,0 +1,426 @@
+{
+  "general": {
+    "what-is-jubbio": {
+      "title": "O que é Jubbio?",
+      "giris": {
+        "title": "Introdução",
+        "content": "Jubbio é uma plataforma de comunicação moderna que permite que você se comunique com seus amigos por voz, vídeo e texto. É uma solução de comunicação ideal para jogadores, comunidades e grupos de amigos."
+      },
+      "temel-ozellikler": {
+        "title": "Principais Recursos",
+        "content": "- Mensagens instantâneas\n- Chamadas de voz e vídeo\n- Sistema de servidores e canais\n- Compartilhamento de arquivos\n- Perfis personalizáveis"
+      }
+    },
+    "create-account": {
+      "title": "Como faço para criar uma conta?",
+      "adimlar": {
+        "title": "Etapas de Registro",
+        "content": "1. Acesse jubbio.com\n2. Clique no botão \"Inscrever-se\"\n3. Digite seu endereço de e-mail\n4. Escolha um nome de usuário e senha\n5. Complete a verificação por e-mail"
+      },
+      "onemli-not": {
+        "title": "Nota Importante",
+        "content": "Sua conta está pronta! Agora você pode adicionar amigos e entrar em servidores. É necessário ter pelo menos 13 anos para usar o serviço."
+      }
+    },
+    "download-app": {
+      "title": "Como faço para baixar o aplicativo?",
+      "masaustu": {
+        "title": "Desktop",
+        "content": "Você pode baixar o aplicativo para Windows, macOS e Linux na nossa [página de download](/download)."
+      },
+      "mobil": {
+        "title": "Mobile",
+        "content": "- Pela App Store para iOS\n- Pela Play Store Google para Android"
+      },
+      "web": {
+        "title": "Web",
+        "content": "Você pode usá-lo de qualquer navegador em jubbio.com/app."
+      }
+    },
+    "messaging-features": {
+      "title": "Recursos de mensagens",
+      "metin-bicimlendirme": {
+        "title": "Formatação de Texto",
+        "content": "- Texto **negrito** com **texto**\n- *Itálico* com *texto*"
+      },
+      "medya-paylasimi": {
+        "title": "Compartilhamento de Mídia",
+        "content": "- Enviar imagens, vídeos e arquivos\n- Suporte a GIFs (integração com Tenor)\n- Emojis e emojis personalizados"
+      },
+      "diger-ozellikler": {
+        "title": "Outros Recursos",
+        "content": "- Editar e excluir mensagens\n- Responder e citar\n- Reações às mensagens"
+      }
+    },
+    "voice-video": {
+      "title": "Chamadas de voz e vídeo",
+      "sesli-gorusme": {
+        "title": "Chamada de voz",
+        "content": "- Qualidade de áudio cristalina\n- Supressão de ruído\n- Ajuste de sensibilidade do microfone"
+      },
+      "goruntulu-gorusme": {
+        "title": "Chamada de Vídeo",
+        "content": "- Qualidade de vídeo HD\n- Compartilhamento de tela"
+      },
+      "grup-gorusmeleri": {
+        "title": "Chamadas em Grupo",
+        "content": "- Ligar para várias pessoas ao mesmo tempo\n- Canais de voz do servidor"
+      }
+    }
+  },
+  "account": {
+    "edit-profile": {
+      "title": "Como edito meu perfil?",
+      "adimlar": {
+        "title": "Passos",
+        "content": "1. Clique no ícone de configurações do usuário no canto inferior esquerdo\n2. Vá para a aba \"Perfil\"\n3. Selecione o campo que deseja editar"
+      },
+      "duzenlenebilir-alanlar": {
+        "title": "Campos Editáveis",
+        "content": "- Foto de perfil (máximo de 10MB)\n- Imagem de capa (recomendado 1920×480)\n- Nome de exibição\n- Seção Sobre mim"
+      },
+      "desteklenen-formatlar": {
+        "title": "Formatos Suportados",
+        "content": "São aceitos os formatos JPG, JPEG, PNG e WebP. Clique no botão \"Salvar\" para salvar suas alterações."
+      }
+    },
+    "change-username": {
+      "title": "Como eu mudo meu nome de usuário?",
+      "adimlar": {
+        "title": "Passos",
+        "content": "1. Vá para Configurações > Perfil\n2. Clique no botão \"Editar\" ao lado do campo de nome de usuário\n3. Digite seu novo nome de usuário\n4. Confirme sua senha"
+      },
+      "kurallar": {
+        "title": "Regras de Nome de Usuário",
+        "content": "- Apenas letras minúsculas, números e underscores são permitidos\n- Espaços e caracteres especiais não são permitidos\n- O nome de usuário deve ser único"
+      }
+    },
+    "privacy-settings": {
+      "title": "Minhas configurações de privacidade",
+      "dm-izinleri": {
+        "title": "Permitir Mensagens Diretas",
+        "content": "- Todos\n- Apenas amigos\n- Ninguém"
+      },
+      "veri-gizliligi": {
+        "title": "Privacidade de Dados",
+        "content": "- Rastreamento de análises ligado/desligado\n- Emails de marketing ligados/desligados"
+      },
+      "veri-indirme": {
+        "title": "Baixar Seus Dados",
+        "content": "Você pode baixar todos os seus dados pessoais no formato JSON em Configurações > Privacidade e Segurança."
+      }
+    },
+    "block-user": {
+      "title": "Como faço para bloquear alguém?",
+      "adimlar": {
+        "title": "Passos",
+        "content": "1. Clique no perfil do usuário\n2. Abra o menu de três pontos\n3. Clique em \"Bloquear\""
+      },
+      "engelleme-etkileri": {
+        "title": "O que o bloqueio faz?",
+        "content": "- A pessoa bloqueada não pode enviar mensagens para você\n- Ela não pode adicioná-lo como amigo\n- As mensagens dela são ocultadas em servidores compartilhados\n\nSiga os mesmos passos para desbloquear."
+      }
+    },
+    "delete-account": {
+      "title": "Como faço para excluir minha conta?",
+      "adimlar": {
+        "title": "Passos",
+        "content": "1. Vá para Configurações > Privacidade & Segurança\n2. Clique no botão \"Excluir Minha Conta\" na parte inferior da página\n3. Digite sua senha e confirme\n4. Digite o código de verificação se a 2FA estiver ativa"
+      },
+      "onemli-uyarilar": {
+        "title": "Avisos Importantes",
+        "content": "- Esta ação não pode ser desfeita\n- Todos os seus dados serão permanentemente excluídos\n- Suas assinaturas ativas serão canceladas\n- Servidores que você possui serão excluídos ou transferidos\n\nPara mais informações, consulte a página [Política de Exclusão de Conta](/account-deletion)."
+      }
+    },
+    "verify-email": {
+      "title": "Como verifico meu endereço de e-mail?",
+      "adimlar": {
+        "title": "Passos",
+        "content": "1. Vá para Configurações > Perfil\n2. Se você vir o rótulo \"Não verificado\" no campo de e-mail\n3. Clique no botão \"Verificar\"\n4. Clique no link de verificação enviado para seu e-mail"
+      },
+      "sorun-giderme": {
+        "title": "Não recebeu o e-mail?",
+        "content": "- Verifique sua pasta de spam/lixo eletrônico\n- Espere alguns minutos e tente novamente"
+      }
+    }
+  },
+  "friends-servers": {
+    "add-friend": {
+      "title": "Como adiciono um amigo?",
+      "kullanici-adi-ile": {
+        "title": "Por Nome de Usuário",
+        "content": "1. Vá para a aba Amigos\n2. Clique no botão \"Adicionar Amigo\"\n3. Digite o nome de usuário"
+      },
+      "profil-uzerinden": {
+        "title": "Via Perfil",
+        "content": "1. Clique no perfil do usuário\n2. Clique no botão \"Adicionar Amigo\""
+      },
+      "onerilen-arkadaslar": {
+        "title": "Amigos Sugeridos",
+        "content": "Pessoas de servidores compartilhados são sugeridas na página inicial. Você receberá uma notificação quando um pedido de amizade for aceito."
+      }
+    },
+    "manage-friends": {
+      "title": "Como faço para gerenciar minha lista de amigos?",
+      "goruntuleme": {
+        "title": "Visualizando Amigos",
+        "content": "- Clique na aba Amigos no menu à esquerda\n- Filtre por online, todos ou pedidos pendentes"
+      },
+      "silme": {
+        "title": "Removendo um Amigo",
+        "content": "1. Clique com o botão direito no amigo\n2. Clique em \"Remover Amigo\""
+      },
+      "dm-baslatma": {
+        "title": "Iniciando uma DM",
+        "content": "- Clique no seu amigo para iniciar uma mensagem direta\n- Crie um DM em grupo para conversar com várias pessoas"
+      }
+    },
+    "create-server": {
+      "title": "Como faço para criar um servidor?",
+      "adimlar": {
+        "title": "Passos",
+        "content": "1. Clique no botão \"+\" no menu à esquerda\n2. Selecione \"Criar Servidor\"\n3. Defina o nome e o ícone do servidor"
+      },
+      "sunucu-ayarlari": {
+        "title": "Configurações do Servidor",
+        "content": "- Crie canais de texto e voz\n- Organize canais com categorias\n- Configure cargos e permissões\n- Crie um link de convite\n\nSeu servidor está pronto! Você pode convidar seus amigos."
+      }
+    },
+    "join-server": {
+      "title": "Como faço para entrar em um servidor?",
+      "davet-linki": {
+        "title": "Com link de convite",
+        "content": "1. Clique no link de convite\n2. Clique no botão \"Entrar no Servidor\""
+      },
+      "sunucu-kesfet": {
+        "title": "Descobrir Servidores",
+        "content": "1. Clique no ícone de bússola no menu à esquerda\n2. Navegue pelas categorias\n3. Entre em um servidor que lhe interesse"
+      },
+      "not": {
+        "title": "Nota",
+        "content": "Alguns servidores podem exigir aprovação para entrar."
+      }
+    },
+    "server-roles": {
+      "title": "Como funcionam os papéis e permissões?",
+      "rol-olusturma": {
+        "title": "Criando um Papel",
+        "content": "1. Vá para Configurações do Servidor > Papéis\n2. Clique no botão \"Criar Papel\"\n3. Defina o nome e a cor do papel\n4. Configure as permissões"
+      },
+      "yaygin-izinler": {
+        "title": "Permissões Comuns",
+        "content": "- Enviar/excluir mensagens\n- Gerenciamento de canais\n- Gerenciamento de membros\n- Privilégios de administrador"
+      },
+      "ozel-izinler": {
+        "title": "Permissões Especiais",
+        "content": "- Administrador (todas as permissões)\n- Gerenciamento de Webhook\n\nAs funções trabalham de forma hierárquica - funções mais altas podem sobrescrever as permissões de funções mais baixas."
+      }
+    }
+  },
+  "security": {
+    "change-password": {
+      "title": "Como faço para mudar minha senha?",
+      "adimlar": {
+        "title": "Passos",
+        "content": "1. Vá para Configurações > Privacidade e Segurança\n2. Clique no botão \"Mudar Senha\"\n3. Digite sua senha atual\n4. Digite sua nova senha duas vezes\n5. Digite o código de verificação se 2FA estiver ativo"
+      },
+      "guclu-sifre": {
+        "title": "Requisitos de Senha Forte",
+        "content": "- Pelo menos 8 caracteres\n- Letras maiúsculas e minúsculas\n- Pelo menos um número\n- Pelo menos um caractere especial"
+      },
+      "not": {
+        "title": "Nota",
+        "content": "Você precisará fazer login novamente após mudar sua senha."
+      }
+    },
+    "forgot-password": {
+      "title": "Esqueci minha senha",
+      "adimlar": {
+        "title": "Passos",
+        "content": "1. Clique no link \"Esqueci a Senha\" na página de login\n2. Insira seu endereço de e-mail registrado\n3. Clique no link de redefinição enviado para seu e-mail\n4. Defina sua nova senha"
+      },
+      "sorun-giderme": {
+        "title": "Não recebeu o e-mail?",
+        "content": "- Verifique sua pasta de spam/lixo eletrônico\n- Certifique-se de ter inserido o endereço de e-mail correto\n- Aguarde alguns minutos e tente novamente"
+      }
+    },
+    "enable-2fa": {
+      "title": "Como faço para ativar a autenticação de dois fatores (2FA)?",
+      "uygulama-ile": {
+        "title": "Configuração com o App",
+        "content": "1. Vá em Configurações > Privacidade e Segurança\n2. Clique no botão \"Autenticação de Dois Fatores\"\n3. Selecione a opção \"App\"\n4. Escaneie o código QR com seu aplicativo autenticador\n5. Insira o código de 6 dígitos gerado"
+      },
+      "eposta-ile": {
+        "title": "Configuração com Email",
+        "content": "1. Selecione a opção \"Email\"\n2. Digite o código enviado para seu email"
+      },
+      "onerilen-uygulamalar": {
+        "title": "Apps Recomendados",
+        "content": "- Google Authenticator\n- Microsoft Authenticator\n- Authy\n\nImportante: Armazene seus códigos de backup em um local seguro!"
+      }
+    },
+    "backup-codes": {
+      "title": "O que são códigos de backup?",
+      "goruntuleme": {
+        "title": "Visualizando Códigos de Backup",
+        "content": "1. Vá para Configurações > Privacidade e Segurança\n2. Clique no botão \"Ver Códigos de Backup\"\n3. Confirme sua senha e o código 2FA"
+      },
+      "kullanim": {
+        "title": "Uso",
+        "content": "- Cada código só pode ser usado uma vez\n- Armazene os códigos em um local seguro\n- Você pode gerar novos códigos quando acabar"
+      },
+      "uyari": {
+        "title": "Aviso",
+        "content": "Nunca compartilhe seus códigos de backup com ninguém!"
+      }
+    },
+    "device-management": {
+      "title": "Gerenciamento de dispositivos",
+      "aktif-oturumlar": {
+        "title": "Visualizando Sessões Ativas",
+        "content": "1. Vá para Configurações > Privacidade e Segurança\n2. Abra a seção \"Gerenciamento de Dispositivos\"\n3. Visualize todas as sessões ativas"
+      },
+      "oturum-sonlandirma": {
+        "title": "Encerrando uma Sessão",
+        "content": "- Clique no botão ao lado de um dispositivo para encerrar essa sessão\n- Use o botão \"Encerrar Todas\" para sair de todos os dispositivos"
+      },
+      "supheli-aktivite": {
+        "title": "Atividade Suspeita",
+        "content": "Se você vir um dispositivo que não reconhece, altere imediatamente sua senha e ative a 2FA."
+      }
+    }
+  },
+  "technical": {
+    "connection-issues": {
+      "title": "Estou enfrentando problemas de conexão",
+      "temel-kontroller": {
+        "title": "Verificações Básicas",
+        "content": "1. Verifique sua conexão com a internet\n2. Reinicie o aplicativo\n3. Reinicie seu dispositivo"
+      },
+      "gelismis-cozumler": {
+        "title": "Soluções Avançadas",
+        "content": "- Altere as configurações de DNS (8.8.8.8 ou 1.1.1.1)\n- Desative a VPN se estiver usando uma\n- Verifique as configurações de firewall\n- Reinstale o aplicativo\n\nSe o problema persistir, entre em contato com nossa equipe de suporte."
+      }
+    },
+    "slow-performance": {
+      "title": "O app está funcionando lentamente",
+      "uygulama-ayarlari": {
+        "title": "Configurações do App",
+        "content": "1. Limpe o cache do navegador\n2. Feche aplicativos em segundo plano\n3. Reduza o número de abas se estiver usando um navegador"
+      },
+      "ag-optimizasyonu": {
+        "title": "Otimização de Rede",
+        "content": "- Prefira uma conexão com fio\n- Reinicie seu roteador\n- Teste a velocidade da sua internet"
+      }
+    },
+    "audio-issues": {
+      "title": "Problemas de Áudio",
+      "mikrofon-calismiyor": {
+        "title": "Microfone Não Funciona",
+        "content": "1. Verifique as permissões do navegador/aplicativo\n2. Certifique-se de ter selecionado o microfone correto\n3. Faça um teste de microfone\n4. Ajuste a sensibilidade do microfone"
+      },
+      "ses-duyulmuyor": {
+        "title": "Não Consigo Ouvir Áudio",
+        "content": "1. Verifique o dispositivo de saída\n2. Verifique o nível de volume\n3. Certifique-se de que o usuário não está no mudo"
+      },
+      "ses-kalitesi": {
+        "title": "Baixa Qualidade de Áudio",
+        "content": "- Verifique sua conexão com a internet\n- Ajuste a sensibilidade do microfone"
+      }
+    },
+    "video-issues": {
+      "title": "Problemas com a Câmera",
+      "kamera-gorunmuyor": {
+        "title": "Câmera Não Aparecendo",
+        "content": "1. Verifique as permissões no navegador/app\n2. Selecione a câmera correta\n3. Certifique-se de que nenhum outro aplicativo está usando a câmera"
+      },
+      "goruntu-kalitesi": {
+        "title": "Baixa Qualidade de Vídeo",
+        "content": "- Melhore a iluminação\n- Teste sua velocidade de internet"
+      },
+      "ekran-paylasimi": {
+        "title": "Compartilhamento de Tela Não Funcionando",
+        "content": "- Verifique as permissões do navegador\n- Selecione a janela que deseja compartilhar"
+      }
+    }
+  },
+  "developers": {
+    "api-getting-started": {
+      "title": "Começando com o API",
+      "baslangic": {
+        "title": "Primeiros Passos",
+        "content": "1. Vá para o [Portal do Desenvolvedor](/dev)\n2. Crie uma nova aplicação\n3. Obtenha seu ID de Cliente e Segredo"
+      },
+      "temel-bilgiler": {
+        "title": "Informações Básicas",
+        "content": "- Estrutura RESTful API\n- Troca de dados no formato JSON\n- Autenticação OAuth2"
+      },
+      "dokumantasyon": {
+        "title": "Documentação",
+        "content": "Visite a página de [API Documentação](/dev/docs) para informações detalhadas."
+      }
+    },
+    "oauth2": {
+      "title": "Integração OAuth2",
+      "desteklenen-akislar": {
+        "title": "Fluxos Suportados",
+        "content": "- Fluxo de Código de Autorização\n- Fluxo Implícito"
+      },
+      "kapsamlar": {
+        "title": "Escopos",
+        "content": "- identify: Acesso às informações do usuário\n- guilds: Acesso à lista de servidores\n- messages: Enviar mensagens"
+      },
+      "yetkilendirme": {
+        "title": "URL de Autorização",
+        "content": "Obtenha permissão do usuário na página /oauth2/authorize."
+      }
+    },
+    "create-bot": {
+      "title": "Como eu crio um bot?",
+      "adimlar": {
+        "title": "Passos",
+        "content": "1. Vá para o [Portal do Desenvolvedor](/dev)\n2. Clique no botão \"Nova Aplicação\"\n3. Digite o nome da aplicação\n4. Crie um bot na aba Bot\n5. Copie seu Token"
+      },
+      "sunucuya-ekleme": {
+        "title": "Adicionando o Bot ao Servidor",
+        "content": "1. Vá para a aba OAuth2\n2. Selecione as permissões necessárias\n3. Convide o bot usando a URL gerada"
+      },
+      "onemli": {
+        "title": "Importante",
+        "content": "Nunca compartilhe seu Token e mantenha-o seguro!"
+      }
+    },
+    "bot-permissions": {
+      "title": "Permissões do Bot",
+      "temel-izinler": {
+        "title": "Permissões Básicas",
+        "content": "- Ler/enviar mensagens\n- Visualizar canais\n- Adicionar reações"
+      },
+      "yonetim-izinleri": {
+        "title": "Permissões de Gerenciamento",
+        "content": "- Excluir mensagens\n- Gerenciamento de membros\n- Gerenciamento de canais"
+      },
+      "ozel-izinler": {
+        "title": "Permissões Especiais",
+        "content": "- Administrador (todas as permissões)\n- Gerenciamento de webhook\n\nSiga o princípio do menor privilégio - solicite apenas as permissões que você precisa."
+      }
+    }
+  },
+  "soundboard": {
+    "name": "Sound name",
+    "emoji": "Emoji (optional)",
+    "tooLarge": "Audio file must be at most 512 KB",
+    "imageTooLarge": "Image must be at most 512 KB",
+    "imageFormat": "Only PNG, JPG, GIF or WebP",
+    "unreadable": "Could not read audio file",
+    "tooLong": "Audio must be at most 5 seconds",
+    "added": "Sound added",
+    "pick": "Choose audio file",
+    "image": "Image",
+    "addTitle": "Add sound",
+    "addDescription": "At most 5 seconds, 512 KB. An image will appear above your tile during playback.",
+    "add": "Add",
+    "empty": "No sounds yet.",
+    "emptyManage": "No sounds yet — use “Add” to upload the first one."
+  }
+}

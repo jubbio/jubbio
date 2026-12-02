@@ -1,0 +1,557 @@
+use crate::{home::{Fetch, HomeView}, i18n::tr, theme::{alpha, tw, Theme}, ui::icon};
+use gpui::{div, point, prelude::*, px, AnyElement, Context, FontWeight, ScrollHandle, SharedString, Window};
+use std::{cell::Cell, ops::Range};
+
+#[derive(Default)]
+pub(super) struct State {
+    selected: usize,
+    dismissed: Option<(String, usize)>,
+    /// The list scrolls to the selected row after the keyboard moved it.
+    scroll: ScrollHandle,
+    scroll_to: Cell<bool>,
+}
+
+/// One suggestion (React `MentionItem` / `EmojiResult` / `SlashCommand`): what the row shows and what is inserted.
+#[derive(Default)]
+struct Completion {
+    /// Row label.
+    text: String,
+    /// Extra text the typed query is matched against.
+    search: String,
+    insert: String,
+    command: Option<crate::rest::developer::SlashCommand>,
+    group: Group,
+    avatar: Option<String>,
+    /// Muted text at the row's right (`@username`, "notify everyone" ...).
+    detail: Option<String>,
+    color: Option<u32>,
+    image: Option<String>,
+    icon: Option<&'static str>,
+    /// Small tag next to an emoji ("GIF").
+    badge: Option<&'static str>,
+    /// Owning server of a custom emoji: (name, icon url).
+    guild: Option<(String, Option<String>)>,
+    /// A custom emoji of another server without Nexus.
+    locked: bool,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Default)]
+enum Group {
+    #[default]
+    Users,
+    Roles,
+    Special,
+    Channels,
+    Emojis,
+    Commands,
+}
+
+impl Group {
+    fn label(self) -> &'static str {
+        match self {
+            Self::Users => tr("chat.users"),
+            Self::Roles => tr("chat.roles"),
+            Self::Special => tr("chat.specialMentions"),
+            Self::Channels => tr("chat.channels"),
+            Self::Emojis => tr("chat.emojis"),
+            Self::Commands => tr("chat.commands"),
+        }
+    }
+}
+
+struct Suggestions {
+    range: Range<usize>,
+    entries: Vec<Completion>,
+    empty: &'static str,
+    loading: bool,
+    query: String,
+}
+
+fn trigger(text: &str, caret: usize) -> Option<(Range<usize>, char, &str)> {
+    let before = text.get(..caret)?;
+    let start = before.char_indices().rev().find(|(_, c)| c.is_whitespace()).map_or(0, |(at, c)| at + c.len_utf8());
+    let word = before.get(start..)?;
+    let kind = word.chars().next()?;
+    let query = word.get(1..)?;
+    if !matches!(kind, '@' | '#' | ':' | '/') || (kind == ':' && (query.is_empty() || query.contains(':')))
+        || kind == '/' && start != 0 {
+        return None;
+    }
+    let end = text.get(caret..)?.char_indices().find(|(_, c)| c.is_whitespace()).map_or(text.len(), |(at, _)| caret + at);
+    Some((start..end, kind, query))
+}
+
+/// React's channel type icons in the mention list.
+fn channel_icon(channel_type: &str) -> &'static str {
+    match channel_type {
+        "voice" | "announcement" => "icons/solar-volume-loud-bold-duotone.svg",
+        "stage" => "icons/solar-radio-bold-duotone.svg",
+        "forum" => "icons/solar-chat-round-bold-duotone.svg",
+        "rules" => "icons/solar-shield-bold-duotone.svg",
+        _ => "icons/solar-hashtag-bold-duotone.svg",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::trigger;
+
+    #[test]
+    fn completion_keeps_text_after_the_active_token() {
+        let text = "selam @çağrı bugün";
+        let caret = "selam @ça".len();
+        let (range, kind, query) = trigger(text, caret).unwrap();
+        assert_eq!(&text[range], "@çağrı");
+        assert_eq!((kind, query), ('@', "ça"));
+    }
+
+    #[test]
+    fn commands_start_at_the_beginning_and_completed_shortcodes_stay_closed() {
+        assert_eq!(trigger("/ping", 5), Some((0..5, '/', "ping")));
+        assert!(trigger("a /ping", 7).is_none());
+        assert!(trigger(":smile:", 7).is_none());
+    }
+}
+
+impl HomeView {
+    pub(crate) fn reset_composer_autocomplete(&mut self) {
+        self.message_ui.autocomplete = State::default();
+    }
+
+    fn composer_suggestions(&self, cx: &Context<Self>) -> Option<Suggestions> {
+        let (guild, _) = self.open_scope()?;
+        let input = self.composer.read(cx);
+        let text = input.text();
+        let caret = input.cursor_offset();
+        if self.message_ui.autocomplete.dismissed.as_ref().is_some_and(|(old, at)| old == text && *at == caret) {
+            return None;
+        }
+        let (range, kind, query) = trigger(text, caret)?;
+        let query = query.to_lowercase();
+        if kind == '/' {
+            let (loading, commands) = self.composer_commands(&query)?;
+            let entries = commands.into_iter().map(|command| {
+                Completion {
+                    text: command.name.clone(),
+                    avatar: command.icon_url.clone(),
+                    command: Some(command),
+                    group: Group::Commands,
+                    ..Default::default()
+                }
+            }).collect();
+            return Some(Suggestions {
+                range, entries, loading, query,
+                empty: tr("chat.noCommandsFound"),
+            });
+        }
+        let mut entries: Vec<Completion> = Vec::new();
+        let mut add = |entry: Completion| {
+            if !entry.text.is_empty() && (entry.text.to_lowercase().contains(&query) || entry.search.to_lowercase().contains(&query))
+                && (entry.insert.is_empty() || !entries.iter().any(|row| row.insert == entry.insert))
+            {
+                entries.push(entry);
+            }
+        };
+        let empty = match kind {
+            '@' => {
+                let user = |id: i64, name: &str, username: &str, avatar: Option<String>| Completion {
+                    text: name.to_owned(),
+                    search: username.to_owned(),
+                    insert: format!("<@{id}>"),
+                    group: Group::Users,
+                    avatar,
+                    detail: Some(format!("@{username}")),
+                    ..Default::default()
+                };
+                if let Some(Fetch::Ready(members)) = self.server.as_ref().map(|state| &state.members) {
+                    for line in members {
+                        if let crate::server::Line::Member(member) = line {
+                            if member.user_id > 0 {
+                                add(user(member.user_id, &member.name, &member.username, member.avatar.clone()));
+                            }
+                        }
+                    }
+                } else if let Some(dm) = self.dm.as_ref().and_then(|state| self.data()?.dms.get(state.index)) {
+                    for member in dm.participant.iter().chain(dm.participants.iter()) {
+                        let name = if member.display_name.is_empty() { &member.username } else { &member.display_name };
+                        add(user(member.user_id, name, &member.username, member.avatar_url.clone()));
+                    }
+                }
+                if let Some(guild) = guild.as_deref() {
+                    let global = self.message_channel_permission(524288);
+                    {
+                        for (id, role) in self.guild_role_rows(guild) {
+                            let default = id == guild || role["position"].as_i64() == Some(0);
+                            if global || !default && role["mentionable"] == true {
+                                if let Some(name) = role["name"].as_str() {
+                                    add(Completion {
+                                        text: format!("@{name}"),
+                                        search: name.to_owned(),
+                                        insert: format!("<@&{id}>"),
+                                        group: Group::Roles,
+                                        color: role["color"].as_u64().filter(|color| *color != 0).map(|color| color as u32),
+                                        detail: default.then(|| tr("chat.notifyAll").to_owned()),
+                                        ..Default::default()
+                                    });
+                                }
+                            }
+                        }
+                    }
+                    if global {
+                        add(Completion { text: "@here".into(), search: "here".into(), insert: "@here".into(), group: Group::Special,
+                            detail: Some(tr("chat.notifyChannel").to_owned()), ..Default::default() });
+                    }
+                }
+                tr("common.noResults")
+            }
+            '#' => {
+                let guild = guild.as_deref()?;
+                for channel in self.known_channels(guild).into_iter().flatten().flat_map(|group| group.channels) {
+                    if super::message_policy::channel_has_permission(channel.effective_permissions, super::message_policy::VIEW_CHANNEL) {
+                        add(Completion {
+                            text: channel.name.clone(),
+                            search: channel.name.clone(),
+                            insert: format!("<#{}>", channel.id),
+                            group: Group::Channels,
+                            icon: Some(channel_icon(&channel.channel_type)),
+                            ..Default::default()
+                        });
+                    }
+                }
+                tr("chat.forwardNoChannels")
+            }
+            ':' => {
+                let nexus = self.has_nexus();
+                let guilds = self.data().map(|data| data.guilds.clone()).unwrap_or_default();
+                for (owner, emojis) in &self.stores.guild_emojis {
+                    let locked = !nexus && guild.as_ref() != Some(owner);
+                    let owner_guild = guilds.iter().find(|row| &row.id == owner).map(|row| (row.name.clone(), row.avatar_url.clone()));
+                    for (id, emoji) in emojis {
+                        if emoji["available"] == false { continue; }
+                        let Some(name) = emoji["name"].as_str() else { continue };
+                        let animated = emoji["animated"] == true;
+                        let marker = if animated { "a" } else { "" };
+                        add(Completion {
+                            text: format!(":{name}:"),
+                            search: name.to_owned(),
+                            insert: if locked { String::new() } else { format!("<{marker}:{name}:{id}>") },
+                            group: Group::Emojis,
+                            image: emoji["image_url"].as_str().filter(|url| !url.is_empty()).map(str::to_owned),
+                            badge: (animated && !locked).then_some("GIF"),
+                            guild: owner_guild.clone(),
+                            locked,
+                            ..Default::default()
+                        });
+                    }
+                }
+                for (name, native) in super::emoji::complete_names(&query) {
+                    add(Completion {
+                        text: format!(":{name}:"),
+                        search: name.to_owned(),
+                        insert: native.to_owned(),
+                        group: Group::Emojis,
+                        image: Some(super::emoji::twemoji_url(native)),
+                        ..Default::default()
+                    });
+                }
+                tr("chat.emojiNotFound")
+            }
+            _ => return None,
+        };
+        // locked emojis have no insert text, so the de-duplication above must not merge them
+        entries.sort_by(|a, b| (a.group, a.text.to_lowercase()).cmp(&(b.group, b.text.to_lowercase())));
+        entries.truncate(12);
+        Some(Suggestions { range, entries, empty, loading: false, query })
+    }
+
+    fn choose_composer_completion(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(suggestions) = self.composer_suggestions(cx) else { return };
+        let Some(choice) = suggestions.entries.get(index) else { return };
+        if let Some(command) = &choice.command {
+            self.choose_composer_command(command.clone(), window, cx);
+            return;
+        }
+        if choice.locked {
+            // React: a locked emoji opens the Nexus modal instead of inserting.
+            self.open_nexus(cx);
+            return;
+        }
+        let insert = format!("{} ", choice.insert);
+        if choice.insert == "@here" { self.message_ui.composer_mention_here = true; }
+        self.composer.update(cx, |input, cx| input.replace_completion(suggestions.range, &insert, cx));
+        self.composer.read(cx).focus(window);
+        self.reset_composer_autocomplete();
+        cx.notify();
+    }
+
+    /// The server's roles as (id, role) rows: the READY guild row's `guild_roles` (kept current by the role events), which
+    /// is what React's guild roles store is filled from; the gateway store as a fallback.
+    pub(crate) fn guild_role_rows(&self, guild: &str) -> Vec<(String, serde_json::Value)> {
+        if let Some(rows) = self.guild_rows.get(guild).and_then(|row| row["guild_roles"].as_array().or_else(|| row["roles"].as_array())) {
+            return rows.iter().filter_map(|role| Some((crate::wire::id(&role["id"])?, role.clone()))).collect();
+        }
+        self.stores.guild_roles.get(guild).into_iter().flatten().map(|(id, role)| (id.clone(), role.clone())).collect()
+    }
+
+    /// React `insertMention` (the message author name was clicked): `<@id> ` at the caret, composer focused.
+    pub(crate) fn insert_composer_mention(&mut self, user_id: i64, window: &mut Window, cx: &mut Context<Self>) {
+        if self.composer_is_restricted() || self.message_ui.read_only || self.open_scope().is_none() { return; }
+        self.composer.update(cx, |input, cx| input.insert_text(&format!("<@{user_id}> "), cx));
+        self.composer.read(cx).focus(window);
+        cx.notify();
+    }
+
+    /// Up / Down / Enter / Tab / Escape while the suggestion list is open. Called from the window's keystroke
+    /// interceptor: key bindings run before key listeners, so only an interceptor sees Enter before the
+    /// input's own Enter action sends the message. Returns whether the key was used.
+    pub(crate) fn composer_autocomplete_key(&mut self, keystroke: &gpui::Keystroke, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if !gpui::Focusable::focus_handle(self.composer.read(cx), cx).is_focused(window) {
+            return false;
+        }
+        let Some(suggestions) = self.composer_suggestions(cx) else { return false };
+        let count = suggestions.entries.len();
+        let state = &mut self.message_ui.autocomplete;
+        match keystroke.key.as_str() {
+            "up" if count > 0 => { state.selected = (state.selected + count - 1) % count; state.scroll_to.set(true); }
+            "down" if count > 0 => { state.selected = (state.selected + 1) % count; state.scroll_to.set(true); }
+            "enter" | "tab" if count > 0 && !keystroke.modifiers.shift => {
+                let selected = state.selected.min(count - 1);
+                self.choose_composer_completion(selected, window, cx);
+            }
+            "escape" => {
+                let input = self.composer.read(cx);
+                state.dismissed = Some((input.text().to_owned(), input.cursor_offset()));
+            }
+            _ => return false,
+        }
+        cx.notify();
+        true
+    }
+
+    pub(super) fn composer_autocomplete_layer(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let suggestions = self.composer_suggestions(cx)?;
+        let state = &self.message_ui.autocomplete;
+        let selected = state.selected.min(suggestions.entries.len().saturating_sub(1));
+        let query = suggestions.query.clone();
+        let mut images = crate::media::Images;
+        let mut rows: Vec<AnyElement> = Vec::new();
+        let mut selected_child = 0usize;
+
+        let section = |label: &str, query: &str, first: bool| {
+            div().px(px(12.0)).py(px(6.0)).when(!first, |row| row.mt(px(2.0))).flex().items_center().gap(px(6.0))
+                .text_size(px(12.0)).line_height(px(16.0)).text_color(Theme::text_muted())
+                .child(SharedString::from(label.to_owned()))
+                .when(!query.is_empty(), |row| row.child("·").child(SharedString::from(format!("\"{query}\""))))
+                .into_any_element()
+        };
+
+        if suggestions.entries.is_empty() {
+            let body = if suggestions.loading {
+                div().flex().flex_col().items_center().gap(px(8.0)).px(px(16.0)).py(px(20.0))
+                    .text_size(px(14.0)).text_color(Theme::text_muted())
+                    .child(crate::ui::spinner("composer-completion-spinner", 16.0, Theme::text_muted()))
+                    .child(tr("chat.loadingCommands"))
+            } else {
+                div().flex().flex_col().items_center().justify_center().gap(px(8.0)).py(px(24.0))
+                    .text_size(px(14.0)).text_color(Theme::text_muted())
+                    .child(icon("icons/solar-ghost-bold-duotone.svg", 40.0, alpha(Theme::text_muted(), 0.4)))
+                    .child(suggestions.empty)
+            };
+            rows.push(body.into_any_element());
+        } else {
+            let mut group = None;
+            for (index, entry) in suggestions.entries.iter().enumerate() {
+                if group != Some(entry.group) {
+                    group = Some(entry.group);
+                    rows.push(section(entry.group.label(), &query, rows.is_empty()));
+                }
+                let is_selected = index == selected;
+                if is_selected { selected_child = rows.len(); }
+                let ink = if is_selected && !entry.locked { Theme::accent_primary_text() } else { Theme::text_secondary() };
+                let detail_ink = if is_selected { alpha(Theme::accent_primary_text(), 0.6) } else { Theme::text_muted() };
+                let row = div().id(("composer-completion", index)).w_full().cursor_pointer()
+                    .flex().items_center().justify_between().gap(px(10.0))
+                    .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .on_click(cx.listener(move |this, _, window, cx| this.choose_composer_completion(index, window, cx)));
+                let row = if let Some(command) = &entry.command {
+                    // slash command card: icon tile, `/name` + parameter pill, description
+                    let parameters = command.options.as_ref().map_or(0, Vec::len);
+                    let tile = match entry.avatar.as_deref().and_then(|url| images.get(url, 24, cx)) {
+                        Some(picture) => crate::media::picture(picture, format!("completion-command-{index}"))
+                            .size(px(24.0)).object_fit(gpui::ObjectFit::Contain).into_any_element(),
+                        None => icon("icons/solar-file-bold-duotone.svg", 20.0, Theme::text_muted()).into_any_element(),
+                    };
+                    row.rounded(px(12.0)).px(px(12.0)).py(px(10.0)).justify_start().gap(px(12.0))
+                        .border_1().border_color(if is_selected { alpha(Theme::accent_primary(), 0.3) } else { alpha(tw::black(), 0.0) })
+                        .when(is_selected, |row| row.bg(Theme::accent_subtle()))
+                        .when(!is_selected, |row| row.hover(|style| style.bg(Theme::interactive_muted())))
+                        .child(div().size(px(40.0)).flex_none().rounded(px(12.0)).bg(Theme::surface_overlay()).overflow_hidden()
+                            .flex().items_center().justify_center().child(tile))
+                        .child(div().flex_1().min_w_0().flex().flex_col().gap(px(2.0))
+                            .child(div().flex().items_center().gap(px(8.0))
+                                .child(div().text_size(px(14.0)).font(crate::theme::inter(FontWeight::SEMIBOLD)).text_color(ink)
+                                    .child(SharedString::from(format!("/{}", command.name))))
+                                .when(parameters > 0, |line| line.child(
+                                    div().px(px(6.0)).py(px(2.0)).rounded_full().bg(alpha(Theme::surface_inset(), 0.5))
+                                        .text_size(px(10.0)).line_height(px(12.0)).text_color(Theme::text_tertiary())
+                                        .child(SharedString::from(format!("{parameters} {}", tr("chat.parameters")))))))
+                            .child(div().truncate().text_size(px(12.0)).text_color(Theme::text_muted())
+                                .child(SharedString::from(command.description.clone()))))
+                        .when(is_selected, |row| row.child(icon("icons/lucide-chevron-right.svg", 16.0, Theme::accent_primary_text())))
+                } else {
+                    let left: AnyElement = match entry.group {
+                        Group::Users => {
+                            let face = match entry.avatar.as_deref().and_then(|url| images.get(url, 24, cx)) {
+                                Some(picture) => crate::media::picture(picture, format!("completion-avatar-{index}"))
+                                    .size(px(24.0)).flex_none().object_fit(gpui::ObjectFit::Cover).rounded_full().into_any_element(),
+                                None => div().size(px(24.0)).flex_none().rounded_full().bg(Theme::surface_inset())
+                                    .flex().items_center().justify_center().text_size(px(10.0))
+                                    .font(crate::theme::inter(FontWeight::MEDIUM)).text_color(Theme::text_primary())
+                                    .child(SharedString::from(entry.search.chars().next().map(|c| c.to_uppercase().to_string()).unwrap_or_default()))
+                                    .into_any_element(),
+                            };
+                            div().flex().items_center().gap(px(10.0)).min_w_0().child(face)
+                                .child(div().truncate().text_size(px(14.0)).text_color(ink).child(SharedString::from(entry.text.clone())))
+                                .into_any_element()
+                        }
+                        Group::Roles | Group::Special => {
+                            let color = entry.color.map(|c| gpui::rgb(c));
+                            div().flex().items_center().gap(px(10.0)).min_w_0()
+                                .child(div().size(px(12.0)).flex_none().rounded_full().bg(color.unwrap_or_else(Theme::surface_inset)))
+                                .child(div().truncate().text_size(px(14.0)).text_color(color.unwrap_or(ink))
+                                    .child(SharedString::from(entry.text.clone())))
+                                .into_any_element()
+                        }
+                        Group::Channels => div().flex().items_center().gap(px(10.0)).min_w_0()
+                            .child(icon(entry.icon.unwrap_or("icons/solar-hashtag-bold-duotone.svg"), 16.0,
+                                if is_selected { Theme::accent_primary_text() } else { Theme::text_muted() }))
+                            .child(div().truncate().text_size(px(14.0)).text_color(ink).child(SharedString::from(entry.text.clone())))
+                            .into_any_element(),
+                        _ => {
+                            let picture = entry.image.as_deref().and_then(|url| images.get(url, 20, cx));
+                            let face = match picture {
+                                Some(picture) => crate::media::picture(picture, format!("completion-emoji-{index}"))
+                                    .size(px(20.0)).flex_none().object_fit(gpui::ObjectFit::Contain)
+                                    .when(entry.locked, |image| image.opacity(0.4)).into_any_element(),
+                                None => div().size(px(20.0)).flex_none().into_any_element(),
+                            };
+                            div().flex().items_center().gap(px(10.0)).min_w_0().child(face)
+                                .child(div().flex_1().truncate().text_size(px(14.0)).font_family("Consolas")
+                                    .text_color(ink).when(entry.locked, |text| text.opacity(0.5))
+                                    .child(SharedString::from(entry.text.clone())))
+                                .into_any_element()
+                        }
+                    };
+                    let mut right = div().flex().items_center().gap(px(8.0)).flex_none();
+                    if let Some((name, avatar)) = &entry.guild {
+                        let badge = match avatar.as_deref().and_then(|url| images.get(url, 14, cx)) {
+                            Some(picture) => crate::media::picture(picture, format!("completion-guild-{index}"))
+                                .size(px(14.0)).object_fit(gpui::ObjectFit::Cover).rounded_full().into_any_element(),
+                            None => div().size(px(14.0)).rounded_full().bg(Theme::surface_inset()).flex().items_center().justify_center()
+                                .text_size(px(8.0)).text_color(Theme::text_tertiary())
+                                .child(SharedString::from(name.chars().next().map(|c| c.to_uppercase().to_string()).unwrap_or_default()))
+                                .into_any_element(),
+                        };
+                        right = right.child(div().flex().items_center().gap(px(4.0)).text_size(px(12.0)).text_color(Theme::text_muted())
+                            .child(badge).child(SharedString::from(name.clone())));
+                    }
+                    if let Some(tag) = entry.badge {
+                        right = right.child(div().px(px(4.0)).py(px(2.0)).rounded(px(4.0)).bg(alpha(Theme::surface_inset(), 0.5))
+                            .text_size(px(10.0)).line_height(px(12.0)).text_color(Theme::text_tertiary()).child(tag));
+                    }
+                    if entry.locked {
+                        right = right.child(div().flex().items_center().gap(px(4.0)).px(px(6.0)).py(px(2.0)).rounded_full()
+                            .bg(Theme::accent_subtle()).border_1().border_color(Theme::accent_border())
+                            .text_size(px(10.0)).line_height(px(10.0)).font(crate::theme::inter(FontWeight::SEMIBOLD))
+                            .text_color(Theme::accent_primary_text())
+                            .child(icon("icons/solar-lock-bold-duotone.svg", 10.0, Theme::accent_primary_text())).child("Nexus"));
+                    }
+                    if let Some(detail) = &entry.detail {
+                        right = right.child(div().text_size(px(12.0)).text_color(detail_ink).child(SharedString::from(detail.clone())));
+                    }
+                    if is_selected && matches!(entry.group, Group::Channels) {
+                        right = right.child(icon("icons/lucide-check.svg", 16.0, Theme::accent_primary_text()));
+                    }
+                    row.rounded(px(8.0)).px(px(12.0)).py(px(6.0))
+                        .when(is_selected, |row| row.bg(Theme::accent_subtle()))
+                        .when(!is_selected, |row| row.hover(|style| style.bg(Theme::interactive_muted())))
+                        .child(left).child(right)
+                };
+                rows.push(row.into_any_element());
+            }
+        }
+
+        if state.scroll_to.replace(false) {
+            state.scroll.scroll_to_item(selected_child);
+        }
+        Some(
+            div().absolute().bottom(gpui::relative(1.0)).left_0().right_0().mb(px(8.0))
+                .overflow_hidden().rounded(px(8.0)).border_1().border_color(Theme::border_default())
+                .bg(Theme::surface_raised())
+                .shadow(vec![gpui::BoxShadow {
+                    color: alpha(tw::black(), 0.5).into(),
+                    offset: point(px(0.0), px(8.0)),
+                    blur_radius: px(32.0),
+                    spread_radius: px(-4.0),
+                }])
+                .child(
+                    div().id("composer-autocomplete").max_h(px(320.0)).overflow_y_scroll().track_scroll(&state.scroll)
+                        .px(px(4.0)).py(px(4.0)).flex().flex_col().children(rows),
+                )
+                .into_any_element(),
+        )
+    }
+}
+
+impl HomeView {
+    /// What each `<@id>` / `<@&id>` / `<#id>` token in the composer text is shown as (React's mention nodes carry the
+    /// label). Only the tokens present are looked up; an unknown id stays raw.
+    pub(super) fn composer_mention_labels(&self, text: &str) -> std::collections::HashMap<String, String> {
+        let mut labels = std::collections::HashMap::new();
+        if !text.contains("<@") && !text.contains("<#") { return labels; }
+        let guild = self.open_scope().and_then(|(guild, _)| guild);
+        for (at, _) in text.match_indices('<') {
+            let rest = &text[at..];
+            let (kind, skip) = if rest.starts_with("<@&") { ('&', 3) } else if rest.starts_with("<@") { ('@', 2) } else if rest.starts_with("<#") { ('#', 2) } else { continue };
+            let digits = rest[skip..].bytes().take_while(u8::is_ascii_digit).count();
+            if digits == 0 || rest.as_bytes().get(skip + digits) != Some(&b'>') { continue; }
+            let token = &rest[..skip + digits + 1];
+            let id = &rest[skip..skip + digits];
+            let label = match kind {
+                '@' => id.parse::<i64>().ok().and_then(|id| self.mention_user_name(id)).map(|name| format!("@{name}")),
+                '&' => guild.as_deref()
+                    .and_then(|guild| self.stores.guild_roles.get(guild))
+                    .and_then(|roles| roles.get(id))
+                    .and_then(|role| role["name"].as_str())
+                    .map(|name| format!("@{name}")),
+                _ => guild.as_deref()
+                    .and_then(|guild| self.known_channels(guild))
+                    .and_then(|groups| groups.into_iter().flat_map(|group| group.channels).find(|channel| channel.id == id))
+                    .map(|channel| format!("#{}", channel.name)),
+            };
+            if let Some(label) = label { labels.insert(token.to_owned(), label); }
+        }
+        labels
+    }
+
+    fn mention_user_name(&self, id: i64) -> Option<String> {
+        if let Some(Fetch::Ready(members)) = self.server.as_ref().map(|state| &state.members) {
+            for line in members {
+                if let crate::server::Line::Member(member) = line {
+                    if member.user_id == id { return Some(member.name.clone()); }
+                }
+            }
+        }
+        let data = self.data()?;
+        let named = |display: &str, username: &str| if display.is_empty() { username.to_owned() } else { display.to_owned() };
+        if let Some(dm) = self.dm.as_ref().and_then(|state| data.dms.get(state.index)) {
+            for member in dm.participant.iter().chain(dm.participants.iter()) {
+                if member.user_id == id { return Some(named(&member.display_name, &member.username)); }
+            }
+        }
+        if data.me.id == id {
+            return Some(named(data.me.display_name.as_deref().unwrap_or(""), &data.me.username));
+        }
+        data.friends.iter().find(|friend| friend.friend_id == id).map(|friend| named(&friend.friend_metadata.display_name, &friend.friend_metadata.username))
+    }
+}
