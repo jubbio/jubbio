@@ -168,6 +168,20 @@ impl StyledText {
         &self.layout
     }
 
+    /// Restore shaping for the final viewport width after flex's speculative measurements.
+    /// Layout engines may reuse a cached node size without restoring the text layout that
+    /// produced it. Editors need the final shaping for both painting and hit testing.
+    pub fn reflow(&mut self, width: crate::Pixels, window: &mut Window, cx: &mut App) -> crate::Size<crate::Pixels> {
+        let runs = self.runs.clone().or_else(|| {
+            self.delayed_highlights.as_ref().map(|highlights| {
+                Self::compute_runs(&self.text, &window.text_style(), highlights.clone())
+            })
+        });
+        let id = self.layout.layout(self.text.clone(), runs, window, cx);
+        window.compute_layout(id, crate::size(crate::AvailableSpace::Definite(width), crate::AvailableSpace::MaxContent), cx);
+        window.layout_bounds(id).size
+    }
+
     /// Set the styling attributes for the given text, as well as
     /// as any ranges of text that have had their style customized.
     pub fn with_default_highlights(
@@ -263,9 +277,9 @@ impl Element for StyledText {
         window: &mut Window,
         cx: &mut App,
     ) -> (LayoutId, Self::RequestLayoutState) {
-        let runs = self.runs.take().or_else(|| {
-            self.delayed_highlights.take().map(|delayed_highlights| {
-                Self::compute_runs(&self.text, &window.text_style(), delayed_highlights)
+        let runs = self.runs.clone().or_else(|| {
+            self.delayed_highlights.as_ref().map(|delayed_highlights| {
+                Self::compute_runs(&self.text, &window.text_style(), delayed_highlights.clone())
             })
         });
 
@@ -373,7 +387,9 @@ impl TextLayout {
 
                 if let Some(text_layout) = element_state.0.borrow().as_ref()
                     && text_layout.size.is_some()
-                    && (wrap_width.is_none() || wrap_width == text_layout.wrap_width)
+                    // An unconstrained intrinsic pass must not reuse a previous narrow wrap.
+                    // Flex layout can alternate between these constraints in the same frame.
+                    && wrap_width == text_layout.wrap_width
                     && truncate_width == text_layout.truncate_width
                 {
                     return text_layout.size.unwrap();

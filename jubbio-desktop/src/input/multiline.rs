@@ -149,6 +149,16 @@ impl Element for MultilineElement {
         window: &mut Window,
         cx: &mut App,
     ) -> Vec<gpui::AnyElement> {
+        // The scroll viewport is the real field width. A flex min-content pass may have
+        // left StyledText shaped at a single glyph even though the field is now wider.
+        let viewport = self.input.read(cx).multiline_scroll.bounds();
+        let (left, width) = if viewport.size.width > px(0.0) {
+            (viewport.left(), viewport.size.width)
+        } else {
+            (bounds.left(), bounds.size.width)
+        };
+        let measured = self.text.reflow(width, window, cx);
+        let bounds = Bounds::new(point(left, bounds.top()), size(width, measured.height));
         self.text.prepaint(id, inspector, bounds, state, window, cx);
         // React draws emoji as inline images: here each placeholder (1.5 em of space) gets its picture.
         let mut pictures = Vec::new();
@@ -174,12 +184,13 @@ impl Element for MultilineElement {
         &mut self,
         id: Option<&GlobalElementId>,
         inspector: Option<&gpui::InspectorElementId>,
-        bounds: Bounds<Pixels>,
+        _bounds: Bounds<Pixels>,
         state: &mut (),
         prepaint: &mut Vec<gpui::AnyElement>,
         window: &mut Window,
         cx: &mut App,
     ) {
+        let bounds = self.layout.bounds();
         for pill in &self.pills {
             for (left, right, top) in self.pill_segments(pill, window) {
                 window.paint_quad(
@@ -208,10 +219,10 @@ impl Element for MultilineElement {
             if let Some(caret) = caret {
                 let viewport = scroll.bounds();
                 let mut offset = scroll.offset();
-                if caret.y < viewport.top() + px(8.0) {
-                    offset.y += viewport.top() + px(8.0) - caret.y;
-                } else if caret.y + self.layout.line_height() > viewport.bottom() - px(8.0) {
-                    offset.y -= caret.y + self.layout.line_height() - viewport.bottom() + px(8.0);
+                if caret.y < viewport.top() {
+                    offset.y += viewport.top() - caret.y;
+                } else if caret.y + self.layout.line_height() > viewport.bottom() {
+                    offset.y -= caret.y + self.layout.line_height() - viewport.bottom();
                 }
                 offset.y = offset.y.min(px(0.0)).max(-scroll.max_offset().height);
                 if offset != scroll.offset() {

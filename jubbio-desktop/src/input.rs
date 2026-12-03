@@ -165,6 +165,8 @@ pub struct TextInput {
     marked_range: Option<Range<usize>>,
     last_layout: Option<ShapedLine>,
     last_bounds: Option<Bounds<Pixels>>,
+    /// Horizontal viewport offset for all single-line fields, including masked inputs.
+    horizontal_offset: Pixels,
     is_selecting: bool,
     /// At most this many characters (Slint `max-len`).
     max_len: Option<usize>,
@@ -214,7 +216,10 @@ impl TextInput {
     fn display(&self) -> std::cell::Ref<'_, inline::Display> {
         self.inline_display()
     }
+    /// Wrap to the available field width; callers never need to insert display-only newlines.
     pub fn with_multiline(mut self) -> Self { self.multiline = true; self }
+    /// Wrap and grow to at most six measured lines; Enter submits, Shift+Enter inserts a newline.
+    /// The parent only allocates width, with no character-based height or button-padding guesses.
     pub fn with_composer_mode(mut self) -> Self {
         self.multiline = true;
         self.submit_on_enter = true;
@@ -365,6 +370,7 @@ impl TextInput {
             marked_range: None,
             last_layout: None,
             last_bounds: None,
+            horizontal_offset: px(0.0),
             is_selecting: false,
         }
     }
@@ -673,8 +679,7 @@ impl TextInput {
         };
         let local = point(position.x - bounds.left(), position.y - bounds.top());
         // `TextLayout` works in window coordinates (its bounds are absolute), so the raw mouse position
-        // must be passed. A multiline input only wraps once the text is long or has a newline; until
-        // then it paints as a single line (no multiline layout) and the click is mapped by x alone.
+        // must be passed. Single-line fields map x relative to their scrolled text origin.
         if let Some(layout) = self.last_multiline_layout.as_ref() {
             return self
                 .shown_to_content(layout.closest_index_for_position(position).unwrap_or_else(|index| index))
@@ -694,7 +699,7 @@ impl TextInput {
                 return self.content.len();
             }
         }
-        self.shown_to_content(line.closest_index_for_x(local.x))
+        self.shown_to_content(line.closest_index_for_x(local.x + self.horizontal_offset))
     }
 
     fn word_start_at(&self, offset: usize) -> usize {
@@ -924,11 +929,11 @@ impl EntityInputHandler for TextInput {
         let range = self.range_from_utf16(&range_utf16);
         Some(Bounds::from_corners(
             point(
-                bounds.left() + last_layout.x_for_index(self.content_to_shown(range.start)),
+                bounds.left() + last_layout.x_for_index(self.content_to_shown(range.start)) - self.horizontal_offset,
                 bounds.top(),
             ),
             point(
-                bounds.left() + last_layout.x_for_index(self.content_to_shown(range.end)),
+                bounds.left() + last_layout.x_for_index(self.content_to_shown(range.end)) - self.horizontal_offset,
                 bounds.bottom(),
             ),
         ))
@@ -944,11 +949,19 @@ impl EntityInputHandler for TextInput {
             let shown = layout.index_for_position(point).unwrap_or_else(|index| index);
             return Some(self.offset_to_utf16(self.shown_to_content(shown).min(self.content.len())));
         }
-        let line_point = self.last_bounds?.localize(&point)?;
+        let bounds = self.last_bounds?;
+        bounds.localize(&point)?;
         let last_layout = self.last_layout.as_ref()?;
-        let utf8 = self.shown_to_content(last_layout.index_for_x(point.x - line_point.x)?);
+        let utf8 = self.shown_to_content(last_layout.index_for_x(point.x - bounds.left() + self.horizontal_offset)?);
         Some(self.offset_to_utf16(utf8))
     }
+}
+
+/// Keep the caret visible without moving short text away from the field's left edge.
+fn single_line_offset(previous: Pixels, caret: Pixels, text_width: Pixels, viewport: Pixels) -> Pixels {
+    let visible = (viewport - px(2.0)).max(px(0.0));
+    let max_offset = (text_width - visible).max(px(0.0));
+    previous.max(caret - visible).min(caret).max(px(0.0)).min(max_offset)
 }
 
 struct TextElement {
@@ -1091,6 +1104,15 @@ impl Element for TextElement {
         let font_size = style.font_size.to_pixels(window.rem_size());
         let line = window.text_system().shape_line(display_text, font_size, &runs, None);
         let cursor_pos = line.x_for_index(input.content_to_shown(cursor));
+        let horizontal_offset = single_line_offset(
+            input.horizontal_offset,
+            cursor_pos,
+            line.width,
+            bounds.size.width,
+        );
+        // Translate every painted item together: glyphs, selection, caret, mentions and emoji.
+        let mut bounds = bounds;
+        bounds.origin.x -= horizontal_offset;
         let (selection, cursor) = if selected_range.is_empty() {
             (
                 None,
@@ -1152,6 +1174,7 @@ impl Element for TextElement {
                 .corner_radii(px(4.0))
             })
             .collect();
+        self.input.update(cx, |input, _| input.horizontal_offset = horizontal_offset);
         PrepaintState {
             pills,
             emojis,
@@ -1180,7 +1203,8 @@ impl Element for TextElement {
             window.paint_quad(selection);
         }
         let line = prepaint.line.take().unwrap();
-        let _ = line.paint(bounds.origin, window.line_height(), window, cx);
+        let origin = point(bounds.left() - self.input.read(cx).horizontal_offset, bounds.top());
+        let _ = line.paint(origin, window.line_height(), window, cx);
         for emoji in &mut prepaint.emojis { emoji.paint(window, cx); }
         if focus_handle.is_focused(window) {
             if let Some(cursor) = prepaint.cursor.take() {
@@ -1198,17 +1222,26 @@ impl Element for TextElement {
 
 impl Render for TextInput {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let wrap = self.multiline && (!self.submit_on_enter || self.content.contains('\n') || self.content.chars().count() > 70);
+        // Wrapping is based on measured width, never a character-count heuristic.
+        let wrap = self.multiline;
         if !wrap {
             self.last_multiline_layout = None;
         }
         let content: gpui::AnyElement = if wrap {
-            div().id("multiline-scroll").w_full().h_full().py(px(8.0)).overflow_y_scroll().track_scroll(&self.multiline_scroll).text_color(self.ink.unwrap_or_else(Theme::text_secondary))
+            div().id("multiline-scroll").w_full().min_w_0()
+                .flex().flex_col()
+                // Composers grow from the actual wrapped text, up to six visible lines.
+                // Fixed-height textareas fill the height supplied by their field instead.
+                .when(self.submit_on_enter, |d| d.min_h(px(20.0)).max_h(px(120.0)))
+                // Field chrome owns padding; adding it here doubles textarea insets.
+                .when(!self.submit_on_enter, |d| d.h_full())
+                .overflow_hidden().overflow_y_scroll().track_scroll(&self.multiline_scroll).whitespace_normal().text_color(self.ink.unwrap_or_else(Theme::text_secondary))
                 .line_height(px(20.0)).child(multiline::MultilineElement::new(cx.entity(), self)).into_any_element()
-        } else { div().h(px(20.0)).line_height(px(20.0)).w_full().child(TextElement { input: cx.entity() }).into_any_element() };
+        } else { div().h(px(20.0)).line_height(px(20.0)).w_full().min_w_0().overflow_hidden().child(TextElement { input: cx.entity() }).into_any_element() };
         div()
             .flex()
-            .when(wrap, |input| input.h_full().min_h_0())
+            .flex_col()
+            .when(wrap && !self.submit_on_enter, |input| input.h_full().min_h_0())
             .when(self.multiline, |input| input.on_action(cx.listener(Self::up)).on_action(cx.listener(Self::down)).on_action(cx.listener(Self::select_up)).on_action(cx.listener(Self::select_down)))
             // the composer keeps Tab for the suggestions of the autocomplete: the kit does not bind Tab there
             .key_context(if self.submit_on_enter { "TextInput Composer" } else { "TextInput" })
@@ -1238,6 +1271,7 @@ impl Render for TextInput {
             .on_mouse_up_out(MouseButton::Left, cx.listener(Self::on_mouse_up))
             .on_mouse_move(cx.listener(Self::on_mouse_move))
             .w_full()
+            .min_w_0()
             .text_size(px(self.text_size))
             .child(content)
             .children(self.context_menu.clone())
@@ -1267,7 +1301,19 @@ impl jubbio_ui::otp::OtpEditor for TextInput {
 
 #[cfg(test)]
 mod tests {
-    use super::word_span;
+    use super::{single_line_offset, word_span};
+    use gpui::px;
+
+    #[test]
+    fn single_line_viewport_follows_caret_and_resets_after_deletion_or_resize() {
+        assert_eq!(single_line_offset(px(0.0), px(300.0), px(300.0), px(100.0)), px(202.0));
+        // Home / moving left reveals the start, End reveals the end again.
+        assert_eq!(single_line_offset(px(202.0), px(0.0), px(300.0), px(100.0)), px(0.0));
+        assert_eq!(single_line_offset(px(202.0), px(50.0), px(300.0), px(100.0)), px(50.0));
+        assert_eq!(single_line_offset(px(202.0), px(30.0), px(30.0), px(100.0)), px(0.0));
+        assert_eq!(single_line_offset(px(202.0), px(300.0), px(300.0), px(400.0)), px(0.0));
+        assert_eq!(single_line_offset(px(0.0), px(30.0), px(30.0), px(0.0)), px(30.0));
+    }
 
     #[test]
     fn word_span_selects_the_word_under_the_pointer() {

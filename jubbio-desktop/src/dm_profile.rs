@@ -198,7 +198,7 @@ impl HomeView {
         let is_friend = self.dm_is_friend(user_id);
         // The note editor (friends only, like `can-note` in the Slint). Reset per conversation.
         let note = (is_friend && !is_self).then(|| {
-            let input = cx.new(|cx| TextInput::new(crate::i18n::tr("dm.notePlaceholder"), false, cx).with_max_len(190));
+            let input = cx.new(|cx| TextInput::new(crate::i18n::tr("dm.notePlaceholder"), false, cx).with_multiline().with_max_len(190));
             cx.subscribe(&input, move |this: &mut Self, input, _: &Edited, cx| {
                 if let Some(state) = this.dm.as_mut() {
                     state.profile.note_text = input.read(cx).text().to_owned();
