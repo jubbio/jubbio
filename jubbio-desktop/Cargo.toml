@@ -1,6 +1,6 @@
 [package]
 name = "jubbio-gpui"
-version = "4.0.1"
+version = "4.0.2"
 description = "Jubbio desktop client on GPUI (successor of jubbio-native, which is Slint)"
 edition = "2021"
 publish = false
@@ -79,6 +79,7 @@ opt-level = 3
 lto = "thin"
 codegen-units = 1
 strip = "symbols"
+debug = false
 [target.'cfg(windows)'.dependencies]
 nokhwa-bindings-windows = "0.4.6"
 # Reuse CPAL's Windows bindings and feature set for endpoint lookup.
@@ -113,11 +114,12 @@ tray-icon = { version = "0.21", default-features = false }
 # The overlay window: level, Spaces and click-through.
 objc2 = "0.6"
 objc2-foundation = { version = "0.3", default-features = false, features = ["NSGeometry"] }
-objc2-core-graphics = { version = "0.3", default-features = false, features = ["CGPath"] }
+objc2-core-foundation = { version = "0.3", default-features = false, features = ["CFMachPort", "CFRunLoop"] }
+objc2-core-graphics = { version = "0.3", default-features = false, features = ["CGEvent", "CGEventTypes", "CGPath"] }
 objc2-quartz-core = { version = "0.3", default-features = false, features = ["CALayer", "CAShapeLayer", "CATransaction", "objc2-core-foundation", "objc2-core-graphics"] }
 objc2-app-kit = { version = "0.3", default-features = false, features = ["NSWindow", "NSResponder", "NSView", "objc2-quartz-core"] }
 
-# Global shortcuts outside Windows (Electron's uiohook): the same hook on macOS and Linux; Windows uses its own low-level hooks.
+# Linux uses rdev's listener. macOS uses its own event tap and shares rdev's key types.
 [target.'cfg(not(windows))'.dependencies]
 rdev = "0.5"
 
