@@ -20,7 +20,7 @@ use crate::{
     DispatchPhase, Display, Element, ElementId, Entity, FocusHandle, Global, GlobalElementId,
     Hitbox, HitboxBehavior, HitboxId, InspectorElementId, IntoElement, IsZero, KeyContext,
     KeyDownEvent, KeyUpEvent, KeyboardButton, KeyboardClickEvent, LayoutId, ModifiersChangedEvent,
-    MouseButton, MouseClickEvent, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Overflow,
+    MouseButton, MouseClickEvent, MouseDownEvent, MouseExitEvent, MouseMoveEvent, MouseUpEvent, Overflow,
     ParentElement, Pixels, Point, Render, ScrollWheelEvent, SharedString, Size, Style,
     StyleRefinement, Styled, Task, TooltipId, Visibility, Window, WindowControlArea, point, px,
     size,
@@ -1423,6 +1423,9 @@ impl Element for Div {
                     return hitbox;
                 }
 
+                let scroll_offset = scroll_offset.map(|position| {
+                    super::scroll_physics::scroll_paint_position(position, window.scale_factor())
+                });
                 window.with_element_offset(scroll_offset, |window| {
                     for child in &mut self.children {
                         child.prepaint(window, cx);
@@ -2317,7 +2320,7 @@ impl Interactivity {
                     .get_or_insert_with(Default::default)
                     .clone();
 
-                window.on_mouse_event(move |_: &MouseMoveEvent, phase, window, cx| {
+                let update_hover = Rc::new(move |phase, window: &mut Window, cx: &mut App| {
                     if phase != DispatchPhase::Bubble {
                         return;
                     }
@@ -2332,6 +2335,13 @@ impl Interactivity {
 
                         hover_listener(&is_hovered, window, cx);
                     }
+                });
+                let update_on_move = update_hover.clone();
+                window.on_mouse_event(move |_: &MouseMoveEvent, phase, window, cx| {
+                    update_on_move(phase, window, cx);
+                });
+                window.on_mouse_event(move |_: &MouseExitEvent, phase, window, cx| {
+                    update_hover(phase, window, cx);
                 });
             }
 
@@ -3538,5 +3548,40 @@ pub(crate) mod smooth_scroll {
             assert_eq!(spring_scroll_step(px(1.), px(2000.), 0.016, DEFAULT_TIME_CONSTANT), (px(0.), px(0.)));
             cancel(key);
         }
+    }
+}
+
+#[cfg(test)]
+mod hover_tests {
+    use crate::{Context, IntoElement, MouseExitEvent, Render, TestAppContext, Window, div, point, px};
+    use crate::prelude::*;
+    use std::{cell::RefCell, rc::Rc};
+
+    struct HoverView(Rc<RefCell<Vec<bool>>>);
+
+    impl Render for HoverView {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            let transitions = self.0.clone();
+            div().id("hover-target").size(px(100.0)).on_hover(move |over, _, _| {
+                transitions.borrow_mut().push(*over);
+            })
+        }
+    }
+
+    #[gpui::test]
+    fn window_exit_clears_element_hover_before_the_next_mouse_move(cx: &mut TestAppContext) {
+        let transitions = Rc::new(RefCell::new(Vec::new()));
+        let (_, cx) = cx.add_window_view(|_, _| HoverView(transitions.clone()));
+        let position = point(px(20.0), px(20.0));
+
+        cx.simulate_mouse_move(position, None, Default::default());
+        assert_eq!(*transitions.borrow(), [true]);
+
+        // Some platforms report the last tracked position, still inside the element.
+        cx.simulate_event(MouseExitEvent { position, ..Default::default() });
+        assert_eq!(*transitions.borrow(), [true, false]);
+
+        cx.simulate_mouse_move(position, None, Default::default());
+        assert_eq!(*transitions.borrow(), [true, false, true]);
     }
 }

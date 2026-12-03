@@ -8,7 +8,7 @@ use crate::{
     FileDropEvent, FontId, Global, GlobalElementId, GlyphId, GpuSpecs, Hsla, InputHandler, IsZero,
     KeyBinding, KeyContext, KeyDownEvent, KeyEvent, Keystroke, KeystrokeEvent, LayoutId,
     LineLayoutIndex, Modifiers, ModifiersChangedEvent, MonochromeSprite, MouseButton, MouseEvent,
-    MouseMoveEvent, MouseUpEvent, Path, Pixels, PlatformAtlas, PlatformDisplay, PlatformInput,
+    MouseExitEvent, MouseMoveEvent, MouseUpEvent, Path, Pixels, PlatformAtlas, PlatformDisplay, PlatformInput,
     PlatformInputHandler, PlatformWindow, Point, PolychromeSprite, PromptButton, PromptLevel, Quad,
     Render, RenderGlyphParams, RenderImage, RenderImageParams, RenderSvgParams, Replay, ResizeEdge,
     SMOOTH_SVG_SCALE_FACTOR, SUBPIXEL_VARIANTS_X, SUBPIXEL_VARIANTS_Y, ScaledPixels, Scene, Shadow,
@@ -856,6 +856,7 @@ pub struct Window {
     pub(crate) focus_lost_listeners: SubscriberSet<(), AnyObserver>,
     default_prevented: bool,
     mouse_position: Point<Pixels>,
+    mouse_exited: bool,
     image_scroll_until: Option<Instant>,
     image_scroll_waking: bool,
     image_animations: image_animation::ImageAnimations,
@@ -1122,9 +1123,22 @@ impl Window {
             let mut cx = cx.to_async();
             move |active| {
                 handle
-                    .update(&mut cx, |_, window, _| {
+                    .update(&mut cx, |_, window, cx| {
                         window.hovered.set(active);
-                        if !active { window.press_feedback.release(); }
+                        if !active {
+                            window.press_feedback.release();
+                            // Windows reports WM_MOUSELEAVE through this callback.
+                            if cfg!(target_os = "windows") {
+                                window.dispatch_event(
+                                    PlatformInput::MouseExited(MouseExitEvent {
+                                        position: window.platform_window.mouse_position(),
+                                        modifiers: window.platform_window.modifiers(),
+                                        pressed_button: None,
+                                    }),
+                                    cx,
+                                );
+                            }
+                        }
                         window.refresh();
                     })
                     .log_err();
@@ -1246,6 +1260,7 @@ impl Window {
             focus_lost_listeners: SubscriberSet::new(),
             default_prevented: true,
             mouse_position,
+            mouse_exited: false,
             mouse_hit_test: HitTest::default(),
             modifiers,
             capslock,
@@ -1750,7 +1765,9 @@ impl Window {
     /// that currently owns the mouse cursor.
     /// On mac, this is equivalent to `is_window_active`.
     pub fn is_window_hovered(&self) -> bool {
-        if cfg!(any(
+        if self.mouse_exited {
+            false
+        } else if cfg!(any(
             target_os = "windows",
             target_os = "linux",
             target_os = "freebsd"
@@ -2095,7 +2112,11 @@ impl Window {
             tooltip_element = self.prepaint_tooltip(cx);
         }
 
-        self.mouse_hit_test = self.next_frame.hit_test(self.mouse_position);
+        self.mouse_hit_test = if self.mouse_exited {
+            HitTest::default()
+        } else {
+            self.next_frame.hit_test(self.mouse_position)
+        };
 
         // Now actually paint the elements.
         self.invalidator.set_phase(DrawPhase::Paint);
@@ -3738,11 +3759,13 @@ impl Window {
             // Track the mouse position with our own state, since accessing the platform
             // API for the mouse position can only occur on the main thread.
             PlatformInput::MouseMove(mouse_move) => {
+                self.mouse_exited = false;
                 self.mouse_position = mouse_move.position;
                 self.modifiers = mouse_move.modifiers;
                 PlatformInput::MouseMove(mouse_move)
             }
             PlatformInput::MouseDown(mouse_down) => {
+                self.mouse_exited = false;
                 if mouse_down.button == MouseButton::Left { self.press_feedback.release(); }
                 self.mouse_position = mouse_down.position;
                 self.modifiers = mouse_down.modifiers;
@@ -3755,7 +3778,10 @@ impl Window {
                 PlatformInput::MouseUp(mouse_up)
             }
             PlatformInput::MouseExited(mouse_exited) => {
+                self.mouse_exited = true;
+                self.mouse_position = mouse_exited.position;
                 self.modifiers = mouse_exited.modifiers;
+                self.refresh();
                 PlatformInput::MouseExited(mouse_exited)
             }
             PlatformInput::ModifiersChanged(modifiers_changed) => {
@@ -3773,6 +3799,7 @@ impl Window {
             // to internal drag and drop events.
             PlatformInput::FileDrop(file_drop) => match file_drop {
                 FileDropEvent::Entered { position, paths } => {
+                    self.mouse_exited = false;
                     self.mouse_position = position;
                     if cx.active_drag.is_none() {
                         cx.active_drag = Some(AnyDrag {
@@ -3830,7 +3857,11 @@ impl Window {
     }
 
     fn dispatch_mouse_event(&mut self, event: &dyn Any, cx: &mut App) {
-        let hit_test = self.rendered_frame.hit_test(self.mouse_position());
+        let hit_test = if self.mouse_exited {
+            HitTest::default()
+        } else {
+            self.rendered_frame.hit_test(self.mouse_position())
+        };
         if hit_test != self.mouse_hit_test {
             self.mouse_hit_test = hit_test;
             self.reset_cursor_style(cx);

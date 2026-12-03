@@ -17,7 +17,9 @@ use collections::VecDeque;
 use refineable::Refineable as _;
 use std::{cell::RefCell, ops::Range, rc::Rc};
 use sum_tree::{Bias, Dimensions, SumTree};
-use super::scroll_physics::{spring_scroll_step, DEFAULT_TIME_CONSTANT, SCROLL_EPSILON};
+use super::scroll_physics::{
+    snap_to_device_pixel, spring_scroll_step, DEFAULT_TIME_CONSTANT, SCROLL_EPSILON,
+};
 
 type RenderItemFn = dyn FnMut(usize, &mut Window, &mut App) -> AnyElement + 'static;
 
@@ -591,6 +593,9 @@ impl StateInner {
         // `current_scroll_top_px`). The resting position is the measured content bottom for a
         // Bottom list; a wheel/touchpad-up event has a negative `delta.y`, so subtracting it moves
         // the position up (toward 0 == top) onto a real measured item.
+        if self.scroll_would_stay_at_edge(-delta.y, height) {
+            return;
+        }
         self.scroll_by_px(-delta.y, height);
 
         if self.scroll_handler.is_some() {
@@ -679,23 +684,44 @@ impl StateInner {
         self.logical_scroll_top = Some(ListOffset { item_ix: cursor.start().0, offset_in_item: offset });
     }
 
-    // JUBBIO PATCH: advance the smooth wheel-scroll animation by one frame.
-    //
-    // A wheel notch (`ScrollDelta::Lines`) adds to `pending_scroll` (pixels still to travel); each
-    // frame we ease a fraction of the REMAINING distance onto the list via the item-anchored
-    // `scroll_by_px`, then subtract what we applied. Easing a relative remaining-distance -- rather
-    // than chasing an absolute pixel target across frames -- is what stops the Bottom-list jump:
-    // when an upward step reveals and measures earlier items, the measured content above grows, so
-    // any absolute target would shift under the view; a relative step from the anchor item does not.
-    // Returns true while distance remains, so the caller requests another animation frame.
+    fn scroll_would_stay_at_edge(&self, distance: Pixels, height: Pixels) -> bool {
+        // Lists with scroll listeners may use an edge gesture for pagination. An unmeasured tail
+        // may also extend the current scroll range on the next layout.
+        if self.alignment != ListAlignment::Top || self.scroll_handler.is_some() {
+            return false;
+        }
+        if distance == px(0.) {
+            return true;
+        }
+        let current = self.current_scroll_top_px(height);
+        if distance < px(0.) {
+            return current <= px(0.);
+        }
+        if current < self.measured_scroll_max(height) {
+            return false;
+        }
+        let unmeasured = self.items.summary().unrendered_count;
+        if unmeasured == 0 {
+            return true;
+        }
+        // A scrollbar drag can reach the bottom without measuring all preceding rows.
+        let mut cursor = self.items.cursor::<ListItemSummary>(());
+        let preceding: ListItemSummary = cursor.summary(&Count(self.logical_scroll_top().item_ix), Bias::Right);
+        preceding.unrendered_count == unmeasured
+    }
+
+    // Advance the wheel animation using the remaining distance relative to the anchor row.
+    // Absolute targets would drift on bottom-aligned lists as preceding rows are measured.
     fn step_scroll_animation(&mut self, height: Pixels) -> bool {
         let threshold = if self.snap_scroll_to_pixels { px(0.5) } else { SCROLL_EPSILON };
         if self.pending_scroll.abs() < threshold {
             // Finish the remaining distance rather than discarding it at a fractional pixel.
             self.scroll_by_px(self.pending_scroll, height);
-            self.pending_scroll = px(0.);
-            self.pending_scroll_last_step = None;
-            self.wheel_velocity = px(0.);
+            self.clear_pending_wheel_scroll();
+            return false;
+        }
+        if self.scroll_would_stay_at_edge(self.pending_scroll, height) {
+            self.clear_pending_wheel_scroll();
             return false;
         }
         let now = std::time::Instant::now();
@@ -718,6 +744,12 @@ impl StateInner {
         self.scroll_by_px(step, height);
         self.pending_scroll -= step;
         true
+    }
+
+    fn clear_pending_wheel_scroll(&mut self) {
+        self.pending_scroll = px(0.);
+        self.pending_scroll_last_step = None;
+        self.wheel_velocity = px(0.);
     }
 
     // JUBBIO PATCH: queue a wheel notch for the eased animation. Adds to the remaining distance so
@@ -1094,7 +1126,11 @@ impl StateInner {
                 // Advance the unrounded origin so snapping never accumulates across rows.
                 let scale = window.scale_factor();
                 for item in &mut layout_response.item_layouts {
-                    let y = if self.snap_scroll_to_pixels { snap_row_y(item_origin.y, scale) } else { item_origin.y };
+                    let y = if self.snap_scroll_to_pixels || cfg!(target_os = "windows") {
+                        snap_to_device_pixel(item_origin.y, scale)
+                    } else {
+                        item_origin.y
+                    };
                     let paint_origin = Point::new(item_origin.x, y);
                     window.with_content_mask(Some(ContentMask { bounds }), |window| {
                         item.element.prepaint_at(paint_origin, window, cx);
@@ -1407,6 +1443,10 @@ impl Element for List {
                         if state.reset {
                             return;
                         }
+                        if state.scroll_would_stay_at_edge(-pixel_delta.y, height) {
+                            state.clear_pending_wheel_scroll();
+                            return;
+                        }
                         // A wheel-up event has a positive `pixel_delta.y`; scrolling UP means
                         // DECREASING scroll_top, so queue `-pixel_delta.y` pixels of travel.
                         state.push_scroll(-pixel_delta.y);
@@ -1418,14 +1458,10 @@ impl Element for List {
                     }
                 } else {
                     // Precise (touchpad) scroll: cancel any pending eased notch and apply now.
-                    {
-                        let mut state = list_state.0.borrow_mut();
-                        state.pending_scroll = px(0.);
-                        state.pending_scroll_last_step = None;
-                        state.wheel_velocity = px(0.);
-                    }
+                    let mut state = list_state.0.borrow_mut();
+                    state.clear_pending_wheel_scroll();
                     let pixel_delta = event.delta.pixel_delta(line_height);
-                    list_state.0.borrow_mut().scroll(
+                    state.scroll(
                         height,
                         pixel_delta,
                         current_view,
@@ -1523,10 +1559,6 @@ impl sum_tree::SeekTarget<'_, ListItemSummary, ListItemSummary> for Height {
     }
 }
 
-fn snap_row_y(y: Pixels, scale: f32) -> Pixels {
-    px((f32::from(y) * scale).round() / scale)
-}
-
 #[cfg(test)]
 mod test {
 
@@ -1590,8 +1622,11 @@ mod test {
         let preceding_height = gpui::px(33.3);
         let displacement = gpui::px(0.01);
         for scale in [1.0, 1.25, 1.5, 1.75, 2.0] {
-            let before = super::snap_row_y(origin - (preceding_height - displacement) + preceding_height, scale);
-            let after = super::snap_row_y(origin - displacement, scale);
+            let before = super::snap_to_device_pixel(
+                origin - (preceding_height - displacement) + preceding_height,
+                scale,
+            );
+            let after = super::snap_to_device_pixel(origin - displacement, scale);
             assert!(after <= before, "row moved backwards at scale {scale}");
             assert!(before - after <= gpui::px(1.0 / scale + 0.001));
         }
@@ -1606,6 +1641,30 @@ mod test {
         assert_eq!(state.pending_scroll, gpui::px(90.0));
         state.push_scroll(gpui::px(-30.0));
         assert_eq!(state.pending_scroll, gpui::px(-30.0));
+    }
+
+    #[test]
+    fn wheel_animation_stops_at_measured_edges() {
+        use gpui::{px, size, ListAlignment, ListState};
+        use super::ListItem;
+
+        let list = ListState::new(2, ListAlignment::Top, px(0.));
+        let mut state = list.0.borrow_mut();
+        let height = px(100.);
+        assert!(!state.scroll_would_stay_at_edge(px(30.), height));
+        state.items = sum_tree::SumTree::from_iter((0..2).map(|_| ListItem::Measured {
+            size: size(px(100.), px(100.)),
+            focus_handle: None,
+        }), ());
+        for (top, outward) in [(px(0.), px(-30.)), (px(100.), px(30.))] {
+            state.set_scroll_top_px(top, height);
+            assert!(state.scroll_would_stay_at_edge(outward, height));
+            assert!(!state.scroll_would_stay_at_edge(-outward, height));
+            state.push_scroll(outward);
+            assert!(!state.step_scroll_animation(height));
+            assert_eq!(state.current_scroll_top_px(height), top);
+            assert_eq!(state.pending_scroll, px(0.));
+        }
     }
 
     #[gpui::test]

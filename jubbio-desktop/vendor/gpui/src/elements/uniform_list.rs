@@ -447,6 +447,11 @@ impl Element for UniformList {
                         scroll_offset = *updated_scroll_offset
                     }
 
+                    // Apply the same translation to rows, decorations and their visible range.
+                    // Keep the precise scroll offset in the handle for subsequent wheel frames.
+                    let scroll_offset = scroll_offset.map(|position| {
+                        super::scroll_physics::scroll_paint_position(position, window.scale_factor())
+                    });
                     let first_visible_element_ix =
                         (-(scroll_offset.y + padding.top) / item_height).floor() as usize;
                     let last_visible_element_ix = ((-scroll_offset.y + padded_bounds.size.height)
