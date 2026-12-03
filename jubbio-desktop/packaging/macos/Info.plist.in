@@ -35,6 +35,8 @@
     <string>Jubbio sesli ve görüntülü görüşmeler için mikrofonunu kullanır.</string>
     <key>NSCameraUsageDescription</key>
     <string>Jubbio görüntülü görüşmeler için kameranı kullanır.</string>
+    <key>NSScreenCaptureUsageDescription</key>
+    <string>Jubbio, görüşmede seçtiğin ekranı paylaşmak için ekran kaydı iznini kullanır.</string>
     <!-- jubbio:// links (invites, templates) open the app, like electron-builder's `protocols`. -->
     <key>CFBundleURLTypes</key>
     <array>

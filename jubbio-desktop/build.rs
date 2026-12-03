@@ -28,6 +28,14 @@ fn main() {
             .expect("failed to embed the Windows application icon");
     }
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("macos") {
+        println!("cargo:rerun-if-changed=src/voice/capture/camera.m");
+        cc::Build::new()
+            .file("src/voice/capture/camera.m")
+            .flag("-fobjc-arc")
+            .compile("jubbio-camera");
+        for framework in ["AVFoundation", "CoreGraphics", "CoreMedia", "CoreVideo", "Foundation"] {
+            println!("cargo:rustc-link-lib=framework={framework}");
+        }
         // webrtc-sys is an rlib. Cargo does not forward its -ObjC link argument to
         // Jubbio, so category-only objects such as NSString (StdString) can be lost.
         println!("cargo:rustc-link-arg-bin=Jubbio=-Wl,-ObjC");

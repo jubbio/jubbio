@@ -11,6 +11,9 @@ use std::sync::{
 };
 use std::time::{Duration, Instant};
 
+#[cfg(target_os = "macos")]
+mod macos;
+
 #[derive(Clone, Copy)]
 struct CaptureClock { origin: Instant, epoch_us: i64 }
 impl CaptureClock {
@@ -32,6 +35,7 @@ impl FramePacer {
     }
 }
 
+#[cfg(any(not(target_os = "macos"), test))]
 fn camera_mode_score(format: nokhwa::utils::CameraFormat, limits: VideoLimits) -> (u64, bool, u32, u8) {
     use nokhwa::utils::FrameFormat;
     let res = format.resolution();
@@ -98,7 +102,11 @@ impl VideoLimits {
     }
 }
 pub fn sources() -> Vec<Source> {
+    #[cfg(target_os = "macos")]
+    let mut out = macos::cameras();
+    #[cfg(not(target_os = "macos"))]
     let mut out = Vec::new();
+    #[cfg(not(target_os = "macos"))]
     if let Ok(cameras) = nokhwa::query(nokhwa::utils::ApiBackend::Auto) {
         out.extend(cameras.into_iter().map(|c| Source::Camera {
             id: c.index().to_string(),
@@ -108,11 +116,14 @@ pub fn sources() -> Vec<Source> {
     // Virtual cameras (OBS, AMD Privacy View, capture cards) are DirectShow filters that Media Foundation never lists.
     #[cfg(windows)]
     for name in super::dshow::list() {
-        if !out.iter().any(|source| matches!(source, Source::Camera { name: known, .. } if *known == name)) {
+        if !out.iter().any(|source| matches!(source, Source::Camera { name: known, .. } if known.eq_ignore_ascii_case(&name))) {
             out.push(Source::Camera { id: format!("dshow:{name}"), name });
         }
     }
+    #[cfg(target_os = "macos")]
+    out.extend(macos::displays());
     for window in [false, true] {
+        if cfg!(target_os = "macos") && !window { continue; }
         let options = DesktopCapturerOptions::new(if window {
             DesktopCaptureSourceType::Window
         } else {
@@ -275,7 +286,36 @@ impl Drop for Capture {
         }
     }
 }
-pub async fn start(selection: Source, limits: VideoLimits) -> Result<Capture, ()> {
+pub enum StartError {
+    #[cfg(target_os = "macos")]
+    Permission,
+    Capture,
+    Publish,
+}
+
+impl StartError {
+    pub fn message(self, screen: bool) -> &'static str {
+        match (self, screen) {
+            #[cfg(target_os = "macos")]
+            (Self::Permission, false) => "voicePermission.cameraPermissionTitle",
+            #[cfg(target_os = "macos")]
+            (Self::Permission, true) => "voicePermission.screenPermissionTitle",
+            (_, false) => "voicePermission.cameraErrorTitle",
+            (_, true) => "voicePermission.screenErrorTitle",
+        }
+    }
+}
+
+pub async fn start(selection: Source, limits: VideoLimits) -> Result<Capture, StartError> {
+    #[cfg(target_os = "macos")]
+    {
+        let granted = if selection.screen() {
+            tokio::task::spawn_blocking(macos::request_screen_access).await.unwrap_or(false)
+        } else {
+            macos::request_camera_access().await
+        };
+        if !granted { return Err(StartError::Permission); }
+    }
     let source = NativeVideoSource::new(
         VideoResolution {
             width: limits.width,
@@ -301,81 +341,57 @@ pub async fn start(selection: Source, limits: VideoLimits) -> Result<Capture, ()
             let mut ready = Some(ready);
             // Match the SDK's startup keepalive epoch, then advance monotonically.
             let origin = CaptureClock::new();
+            #[cfg(target_os = "macos")]
+            if matches!(&selection, Source::Camera { .. } | Source::Screen { window: false, .. }) {
+                let running = stop_worker.clone();
+                let frame = Box::new(move |pixels: &[u8], width, height, stride| {
+                    if !running.load(Ordering::Acquire)
+                        && submit_frame(&source_worker, &live_worker, pixels, width, height, stride, PixelFormat::Bgra, limits, origin)
+                    {
+                        if let Some(ready) = ready.take() { let _ = ready.send(()); }
+                    }
+                });
+                let result = match selection {
+                    Source::Camera { id, .. } => macos::run_camera(&id, limits, &stop_worker, frame),
+                    Source::Screen { id, .. } => macos::run_display(id, limits, &stop_worker, frame),
+                };
+                if let Err(error) = result { eprintln!("voice: macOS video capture: {error}"); }
+                return;
+            }
             let mut pacer = FramePacer::new(limits.fps);
             match selection {
-                Source::Camera { id, .. } => {
+                #[cfg(target_os = "macos")]
+                Source::Camera { .. } => unreachable!("macOS cameras use AVFoundation"),
+                #[cfg(not(target_os = "macos"))]
+                Source::Camera { id, name: _name } => {
+                    let mut frame = |pixels: &[u8], width, height, stride, format| {
+                        let captured = submit_frame(&source_worker, &live_worker, pixels, width, height, stride, format, limits, origin);
+                        if captured {
+                            if let Some(ready) = ready.take() { let _ = ready.send(()); }
+                        }
+                        captured
+                    };
                     #[cfg(windows)]
-                    if let Some(name) = id.strip_prefix("dshow:") {
-                        eprintln!("voice: opening DirectShow camera {name:?} at {}x{}", limits.width, limits.height);
-                        let Some(mut camera) = super::dshow::Camera::open(name, limits.width, limits.height, limits.fps) else {
-                            eprintln!("voice: DirectShow camera {name:?} could not be opened");
+                    {
+                        let direct_only = id.strip_prefix("dshow:");
+                        let dshow_first = direct_only.is_some() || super::dshow::is_obs(&_name);
+                        if dshow_first
+                            && run_dshow_camera(direct_only.unwrap_or(&_name), limits, &stop_worker, &mut frame)
+                        {
                             return;
-                        };
-                        while !stop_worker.load(Ordering::Acquire) {
-                            if let Some(frame) = camera.frame() {
-                                push(&source_worker, &live_worker, frame.pixels, frame.width, frame.height, frame.stride, PixelFormat::Bgr24 { bottom_up: frame.bottom_up }, limits, origin);
-                                if let Some(ready) = ready.take() {
-                                    let _ = ready.send(());
-                                }
-                            }
-                            pacer.wait();
                         }
-                        return;
-                    }
-                    use nokhwa::{
-                        pixel_format::RgbFormat,
-                        utils::{
-                            CameraIndex, FrameFormat, RequestedFormat, RequestedFormatType,
-                        },
-                        Camera,
-                    };
-                    let index = id
-                        .parse::<u32>()
-                        .map(CameraIndex::Index)
-                        .unwrap_or(CameraIndex::String(id));
-                    let supported = [FrameFormat::NV12, FrameFormat::YUYV, FrameFormat::MJPEG, FrameFormat::RAWRGB, FrameFormat::RAWBGR];
-                    let requested = RequestedFormat::with_formats(RequestedFormatType::None, &supported);
-                    let Ok(mut camera) = Camera::new(index, requested) else {
-                        return;
-                    };
-                    let mut formats = camera.compatible_camera_formats().unwrap_or_default();
-                    formats.retain(|format| supported.contains(&format.format()));
-                    formats.sort_by_key(|format| camera_mode_score(*format, limits));
-                    let mut opened = false;
-                    for format in formats.into_iter().take(12) {
-                        let request = RequestedFormat::with_formats(RequestedFormatType::Exact(format), &supported);
-                        if camera.set_camera_requset(request).is_ok() && camera.open_stream().is_ok() { opened = true; break; }
-                        let _ = camera.stop_stream();
-                    }
-                    if !opened {
-                        return;
-                    }
-                    eprintln!("voice: camera negotiated {} (requested {}x{} @ {} fps)", camera.camera_format(), limits.width, limits.height, limits.fps);
-                    while !stop_worker.load(Ordering::Acquire) {
-                        let Ok(frame) = camera.frame() else { break };
-                        let res = frame.resolution();
-                        let direct = match frame.source_frame_format() {
-                            FrameFormat::NV12 => Some((PixelFormat::Nv12, res.width())),
-                            FrameFormat::YUYV => Some((PixelFormat::Yuy2, res.width() * 2)),
-                            FrameFormat::RAWRGB => Some((PixelFormat::Rgb24, res.width() * 3)),
-                            FrameFormat::RAWBGR => Some((PixelFormat::Bgr24 { bottom_up: false }, res.width() * 3)),
-                            _ => None,
-                        };
-                        if let Some((format, stride)) = direct {
-                            push(&source_worker, &live_worker, frame.buffer(), res.width(), res.height(), stride, format, limits, origin);
-                        } else {
-                        let Ok(rgb) = frame.decode_image::<RgbFormat>() else {
-                            break;
-                        };
-                        let (w, h) = (rgb.width(), rgb.height());
-                        push(&source_worker, &live_worker, rgb.as_raw(), w, h, w * 3, PixelFormat::Rgb24, limits, origin);
+                        if direct_only.is_some() || stop_worker.load(Ordering::Acquire) {
+                            return;
                         }
-                        if let Some(ready) = ready.take() {
-                            let _ = ready.send(());
+                        let delivered = run_nokhwa_camera(id, limits, &stop_worker, &mut frame);
+                        if !delivered && !dshow_first && !stop_worker.load(Ordering::Acquire)
+                            && super::dshow::list().iter().any(|name| name.eq_ignore_ascii_case(&_name))
+                        {
+                            run_dshow_camera(&_name, limits, &stop_worker, &mut frame);
                         }
-                        pacer.wait();
                     }
-                    let _ = camera.stop_stream();
+                    #[cfg(not(windows))]
+                    run_nokhwa_camera(id, limits, &stop_worker, &mut frame);
                 }
                 Source::Screen { id, window, .. } => {
                     let mut options = DesktopCapturerOptions::new(if window {
@@ -397,7 +413,7 @@ pub async fn start(selection: Source, limits: VideoLimits) -> Result<Capture, ()
                             if frame.width() <= 0 || frame.height() <= 0 {
                                 return;
                             }
-                            push(&source_worker, &live_worker,
+                            if submit_frame(&source_worker, &live_worker,
                                 frame.data(),
                                 frame.width() as u32,
                                 frame.height() as u32,
@@ -405,9 +421,10 @@ pub async fn start(selection: Source, limits: VideoLimits) -> Result<Capture, ()
                                 PixelFormat::Bgra,
                                 limits,
                                 origin,
-                            );
-                            if let Some(ready) = ready.take() {
-                                let _ = ready.send(());
+                            ) {
+                                if let Some(ready) = ready.take() {
+                                    let _ = ready.send(());
+                                }
                             }
                         }
                         Err(livekit::webrtc::desktop_capturer::CaptureError::Permanent) => {
@@ -422,9 +439,9 @@ pub async fn start(selection: Source, limits: VideoLimits) -> Result<Capture, ()
                 }
             }
         })
-        .map_err(|_| ())?;
+        .map_err(|_| StartError::Capture)?;
     // This guard stops the device even when startup is cancelled or times out.
-    let capture = Capture {
+    let mut capture = Capture {
         live,
         stop,
         worker: Some(worker),
@@ -432,16 +449,99 @@ pub async fn start(selection: Source, limits: VideoLimits) -> Result<Capture, ()
         #[cfg(windows)]
         camera_cancel,
     };
-    tokio::time::timeout(Duration::from_secs(10), started)
-        .await
-        .map_err(|_| eprintln!("voice: the capture source delivered no frame within 10 s"))?
-        .map_err(|_| eprintln!("voice: the capture source stopped before its first frame"))?;
-    Ok(capture)
+    match tokio::time::timeout(Duration::from_secs(10), started).await {
+        Ok(Ok(())) => Ok(capture),
+        result => {
+            if result.is_err() {
+                eprintln!("voice: the capture source delivered no frame within 10 s");
+            } else {
+                eprintln!("voice: the capture source stopped before its first frame");
+            }
+            capture.shutdown().await;
+            Err(StartError::Capture)
+        }
+    }
+}
+
+#[cfg(windows)]
+fn run_dshow_camera(
+    name: &str, limits: VideoLimits, stop: &AtomicBool,
+    frame: &mut impl FnMut(&[u8], u32, u32, u32, PixelFormat) -> bool,
+) -> bool {
+    let Some(mut camera) = super::dshow::Camera::open(name, limits.width, limits.height, limits.fps) else {
+        eprintln!("voice: DirectShow could not open {name:?}");
+        return false;
+    };
+    let mut pacer = FramePacer::new(limits.fps);
+    let first_frame_deadline = Instant::now() + Duration::from_secs(3);
+    let mut delivered = false;
+    while !stop.load(Ordering::Acquire) && (delivered || Instant::now() < first_frame_deadline) {
+        if let Some(sample) = camera.frame() {
+            let format = if sample.nv12 { PixelFormat::Nv12 } else { PixelFormat::Bgr24 { bottom_up: sample.bottom_up } };
+            delivered |= frame(sample.pixels, sample.width, sample.height, sample.stride, format);
+        }
+        pacer.wait();
+    }
+    delivered
+}
+
+#[cfg(not(target_os = "macos"))]
+fn run_nokhwa_camera(
+    id: String, limits: VideoLimits, stop: &AtomicBool,
+    frame: &mut impl FnMut(&[u8], u32, u32, u32, PixelFormat) -> bool,
+) -> bool {
+    use nokhwa::{pixel_format::RgbFormat, utils::{CameraIndex, FrameFormat, RequestedFormat, RequestedFormatType}, Camera};
+    let index = id.parse::<u32>().map(CameraIndex::Index).unwrap_or(CameraIndex::String(id));
+    let supported = [FrameFormat::NV12, FrameFormat::YUYV, FrameFormat::MJPEG, FrameFormat::RAWRGB, FrameFormat::RAWBGR];
+    let requested = RequestedFormat::with_formats(RequestedFormatType::None, &supported);
+    let mut camera = match Camera::new(index, requested) {
+        Ok(camera) => camera,
+        Err(error) => { eprintln!("voice: native camera open: {error}"); return false; }
+    };
+    let mut formats = camera.compatible_camera_formats().unwrap_or_default();
+    formats.retain(|format| supported.contains(&format.format()));
+    formats.sort_by_key(|format| camera_mode_score(*format, limits));
+    let opened = formats.into_iter().take(12).take_while(|_| !stop.load(Ordering::Acquire)).any(|format| {
+        let request = RequestedFormat::with_formats(RequestedFormatType::Exact(format), &supported);
+        if camera.set_camera_requset(request).is_ok() && camera.open_stream().is_ok() { return true; }
+        let _ = camera.stop_stream();
+        false
+    });
+    if !opened { return false; }
+
+    eprintln!("voice: camera negotiated {} (requested {}x{} @ {} fps)", camera.camera_format(), limits.width, limits.height, limits.fps);
+    let mut pacer = FramePacer::new(limits.fps);
+    let first_frame_deadline = Instant::now() + Duration::from_secs(3);
+    let mut delivered = false;
+    while !stop.load(Ordering::Acquire) && (delivered || Instant::now() < first_frame_deadline) {
+        let sample = match camera.frame() {
+            Ok(sample) => sample,
+            Err(error) => { eprintln!("voice: native camera read: {error}"); break; }
+        };
+        let res = sample.resolution();
+        let direct = match sample.source_frame_format() {
+            FrameFormat::NV12 => Some((PixelFormat::Nv12, res.width())),
+            FrameFormat::YUYV => Some((PixelFormat::Yuy2, res.width() * 2)),
+            FrameFormat::RAWRGB => Some((PixelFormat::Rgb24, res.width() * 3)),
+            FrameFormat::RAWBGR => Some((PixelFormat::Bgr24 { bottom_up: false }, res.width() * 3)),
+            _ => None,
+        };
+        if let Some((format, stride)) = direct {
+            delivered |= frame(sample.buffer(), res.width(), res.height(), stride, format);
+        } else if let Ok(rgb) = sample.decode_image::<RgbFormat>() {
+            let (w, h) = rgb.dimensions();
+            delivered |= frame(rgb.as_raw(), w, h, w * 3, PixelFormat::Rgb24);
+        }
+        pacer.wait();
+    }
+    let _ = camera.stop_stream();
+    delivered
 }
 #[derive(Clone, Copy)]
 enum PixelFormat { Bgra, Rgb24, Bgr24 { bottom_up: bool }, Yuy2, Nv12 }
 
-fn push(
+/// Returns true once valid pixels have been submitted, even when no WebRTC sink is attached yet.
+fn submit_frame(
     source: &NativeVideoSource,
     live: &Live,
     pixels: &[u8],
@@ -451,19 +551,23 @@ fn push(
     format: PixelFormat,
     limits: VideoLimits,
     origin: CaptureClock,
-) {
+) -> bool {
     let timestamp_us = origin.timestamp_us();
-    let Some(mut buffer) = convert_pixels(pixels, w, h, stride, format) else { return };
+    let Some(mut buffer) = convert_pixels(pixels, w, h, stride, format) else { return false };
     let (target_w, target_h) = limits.fit(w, h);
     if (w, h) != (target_w, target_h) {
         buffer = buffer.scale(target_w as i32, target_h as i32);
     }
-    if source.capture_frame(&VideoFrame {
+    let accepted = source.capture_frame(&VideoFrame {
         rotation: VideoRotation::VideoRotation0,
         timestamp_us,
         frame_metadata: None,
         buffer,
-    }) { live.record(target_h); }
+    });
+    if accepted { live.record(target_h); }
+    // The preview reader or sender is attached only after the capture reports its first frame.
+    // AdaptFrame can reject frames up to that point, independently of whether capture works.
+    true
 }
 
 fn convert_pixels(pixels: &[u8], w: u32, h: u32, stride: u32, format: PixelFormat) -> Option<I420Buffer> {
@@ -496,6 +600,24 @@ fn convert_pixels(pixels: &[u8], w: u32, h: u32, stride: u32, format: PixelForma
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn valid_camera_pixels_start_capture_without_a_webrtc_sink() {
+        let runtime = tokio::runtime::Builder::new_current_thread().build().unwrap();
+        let _runtime = runtime.enter();
+        let source = NativeVideoSource::new(
+            VideoResolution { width: 4, height: 4 },
+            false,
+        );
+        let live = Live::new();
+        let limits = VideoLimits::default();
+        let origin = CaptureClock::new();
+        let pixels = [128; 6];
+        assert!(!submit_frame(&source, &live, &pixels[..5], 2, 2, 2, PixelFormat::Nv12, limits, origin));
+        assert!(submit_frame(&source, &live, &pixels, 2, 2, 2, PixelFormat::Nv12, limits, origin));
+        assert_eq!(source.video_resolution().width, 2);
+        assert_eq!(live.height.load(Ordering::Relaxed), 0, "there is no sink yet");
+    }
     #[test]
     fn dimensions_never_exceed_policy_or_stretch() {
         let limits = VideoLimits::default();

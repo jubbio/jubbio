@@ -1,14 +1,13 @@
 //! DirectShow cameras. Virtual cameras (OBS Virtual Camera, AMD Privacy View, most capture-card drivers) are
 //! DirectShow filters that Media Foundation never lists, while browsers show them. This module lists the
-//! DirectShow video inputs and reads frames from one through a SampleGrabber, the same route most Windows
-//! camera apps use. The graph is `camera -> SampleGrabber (RGB24) -> NullRenderer`; the system's intelligent
-//! connect inserts the colour converter when the camera does not produce RGB24 itself.
+//! DirectShow video inputs and reads frames through a SampleGrabber and NullRenderer.
+//! OBS can provide NV12 directly without relying on an installed RGB converter.
 use std::ffi::c_void;
 use windows::core::{Interface, GUID};
 use windows::Win32::Media::DirectShow::{IAMStreamConfig, IBaseFilter, ICaptureGraphBuilder2, ICreateDevEnum, IGraphBuilder, IMediaControl};
 use windows::Win32::Media::MediaFoundation::{AM_MEDIA_TYPE, VIDEOINFOHEADER};
 use windows::Win32::System::Com::StructuredStorage::IPropertyBag;
-use windows::Win32::System::Com::{CoCreateInstance, CoInitializeEx, CoTaskMemFree, IEnumMoniker, IMoniker, CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED};
+use windows::Win32::System::Com::{CoCreateInstance, CoInitializeEx, CoTaskMemFree, CoUninitialize, IEnumMoniker, IMoniker, CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED};
 
 const CLSID_SYSTEM_DEVICE_ENUM: GUID = GUID::from_u128(0x62BE5D10_60EB_11d0_BD3B_00A0C911CE86);
 const CLSID_VIDEO_INPUT_CATEGORY: GUID = GUID::from_u128(0x860BB310_5D01_11d0_BD3B_00A0C911CE86);
@@ -20,17 +19,22 @@ const IID_ISAMPLE_GRABBER: GUID = GUID::from_u128(0x6B652FFF_11FE_4fce_92AD_0266
 const PIN_CATEGORY_CAPTURE: GUID = GUID::from_u128(0xfb6c4281_0353_11d1_905f_0000c0cc16ba);
 const MEDIATYPE_VIDEO: GUID = GUID::from_u128(0x73646976_0000_0010_8000_00AA00389B71);
 const MEDIASUBTYPE_RGB24: GUID = GUID::from_u128(0xe436eb7d_524f_11ce_9f53_0020af0ba770);
+const MEDIASUBTYPE_NV12: GUID = GUID::from_u128(0x3231564e_0000_0010_8000_00AA00389B71);
 const FORMAT_VIDEO_INFO: GUID = GUID::from_u128(0x05589f80_c356_11ce_bf01_00aa0055595a);
 
-fn init_com() {
-    // already initialised on this thread (possibly in another mode) is fine
-    unsafe {
-        let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+struct ComApartment(bool);
+impl ComApartment {
+    fn enter() -> Self {
+        Self(unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) }.is_ok())
+    }
+}
+impl Drop for ComApartment {
+    fn drop(&mut self) {
+        if self.0 { unsafe { CoUninitialize() }; }
     }
 }
 
 fn monikers() -> Option<IEnumMoniker> {
-    init_com();
     unsafe {
         let dev: ICreateDevEnum = CoCreateInstance(&CLSID_SYSTEM_DEVICE_ENUM, None, CLSCTX_INPROC_SERVER).ok()?;
         let mut list = None;
@@ -50,6 +54,7 @@ fn friendly_name(moniker: &IMoniker) -> Option<String> {
 
 /// The friendly names of every DirectShow video input device.
 pub fn list() -> Vec<String> {
+    let _com = ComApartment::enter();
     let Some(list) = monikers() else { return Vec::new() };
     let mut names = Vec::new();
     unsafe {
@@ -77,7 +82,7 @@ fn open_filter(name: &str) -> Option<IBaseFilter> {
                 return None;
             }
             let moniker = slot[0].take()?;
-            if friendly_name(&moniker).as_deref() == Some(name) {
+            if friendly_name(&moniker).is_some_and(|candidate| candidate.eq_ignore_ascii_case(name)) {
                 return moniker.BindToObject::<_, _, IBaseFilter>(None, None).ok();
             }
         }
@@ -126,7 +131,9 @@ pub struct Camera {
     width: u32,
     height: u32,
     bottom_up: bool,
+    nv12: bool,
     buffer: Vec<u8>,
+    _com: ComApartment,
 }
 
 pub struct Frame<'a> {
@@ -134,13 +141,19 @@ pub struct Frame<'a> {
     pub height: u32,
     pub stride: u32,
     pub bottom_up: bool,
+    pub nv12: bool,
     pub pixels: &'a [u8],
 }
 
 impl Camera {
     /// Opens the camera called `name`, preferring the mode closest to `width`×`height`.
     pub fn open(name: &str, width: u32, height: u32, fps: u32) -> Option<Self> {
-        init_com();
+        let formats = if is_obs(name) { [true, false] } else { [false, true] };
+        formats.into_iter().find_map(|nv12| Self::open_format(name, width, height, fps, nv12))
+    }
+
+    fn open_format(name: &str, width: u32, height: u32, fps: u32, nv12: bool) -> Option<Self> {
+        let com = ComApartment::enter();
         unsafe {
             let capture = open_filter(name)?;
             let graph: IGraphBuilder = CoCreateInstance(&CLSID_FILTER_GRAPH, None, CLSCTX_INPROC_SERVER).map_err(|e| eprintln!("voice: dshow open failed at line {}: {e}", line!())).ok()?;
@@ -158,13 +171,17 @@ impl Camera {
             let grabber = SampleGrabber(raw);
             let mut wanted: AM_MEDIA_TYPE = std::mem::zeroed();
             wanted.majortype = MEDIATYPE_VIDEO;
-            wanted.subtype = MEDIASUBTYPE_RGB24;
+            wanted.subtype = if nv12 { MEDIASUBTYPE_NV12 } else { MEDIASUBTYPE_RGB24 };
             wanted.formattype = FORMAT_VIDEO_INFO;
             (grabber.vtbl().set_media_type)(grabber.0, &wanted).ok().ok()?;
             (grabber.vtbl().set_buffer_samples)(grabber.0, 1).ok().ok()?;
             (grabber.vtbl().set_one_shot)(grabber.0, 0).ok().ok()?;
 
-            choose_mode(&builder, &capture, width, height, fps);
+            // Let OBS negotiate its own native output. Some virtual filters tolerate
+            // rendering the default format but reject changes through IAMStreamConfig.
+            if !is_obs(name) {
+                choose_mode(&builder, &capture, width, height, fps);
+            }
 
             let null: IBaseFilter = CoCreateInstance(&CLSID_NULL_RENDERER, None, CLSCTX_INPROC_SERVER).map_err(|e| eprintln!("voice: dshow open failed at line {}: {e}", line!())).ok()?;
             graph.AddFilter(&null, windows::core::w!("sink")).map_err(|e| eprintln!("voice: dshow open failed at line {}: {e}", line!())).ok()?;
@@ -175,18 +192,19 @@ impl Camera {
             let mut connected: AM_MEDIA_TYPE = std::mem::zeroed();
             (grabber.vtbl().get_connected_media_type)(grabber.0, &mut connected).ok().ok()?;
             if connected.pbFormat.is_null() || (connected.cbFormat as usize) < std::mem::size_of::<VIDEOINFOHEADER>() {
+                CoTaskMemFree(Some(connected.pbFormat.cast()));
                 return None;
             }
             let header = &*(connected.pbFormat as *const VIDEOINFOHEADER);
             let (w, h) = (header.bmiHeader.biWidth, header.bmiHeader.biHeight);
-            let bottom_up = h > 0;
+            let bottom_up = !nv12 && h > 0;
             CoTaskMemFree(Some(connected.pbFormat as *const c_void));
             if w <= 0 || h == 0 || w as u32 > MAX_SIDE || h.unsigned_abs() > MAX_SIDE {
                 return None;
             }
             let control: IMediaControl = graph.cast().map_err(|e| eprintln!("voice: dshow open failed at line {}: {e}", line!())).ok()?;
             control.Run().map_err(|e| eprintln!("voice: dshow open failed at line {}: {e}", line!())).ok()?;
-            Some(Self { control, grabber, width: w as u32, height: h.unsigned_abs(), bottom_up, buffer: Vec::new() })
+            Some(Self { control, grabber, width: w as u32, height: h.unsigned_abs(), bottom_up, nv12, buffer: Vec::new(), _com: com })
         }
     }
 
@@ -205,12 +223,21 @@ impl Camera {
             }
         }
         let (w, h) = (self.width as usize, self.height as usize);
-        let stride = (w * 3 + 3) & !3;
-        if self.buffer.len() < stride * h {
+        let (stride, rows) = if self.nv12 {
+            (w, h + h.div_ceil(2))
+        } else {
+            ((w * 3 + 3) & !3, h)
+        };
+        let length = stride * rows;
+        if self.buffer.len() < length {
             return None;
         }
-        Some(Frame { width: self.width, height: self.height, stride: stride as u32, bottom_up: self.bottom_up, pixels: &self.buffer[..stride * h] })
+        Some(Frame { width: self.width, height: self.height, stride: stride as u32, bottom_up: self.bottom_up, nv12: self.nv12, pixels: &self.buffer[..length] })
     }
+}
+
+pub(super) fn is_obs(name: &str) -> bool {
+    name.trim().eq_ignore_ascii_case("OBS Virtual Camera")
 }
 
 impl Drop for Camera {
