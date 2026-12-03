@@ -62,6 +62,21 @@ pub struct Mentions {
     pub here: bool,
 }
 
+fn mentioned_username(view: &HomeView, mentions: &Mentions, id: &str) -> Option<String> {
+    if let Some((_, username)) = mentions.users.iter().find(|(user, name)| user == id && !name.is_empty()) {
+        return Some(username.clone());
+    }
+    let user_id = id.parse::<i64>().ok()?;
+    let current = view.data().filter(|data| data.me.id == user_id).map(|data| data.me.username.as_str());
+    let cached = view.stores.users.get(id).and_then(|user| user["username"].as_str());
+    [current, cached]
+        .into_iter()
+        .flatten()
+        .find(|name| !name.is_empty())
+        .map(str::to_owned)
+        .or_else(|| view.mention_user_name(user_id, true).filter(|name| !name.is_empty()))
+}
+
 fn id_of(value: &Value) -> Option<String> {
     match value {
         Value::String(text) if !text.is_empty() => Some(text.clone()),
@@ -226,7 +241,7 @@ fn render_flow<'a, 'c>(
     };
     let tokens = markdown::tokenize(text.trim());
     match tokens.as_slice() {
-        [Token::Text(plain)] if wrap_plain && plain_body(plain) => {
+        [Token::Text(plain)] if (wrap_plain || key.contains(":component:")) && plain_body(plain) => {
             let element = flow.selectable_text(plain, base, true);
             flow.out.push(element);
         }
@@ -374,6 +389,7 @@ impl Flow<'_, '_> {
         let message_key = self.key.split(":component:").next().unwrap_or_default();
         if message_key.is_empty() || !(message_key.bytes().all(|byte| byte.is_ascii_digit()) || message_key.starts_with("ephemeral-")) {
             return self.styled(text, style)
+                .max_w_full().min_w_0().whitespace_normal()
                 .when(wrapped, |span| span.w_full().min_w_0())
                 .into_any_element();
         }
@@ -400,6 +416,7 @@ impl Flow<'_, '_> {
         let select_key = key.clone();
         let link = style.link;
         self.styled("", style).id(SharedString::from(format!("select-{key}-{start}")))
+            .max_w_full().min_w_0().whitespace_normal()
             .when(covered, |span| span.bg(Theme::selection()))
             .when(wrapped, |span| span.w_full().min_w_0())
             .debug_selector(|| format!("message-text-{key}-{start}"))
@@ -691,14 +708,7 @@ impl Flow<'_, '_> {
             self.emoji_text(&rest[..open], style);
             let id = &body[..digits];
             match kind {
-                'u' => match self
-                    .mentions
-                    .users
-                    .iter()
-                    .find(|(user, _)| user == id)
-                    .map(|(_, name)| name.clone())
-                    .filter(|name| !name.is_empty())
-                {
+                'u' => match mentioned_username(self.view, self.mentions, id) {
                     Some(name) => {
                         let label = format!("@{name}");
                         if let Some(user) = id.parse::<i64>().ok().filter(|id| *id > 0 && !self.view.message_ui.read_only) {
@@ -707,6 +717,7 @@ impl Flow<'_, '_> {
                             self.counter += 1;
                             self.selection_text.push_str(&label);
                             self.out.push(self.styled(&label, Style { color: accent, chip: Some(accent_bg), weight: 500, ..style })
+                                .debug_selector(move || format!("message-user-mention-{label}"))
                                 .id(SharedString::from(key)).cursor_pointer().hover(|style| style.underline())
                                 .on_click(self.cx.listener(move |this, event: &gpui::ClickEvent, _, cx| {
                                     cx.stop_propagation();
@@ -717,7 +728,7 @@ impl Flow<'_, '_> {
                         }
                     }
                     None => self.chip(
-                        crate::i18n::tr("mention.unknownUser"),
+                        &format!("@{}", crate::i18n::tr("mention.unknownUser")),
                         Theme::text_muted(),
                         dim_bg,
                         style,
@@ -797,6 +808,8 @@ impl Flow<'_, '_> {
     }
 
     fn code_block(&mut self, content: &str, lang: Option<&str>) {
+        use crate::ui::tooltip::SimpleTooltip;
+
         let key = format!("{}:code:{}", self.key, self.counter);
         self.counter += 1;
         let lines: Vec<&str> = content.trim_end_matches('\n').split('\n').collect();
@@ -822,6 +835,13 @@ impl Flow<'_, '_> {
             })
             .collect();
         let copy = content.to_owned();
+        let copy_key = key.clone();
+        let copied = self.view.message_ui.code_copy_feedback.contains_key(&copy_key);
+        let (icon, color, label) = if copied {
+            ("icons/code-copied.svg", crate::theme::tw::green_400(), "common.copied")
+        } else {
+            ("icons/code-copy.svg", Theme::text_tertiary(), "common.copy")
+        };
         let mut block = div()
             .w_full()
             .my(px(8.0))
@@ -852,12 +872,28 @@ impl Flow<'_, '_> {
                     .child(
                         div()
                             .id(ElementId::Name(SharedString::from(format!("copy-{key}"))))
+                            .debug_selector(|| "code-copy-button".into())
+                            .size(px(24.0))
+                            .rounded(px(4.0))
+                            .flex().items_center().justify_center()
                             .cursor_pointer()
-                            .hover(|style| style.text_color(Theme::text_secondary()))
-                            .child("⧉")
-                            .on_click(move |_, _, cx| {
-                                cx.write_to_clipboard(gpui::ClipboardItem::new_string(copy.clone()))
-                            }),
+                            .hover(|style| style.bg(Theme::interactive_active()))
+                            .child(crate::ui::icon(icon, 16.0, color))
+                            .simple_tooltip(format!("code-copy-tip-{key}"), crate::i18n::tr(label))
+                            .on_click(self.cx.listener(move |this, _, _, cx| {
+                                cx.stop_propagation();
+                                cx.write_to_clipboard(gpui::ClipboardItem::new_string(copy.clone()));
+                                let key = copy_key.clone();
+                                let reset = cx.spawn(async move |view, cx| {
+                                    cx.background_executor().timer(std::time::Duration::from_secs(2)).await;
+                                    let _ = view.update(cx, |this, cx| {
+                                        this.message_ui.code_copy_feedback.remove(&key);
+                                        cx.notify();
+                                    });
+                                });
+                                this.message_ui.code_copy_feedback.insert(copy_key.clone(), reset);
+                                cx.notify();
+                            })),
                     ),
             )
             .child(

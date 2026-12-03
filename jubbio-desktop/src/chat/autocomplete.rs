@@ -518,7 +518,7 @@ impl HomeView {
             let token = &rest[..skip + digits + 1];
             let id = &rest[skip..skip + digits];
             let label = match kind {
-                '@' => id.parse::<i64>().ok().and_then(|id| self.mention_user_name(id)).map(|name| format!("@{name}")),
+                '@' => id.parse::<i64>().ok().and_then(|id| self.mention_user_name(id, false)).map(|name| format!("@{name}")),
                 '&' => guild.as_deref()
                     .and_then(|guild| self.stores.guild_roles.get(guild))
                     .and_then(|roles| roles.get(id))
@@ -534,16 +534,22 @@ impl HomeView {
         labels
     }
 
-    fn mention_user_name(&self, id: i64) -> Option<String> {
+    pub(super) fn mention_user_name(&self, id: i64, prefer_username: bool) -> Option<String> {
+        let named = |display: &str, username: &str| {
+            if display.is_empty() || (prefer_username && !username.is_empty()) {
+                username.to_owned()
+            } else {
+                display.to_owned()
+            }
+        };
         if let Some(Fetch::Ready(members)) = self.server.as_ref().map(|state| &state.members) {
             for line in members {
                 if let crate::server::Line::Member(member) = line {
-                    if member.user_id == id { return Some(member.name.clone()); }
+                    if member.user_id == id { return Some(named(&member.name, &member.username)); }
                 }
             }
         }
         let data = self.data()?;
-        let named = |display: &str, username: &str| if display.is_empty() { username.to_owned() } else { display.to_owned() };
         if let Some(dm) = self.dm.as_ref().and_then(|state| data.dms.get(state.index)) {
             for member in dm.participant.iter().chain(dm.participants.iter()) {
                 if member.user_id == id { return Some(named(&member.display_name, &member.username)); }
