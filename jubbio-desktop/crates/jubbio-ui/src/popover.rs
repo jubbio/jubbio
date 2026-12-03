@@ -3,7 +3,7 @@
 use crate::theme::Theme;
 use gpui::{
     anchored, deferred, div, prelude::*, px, AnyElement, App, Corner, IntoElement, ParentElement, Pixels,
-    Point, Window,
+    Bounds, Point, Window,
 };
 use std::rc::Rc;
 
@@ -11,6 +11,7 @@ use std::rc::Rc;
 pub struct Popover {
     position: Point<Pixels>,
     anchor: Corner,
+    above_trigger: Option<(Bounds<Pixels>, Pixels)>,
     width: Option<Pixels>,
     chrome: bool,
     defer: bool,
@@ -24,6 +25,7 @@ pub fn popover(position: Point<Pixels>) -> Popover {
     Popover {
         position,
         anchor: Corner::TopLeft,
+        above_trigger: None,
         width: None,
         chrome: true,
         defer: true,
@@ -34,6 +36,12 @@ pub fn popover(position: Point<Pixels>) -> Popover {
 }
 
 impl Popover {
+    /// Align to the trigger's left edge and prefer opening above it.
+    pub fn above_trigger(mut self, trigger: Bounds<Pixels>, gap: Pixels) -> Self {
+        self.above_trigger = Some((trigger, gap));
+        self
+    }
+
     pub fn anchor(mut self, anchor: Corner) -> Self {
         self.anchor = anchor;
         self
@@ -79,7 +87,7 @@ impl RenderOnce for Popover {
     fn render(self, window: &mut Window, _cx: &mut App) -> impl IntoElement {
         let dismiss = self.on_dismiss;
         // A click on a kit button opens the popover under that button (React's Popover trigger), not at the cursor.
-        let (position, anchor) = match (self.width, self.anchor) {
+        let (position, anchor) = match (self.width.filter(|_| self.above_trigger.is_none()), self.anchor) {
             (Some(width), Corner::TopLeft) => match crate::anchor::snap_below(self.position, width, 8.0, window.viewport_size().width) {
                 Some((corner, true)) => (gpui::point(corner.x + width, corner.y), Corner::TopRight),
                 Some((corner, false)) => (corner, Corner::TopLeft),
@@ -91,6 +99,7 @@ impl RenderOnce for Popover {
                 .position(position)
                 .anchor(anchor)
                 .snap_to_window_with_margin(px(8.0))
+                .when_some(self.above_trigger, |anchor, (trigger, gap)| anchor.above_trigger(trigger, gap))
                 .child(
                     div()
                         .occlude()

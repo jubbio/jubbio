@@ -20,6 +20,7 @@ pub struct Anchored {
     anchor_position: Option<Point<Pixels>>,
     position_mode: AnchoredPositionMode,
     offset: Option<Point<Pixels>>,
+    below_fallback: Option<Point<Pixels>>,
 }
 
 /// anchored gives you an element that will avoid overflowing the window bounds.
@@ -32,10 +33,19 @@ pub fn anchored() -> Anchored {
         anchor_position: None,
         position_mode: AnchoredPositionMode::Window,
         offset: None,
+        below_fallback: None,
     }
 }
 
 impl Anchored {
+    /// Place the bottom-left corner above a trigger, falling below it if there is more room there.
+    pub fn above_trigger(mut self, trigger: Bounds<Pixels>, gap: Pixels) -> Self {
+        self.anchor_position = Some(point(trigger.left(), trigger.top() - gap));
+        self.anchor_corner = Corner::BottomLeft;
+        self.below_fallback = Some(point(trigger.left(), trigger.bottom() + gap));
+        self
+    }
+
     /// Sets which corner of the anchored element should be anchored to the current position.
     pub fn anchor(mut self, anchor: Corner) -> Self {
         self.anchor_corner = anchor;
@@ -153,6 +163,14 @@ impl Element for Anchored {
             origin: Point::default(),
             size: window.viewport_size(),
         };
+
+        if let Some(below) = self.below_fallback {
+            let above_room = desired.bottom() - limits.top();
+            let below_room = limits.bottom() - below.y;
+            if size.height > above_room && below_room > above_room {
+                desired = Bounds::new(below, size);
+            }
+        }
 
         if self.fit_mode == AnchoredFitMode::SwitchAnchor {
             let mut anchor_corner = self.anchor_corner;
