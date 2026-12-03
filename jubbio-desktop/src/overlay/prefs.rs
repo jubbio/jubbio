@@ -170,7 +170,9 @@ pub fn hook_combo(accelerator: &str) -> String {
     accelerator
         .split('+')
         .map(|part| match part.to_ascii_lowercase().as_str() {
-            "ctrl" | "control" | "cmdorctrl" | "commandorcontrol" => "Ctrl".to_owned(),
+            "ctrl" | "control" => "Ctrl".to_owned(),
+            "cmd" | "command" | "meta" | "super" => "Cmd".to_owned(),
+            "cmdorctrl" | "commandorcontrol" => if cfg!(target_os = "macos") { "Cmd" } else { "Ctrl" }.to_owned(),
             "shift" => "Shift".to_owned(),
             "alt" | "option" => "Alt".to_owned(),
             _ => hook_code(part),
@@ -182,6 +184,17 @@ pub fn hook_combo(accelerator: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn shortcut_preserves_command_and_control_as_distinct_modifiers() {
+        let mac = hook_combo("Command+Shift+O");
+        let combo = crate::voice::prefs::parse_combo(Some(&mac)).unwrap();
+        assert!(combo.meta && combo.shift && !combo.ctrl);
+        assert_eq!(combo.key, "KeyO");
+        let ctrl = hook_combo("Ctrl+Shift+O");
+        let combo = crate::voice::prefs::parse_combo(Some(&ctrl)).unwrap();
+        assert!(combo.ctrl && combo.shift && !combo.meta);
+    }
 
     #[test]
     fn the_settings_document_round_trips_and_defaults_apply() {

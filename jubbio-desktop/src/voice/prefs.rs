@@ -200,16 +200,18 @@ pub struct Combo {
     pub mouse: bool,
     pub key: String,
     pub ctrl: bool,
+    pub meta: bool,
     pub shift: bool,
     pub alt: bool,
 }
 
 pub fn parse_combo(combo: Option<&str>) -> Option<Combo> {
     let combo = combo?;
-    let mut out = Combo { mouse: false, key: String::new(), ctrl: false, shift: false, alt: false };
+    let mut out = Combo { mouse: false, key: String::new(), ctrl: false, meta: false, shift: false, alt: false };
     for part in combo.split('+') {
         match part.to_ascii_lowercase().as_str() {
             "ctrl" | "control" => out.ctrl = true,
+            "cmd" | "command" | "meta" | "super" => out.meta = true,
             "shift" => out.shift = true,
             "alt" => out.alt = true,
             _ => {
@@ -225,6 +227,9 @@ pub fn combo_string(combo: &Combo) -> String {
     let mut parts = Vec::new();
     if combo.ctrl {
         parts.push("Ctrl");
+    }
+    if combo.meta {
+        parts.push("Cmd");
     }
     if combo.shift {
         parts.push("Shift");

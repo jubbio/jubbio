@@ -47,6 +47,7 @@ struct Inner {
     filters: Mutex<Filters>,
     tx: Mutex<Option<UnboundedSender<Event>>>,
     ctrl: std::sync::atomic::AtomicBool,
+    meta: std::sync::atomic::AtomicBool,
     shift: std::sync::atomic::AtomicBool,
     alt: std::sync::atomic::AtomicBool,
     ptt_active: std::sync::atomic::AtomicBool,
@@ -91,6 +92,7 @@ pub fn start() -> (Hook, UnboundedReceiver<Event>) {
             filters: Mutex::new(Filters::default()),
             tx: Mutex::new(None),
             ctrl: Default::default(),
+            meta: Default::default(),
             shift: Default::default(),
             alt: Default::default(),
             ptt_active: Default::default(),
@@ -130,6 +132,7 @@ mod platform {
         !combo.mouse
             && combo.key == code
             && combo.ctrl == inner.ctrl.load(Ordering::SeqCst)
+            && combo.meta == inner.meta.load(Ordering::SeqCst)
             && combo.shift == inner.shift.load(Ordering::SeqCst)
             && combo.alt == inner.alt.load(Ordering::SeqCst)
     }
@@ -139,6 +142,7 @@ mod platform {
             0xA0 | 0xA1 | 0x10 => inner.shift.store(pressed, Ordering::SeqCst),
             0xA2 | 0xA3 | 0x11 => inner.ctrl.store(pressed, Ordering::SeqCst),
             0xA4 | 0xA5 | 0x12 => inner.alt.store(pressed, Ordering::SeqCst),
+            0x5B | 0x5C => inner.meta.store(pressed, Ordering::SeqCst),
             _ => {}
         }
     }
@@ -183,6 +187,7 @@ mod platform {
                 let released = filters.ptt_combo().is_some_and(|combo| {
                     combo.key == key
                         || (combo.ctrl && matches!(vk, 0xA2 | 0xA3 | 0x11))
+                        || (combo.meta && matches!(vk, 0x5B | 0x5C))
                         || (combo.shift && matches!(vk, 0xA0 | 0xA1 | 0x10))
                         || (combo.alt && matches!(vk, 0xA4 | 0xA5 | 0x12))
                 });
@@ -222,6 +227,7 @@ mod platform {
             let shift = inner.shift.load(Ordering::SeqCst);
             let alt = inner.alt.load(Ordering::SeqCst);
             combo.ctrl == ctrl && combo.shift == shift && combo.alt == alt
+                && combo.meta == inner.meta.load(Ordering::SeqCst)
         };
         if pressed {
             if let Some(combo) = filters.ptt_combo() {
@@ -383,6 +389,9 @@ mod platform {
 #[path = "global_hook/macos.rs"]
 mod platform;
 
+#[cfg(target_os = "macos")]
+pub(crate) use platform::{keyboard_ready, mac_key_code, request_keyboard_access};
+
 #[cfg(all(not(windows), not(target_os = "macos")))]
 mod platform {
     use super::*;
@@ -453,12 +462,14 @@ mod rdev_hook {
             Key::ShiftLeft | Key::ShiftRight => inner.shift.store(pressed, Ordering::SeqCst),
             Key::ControlLeft | Key::ControlRight => inner.ctrl.store(pressed, Ordering::SeqCst),
             Key::Alt | Key::AltGr => inner.alt.store(pressed, Ordering::SeqCst),
+            Key::MetaLeft | Key::MetaRight => inner.meta.store(pressed, Ordering::SeqCst),
             _ => {}
         }
     }
 
     fn modifiers_match(combo: &Combo, inner: &Inner) -> bool {
-        combo.ctrl == inner.ctrl.load(Ordering::SeqCst) && combo.shift == inner.shift.load(Ordering::SeqCst) && combo.alt == inner.alt.load(Ordering::SeqCst)
+        combo.ctrl == inner.ctrl.load(Ordering::SeqCst) && combo.shift == inner.shift.load(Ordering::SeqCst)
+            && combo.alt == inner.alt.load(Ordering::SeqCst) && combo.meta == inner.meta.load(Ordering::SeqCst)
     }
 
     /// A key or mouse button went down (`code`, `mouse`) or up: the push-to-talk, mute and deafen bindings fire.
@@ -485,6 +496,7 @@ mod rdev_hook {
                 combo.key == code
                     || key.is_some_and(|key| {
                         (combo.ctrl && matches!(key, Key::ControlLeft | Key::ControlRight))
+                            || (combo.meta && matches!(key, Key::MetaLeft | Key::MetaRight))
                             || (combo.shift && matches!(key, Key::ShiftLeft | Key::ShiftRight))
                             || (combo.alt && matches!(key, Key::Alt | Key::AltGr))
                     })
@@ -548,6 +560,7 @@ mod tests {
             filters: Mutex::new(Filters { ptt: Some("Ctrl+KeyV".into()), mute: Some("F10".into()), deafen: None, overlay: None }),
             tx: Mutex::new(None),
             ctrl: Default::default(),
+            meta: Default::default(),
             shift: Default::default(),
             alt: Default::default(),
             ptt_active: Default::default(),

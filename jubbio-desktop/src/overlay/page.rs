@@ -6,7 +6,7 @@ use crate::theme::{alpha, Theme};
 use crate::ui::{icon, Select, Slider};
 use crate::user_settings::{card, Tab};
 use crate::user_settings_voice::{disc, dom_code, key_cap, trs};
-use gpui::{div, prelude::*, px, AnyElement, Context, FontWeight, KeyDownEvent, SharedString};
+use gpui::{div, prelude::*, px, AnyElement, Context, FontWeight, KeyDownEvent, Modifiers, SharedString};
 
 #[derive(Clone, Default)]
 pub struct OverlayDraft {
@@ -27,12 +27,23 @@ impl OverlayDraft {
 #[derive(Default)]
 pub struct Capture {
     pub editing: bool,
-    pub pending: Option<(bool, bool, bool)>,
+    pub pending: Option<Modifiers>,
+    unsupported: bool,
+}
+
+fn shortcut_modifiers(modifiers: Modifiers) -> [(bool, &'static str); 4] {
+    let mac = cfg!(target_os = "macos");
+    [(modifiers.control || (!mac && modifiers.platform), "Ctrl"),
+        (mac && modifiers.platform, "Cmd"), (modifiers.shift, "Shift"), (modifiers.alt, "Alt")]
+}
+
+pub(super) fn shortcut_code(key: &str) -> Option<String> {
+    dom_code(if key == "~" { "`" } else { key })
 }
 
 /// The shortcut editor's window-level entry point.
 pub(crate) fn capture_active(settings: Option<&crate::user_settings::SettingsState>) -> bool {
-    settings.is_some_and(|state| state.active == Tab::Overlay && state.overlay_capture.editing)
+    settings.is_some_and(|state| !state.hidden && state.active == Tab::Overlay && state.overlay_capture.editing)
 }
 
 impl HomeView {
@@ -111,39 +122,42 @@ impl HomeView {
 
     /// Feeds a window key press into the shortcut editor. Returns true when it consumed the event.
     pub(crate) fn overlay_capture_key(&mut self, event: &KeyDownEvent, cx: &mut Context<Self>) -> bool {
+        let key = event.keystroke.key.as_str();
+        if matches!(key, "shift" | "control" | "alt" | "platform" | "function") {
+            return self.overlay_capture_modifiers(event.keystroke.modifiers, cx);
+        }
+        let code = shortcut_code(key);
+        self.overlay_record_shortcut(code.as_deref(), event.keystroke.modifiers, event.is_held, cx)
+    }
+
+    pub(super) fn overlay_capture_modifiers(&mut self, modifiers: Modifiers, cx: &mut Context<Self>) -> bool {
         if !capture_active(self.settings.as_ref()) {
             return false;
         }
-        let modifiers = event.keystroke.modifiers;
-        if event.keystroke.key == "escape" {
+        if let Some(state) = self.settings.as_mut() {
+            state.overlay_capture.pending = Some(modifiers);
+        }
+        cx.notify();
+        true
+    }
+
+    pub(super) fn overlay_record_shortcut(&mut self, code: Option<&str>, modifiers: Modifiers, repeated: bool, cx: &mut Context<Self>) -> bool {
+        if !capture_active(self.settings.as_ref()) { return false; }
+        if repeated { return true; }
+        if code == Some("Escape") {
+            self.cancel_overlay_capture(cx);
+            return true;
+        }
+        let Some(code) = code else {
             if let Some(state) = self.settings.as_mut() {
-                state.overlay_capture = Default::default();
+                state.overlay_capture.unsupported = true;
             }
             cx.notify();
             return true;
-        }
-        if matches!(event.keystroke.key.as_str(), "shift" | "control" | "alt" | "platform" | "function") {
-            if let Some(state) = self.settings.as_mut() {
-                state.overlay_capture.pending = Some((modifiers.control || modifiers.platform, modifiers.shift, modifiers.alt));
-            }
-            cx.notify();
-            return true;
-        }
-        if event.is_held {
-            return true;
-        }
-        let Some(code) = dom_code(&event.keystroke.key) else { return true };
-        let mut parts: Vec<String> = Vec::new();
-        if modifiers.control || modifiers.platform {
-            parts.push("Ctrl".into());
-        }
-        if modifiers.shift {
-            parts.push("Shift".into());
-        }
-        if modifiers.alt {
-            parts.push("Alt".into());
-        }
-        parts.push(accelerator_key(&code));
+        };
+        let mut parts: Vec<String> = shortcut_modifiers(modifiers).into_iter()
+            .filter_map(|(on, name)| on.then(|| name.to_owned())).collect();
+        parts.push(accelerator_key(code));
         let shortcut = parts.join("+");
         if let Some(state) = self.settings.as_mut() {
             state.overlay.prefs.shortcut = shortcut.clone();
@@ -155,6 +169,13 @@ impl HomeView {
         true
     }
 
+    fn cancel_overlay_capture(&mut self, cx: &mut Context<Self>) {
+        if let Some(state) = self.settings.as_mut() {
+            state.overlay_capture = Capture::default();
+        }
+        cx.notify();
+    }
+
     fn overlay_label(text: SharedString) -> AnyElement {
         div().text_size(px(12.0)).font(crate::theme::inter(FontWeight::MEDIUM)).text_color(Theme::text_muted()).child(text).into_any_element()
     }
@@ -164,6 +185,7 @@ impl HomeView {
         let prefs = state.overlay.prefs.clone();
         let editing = state.overlay_capture.editing;
         let pending = state.overlay_capture.pending;
+        let unsupported = state.overlay_capture.unsupported;
 
         let enable = self.settings_toggle_row(
             "overlay-enabled",
@@ -183,8 +205,8 @@ impl HomeView {
         if editing {
             let mut caps = div().flex().items_center().gap(px(4.0)).min_w(px(80.0)).justify_end();
             match pending {
-                Some((ctrl, shift, alt)) => {
-                    for (on, name) in [(ctrl, "Ctrl"), (shift, "Shift"), (alt, "Alt")] {
+                Some(modifiers) => {
+                    for (on, name) in shortcut_modifiers(modifiers) {
                         if on {
                             caps = caps.child(key_cap(name.into(), false));
                         }
@@ -208,7 +230,9 @@ impl HomeView {
                     );
                 }
             }
-            right = right.child(caps);
+            right = right.child(caps).child(crate::ui::Btn::new("overlay-cancel-shortcut", tr("common.cancel"))
+                .kind(crate::ui::BtnKind::Secondary)
+                .on_click(cx.listener(|this, _, _, cx| this.cancel_overlay_capture(cx))));
         } else {
             let mut caps = div()
                 .id("overlay-caps")
@@ -216,10 +240,11 @@ impl HomeView {
                 .items_center()
                 .gap(px(4.0))
                 .cursor_pointer()
-                .on_click(cx.listener(|this, _, _, cx| {
+                .on_click(cx.listener(|this, _, window, cx| {
                     if let Some(state) = this.settings.as_mut() {
-                        state.overlay_capture = Capture { editing: true, pending: None };
+                        state.overlay_capture = Capture { editing: true, ..Capture::default() };
                     }
+                    window.focus(&this.focus_handle);
                     cx.notify();
                 }));
             let last = parts.len().saturating_sub(1);
@@ -260,10 +285,26 @@ impl HomeView {
                     .flex_col()
                     .gap(px(2.0))
                     .child(div().text_size(px(14.0)).font(crate::theme::inter(FontWeight::MEDIUM)).text_color(Theme::text_secondary()).child(trs("overlay.shortcutKey")))
-                    .when(editing, |d| d.child(div().text_size(px(11.0)).text_color(Theme::accent_primary_text()).child(trs("overlay.pressCombo")))),
+                    .when(editing, |d| d.child(div().text_size(px(11.0)).text_color(Theme::accent_primary_text())
+                        .child(trs(if unsupported { "overlay.shortcutUnsupported" } else { "overlay.pressCombo" })))),
             )
             .child(right)
             .into_any_element();
+        let shortcut_rows = vec![shortcut_row];
+        #[cfg(target_os = "macos")]
+        let shortcut_rows = {
+            let mut rows = shortcut_rows;
+            if prefs.enabled && !crate::os::global_hook::keyboard_ready() {
+                rows.push(div().flex().flex_wrap().items_center().gap(px(8.0)).px(px(16.0)).py(px(10.0))
+                    .child(div().flex_1().min_w(px(180.0)).text_size(px(12.0)).text_color(Theme::text_secondary())
+                        .child(trs("overlay.inputMonitoringDesc")))
+                    .child(crate::ui::Btn::new("overlay-request-input-monitoring", tr("overlay.inputMonitoringAllow"))
+                        .kind(crate::ui::BtnKind::Secondary)
+                        .on_click(|_, _, _| crate::os::global_hook::request_keyboard_access()))
+                    .into_any_element());
+            }
+            rows
+        };
 
         // --- chat widget --------------------------------------------------------------------------------------------
         let chat_toggle = self.settings_toggle_row(
@@ -391,7 +432,7 @@ impl HomeView {
         crate::user_settings::page::page()
             .child(div().flex().flex_col().gap(px(4.0)).child(div().text_size(px(18.0)).font(crate::theme::inter(FontWeight::SEMIBOLD)).text_color(Theme::text_primary()).child("Overlay")).child(div().text_size(px(14.0)).text_color(Theme::text_muted()).child(trs("overlay.description"))))
             .child(card(vec![enable]))
-            .child(section("overlay.shortcutTitle", "overlay.shortcutDesc", "icons/solar-keyboard-bold-duotone.svg", card(vec![shortcut_row]).into_any_element()))
+            .child(section("overlay.shortcutTitle", "overlay.shortcutDesc", "icons/solar-keyboard-bold-duotone.svg", card(shortcut_rows).into_any_element()))
             .child(section("overlay.chatWidget", "overlay.chatWidgetDesc", "icons/solar-chat-square-bold-duotone.svg", card(chat_rows).into_any_element()))
             .child(reset)
             .into_any_element()

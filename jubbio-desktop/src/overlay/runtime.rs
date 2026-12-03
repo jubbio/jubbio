@@ -56,11 +56,16 @@ pub struct State {
     pub(super) window: Option<WindowHandle<OverlayView>>,
     pub(super) opening: bool,
     timer: Option<gpui::Task<()>>,
+    #[cfg(target_os = "macos")]
+    shortcut_monitor: Option<super::mac::ShortcutMonitor>,
 }
 
 impl Default for State {
     fn default() -> Self {
-        Self { chat_messages: Default::default(), chat_lease: None, card: None, prefs: Prefs::default(), positions: Positions::default(), mode: Mode::Hidden, interactive: false, main_active: true, main_hwnd: None, window: None, opening: false, timer: None }
+        Self { chat_messages: Default::default(), chat_lease: None, card: None, prefs: Prefs::default(), positions: Positions::default(), mode: Mode::Hidden, interactive: false, main_active: true, main_hwnd: None, window: None, opening: false, timer: None,
+            #[cfg(target_os = "macos")]
+            shortcut_monitor: None,
+        }
     }
 }
 
@@ -79,6 +84,11 @@ pub fn wanted(prefs: &Prefs, interactive: bool, main_active: bool, connected: bo
 }
 
 impl HomeView {
+    #[cfg(target_os = "macos")]
+    pub(crate) fn overlay_install_shortcut_monitor(&mut self, window: &gpui::Window, cx: &mut Context<Self>) {
+        self.overlay.shortcut_monitor = super::mac::ShortcutMonitor::install(window.to_async(cx), cx.weak_entity());
+    }
+
     /// Reads the saved preference and positions after sign-in.
     pub(crate) fn overlay_load(&mut self, cx: &mut Context<Self>) {
         self.overlay.positions = super::positions::load();
@@ -133,7 +143,7 @@ impl HomeView {
 
     /// The overlay shortcut: opens or closes the interactive overlay (`showOverlay` / `hideOverlay`).
     pub(crate) fn overlay_toggle(&mut self, cx: &mut Context<Self>) {
-        if !self.overlay.prefs.enabled {
+        if !self.overlay.prefs.enabled || super::page::capture_active(self.settings.as_ref()) {
             return;
         }
         self.overlay.interactive = !self.overlay.interactive;
@@ -156,6 +166,23 @@ impl HomeView {
 
     pub(crate) fn overlay_shortcut_combo(&self) -> Option<String> {
         self.overlay.prefs.enabled.then(|| hook_combo(&self.overlay.prefs.shortcut))
+    }
+
+    /// macOS always delivers window keystrokes, even without Input Monitoring for the global tap.
+    #[cfg(target_os = "macos")]
+    pub(super) fn overlay_local_shortcut(&mut self, code: Option<&str>, modifiers: gpui::Modifiers, repeated: bool, cx: &mut Context<Self>) -> bool {
+        if crate::os::global_hook::keyboard_ready() || super::page::capture_active(self.settings.as_ref()) {
+            return false;
+        }
+        let shortcut = self.overlay_shortcut_combo();
+        let Some(combo) = crate::voice::prefs::parse_combo(shortcut.as_deref()) else { return false };
+        if combo.mouse || code != Some(combo.key.as_str()) || combo.ctrl != modifiers.control
+            || combo.meta != modifiers.platform || combo.shift != modifiers.shift || combo.alt != modifiers.alt
+        {
+            return false;
+        }
+        if !repeated { self.overlay_toggle(cx); }
+        true
     }
 
     /// The participants of the voice channel the user is in.

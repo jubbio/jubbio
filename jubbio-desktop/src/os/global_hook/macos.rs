@@ -1,6 +1,7 @@
 use super::{rdev_hook, Event, Inner};
-use objc2_core_foundation::{kCFRunLoopCommonModes, CFMachPort, CFRetained, CFRunLoop};
+use objc2_core_foundation::{kCFRunLoopDefaultMode, CFMachPort, CFRetained, CFRunLoop, CFRunLoopRunResult};
 use objc2_core_graphics::{
+    CGPreflightListenEventAccess, CGRequestListenEventAccess,
     CGEvent, CGEventField, CGEventFlags, CGEventTapLocation, CGEventTapOptions, CGEventTapPlacement, CGEventTapProxy,
     CGEventType,
 };
@@ -9,7 +10,8 @@ use std::{
     cell::OnceCell,
     ffi::c_void,
     ptr::NonNull,
-    sync::{atomic::Ordering, Arc},
+    sync::{atomic::{AtomicBool, Ordering}, Arc},
+    time::Duration,
 };
 
 #[link(name = "CoreGraphics", kind = "framework")]
@@ -28,6 +30,17 @@ unsafe extern "C-unwind" {
 struct TapState {
     inner: Arc<Inner>,
     port: OnceCell<CFRetained<CFMachPort>>,
+    keyboard_access: bool,
+}
+
+static KEYBOARD_READY: AtomicBool = AtomicBool::new(false);
+
+pub(crate) fn keyboard_ready() -> bool {
+    KEYBOARD_READY.load(Ordering::Acquire)
+}
+
+pub(crate) fn request_keyboard_access() {
+    CGRequestListenEventAccess();
 }
 
 unsafe extern "C-unwind" fn on_event(
@@ -51,6 +64,9 @@ unsafe extern "C-unwind" fn on_event(
                 CGEvent::tap_enable(port, true);
             }
         }
+        if kind == CGEventType::TapDisabledByUserInput {
+            KEYBOARD_READY.store(false, Ordering::Release);
+        }
         return event;
     }
     let Some(input) = (unsafe { event.as_ref() }) else {
@@ -67,9 +83,16 @@ unsafe extern "C-unwind" fn on_event(
     inner
         .alt
         .store(flags.contains(CGEventFlags::MaskAlternate), Ordering::SeqCst);
+    inner.meta.store(flags.contains(CGEventFlags::MaskCommand), Ordering::SeqCst);
+
+    if kind == CGEventType::KeyDown
+        && CGEvent::integer_value_field(Some(input), CGEventField::KeyboardEventAutorepeat) != 0
+    {
+        return event;
+    }
 
     match kind {
-        CGEventType::KeyDown | CGEventType::KeyUp | CGEventType::FlagsChanged => {
+        CGEventType::KeyDown | CGEventType::KeyUp | CGEventType::FlagsChanged if state.keyboard_access => {
             let code = CGEvent::integer_value_field(Some(input), CGEventField::KeyboardEventKeycode);
             if let Some(key) = virtual_key(code) {
                 if let Some(name) = rdev_hook::dom_code(key) {
@@ -123,6 +146,10 @@ fn modifier_pressed(key: Key, flags: CGEventFlags) -> bool {
         _ => 0,
     };
     flags.bits() & mask != 0
+}
+
+pub(crate) fn mac_key_code(code: u16) -> Option<&'static str> {
+    virtual_key(i64::from(code)).and_then(rdev_hook::dom_code)
 }
 
 fn virtual_key(code: i64) -> Option<Key> {
@@ -238,8 +265,17 @@ pub(super) fn install(inner: Arc<Inner>) {
     let result = std::thread::Builder::new()
         .name("jubbio-global-hook".into())
         .spawn(move || {
-            if let Err(error) = listen(inner) {
-                eprintln!("voice: the macOS global shortcut listener could not start: {error}");
+            let mut reported_failure = false;
+            loop {
+                match listen(inner.clone()) {
+                    Ok(()) => reported_failure = false,
+                    Err(error) if !reported_failure => {
+                        reported_failure = true;
+                        crate::diagnostics::record(&format!("macOS global shortcut listener: {error}"));
+                    }
+                    Err(_) => {}
+                }
+                std::thread::sleep(Duration::from_secs(2));
             }
         });
     if let Err(error) = result {
@@ -249,9 +285,11 @@ pub(super) fn install(inner: Arc<Inner>) {
 
 fn listen(inner: Arc<Inner>) -> Result<(), &'static str> {
     let run_loop = CFRunLoop::current().ok_or("no Core Foundation run loop")?;
+    let keyboard_access = CGPreflightListenEventAccess();
     let state = TapState {
         inner,
         port: OnceCell::new(),
+        keyboard_access,
     };
     let mask = [
         CGEventType::KeyDown,
@@ -285,9 +323,19 @@ fn listen(inner: Arc<Inner>) -> Result<(), &'static str> {
         port.invalidate();
         return Err("could not create an event tap run-loop source");
     };
-    let mode = unsafe { kCFRunLoopCommonModes };
+    let mode = unsafe { kCFRunLoopDefaultMode };
     run_loop.add_source(Some(&source), mode);
-    CFRunLoop::run();
+    KEYBOARD_READY.store(keyboard_access, Ordering::Release);
+    while keyboard_access == CGPreflightListenEventAccess() {
+        let result = CFRunLoop::run_in_mode(mode, 2.0, false);
+        if matches!(result, CFRunLoopRunResult::Finished | CFRunLoopRunResult::Stopped) {
+            break;
+        }
+    }
+    KEYBOARD_READY.store(false, Ordering::Release);
+    if state.inner.ptt_active.swap(false, Ordering::SeqCst) {
+        state.inner.send(Event::Ptt(false));
+    }
     run_loop.remove_source(Some(&source), mode);
     port.invalidate();
     Ok(())
@@ -307,15 +355,18 @@ mod tests {
                 filters: Mutex::new(Filters {
                     ptt: Some("Ctrl+KeyV".into()),
                     mute: Some("Mouse3".into()),
+                    overlay: Some("Cmd+Shift+KeyO".into()),
                     ..Filters::default()
                 }),
                 tx: Mutex::new(Some(tx)),
                 ctrl: Default::default(),
+                meta: Default::default(),
                 shift: Default::default(),
                 alt: Default::default(),
                 ptt_active: Default::default(),
             }),
             port: OnceCell::new(),
+            keyboard_access: true,
         };
         let context = ptr::from_ref(&state).cast_mut().cast();
         let event = CGEvent::new(None).unwrap();
@@ -326,6 +377,14 @@ mod tests {
         assert_eq!(events.try_recv().unwrap(), Event::Ptt(true));
         unsafe { on_event(ptr::null_mut(), CGEventType::KeyUp, raw_event, context) };
         assert_eq!(events.try_recv().unwrap(), Event::Ptt(false));
+
+        CGEvent::set_integer_value_field(Some(&event), CGEventField::KeyboardEventKeycode, 31);
+        CGEvent::set_flags(Some(&event), CGEventFlags::MaskCommand | CGEventFlags::MaskShift);
+        unsafe { on_event(ptr::null_mut(), CGEventType::KeyDown, raw_event, context) };
+        assert_eq!(events.try_recv().unwrap(), Event::Overlay);
+        CGEvent::set_integer_value_field(Some(&event), CGEventField::KeyboardEventAutorepeat, 1);
+        unsafe { on_event(ptr::null_mut(), CGEventType::KeyDown, raw_event, context) };
+        assert!(events.try_recv().is_err());
 
         CGEvent::set_flags(Some(&event), CGEventFlags::empty());
         CGEvent::set_integer_value_field(Some(&event), CGEventField::MouseEventButtonNumber, 3);
