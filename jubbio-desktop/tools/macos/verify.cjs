@@ -39,6 +39,10 @@ function verifyBinaries(dir, run = execFileSync) {
     if (!/^\s*cmd LC_RPATH\s*\n\s*cmdsize \d+\s*\n\s*path \/usr\/lib\/swift \(offset \d+\)/m.test(loadCommands)) {
       throw Error(`${arch}: missing LC_RPATH /usr/lib/swift in ${executable}`)
     }
+    // Run the binary for this runner's architecture without opening the app or connecting to voice.
+    if (arch === (process.arch === 'arm64' ? 'arm64' : 'x86_64')) {
+      run(executable, ['--check-webrtc-linkage'], { stdio: 'inherit' })
+    }
     if (!sign) continue
     run('codesign', ['--verify', '--deep', '--strict', '--verbose=2', app], { stdio: 'inherit' })
     run('xcrun', ['stapler', 'validate', app], { stdio: 'inherit' })

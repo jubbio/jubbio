@@ -1,6 +1,6 @@
 [package]
 name = "jubbio-gpui"
-version = "4.0.2"
+version = "4.0.3"
 description = "Jubbio desktop client on GPUI (successor of jubbio-native, which is Slint)"
 edition = "2021"
 publish = false
@@ -117,7 +117,8 @@ objc2-foundation = { version = "0.3", default-features = false, features = ["NSG
 objc2-core-foundation = { version = "0.3", default-features = false, features = ["CFMachPort", "CFRunLoop"] }
 objc2-core-graphics = { version = "0.3", default-features = false, features = ["CGEvent", "CGEventTypes", "CGPath"] }
 objc2-quartz-core = { version = "0.3", default-features = false, features = ["CALayer", "CAShapeLayer", "CATransaction", "objc2-core-foundation", "objc2-core-graphics"] }
-objc2-app-kit = { version = "0.3", default-features = false, features = ["NSWindow", "NSResponder", "NSView", "objc2-quartz-core"] }
+block2 = "0.6"
+objc2-app-kit = { version = "0.3", default-features = false, features = ["NSEvent", "NSWindow", "NSResponder", "NSView", "block2", "objc2-quartz-core"] }
 
 # Linux uses rdev's listener. macOS uses its own event tap and shares rdev's key types.
 [target.'cfg(not(windows))'.dependencies]

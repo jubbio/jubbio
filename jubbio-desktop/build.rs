@@ -13,11 +13,24 @@ fn main() {
     println!("cargo:rerun-if-changed={}", source.join("data/legal").display());
 
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
+        println!("cargo:rerun-if-env-changed=JUBBIO_BUNDLED_UPDATER");
+        let output = PathBuf::from(std::env::var_os("OUT_DIR").expect("Cargo passes the build output directory"))
+            .join("bundled-updater.exe");
+        if let Some(updater) = std::env::var_os("JUBBIO_BUNDLED_UPDATER") {
+            let updater = PathBuf::from(updater);
+            println!("cargo:rerun-if-changed={}", updater.display());
+            std::fs::copy(updater, output).expect("copy the bundled Windows updater");
+        } else {
+            std::fs::write(output, []).expect("write the developer build's empty updater resource");
+        }
         embed_resource::compile("app.rc", embed_resource::NONE)
             .manifest_required()
             .expect("failed to embed the Windows application icon");
     }
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("macos") {
+        // webrtc-sys is an rlib. Cargo does not forward its -ObjC link argument to
+        // Jubbio, so category-only objects such as NSString (StdString) can be lost.
+        println!("cargo:rustc-link-arg-bin=Jubbio=-Wl,-ObjC");
         // WebRTC links Swift libraries using @rpath. The system runtime is available on supported macOS versions.
         println!("cargo:rustc-link-arg-bin=Jubbio=-Wl,-rpath,/usr/lib/swift");
     }
