@@ -1,6 +1,6 @@
 // Checks a macOS release folder the way scripts/verify-mac-release.mjs checks the Electron one: both architectures have their
 // installer and update archive, the manifest lists them, and (on macOS) each executable has the right architecture and the
-// apps are signed, notarized and stapled.
+// apps have the system Swift run path and are signed, notarized and stapled.
 //
 //   node tools/macos/verify.cjs [dir]
 //   MACOS_SIGN=0 skips the signature checks (a dry-run build)
@@ -24,8 +24,13 @@ function verifyBinaries(dir, run = execFileSync) {
   const sign = process.env.MACOS_SIGN !== '0'
   for (const [folder, arch] of [['mac-arm64', 'arm64'], ['mac', 'x86_64']]) {
     const app = path.join(dir, folder, 'Jubbio.app')
+    const executable = path.join(app, 'Contents/MacOS/Jubbio')
     // -verify_arch consumes every following argument as an architecture.
-    run('lipo', [path.join(app, 'Contents/MacOS/Jubbio'), '-verify_arch', arch], { stdio: 'inherit' })
+    run('lipo', [executable, '-verify_arch', arch], { stdio: 'inherit' })
+    const loadCommands = run('otool', ['-l', executable], { encoding: 'utf8' })
+    if (!/^\s*cmd LC_RPATH\s*\n\s*cmdsize \d+\s*\n\s*path \/usr\/lib\/swift \(offset \d+\)/m.test(loadCommands)) {
+      throw Error(`${arch}: missing LC_RPATH /usr/lib/swift in ${executable}`)
+    }
     if (!sign) continue
     run('codesign', ['--verify', '--deep', '--strict', '--verbose=2', app], { stdio: 'inherit' })
     run('xcrun', ['stapler', 'validate', app], { stdio: 'inherit' })

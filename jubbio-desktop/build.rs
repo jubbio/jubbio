@@ -17,6 +17,10 @@ fn main() {
             .manifest_required()
             .expect("failed to embed the Windows application icon");
     }
+    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("macos") {
+        // WebRTC links Swift libraries using @rpath. The system runtime is available on supported macOS versions.
+        println!("cargo:rustc-link-arg-bin=Jubbio=-Wl,-rpath,/usr/lib/swift");
+    }
     println!("cargo:rerun-if-changed=app.rc");
     println!("cargo:rerun-if-changed=assets/jubbio.ico");
 }
