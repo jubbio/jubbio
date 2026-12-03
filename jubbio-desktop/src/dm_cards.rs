@@ -12,6 +12,7 @@ use gpui::{
     div, img, prelude::*, px, AnyElement, Context, ElementId, FontWeight, ObjectFit, Rgba, SharedString,
 };
 use std::cmp::Reverse;
+use std::rc::Rc;
 
 /// ISO string or unix seconds / milliseconds to milliseconds (web: `toMs`).
 pub(crate) fn to_ms(value: &str) -> i64 {
@@ -31,6 +32,32 @@ fn sidebar_order(channels: &[DMChannel]) -> Vec<usize> {
         (Reverse(pinned(dm)), Reverse(pin_time(dm)))
     });
     order
+}
+
+#[derive(Default)]
+pub(crate) struct DmRowOrder {
+    keys: Vec<(Option<String>, bool)>,
+    rows: Rc<Vec<usize>>,
+}
+
+impl DmRowOrder {
+    fn visible(dm: &DMChannel) -> bool {
+        dm.is_group || dm.participant.is_some()
+    }
+
+    fn matches(&self, channels: &[DMChannel]) -> bool {
+        self.keys.len() == channels.len() && self.keys.iter().zip(channels).all(|(key, dm)| {
+            key.0 == dm.pinned_at && key.1 == Self::visible(dm)
+        })
+    }
+
+    fn new(channels: &[DMChannel]) -> Self {
+        let keys = channels.iter().map(|dm| {
+            (dm.pinned_at.clone(), Self::visible(dm))
+        }).collect();
+        let rows = sidebar_order(channels).into_iter().filter(|&index| Self::visible(&channels[index])).collect();
+        Self { keys, rows: Rc::new(rows) }
+    }
 }
 
 /// DMItem `getColorForId`: Tailwind 400 text on the 500/20 background, picked by a string hash.
@@ -266,11 +293,12 @@ impl HomeView {
 
     /// Order the source indices without formatting previews or resolving profiles
     /// for conversations outside the viewport.
-    pub(crate) fn dm_row_indices(&self) -> Vec<usize> {
-        let Some(data) = self.data() else { return Vec::new() };
-        let order = sidebar_order(&data.dms);
-        order.iter().copied().filter(|&index| data.dms[index].is_group || data.dms[index].participant.is_some())
-            .collect()
+    pub(crate) fn dm_row_indices(&mut self) -> Rc<Vec<usize>> {
+        let channels = self.data().map_or(&[][..], |data| data.dms.as_slice());
+        if !self.dm_row_order.matches(channels) {
+            self.dm_row_order = DmRowOrder::new(channels);
+        }
+        self.dm_row_order.rows.clone()
     }
 
     pub(crate) fn dm_row_data(&self, index: usize) -> Option<Dm> {

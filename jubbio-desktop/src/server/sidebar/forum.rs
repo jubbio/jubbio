@@ -42,7 +42,9 @@ impl HomeView {
     }
 
     pub(crate) fn invalidate_sidebar_forum(&mut self, channel: &str) {
-        self.stores.sidebar_forum_subscriptions.remove(channel);
+        if self.stores.sidebar_forum_subscriptions.remove(channel).is_some() {
+            if let Some(state) = self.server.as_mut() { state.sidebar_layout = None; }
+        }
     }
 
     pub(super) fn sidebar_forum_threads(
@@ -83,6 +85,7 @@ impl HomeView {
                                 Err(error) => Fetch::Failed(error.message),
                             },
                         );
+                        if let Some(state) = this.server.as_mut() { state.sidebar_layout = None; }
                         cx.notify();
                     }
                 },

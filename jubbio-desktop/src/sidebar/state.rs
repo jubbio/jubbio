@@ -78,11 +78,17 @@ impl HomeView {
             )),
             move |this, result, cx| {
                 if this.data().map(|d| d.me.id) != Some(owner) { return; }
+                let had_new_tasks = this.sidebar_new_tasks();
+                let mut suggestions_changed = false;
                 this.home_sidebar.loading = false;
                 if let Ok((suggestions, summary, companion)) = result {
-                    if let Some(suggestions) = suggestions { this.home_sidebar.suggestions = suggestions.suggestions; }
+                    if let Some(suggestions) = suggestions {
+                        suggestions_changed = this.show_sidebar_suggestions()
+                            && this.home_sidebar.suggestions != suggestions.suggestions;
+                        this.home_sidebar.suggestions = suggestions.suggestions;
+                    }
                     if let Some(summary) = summary {
-                        if let Some(settings) = this.settings.as_mut() {
+                        if let Some(settings) = this.settings.as_mut().filter(|settings| settings.active != crate::user_settings::Tab::Referrals) {
                             settings.referral = Some(Fetch::Ready(summary.clone()));
                             settings.referral_error = None;
                         }
@@ -91,7 +97,9 @@ impl HomeView {
                     if let Some(companion) = companion { this.home_sidebar.companion = Some(companion); }
                 }
                 if this.active_route() == crate::navigation::Route::Tasks { this.mark_sidebar_tasks_seen(); }
-                cx.notify();
+                if suggestions_changed || had_new_tasks != this.sidebar_new_tasks() {
+                    this.invalidate_dm_sidebar(cx);
+                }
             }, cx,
         );
     }

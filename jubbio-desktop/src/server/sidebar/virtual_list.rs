@@ -1,5 +1,6 @@
 use super::*;
 use std::borrow::Cow;
+use std::collections::{HashMap, HashSet};
 
 #[derive(PartialEq, Eq)]
 pub(crate) enum SidebarRowKey<'a> {
@@ -52,30 +53,75 @@ pub(crate) enum SidebarRow {
     Bottom(f32),
 }
 
+pub(crate) struct SidebarLayout {
+    guild: String,
+    open: Option<String>,
+    active_forum: Option<String>,
+    collapsed: HashSet<String>,
+    show_all: bool,
+    manage: bool,
+    move_members: bool,
+    onboarding: Option<Value>,
+    unread_revision: Option<u64>,
+    voice_channels: HashMap<String, Value>,
+    bottom: f32,
+}
+
 impl HomeView {
     pub(in crate::server) fn channel_sidebar(&mut self, index: usize, cx: &mut Context<Self>) -> AnyElement {
         let Some(guild) = self.channel_sidebar_guild() else {
             return div().into_any_element();
         };
         self.load_sidebar_fuel(&guild, cx);
-        let access = self.resolved_guild_access(&guild);
-        let manage = access.has(MANAGE_CHANNELS);
-        let move_members = access.has(crate::permissions::MOVE_MEMBERS);
-        let summary = self.stores.onboarding.get(&guild);
+        self.sync_sidebar_rows(&guild);
         let Some(state) = self.server.as_ref() else {
             return div().into_any_element();
         };
         let list = state.channels_list.clone();
+        self.channel_sidebar_list(index, list, cx)
+    }
+
+    fn sync_sidebar_rows(&mut self, guild: &str) {
+        let access = self.resolved_guild_access(guild);
+        let manage = access.has(MANAGE_CHANNELS);
+        let move_members = access.has(crate::permissions::MOVE_MEMBERS);
+        let summary = self.stores.onboarding.get(guild);
+        let Some(state) = self.server.as_ref() else {
+            return;
+        };
         let open = state.channel.as_deref();
         let active_forum = state.forum.as_ref().map(|forum| forum.channel.as_str());
+        let unread_revision = (summary.is_some() || !state.collapsed_categories.is_empty())
+            .then(|| self.unread.sidebar_revision());
+        let voices = self.stores.voice_states.get(guild);
+        let bottom = if self.nav_vertical() && self.voice.status != crate::voice::VoiceStatus::Idle {
+            208.0
+        } else {
+            112.0
+        };
+        if state.sidebar_layout.as_ref().is_some_and(|layout| {
+            layout.guild == guild && layout.open.as_deref() == open
+                && layout.active_forum.as_deref() == active_forum
+                && layout.collapsed == state.collapsed_categories
+                && layout.show_all == state.sidebar_show_all_channels
+                && layout.manage == manage && layout.move_members == move_members
+                && layout.onboarding.as_ref() == summary && layout.unread_revision == unread_revision
+                && layout.bottom == bottom && layout.voice_channels.len() == voices.map_or(0, HashMap::len)
+                && voices.is_none_or(|voices| voices.iter().all(|(user, row)| {
+                    layout.voice_channels.get(user) == Some(&row["channel_id"])
+                }))
+        }) {
+            return;
+        }
+
         let mut rows = vec![SidebarRow::Header];
         let mut keys = vec![SidebarRowKey::Header];
-        let mut voice_counts = std::collections::HashMap::<String, usize>::new();
-        if let Some(users) = self.stores.voice_states.get(&guild) {
-            for row in users.values() {
-                if let Some(channel) = crate::wire::id(&row["channel_id"]) {
-                    *voice_counts.entry(channel).or_default() += 1;
-                }
+        let mut voice_counts = HashMap::<String, usize>::new();
+        let mut voice_channels = HashMap::new();
+        for (user, row) in voices.into_iter().flatten() {
+            voice_channels.insert(user.clone(), row["channel_id"].clone());
+            if let Some(channel) = crate::wire::id(&row["channel_id"]) {
+                *voice_counts.entry(channel).or_default() += 1;
             }
         }
         match &state.channels {
@@ -145,11 +191,6 @@ impl HomeView {
                 keys.push(SidebarRowKey::Error);
             }
         }
-        let bottom = if self.nav_vertical() && self.voice.status != crate::voice::VoiceStatus::Idle {
-            208.0
-        } else {
-            112.0
-        };
         rows.push(SidebarRow::Bottom(bottom));
         keys.push(SidebarRowKey::Bottom(bottom as u16));
         let old = &state.sidebar_row_keys;
@@ -163,15 +204,22 @@ impl HomeView {
             let next = keys.into_iter().map(SidebarRowKey::into_owned).collect();
             Some((prefix..old.len() - suffix, next, suffix))
         };
-        let Some(state) = self.server.as_mut() else {
-            return div().into_any_element();
+        let layout = SidebarLayout {
+            guild: guild.to_owned(), open: state.channel.clone(), active_forum: active_forum.map(str::to_owned),
+            collapsed: state.collapsed_categories.clone(), show_all: state.sidebar_show_all_channels,
+            manage, move_members, onboarding: summary.cloned(), unread_revision, voice_channels, bottom,
         };
+        let Some(state) = self.server.as_mut() else { return };
         if let Some((range, next, suffix)) = changed {
             let next: Vec<_> = next;
-            list.splice(range.clone(), next.len() - range.start - suffix);
+            state.channels_list.splice(range.clone(), next.len() - range.start - suffix);
             state.sidebar_row_keys = next;
         }
         state.sidebar_rows = rows;
+        state.sidebar_layout = Some(layout);
+    }
+
+    fn channel_sidebar_list(&self, index: usize, list: gpui::ListState, cx: &mut Context<Self>) -> AnyElement {
         let view = cx.weak_entity();
         let body = gpui::list(list.clone(), move |row, _, cx| {
             view.update(cx, |this, cx| this.sidebar_virtual_row(index, row, cx))
@@ -241,7 +289,7 @@ impl HomeView {
                 // React closes the orientation block (guide / channels & roles / show-all toggle) with
                 // `<div role="separator" className="mt-1.5 h-px bg-border-strong/60" />` inside its `mx-3`.
                 let separator = links.is_some().then(|| {
-                    div().mx(px(12.0)).mt(px(6.0)).h(px(1.0)).flex_none().bg(alpha(Theme::border_strong(), 0.6))
+                    div().mx(px(12.0)).my(px(6.0)).h(px(1.0)).flex_none().bg(alpha(Theme::border_strong(), 0.6))
                 });
                 div()
                     .w_full()

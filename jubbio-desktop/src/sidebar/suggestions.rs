@@ -1,4 +1,5 @@
 use super::*;
+use crate::ui::GifHover;
 
 impl HomeView {
     pub(super) fn sidebar_suggestions(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
@@ -13,8 +14,10 @@ impl HomeView {
             let blocked = self.stores.blocked_users.contains_key(&id.to_string()) || self.data().is_some_and(|d| d.friends.iter().any(|f| f.friend_id == id && f.is_blocked));
             let sent = self.stores.outgoing_requests.contains_key(&id.to_string());
             let busy = self.home_sidebar.pending.contains(&id);
-            let avatar = self.avatar_animated(meta.avatar_url.as_deref(), name, 34.0, 12.0, cx);
-            let banner = meta.banner_url.as_deref().and_then(|url| self.images.get_cover_playing(url, 120, 48, true, cx));
+            let gif_key = format!("suggested-friend-{id}");
+            let avatar = self.avatar_in_row(&gif_key, meta.avatar_url.as_deref(), name, 34.0, 12.0, None, cx);
+            let playing = crate::ui::gif::hovered(&gif_key);
+            let banner = meta.banner_url.as_deref().and_then(|url| self.images.get_cover_playing(url, 120, 48, playing, cx));
             let action_friend = friend.clone();
             let profile_friend = friend.clone();
             let mutual = if friend.mutual_count >= 10000 { format!("{}K", friend.mutual_count / 1000) }
@@ -23,6 +26,7 @@ impl HomeView {
             let label = if blocked { crate::i18n::tr("friends.blockedStatus").to_owned() }
                 else if friend.mutual_count > 0 { format!("{mutual} {}", crate::i18n::tr("friends.mutual")) } else { " ".to_owned() };
             let card = div().id(("suggested-friend", id as u64)).w(px(120.0)).flex_none().rounded(px(16.0))
+                .gif_hover(gif_key)
                 .bg(alpha(Theme::surface_overlay(), 0.6)).hover(|s| s.bg(alpha(Theme::surface_overlay(), 0.8)))
                 .cursor_pointer().relative().flex().flex_col()
                 .child(div().h(px(48.0)).w_full().flex_none().rounded_t(px(16.0)).bg(Theme::surface_inset())

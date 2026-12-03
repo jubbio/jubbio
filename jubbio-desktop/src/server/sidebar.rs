@@ -13,6 +13,7 @@ mod orientation;
 mod virtual_list;
 pub(crate) use virtual_list::SidebarRowKey;
 pub(crate) use virtual_list::SidebarRow;
+pub(crate) use virtual_list::SidebarLayout;
 use dialogs::Operation;
 pub(crate) use dialogs::SidebarDialog;
 pub(crate) use orientation::OrientationPanel;
@@ -569,7 +570,6 @@ impl HomeView {
     pub(super) fn sidebar_channel_actions(
         &self,
         channel: &Channel,
-        active: bool,
         manage: bool,
         group: SharedString,
         cx: &mut Context<Self>,
@@ -594,7 +594,8 @@ impl HomeView {
             .gap(px(2.0))
             .rounded(px(6.0))
             .bg(Theme::surface_overlay())
-            .when(voice || !active, |row| row.invisible().group_hover(group, |s| s.visible()));
+            .invisible()
+            .group_hover(group, |s| s.visible());
         let button = |id, path, label| {
             div()
                 .id(id)

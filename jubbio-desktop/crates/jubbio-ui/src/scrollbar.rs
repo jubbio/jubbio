@@ -99,13 +99,15 @@ pub fn drag_guard() -> AnyElement {
                 }
                 let at = (grab.start_scrolled + (f32::from(event.position.y) - grab.start_y) * grab.ratio)
                     .clamp(0.0, grab.travel);
-                DRAG.with(|s| {
-                    if let Some(drag) = s.borrow_mut().as_mut() {
-                        drag.position = at;
-                    }
-                });
-                grab.target.set_scrolled(at);
-                cx.notify(view);
+                if at != grab.position {
+                    DRAG.with(|s| {
+                        if let Some(drag) = s.borrow_mut().as_mut() {
+                            drag.position = at;
+                        }
+                    });
+                    grab.target.set_scrolled(at);
+                    cx.notify(view);
+                }
                 cx.stop_propagation();
             });
             window.on_mouse_event(move |event: &MouseUpEvent, phase, _, cx| {

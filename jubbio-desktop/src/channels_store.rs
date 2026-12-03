@@ -117,7 +117,7 @@ impl HomeView {
                 .then(|| guild.as_deref().and_then(|guild| crate::server::entry_channel(user, guild, &categories)))
                 .flatten()
         });
-        state.channels = Fetch::Ready(categories);
+        state.set_channels(Fetch::Ready(categories));
         if state.orientation.is_some() {
             cx.notify();
             return;
@@ -184,7 +184,7 @@ impl HomeView {
                         this.channel_sync.finish(&guild, None, Instant::now());
                         if let Some(state) = this.server.as_mut().filter(|state| state.guild == index) {
                             if !matches!(state.channels, Fetch::Ready(_)) {
-                                state.channels = Fetch::Failed(error.message);
+                                state.set_channels(Fetch::Failed(error.message));
                             }
                         }
                         cx.notify();

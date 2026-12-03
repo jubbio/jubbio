@@ -4,7 +4,7 @@
 use serde_json::Value;
 use std::collections::HashMap;
 
-#[derive(Default, Clone, Copy)]
+#[derive(Default, Clone, Copy, PartialEq, Eq)]
 pub struct Read {
     pub unread: u64,
     pub mentions: u64,
@@ -17,6 +17,8 @@ pub struct Unread {
     guilds: HashMap<String, Option<String>>,
     read_revision: u64,
     read_revisions: HashMap<String, u64>,
+    // Invalidate row visibility when unread presence or the thread fallback state changes.
+    sidebar_revision: u64,
 }
 
 pub(crate) struct ReadCheckpoint {
@@ -37,6 +39,10 @@ fn count(value: &Value) -> Option<u64> {
 }
 
 impl Unread {
+    pub(crate) fn sidebar_revision(&self) -> u64 {
+        self.sidebar_revision
+    }
+
     /// The READY data: `read_states`, with the channels of `guilds` telling which server owns a channel.
     pub fn seed(&mut self, data: &Value) -> bool {
         let Some(states) = data["read_states"].as_array() else {
@@ -54,6 +60,7 @@ impl Unread {
         }
         self.reads.clear();
         self.read_revisions.clear();
+        self.sidebar_revision = self.sidebar_revision.wrapping_add(1);
         for row in states {
             let Some(channel) = id_of(&row["channel_id"]) else {
                 continue;
@@ -81,23 +88,32 @@ impl Unread {
                 .map(str::to_owned)
         });
         let read = self.reads.entry(channel.to_owned()).or_default();
+        let before = *read;
         read.unread = (read.unread + 1).min(100);
         if mention {
             read.mentions += 1;
+        }
+        if (before.unread == 0 && read.unread != 0) || (before.mentions == 0 && read.mentions != 0) {
+            self.sidebar_revision = self.sidebar_revision.wrapping_add(1);
         }
     }
 
     /// Returns true when something was unread.
     pub fn clear(&mut self, channel: &str) -> bool {
         self.read_revision = self.read_revision.wrapping_add(1);
+        let had_state = self.has_state(channel);
         self.read_revisions.insert(channel.to_owned(), self.read_revision);
-        match self.reads.get_mut(channel) {
+        let cleared = match self.reads.get_mut(channel) {
             Some(read) if read.unread > 0 || read.mentions > 0 => {
                 *read = Read::default();
                 true
             }
             _ => false,
+        };
+        if !had_state || cleared {
+            self.sidebar_revision = self.sidebar_revision.wrapping_add(1);
         }
+        cleared
     }
 
     pub(crate) fn begin_read(&mut self, channel: &str) -> ReadCheckpoint {
@@ -113,11 +129,15 @@ impl Unread {
         let read = self.reads.entry(channel.to_owned()).or_default();
         read.unread = read.unread.saturating_add(checkpoint.before.unread);
         read.mentions = read.mentions.saturating_add(checkpoint.before.mentions);
+        if checkpoint.before != Read::default() {
+            self.sidebar_revision = self.sidebar_revision.wrapping_add(1);
+        }
     }
 
     pub(crate) fn finish_read(&mut self, channel: &str, checkpoint: ReadCheckpoint, unread: u64, mentions: u64) {
         if self.read_revisions.get(channel) != Some(&checkpoint.revision) || self.channel(channel).unread > 0 { return; }
         self.reads.insert(channel.to_owned(), Read { unread, mentions });
+        self.sidebar_revision = self.sidebar_revision.wrapping_add(1);
     }
 
     /// The channels of a server that have unread messages or mentions.
@@ -149,13 +169,17 @@ impl Unread {
         if self.read_revisions.contains_key(channel) || self.reads.get(channel).is_some_and(|read| read.unread > unread || read.mentions > mentions) {
             return;
         }
-        self.reads.insert(channel.to_owned(), Read { unread, mentions });
+        let next = Read { unread, mentions };
+        if self.reads.insert(channel.to_owned(), next) != Some(next) {
+            self.sidebar_revision = self.sidebar_revision.wrapping_add(1);
+        }
         self.guilds.insert(channel.to_owned(), Some(guild.to_owned()));
     }
 
     pub(crate) fn seed_thread_unread(&mut self, channel: &str, guild: &str) {
         if !self.has_state(channel) {
             self.reads.insert(channel.to_owned(), Read { unread: 1, mentions: 0 });
+            self.sidebar_revision = self.sidebar_revision.wrapping_add(1);
             self.guilds.insert(channel.to_owned(), Some(guild.to_owned()));
         }
     }
