@@ -97,57 +97,18 @@ impl HomeView {
                 .child(label)
         };
         let error = matches!(status, Status::Error(_));
-        // Card: logo, title, version, segmented bar, size line.
-        let mut column = div()
-            .w(px(360.0))
-            .pt(px(38.0))
-            .pb(px(40.0))
-            .px(px(28.0))
-            .flex()
-            .flex_col()
-            .items_center()
-            .rounded(px(14.0))
-            .border_1()
-            .border_color(alpha(tw::white(), 0.09))
-            .bg(Theme::surface_raised())
+        let version = version.filter(|_| !matches!(status, Status::Checking | Status::NotAvailable | Status::Idle))
+            .map(|version| SharedString::from(format!("{} {version}", crate::i18n::tr("apps.version"))));
+        let progress = (!error).then(|| SegmentedProgress::new(sized.then(|| done as f32 / total as f32)));
+        let detail = sized.then(|| SharedString::from(progress_text(done, total)));
+        let mut column = jubbio_ui::update_card(text, version, progress, detail)
             .shadow(vec![BoxShadow {
                 color: gpui::hsla(0.0, 0.0, 0.0, 0.55),
                 offset: point(px(0.0), px(18.0)),
                 blur_radius: px(60.0),
                 spread_radius: px(0.0),
-            }])
-            .child(gpui::img("icons/jubbio-logo-white.svg").size(px(46.0)).object_fit(gpui::ObjectFit::Contain))
-            .child(
-                div()
-                    .mt(px(26.0))
-                    .text_center()
-                    .text_size(px(15.0))
-                    .line_height(px(21.0))
-                    .font(crate::theme::inter(FontWeight::BOLD))
-                    .text_color(Theme::text_primary())
-                    .child(text),
-            );
-        if let Some(version) = version.filter(|_| !matches!(status, Status::Checking | Status::NotAvailable | Status::Idle)) {
-            column = column.child(
-                div()
-                    .mt(px(6.0))
-                    .text_size(px(12.0))
-                    .text_color(Theme::text_tertiary())
-                    .child(SharedString::from(format!("{} {version}", crate::i18n::tr("apps.version")))),
-            );
-        }
-        if !error {
-            column = column.child(div().mt(px(20.0)).child(SegmentedProgress::new(sized.then(|| done as f32 / total as f32))));
-        }
-        if sized {
-            column = column.child(
-                div()
-                    .mt(px(20.0))
-                    .text_size(px(13.0))
-                    .text_color(Theme::text_secondary())
-                    .child(SharedString::from(progress_text(done, total))),
-            );
-        }
+            }]);
+
         if let Status::Error(message) = &status {
             column = column
                 .child(div().mt(px(14.0)).text_center().text_size(px(12.0)).line_height(px(18.0)).text_color(tw::red_400()).child(SharedString::from(message.clone())))

@@ -68,6 +68,9 @@ fn enabled() -> bool {
     !cfg!(debug_assertions) || std::env::var_os("JUBBIO_UPDATE_URL").is_some()
 }
 
+#[cfg(windows)]
+const BUNDLED_UPDATER: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/bundled-updater.exe"));
+
 /// Reads the feed: `Ok(None)` when there is nothing newer (or no feed, or nothing for this platform).
 /// Whether this installation downloads and applies updates itself (Windows through its updater, an app bundle on macOS,
 /// an AppImage on Linux); any other install is only told the address.
@@ -154,6 +157,39 @@ fn update_dir() -> PathBuf {
         let _ = std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700));
     }
     dir
+}
+
+/// Automatic upgrades replace the application executable. Use the helper shipped in that
+/// executable so the install window also changes on already-installed copies.
+#[cfg(windows)]
+fn windows_updater(app: &std::path::Path) -> Result<PathBuf, String> {
+    use std::io::Write as _;
+
+    if BUNDLED_UPDATER.is_empty() {
+        let helper = app.with_file_name("Jubbio-Updater.exe");
+        return if helper.is_file() { Ok(helper) } else { Err(format!("{} not found", helper.display())) };
+    }
+
+    let dir = crate::platform::cache_dir().ok_or("Jubbio cache directory not found")?
+        .join("update").join(concat!("helper-", env!("CARGO_PKG_VERSION")));
+    std::fs::create_dir_all(&dir).map_err(|error| error.to_string())?;
+    let helper = dir.join("Jubbio-Updater.exe");
+    if std::fs::read(&helper).as_deref().ok() == Some(BUNDLED_UPDATER) {
+        return Ok(helper);
+    }
+
+    let staging = helper.with_extension(format!("{:016x}.tmp", rand::random::<u64>()));
+    let mut file = std::fs::OpenOptions::new().write(true).create_new(true).open(&staging)
+        .map_err(|error| error.to_string())?;
+    let written = file.write_all(BUNDLED_UPDATER);
+    drop(file);
+    if let Err(error) = written.and_then(|_| std::fs::rename(&staging, &helper)) {
+        let _ = std::fs::remove_file(&staging);
+        if std::fs::read(&helper).as_deref().ok() != Some(BUNDLED_UPDATER) {
+            return Err(error.to_string());
+        }
+    }
+    Ok(helper)
 }
 
 /// Downloads the installer, counting what arrived, and checks its size and SHA-512 (base64, like the feed).
@@ -450,16 +486,13 @@ impl HomeView {
         unix::start(&plan, std::process::id())
     }
 
-    /// Starts `Jubbio-Updater.exe` (next to this program): it waits for this process to end, checks the downloaded file against
+    /// Starts the Windows updater: it waits for this process to end, checks the downloaded file against
     /// the feed's SHA-512, swaps it for `Jubbio.exe` behind its own progress window and starts the new version.
     #[cfg(windows)]
     fn updater_hand_over(&self, downloaded: &std::path::Path) -> Result<(), String> {
         use std::os::windows::process::CommandExt;
         let me = std::env::current_exe().map_err(|error| error.to_string())?;
-        let updater = me.with_file_name("Jubbio-Updater.exe");
-        if !updater.exists() {
-            return Err(format!("{} not found", updater.display()));
-        }
+        let updater = windows_updater(&me)?;
         let mut command = std::process::Command::new(&updater);
         command
             .arg("--pid")

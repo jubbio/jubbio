@@ -4,19 +4,10 @@
 //! SegmentedProgress::new(Some(0.456)) // fills that share of the segments
 //! SegmentedProgress::new(None)        // a light sweeps across while the size is unknown
 //! ```
-use crate::theme::{alpha, tw};
+use crate::theme::alpha;
+use crate::update_card_design::{segment_opacity, PROGRESS_BLUE, SEGMENTS, SEGMENT_GAP, SEGMENT_H, SEGMENT_W, SWEEP_SECONDS};
 use gpui::{canvas, fill, point, prelude::*, px, size, App, Bounds, Pixels, Rgba, Window};
 use std::time::Instant;
-
-const SEGMENT_W: f32 = 6.0;
-const SEGMENT_H: f32 = 7.0;
-const SEGMENT_GAP: f32 = 2.0;
-/// One sweep of the waiting light across the bar.
-const SWEEP_SECONDS: f32 = 1.6;
-/// The lit width of the sweep, in segments either side of its centre.
-const SWEEP_REACH: f32 = 4.0;
-/// Opacity of an unlit segment.
-const DIM: f32 = 0.13;
 
 thread_local! {
     /// Shared clock of the sweep, so it keeps moving across re-renders instead of restarting.
@@ -35,8 +26,8 @@ impl SegmentedProgress {
     pub fn new(progress: Option<f32>) -> Self {
         Self {
             progress,
-            segments: 32,
-            color: tw::blue_400(),
+            segments: SEGMENTS,
+            color: gpui::rgb(PROGRESS_BLUE),
         }
     }
 
@@ -51,14 +42,6 @@ impl SegmentedProgress {
     }
 }
 
-/// Brightness (0..1) of segment `i` while the sweep is at `phase` (0..1).
-fn sweep_glow(i: usize, segments: usize, phase: f32) -> f32 {
-    // the light enters before the first segment and leaves past the last one
-    let centre = -SWEEP_REACH + phase * (segments as f32 + SWEEP_REACH * 2.0);
-    let glow = (1.0 - (i as f32 - centre).abs() / SWEEP_REACH).max(0.0);
-    glow * glow
-}
-
 impl RenderOnce for SegmentedProgress {
     fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
         let Self { progress, segments, color } = self;
@@ -67,12 +50,8 @@ impl RenderOnce for SegmentedProgress {
             |_, _, _| (),
             move |bounds: Bounds<Pixels>, _, window, _| {
                 let phase = SWEEP_BASE.with(|base| base.elapsed().as_secs_f32() / SWEEP_SECONDS).fract();
-                let filled = progress.map(|fraction| (fraction.clamp(0.0, 1.0) * segments as f32).floor() as usize);
                 for i in 0..segments {
-                    let opacity = match filled {
-                        Some(filled) => if i < filled { 1.0 } else { DIM },
-                        None => DIM + (1.0 - DIM) * sweep_glow(i, segments, phase),
-                    };
+                    let opacity = segment_opacity(i, segments, progress, phase);
                     let x = bounds.left() + px(i as f32 * (SEGMENT_W + SEGMENT_GAP));
                     window.paint_quad(fill(
                         Bounds::new(point(x, bounds.top()), size(px(SEGMENT_W), px(SEGMENT_H))),
@@ -96,10 +75,10 @@ mod tests {
 
     #[test]
     fn sweep_lights_one_band_that_crosses_the_bar() {
-        assert_eq!(sweep_glow(0, 32, 0.0), 0.0);
+        assert_eq!(segment_opacity(0, 32, None, 0.0), 0.13);
         let middle = 0.5;
-        let lit = (0..32).max_by(|a, b| sweep_glow(*a, 32, middle).total_cmp(&sweep_glow(*b, 32, middle)));
+        let lit = (0..32).max_by(|a, b| segment_opacity(*a, 32, None, middle).total_cmp(&segment_opacity(*b, 32, None, middle)));
         assert_eq!(lit, Some(16));
-        assert_eq!(sweep_glow(31, 32, 1.0), 0.0);
+        assert_eq!(segment_opacity(31, 32, None, 1.0), 0.13);
     }
 }

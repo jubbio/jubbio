@@ -5,14 +5,19 @@ use skrifa::instance::{Location, Size};
 use skrifa::outline::{DrawSettings, OutlinePen};
 use skrifa::{FontRef, MetadataProvider};
 use std::sync::OnceLock;
-use tiny_skia::{Color, FillRule, Mask, Paint, Path, PathBuilder, Pixmap, Rect, Stroke, Transform};
+use tiny_skia::{Color, FillRule, Paint, Path, PathBuilder, Pixmap, Rect, Stroke, Transform};
+
+#[path = "../../crates/jubbio-ui/src/update_card_design.rs"]
+mod design;
 
 /// The variable Inter the client embeds.
 static INTER: &[u8] = include_bytes!("../../assets/fonts/inter/Inter-Variable.ttf");
-static LOGO: &str = include_str!("../../assets/icons/jubbio-logo.svg");
+static LOGO: &str = include_str!("../../assets/icons/jubbio-logo-white.svg");
 
 /// The card and the room around it for the shadow.
-pub const CARD: (f32, f32) = (300.0, 344.0);
+pub const CARD: (f32, f32) = (design::WIDTH, 2.0 + design::PAD_TOP + design::LOGO_SIZE + design::TITLE_GAP
+    + design::TITLE_LINE + design::VERSION_GAP + design::VERSION_LINE + design::ROW_GAP + design::SEGMENT_H
+    + design::ROW_GAP + design::DETAIL_LINE + design::PAD_BOTTOM);
 pub const MARGIN: f32 = 32.0;
 pub const WINDOW: (f32, f32) = (CARD.0 + MARGIN * 2.0, CARD.1 + MARGIN * 2.0);
 
@@ -22,11 +27,9 @@ fn color(hex: u32, alpha: f32) -> Color {
 
 // the app's `Dark` palette
 const SURFACE: u32 = 0x141416;
-const TRACK: u32 = 0x27272a;
 const TEXT: u32 = 0xfafafa;
 const MUTED: u32 = 0xa1a1aa;
-const FAINT: u32 = 0x71717a;
-const ACCENT: u32 = 0x78e609;
+const DETAIL: u32 = 0xd4d4d8;
 const DANGER: u32 = 0xf87171;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -131,7 +134,7 @@ fn rounded(x: f32, y: f32, w: f32, h: f32, r: f32) -> Option<Path> {
     b.finish()
 }
 
-/// The paths of `jubbio-logo.svg` with their fills; the file is the one the app draws, so the mark is the same.
+/// The paths of the white Jubbio logo used by the app and the gallery.
 fn logo() -> &'static Vec<(Path, u32)> {
     static PATHS: OnceLock<Vec<(Path, u32)>> = OnceLock::new();
     PATHS.get_or_init(|| {
@@ -190,7 +193,7 @@ pub fn frame(view: &View, scale: f32) -> Option<Pixmap> {
     // the shadow: stacked translucent rounded rectangles, wider and fainter outwards
     for step in (0..18).rev() {
         let grow = step as f32 * 1.4;
-        if let Some(path) = rounded(cx - grow, cy - grow + 10.0, cw + grow * 2.0, ch + grow * 2.0, 26.0 + grow) {
+        if let Some(path) = rounded(cx - grow, cy - grow + 10.0, cw + grow * 2.0, ch + grow * 2.0, design::RADIUS + grow) {
             let mut paint = Paint::default();
             paint.set_color(color(0x000000, 0.013));
             paint.anti_alias = true;
@@ -199,23 +202,23 @@ pub fn frame(view: &View, scale: f32) -> Option<Pixmap> {
     }
 
     // the card and its hairline
-    if let Some(card) = rounded(cx, cy, cw, ch, 26.0) {
+    if let Some(card) = rounded(cx, cy, cw, ch, design::RADIUS) {
         let mut paint = Paint::default();
         paint.set_color(color(SURFACE, 1.0));
         paint.anti_alias = true;
         pixmap.fill_path(&card, &paint, FillRule::Winding, root, None);
-        if let Some(inner) = rounded(cx + 0.5, cy + 0.5, cw - 1.0, ch - 1.0, 25.5) {
+        if let Some(inner) = rounded(cx + 0.5, cy + 0.5, cw - 1.0, ch - 1.0, design::RADIUS - 0.5) {
             let mut line = Paint::default();
-            line.set_color(color(0xffffff, 0.07));
+            line.set_color(color(0xffffff, design::BORDER_OPACITY));
             line.anti_alias = true;
             pixmap.stroke_path(&inner, &line, &Stroke { width: 1.0, ..Stroke::default() }, root, None);
         }
     }
 
     // the mark, 32×33 in the file
-    let mark_height = 64.0;
-    let k = mark_height / 33.0;
-    let mark_origin = (centre - 32.0 * k / 2.0, cy + 60.0);
+    let k = design::LOGO_SIZE / 33.0;
+    let mark_top = cy + 1.0 + design::PAD_TOP;
+    let mark_origin = (centre - 32.0 * k / 2.0, mark_top);
     let mark = root.pre_translate(mark_origin.0, mark_origin.1).pre_scale(k, k);
     for (path, fill) in logo() {
         let mut paint = Paint::default();
@@ -224,46 +227,36 @@ pub fn frame(view: &View, scale: f32) -> Option<Pixmap> {
         pixmap.fill_path(path, &paint, FillRule::Winding, mark, None);
     }
 
-    // the words
-    draw_text(&mut pixmap, root, view.title, 17.0, 600.0, centre, cy + 168.0, if view.failed { DANGER } else { TEXT });
-    draw_text(&mut pixmap, root, view.line, 13.0, 400.0, centre, cy + 193.0, MUTED);
-
-    // the bar
-    let (bw, bh) = (128.0, 4.0);
-    let (bx, by) = (centre - bw / 2.0, cy + 228.0);
-    let fill = if view.failed { DANGER } else { ACCENT };
-    if let Some(track) = rounded(bx, by, bw, bh, bh / 2.0) {
-        let mut paint = Paint::default();
-        paint.set_color(color(TRACK, 1.0));
-        paint.anti_alias = true;
-        pixmap.fill_path(&track, &paint, FillRule::Winding, root, None);
-        let mut paint = Paint::default();
-        paint.set_color(color(fill, 1.0));
-        paint.anti_alias = true;
-        match view.bar {
-            Bar::Done(fraction) => {
-                let filled = (bw * fraction.clamp(0.0, 1.0)).max(bh);
-                if let Some(bar) = rounded(bx, by, filled, bh, bh / 2.0) {
-                    pixmap.fill_path(&bar, &paint, FillRule::Winding, root, None);
-                }
-            }
-            Bar::Sliding(tick) => {
-                // the block is clipped to the track
-                let block = bw * 0.38;
-                let travel = bw + block;
-                let at = bx - block + (tick as f32 * 2.6) % travel;
-                if let (Some(mut mask), Some(bar)) = (Mask::new(w, h), rounded(at, by, block, bh, bh / 2.0)) {
-                    mask.fill_path(&track, FillRule::Winding, true, root);
-                    pixmap.fill_path(&bar, &paint, FillRule::Winding, root, Some(&mask));
-                }
-            }
-        }
-    }
-
-    // the versions, low on the card
+    let title_top = mark_top + design::LOGO_SIZE + design::TITLE_GAP;
+    draw_text(&mut pixmap, root, view.title, design::TITLE_SIZE, 700.0, centre, title_top + 16.0,
+        if view.failed { DANGER } else { TEXT });
+    let mut bottom = title_top + design::TITLE_LINE;
     if !view.versions.is_empty() {
-        draw_text(&mut pixmap, root, view.versions, 11.5, 500.0, centre, cy + ch - 30.0, FAINT);
+        let top = bottom + design::VERSION_GAP;
+        draw_text(&mut pixmap, root, view.versions, design::VERSION_SIZE, 400.0, centre, top + 13.0, MUTED);
+        bottom = top + design::VERSION_LINE;
     }
+    if !view.failed {
+        let top = bottom + design::ROW_GAP;
+        let step = design::SEGMENT_W + design::SEGMENT_GAP;
+        let width = design::SEGMENTS as f32 * step - design::SEGMENT_GAP;
+        debug_assert!(width <= cw - 2.0 * design::PAD_X);
+        let (progress, phase) = match view.bar {
+            Bar::Done(fraction) => (Some(fraction), 0.0),
+            Bar::Sliding(tick) => (None, (tick as f32 * 0.016 / design::SWEEP_SECONDS).fract()),
+        };
+        for index in 0..design::SEGMENTS {
+            let x = centre - width / 2.0 + index as f32 * step;
+            let rect = Rect::from_xywh(x, top, design::SEGMENT_W, design::SEGMENT_H).unwrap();
+            let mut paint = Paint::default();
+            paint.set_color(color(design::PROGRESS_BLUE, design::segment_opacity(index, design::SEGMENTS, progress, phase)));
+            paint.anti_alias = true;
+            pixmap.fill_rect(rect, &paint, root, None);
+        }
+        bottom = top + design::SEGMENT_H;
+    }
+    draw_text(&mut pixmap, root, view.line, design::DETAIL_SIZE, 400.0, centre,
+        bottom + design::ROW_GAP + 14.0, DETAIL);
     Some(pixmap)
 }
 

@@ -42,6 +42,8 @@
 pub mod anchor;
 pub mod app_tour;
 pub mod segmented_progress;
+mod update_card_design;
+mod update_card;
 pub mod release_notes;
 pub mod assets;
 pub mod avatar;
@@ -101,6 +103,7 @@ pub mod visibility_switch;
 
 pub use app_tour::{AppTour, TourAction, TourLabels, TourStep, TourTarget};
 pub use segmented_progress::SegmentedProgress;
+pub use update_card::update_card;
 pub use release_notes::{ReleaseItem, ReleaseKind, ReleaseLabels, ReleaseList, ReleaseRow, ReleaseTimeline};
 pub use avatar::Avatar;
 pub use badge::{Badge, BadgeVariant};

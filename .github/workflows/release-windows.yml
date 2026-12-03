@@ -46,8 +46,9 @@ jobs:
 
       - name: Build the app and the updater
         run: |
-          cargo build --locked --release
           cargo build --locked --release --manifest-path updater/Cargo.toml
+          $env:JUBBIO_BUNDLED_UPDATER = (Resolve-Path 'updater/target/release/Jubbio-Updater.exe').Path
+          cargo build --locked --release
 
       - name: Write the update feed
         shell: bash

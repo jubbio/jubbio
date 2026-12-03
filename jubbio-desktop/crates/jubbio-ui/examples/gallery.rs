@@ -380,25 +380,6 @@ impl Gallery {
 
 /// The application's update screen card (src/updater/ui.rs), downloading and waiting.
 fn update_cards() -> Div {
-    let card = |title: &'static str, version: bool, progress: Option<f32>| {
-        div()
-            .w(px(360.0))
-            .pt(px(38.0))
-            .pb(px(40.0))
-            .px(px(28.0))
-            .flex()
-            .flex_col()
-            .items_center()
-            .rounded(px(14.0))
-            .border_1()
-            .border_color(jubbio_ui::theme::alpha(jubbio_ui::theme::tw::white(), 0.09))
-            .bg(Theme::surface_raised())
-            .child(gpui::img("icons/jubbio-logo-white.svg").size(px(46.0)).object_fit(gpui::ObjectFit::Contain))
-            .child(div().mt(px(26.0)).text_size(px(15.0)).font(inter(FontWeight::BOLD)).child(title))
-            .when(version, |c| c.child(div().mt(px(6.0)).text_size(px(12.0)).text_color(Theme::text_tertiary()).child("Sürüm 0.124.0")))
-            .child(div().mt(px(20.0)).child(SegmentedProgress::new(progress)))
-            .when(progress.is_some(), |c| c.child(div().mt(px(20.0)).text_size(px(13.0)).text_color(Theme::text_secondary()).child("98/214 MB (%45,6)")))
-    };
     div()
         .w_full()
         .p(px(24.0))
@@ -408,8 +389,8 @@ fn update_cards() -> Div {
         .flex_wrap()
         .gap(px(24.0))
         .justify_center()
-        .child(card("Güncelleme indiriliyor", true, Some(0.456)))
-        .child(card("Güncellemeler denetleniyor", false, None))
+        .child(jubbio_ui::update_card("Güncelleme indiriliyor", Some("Sürüm 0.124.0".into()), Some(SegmentedProgress::new(Some(0.456))), Some("98/214 MB (%45,6)".into())))
+        .child(jubbio_ui::update_card("Güncellemeler denetleniyor", None, Some(SegmentedProgress::new(None)), None))
 }
 
 impl Gallery {
