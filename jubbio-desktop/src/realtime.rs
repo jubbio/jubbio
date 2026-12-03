@@ -444,6 +444,14 @@ impl HomeView {
                 // The sidebar can update even while the open channel buffers history events.
                 if let GatewayEvent::MessageCreated(created) = &event {
                     let channel = &created.channel_id;
+                    if let Some(nonce) = &created.nonce {
+                        let own = self.data().is_some_and(|data| {
+                            created.author_id.as_deref() == Some(data.me.id.to_string().as_str())
+                        });
+                        if own {
+                            self.acknowledge_failed_send(channel, nonce);
+                        }
+                    }
                     let mut typing_stopped = false;
                     if let Some(author) = &created.author_id {
                         if let Some(users) = self.typing.get_mut(channel) {
@@ -525,7 +533,9 @@ impl HomeView {
                     let own = me.is_some_and(|me| created.author_id.as_deref() == Some(me.to_string().as_str())
                         || message.author.as_ref().is_some_and(|author| author.id == me));
                     if own {
-                        if let Some(nonce) = &created.nonce { self.acknowledge_failed_send(&channel, nonce); }
+                        if let Some(nonce) = &created.nonce {
+                            self.remove_pending_message(&channel, nonce);
+                        }
                     }
                     if self.is_open(&channel) {
                         // Reading it right away: tell the server.
@@ -588,7 +598,15 @@ impl HomeView {
                     if let Some(rows) = self.open_messages(&channel) {
                         // The reload after a send may already have brought it in.
                         if !rows.iter().any(|row| row.id == message.id) {
-                            rows.edit().push(message);
+                            let rows = rows.edit();
+                            use crate::chat::message_policy::message_order_key;
+                            let order = message_order_key(&message);
+                            if rows.last().is_none_or(|last| message_order_key(last) <= order) {
+                                rows.push(message);
+                            } else {
+                                let index = rows.partition_point(|row| message_order_key(row) <= order);
+                                rows.insert(index, message);
+                            }
                             appended = true;
                         }
                     }

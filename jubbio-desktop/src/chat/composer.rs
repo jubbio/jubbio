@@ -6,9 +6,9 @@ use crate::{
 };
 use gpui::{div, prelude::*, px, AnyElement, Context, Window};
 
-pub(super) struct ClipboardAttachment(std::path::PathBuf);
+pub(super) struct TemporaryAttachment(pub(super) std::path::PathBuf);
 
-#[derive(Clone)]
+#[derive(Clone, Default)]
 pub(crate) struct PendingSend {
     pub id: u64,
     pub text: String,
@@ -21,11 +21,221 @@ pub(crate) struct PendingSend {
     pub mentions: Option<crate::rest::message::MentionPayload>,
     pub nonce: String,
     pub direct: std::sync::Arc<std::sync::OnceLock<DirectSend>>,
+    pub gif: Option<PendingGif>,
+}
+
+#[derive(Clone)]
+pub(crate) struct PendingGif {
+    pub id: String,
+    pub query: String,
+    pub url: String,
+    pub width: i64,
+    pub height: i64,
+}
+
+pub(crate) struct PendingMessage {
+    pub nonce: String,
+    pub message: crate::app_api::Message,
+    pub files: Vec<String>,
+}
+
+impl PendingSend {
+    pub(crate) fn new() -> Self {
+        Self {
+            id: crate::navigation::next_request_epoch(),
+            nonce: format!("{:032x}", rand::random::<u128>()),
+            ..Default::default()
+        }
+    }
+
+    fn attachment_names(&self) -> impl Iterator<Item = String> + '_ {
+        self.files.iter().map(|path| {
+            self.filenames.get(path).cloned().unwrap_or_else(|| {
+                path.file_name().unwrap_or_default().to_string_lossy().into_owned()
+            })
+        }).chain(self.gif.as_ref().map(|gif| format!("{}.gif", gif.id)))
+    }
+
+    pub(crate) fn preview(&self, me: &crate::app_api::CurrentUser, channel: &str, guild: Option<&str>) -> PendingMessage {
+        let now = chrono::Utc::now();
+        let reply_to = self.reply.as_ref().map(|reply| serde_json::json!({
+            "id": reply.id,
+            "content": reply.content,
+            "mentions": reply.mentions,
+            "author": { "display_name": reply.author },
+        }));
+        let expires_at = self.expiry.1.clone().or_else(|| {
+            let duration = chrono::Duration::try_seconds(self.expiry.0?)?;
+            now.checked_add_signed(duration).map(|deadline| deadline.to_rfc3339())
+        });
+        PendingMessage {
+            nonce: self.nonce.clone(),
+            files: self.attachment_names().collect(),
+            message: crate::app_api::Message {
+                id: format!("pending-{}", self.nonce),
+                channel_id: channel.to_owned(),
+                guild_id: guild.unwrap_or_default().to_owned(),
+                author_id: me.id.to_string(),
+                author: Some(crate::app_api::UserMeta {
+                    id: me.id,
+                    username: me.username.clone(),
+                    display_name: me.display_name.clone(),
+                    avatar_url: me.avatar_url.clone(),
+                    ..Default::default()
+                }),
+                content: self.content.clone(),
+                created_at: now.to_rfc3339(),
+                reply_to,
+                mentions: serde_json::json!(self.mentions),
+                expires_at,
+                ..Default::default()
+            },
+        }
+    }
 }
 
 pub(crate) struct DirectSend {
     coordinator: crate::rest::direct_uploads::UploadCoordinator,
     files: Vec<crate::rest::direct_uploads::UploadFile>,
+}
+
+#[cfg(test)]
+mod optimistic_send_tests {
+    use super::*;
+    use gpui::TestAppContext;
+    use serde_json::json;
+
+    #[gpui::test]
+    fn optimistic_sends_reconcile_by_nonce_without_duplicate_or_out_of_order_rows(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            jubbio_ui::init(cx);
+            crate::input::bind_keys(cx);
+            let view = cx.new(|cx| {
+                let mut view = HomeView::create(cx, false);
+                view.bench_start("chat-history".into(), cx);
+                view.bench = None;
+                view
+            });
+            view.update(cx, |view, cx| {
+                let (guild, channel) = view.open_scope().unwrap();
+                for nonce in ["first", "second"] {
+                    view.send_chat_draft(guild.clone(), channel.clone(), PendingSend {
+                        text: "same message".into(),
+                        content: "same message".into(),
+                        nonce: nonce.into(),
+                        ..PendingSend::new()
+                    }, cx);
+                }
+                assert_eq!(view.message_ui.pending_messages[&channel].len(), 2);
+                assert!(!view.open_rows().unwrap().iter().any(|message| message.id.starts_with("pending-")));
+                let confirmed = |nonce: Option<&str>, id: &str, author: i64, created_at: &str| crate::gateway::parse_event("message_created", json!({
+                    "id": id, "channel_id": channel, "guild_id": guild,
+                    "author": {"id": author, "username": "bench"},
+                    "content": "same message", "nonce": nonce, "created_at": created_at,
+                }));
+                view.apply(vec![confirmed(None, "8003", 2, "2026-12-03T12:00:02Z")], cx);
+                view.apply(vec![confirmed(Some("second"), "8002", 1, "2026-12-03T12:00:03Z")], cx);
+                assert_eq!(view.message_ui.pending_messages[&channel][0].nonce, "first");
+                view.apply(vec![
+                    confirmed(Some("first"), "8001", 1, "2026-12-03T12:00:01Z"),
+                    confirmed(Some("second"), "8002", 1, "2026-12-03T12:00:03Z"),
+                ], cx);
+                assert!(!view.message_ui.pending_messages.contains_key(&channel));
+                let confirmed_ids = view.open_rows().unwrap().iter()
+                    .filter(|row| ["8001", "8002", "8003"].contains(&row.id.as_str()))
+                    .map(|row| row.id.as_str()).collect::<Vec<_>>();
+                assert_eq!(confirmed_ids, ["8001", "8003", "8002"]);
+            });
+        });
+    }
+
+    #[gpui::test]
+    fn failed_optimistic_send_is_removed_from_the_list_and_can_be_retried(cx: &mut TestAppContext) {
+        let (view, channel) = cx.update(|cx| {
+            jubbio_ui::init(cx);
+            crate::input::bind_keys(cx);
+            let view = cx.new(|cx| {
+                let mut view = HomeView::create(cx, false);
+                view.bench_start("chat-history".into(), cx);
+                view.bench = None;
+                view
+            });
+            let channel = view.update(cx, |view, cx| {
+                let (guild, channel) = view.open_scope().unwrap();
+                if let Some(crate::home::Fetch::Ready(categories)) = view.server.as_mut().map(|state| &mut state.channels) {
+                    for row in categories.iter_mut().flat_map(|category| &mut category.channels) {
+                        if row.id == channel {
+                            row.effective_permissions = Some(super::super::message_policy::SEND_MESSAGES);
+                        }
+                    }
+                }
+                view.send_chat_draft(guild, channel.clone(), PendingSend {
+                    text: "repeatable".into(),
+                    content: "repeatable".into(),
+                    nonce: "retry-nonce".into(),
+                    ..PendingSend::new()
+                }, cx);
+                assert!(view.message_ui.pending_messages.contains_key(&channel));
+                channel
+            });
+            (view, channel)
+        });
+        cx.run_until_parked();
+        cx.update(|cx| view.update(cx, |view, cx| {
+            assert!(!view.message_ui.pending_messages.contains_key(&channel));
+            let failed = &view.message_ui.failed_sends[&channel][0];
+            assert_eq!(failed.nonce, "retry-nonce");
+            assert_eq!(failed.text, "repeatable");
+            let id = failed.id;
+            view.retry_failed_send(id, cx);
+            assert!(view.message_ui.retrying_failed_sends.contains(&id));
+            assert_eq!(view.message_ui.failed_sends[&channel][0].nonce, "retry-nonce");
+            assert!(!view.message_ui.pending_messages.contains_key(&channel));
+        }));
+        cx.run_until_parked();
+        cx.update(|cx| view.update(cx, |view, _| {
+            assert!(view.message_ui.retrying_failed_sends.is_empty());
+            assert_eq!(view.message_ui.failed_sends[&channel].len(), 1);
+        }));
+    }
+
+    #[gpui::test]
+    fn editing_failed_send_merges_composer_attachments_and_keeps_mention_tokens(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            jubbio_ui::init(cx);
+            crate::input::bind_keys(cx);
+            let view = cx.new(|cx| {
+                let mut view = HomeView::create(cx, false);
+                view.bench_start("chat-history".into(), cx);
+                view.bench = None;
+                view
+            });
+            view.update(cx, |view, cx| {
+                let (_, channel) = view.open_scope().unwrap();
+                let existing = std::path::PathBuf::from("existing.pdf");
+                let restored = std::path::PathBuf::from("restored.pdf");
+                view.composer.update(cx, |input, cx| input.set_text("Existing draft", cx));
+                view.composer_attachments.insert(channel.clone(), vec![existing.clone()]);
+                let mut draft = PendingSend::new();
+                draft.text = "<@1> @everyone".into();
+                draft.mentions = Some(crate::rest::message::MentionPayload { everyone: Some(true), ..Default::default() });
+                draft.files = vec![restored.clone()];
+                draft.filenames.insert(restored.clone(), "renamed.pdf".into());
+                let id = draft.id;
+                view.message_ui.failed_sends.insert(channel.clone(), vec![draft]);
+
+                assert!(view.restore_failed_send(id, cx));
+                let text = view.composer.read(cx).text();
+                assert_eq!(text, "Existing draft\n<@1> @everyone");
+                assert_eq!(view.composer_mention_labels(text)["<@1>"], "@Bench");
+                assert!(view.message_ui.composer_mention_everyone);
+                assert!(view.preview_open_for(&channel));
+                assert_eq!(view.composer_attachments[&channel], [existing, restored.clone()]);
+                assert_eq!(view.attachment_name(&channel, &restored), "renamed.pdf");
+                assert!(!view.message_ui.failed_sends.contains_key(&channel));
+            });
+        });
+    }
 }
 
 #[derive(Clone)]
@@ -50,7 +260,7 @@ pub(super) struct RenameAttachment {
     input: gpui::Entity<crate::input::TextInput>,
 }
 
-impl Drop for ClipboardAttachment {
+impl Drop for TemporaryAttachment {
     fn drop(&mut self) {
         let _ = std::fs::remove_file(&self.0);
         if let Some(directory) = self.0.parent() {
@@ -76,14 +286,15 @@ impl HomeView {
             .is_some_and(|(channel, _)| self.message_ui.composer_sending.contains_key(channel))
     }
 
-    /// A send started from the preview finished: on success the files are gone and the preview fades out
-    /// (React: it closes itself when the attachments become empty); on failure it stays with its files.
-    pub(crate) fn finish_preview_send(&mut self, channel: &str, success: bool, cx: &mut Context<Self>) {
-        if !success { return; }
-        self.composer_attachments.remove(channel);
-        if self.preview_open_for(channel) {
-            self.message_ui.attachment_preview_closing = None;
-            self.close_attachment_preview(cx);
+    /// Removes the submitted files from the active composer. A failed draft retains its own files.
+    pub(crate) fn finish_preview_send(&mut self, channel: &str, sent: &[std::path::PathBuf], cx: &mut Context<Self>) {
+        let remaining = self.composer_attachments.get_mut(channel).map_or(0, |paths| {
+            paths.retain(|path| !sent.contains(path));
+            paths.len()
+        });
+        if remaining == 0 {
+            self.composer_attachments.remove(channel);
+            if self.preview_open_for(channel) { self.dismiss_attachment_preview(cx); }
         }
     }
 
@@ -582,31 +793,35 @@ impl HomeView {
         let (_, channel) = self.open_scope()?;
         let rows = self.message_ui.failed_sends.get(&channel)?;
         if rows.is_empty() { return None; }
-        let wait = self.composer_retry_remaining().is_some() || self.composer_is_restricted()
-            || self.message_ui.composer_sending.contains_key(&channel);
-        Some(div().id("composer-failed-sends").max_h(px(140.0)).overflow_y_scroll().flex().flex_col().gap(px(4.0))
+        let busy = self.composer_is_restricted() || self.message_ui.composer_sending.contains_key(&channel);
+        let wait = busy || self.composer_retry_remaining().is_some();
+        Some(div().id("composer-failed-sends").min_w_0().max_h(px(140.0)).overflow_y_scroll()
+            .flex().flex_col().gap(px(4.0)).px(px(12.0)).py(px(4.0))
             .children(rows.iter().rev().map(|draft| {
                 let id = draft.id;
                 let content = if draft.text.is_empty() {
-                    draft.files.iter().map(|path| draft.filenames.get(path).cloned().unwrap_or_else(|| {
-                        path.file_name().unwrap_or_default().to_string_lossy().into_owned()
-                    })).collect::<Vec<_>>().join(", ")
+                    draft.attachment_names().collect::<Vec<_>>().join(", ")
                 } else {
-                    draft.text.clone()
+                    self.composer_mention_labels(&draft.text).into_iter()
+                        .fold(draft.text.clone(), |text, (token, label)| text.replace(&token, &label))
                 };
-                div().w_full().rounded(px(6.0)).bg(Theme::status_error_subtle()).p(px(8.0)).flex().items_center().gap(px(6.0))
-                    .child(div().flex_1().min_w_0().text_size(px(13.0)).flex().flex_col()
-                        .child(div().truncate().child(content))
-                        .child(div().text_size(px(11.0)).text_color(Theme::status_error()).child(tr("chat.message.sendFailed"))))
-                    .child(crate::ui::Btn::new(("failed-send-retry", id), tr("common.retry")).kind(crate::ui::BtnKind::Secondary).height(28.0)
-                        .disabled(wait).on_click(cx.listener(move |this, _, _, cx| this.retry_failed_send(id, cx))))
-                    .child(crate::ui::Btn::new(("failed-send-discard", id), tr("common.delete")).kind(crate::ui::BtnKind::Secondary).height(28.0)
-                        .on_click(cx.listener(move |this, _, _, cx| this.discard_failed_send(id, cx))))
+                let retrying = self.message_ui.retrying_failed_sends.contains(&id);
+                let title = if retrying { tr("chat.message.sending") } else { tr("chat.message.sendFailed") };
+                crate::ui::FailedMessageNotice::new(
+                    ("failed-send", id), title, content,
+                    tr("common.retry"), tr("common.delete"),
+                )
+                .retrying(retrying)
+                .retry_disabled(wait)
+                .edit(tr("common.edit"), busy || self.editing.is_some(),
+                    cx.listener(move |this, _, window, cx| this.edit_failed_send(id, window, cx)))
+                .on_retry(cx.listener(move |this, _, _, cx| this.retry_failed_send(id, cx)))
+                .on_discard(cx.listener(move |this, _, _, cx| this.discard_failed_send(id, cx)))
             }))
             .into_any_element())
     }
 
-    fn take_failed_send(&mut self, channel: &str, id: u64) -> Option<PendingSend> {
+    pub(crate) fn take_failed_send(&mut self, channel: &str, id: u64) -> Option<PendingSend> {
         let rows = self.message_ui.failed_sends.get_mut(channel)?;
         let index = rows.iter().position(|draft| draft.id == id)?;
         let draft = rows.remove(index);
@@ -615,15 +830,25 @@ impl HomeView {
     }
 
     pub(crate) fn acknowledge_failed_send(&mut self, channel: &str, nonce: &str) {
-        if let Some((pending, acknowledged)) = self.message_ui.pending_receipts.get_mut(channel) {
-            if pending == nonce { *acknowledged = true; }
+        if let Some(acknowledged) = self.message_ui.pending_receipts.get_mut(&(channel.to_owned(), nonce.to_owned())) {
+            *acknowledged = true;
         }
         let Some(id) = self.message_ui.failed_sends.get(channel)
             .and_then(|rows| rows.iter().find(|draft| draft.nonce == nonce)).map(|draft| draft.id) else { return };
         if let Some(draft) = self.take_failed_send(channel, id) {
+            if self.message_ui.retrying_failed_sends.contains(&id) { return; }
             self.release_clipboard_attachments(&draft.files);
             for path in draft.files {
                 self.message_ui.attachment_names.remove(&(channel.to_owned(), path));
+            }
+        }
+    }
+
+    pub(crate) fn remove_pending_message(&mut self, channel: &str, nonce: &str) {
+        if let Some(rows) = self.message_ui.pending_messages.get_mut(channel) {
+            rows.retain(|row| row.nonce != nonce);
+            if rows.is_empty() {
+                self.message_ui.pending_messages.remove(channel);
             }
         }
     }
@@ -632,25 +857,104 @@ impl HomeView {
         let Some((guild, channel)) = self.open_scope() else { return };
         if self.composer_is_restricted() || self.composer_retry_remaining().is_some()
             || self.message_ui.composer_sending.contains_key(&channel)
+            || self.message_ui.retrying_failed_sends.contains(&id)
             || !self.message_channel_permission(super::message_policy::SEND_MESSAGES) { return; }
-        if let Some(draft) = self.take_failed_send(&channel, id) {
+        if let Some(draft) = self.message_ui.failed_sends.get(&channel)
+            .and_then(|rows| rows.iter().find(|draft| draft.id == id)).cloned() {
             self.send_chat_draft(guild, channel, draft, cx);
+        }
+    }
+
+    fn edit_failed_send(&mut self, id: u64, window: &mut Window, cx: &mut Context<Self>) {
+        if self.restore_failed_send(id, cx) {
+            self.composer.read(cx).focus(window);
+        }
+    }
+
+    fn restore_failed_send(&mut self, id: u64, cx: &mut Context<Self>) -> bool {
+        let Some((guild, channel)) = self.open_scope() else { return false };
+        if self.editing.is_some() || self.composer_is_restricted()
+            || self.message_ui.composer_sending.contains_key(&channel)
+            || self.message_ui.retrying_failed_sends.contains(&id) { return false; }
+        let Some(draft) = self.message_ui.failed_sends.get(&channel)
+            .and_then(|rows| rows.iter().find(|draft| draft.id == id)) else { return false };
+
+        let mut files = self.composer_attachments.get(&channel).cloned().unwrap_or_default();
+        for path in &draft.files {
+            if !files.contains(path) { files.push(path.clone()); }
+        }
+        if files.len() > 10 {
+            let message = crate::i18n::format("chat.maxFilesError", &[("count", "10")]);
+            self.toast(crate::auth::ToastKind::Error, &message, "", cx);
+            return false;
+        }
+        let limit_mb = self.composer_attachment_limit_mb(guild.as_deref());
+        let total_size: u64 = files.iter().filter_map(|path| path.metadata().ok()).map(|metadata| metadata.len()).sum();
+        if total_size > limit_mb * 1024 * 1024 {
+            self.message_ui.oversized_upload = Some((channel, limit_mb));
+            cx.notify();
+            return false;
+        }
+        let Some(draft) = self.take_failed_send(&channel, id) else { return false };
+        if let Some(message_id) = draft.editing {
+            self.editing = Some(message_id);
+            self.reply = None;
+            self.composer.update(cx, |input, cx| input.set_text(&draft.text, cx));
+            self.message_ui.composer_mention_here = draft.mentions.as_ref().and_then(|m| m.mention_here) == Some(true);
+            self.message_ui.composer_mention_everyone = draft.mentions.as_ref().and_then(|m| m.everyone) == Some(true);
+            self.clear_composer_command();
+            self.reset_composer_autocomplete();
+            cx.notify();
+            return true;
+        }
+        Self::cancel_failed_upload(&draft, cx);
+        let source = draft.gif.as_ref().map_or(draft.text.as_str(), |gif| gif.url.as_str());
+        let current = self.composer.read(cx).text();
+        let text = match (current.is_empty(), source.is_empty()) {
+            (true, _) => source.to_owned(),
+            (_, true) => current.to_owned(),
+            _ => format!("{current}\n{source}"),
+        };
+        self.composer.update(cx, |input, cx| input.set_text(&text, cx));
+        self.set_message_draft(&channel, &text, cx);
+        self.clear_composer_command();
+        self.reset_composer_autocomplete();
+        if self.reply.is_none() { self.reply = draft.reply; }
+        if self.composer_expiry() == (None, None) {
+            self.restore_composer_expiry((guild, channel.clone()), draft.expiry);
+        }
+        if let Some(mentions) = draft.mentions {
+            self.message_ui.composer_mention_here |= mentions.mention_here == Some(true);
+            self.message_ui.composer_mention_everyone |= mentions.everyone == Some(true);
+        }
+        for (path, name) in draft.filenames {
+            self.message_ui.attachment_names.entry((channel.clone(), path)).or_insert(name);
+        }
+        if !files.is_empty() {
+            self.composer_attachments.insert(channel.clone(), files);
+            self.message_ui.attachment_preview_closing = None;
+            if !self.preview_open_for(&channel) { self.message_ui.attachment_preview = Some((channel, 0)); }
+        }
+        cx.notify();
+        true
+    }
+
+    fn cancel_failed_upload(draft: &PendingSend, cx: &mut Context<Self>) {
+        let direct = draft.direct.clone();
+        if direct.get().is_some() {
+            cx.background_spawn(async move {
+                if let Some(direct) = direct.get() {
+                    for file in &direct.files { let _ = direct.coordinator.cancel(file); }
+                }
+            }).detach();
         }
     }
 
     fn discard_failed_send(&mut self, id: u64, cx: &mut Context<Self>) {
         let Some((_, channel)) = self.open_scope() else { return };
+        if self.message_ui.retrying_failed_sends.contains(&id) { return; }
         if let Some(draft) = self.take_failed_send(&channel, id) {
-            let direct = draft.direct.clone();
-            if direct.get().is_some() {
-                cx.background_spawn(async move {
-                    if let Some(direct) = direct.get() {
-                        for file in &direct.files {
-                            let _ = direct.coordinator.cancel(file);
-                        }
-                    }
-                }).detach();
-            }
+            Self::cancel_failed_upload(&draft, cx);
             self.release_clipboard_attachments(&draft.files);
             for path in draft.files {
                 self.message_ui.attachment_names.remove(&(channel.clone(), path));
@@ -762,7 +1066,7 @@ impl HomeView {
             };
             let directory = std::env::temp_dir().join(format!("jubbio-clipboard-{:032x}", rand::random::<u128>()));
             std::fs::create_dir(&directory).ok()?;
-            let attachment = ClipboardAttachment(directory.join(format!("image.{extension}")));
+            let attachment = TemporaryAttachment(directory.join(format!("image.{extension}")));
             std::fs::write(&attachment.0, image.bytes).ok()?;
             Some(attachment)
         });
@@ -777,14 +1081,14 @@ impl HomeView {
                 let path = attachment.0.clone();
                 this.add_composer_paths(channel.clone(), vec![path.clone()], cx);
                 if this.composer_attachments.get(&channel).is_some_and(|files| files.contains(&path)) {
-                    this.message_ui.clipboard_attachments.push(attachment);
+                    this.message_ui.temporary_attachments.push(attachment);
                 }
             });
         }).detach();
     }
 
     pub(crate) fn release_clipboard_attachments(&mut self, paths: &[std::path::PathBuf]) {
-        self.message_ui.clipboard_attachments.retain(|entry| !paths.contains(&entry.0));
+        self.message_ui.temporary_attachments.retain(|entry| !paths.contains(&entry.0));
     }
     pub(crate) fn show_composer_attachments(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.open_scope().is_none() || self.editing.is_some() || self.composer_is_restricted() {
@@ -904,9 +1208,7 @@ impl HomeView {
             return;
         }
         let guild = self.open_scope().and_then(|(guild, _)| guild);
-        let tier = guild.as_ref().and_then(|id| self.stores.guild_fuel.get(id))
-            .and_then(|fuel| fuel["boost_tier"].as_u64());
-        let megabytes = if self.has_nexus() { 500 } else { match tier { Some(2) => 50, Some(3) => 100, _ => 25 } };
+        let megabytes = self.composer_attachment_limit_mb(guild.as_deref());
         let limit = megabytes * 1024 * 1024;
         let files = self.composer_attachments.entry(channel.clone()).or_default();
         let file_size = |path: &std::path::Path| {
@@ -939,6 +1241,11 @@ impl HomeView {
             self.message_ui.oversized_upload = Some((channel, megabytes));
         }
         cx.notify();
+    }
+
+    fn composer_attachment_limit_mb(&self, guild: Option<&str>) -> u64 {
+        let tier = guild.and_then(|id| self.stores.guild_fuel.get(id)).and_then(|fuel| fuel["boost_tier"].as_u64());
+        if self.has_nexus() { 500 } else { match tier { Some(2) => 50, Some(3) => 100, _ => 25 } }
     }
 }
 

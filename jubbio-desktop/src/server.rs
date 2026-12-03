@@ -168,12 +168,14 @@ impl HomeView {
             first_unread: self.open_scope().and_then(|(_, channel)| self.stores.new_message_markers.get(&channel).cloned()),
         };
         let own = self.data().map(|data| data.me.id.to_string());
+        let pending = self.open_scope().map(|(_, channel)| channel);
+        let pending = pending.as_ref().and_then(|channel| self.message_ui.pending_messages.get(channel));
         let (list_state, items, error, wants_older) = match self.server.as_mut() {
             Some(state) => {
                 let list_state = state.messages_list.clone();
                 match &state.messages {
                     Fetch::Ready(rows) => {
-                        let items = rows.chat_rows(&meta);
+                        let items = rows.chat_rows(&meta, pending.map_or(&[][..], Vec::as_slice));
                         Self::sync_chat_list(&items, own.as_deref(), &mut state.pagination, &list_state);
                         let wants = Self::near_top_wants_older(&state.pagination, &list_state);
                         (list_state, Some(items), None, wants)

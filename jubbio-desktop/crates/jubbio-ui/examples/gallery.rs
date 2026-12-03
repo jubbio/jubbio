@@ -17,7 +17,7 @@ use jubbio_ui::sheet::{
     drawer_handle, sheet_description, sheet_footer, sheet_header, sheet_title,
 };
 use jubbio_ui::table::{table_caption, table_footer};
-use jubbio_ui::{anchor, assets::Assets, ReleaseItem, ReleaseKind, ReleaseLabels, ReleaseList, ReleaseRow, ReleaseTimeline, SegmentedProgress};
+use jubbio_ui::{anchor, assets::Assets, FailedMessageNotice, ReleaseItem, ReleaseKind, ReleaseLabels, ReleaseList, ReleaseRow, ReleaseTimeline, SegmentedProgress};
 
 struct Gallery {
     theme: SharedString,
@@ -52,7 +52,11 @@ struct Gallery {
     release_open: bool,
     release_dont_show: bool,
     release_selected: i64,
+    failed_message: FailedMessageDemo,
 }
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum FailedMessageDemo { Failed, Retrying, Editing, Dismissed }
 
 impl Gallery {
     fn new(cx: &mut Context<Self>) -> Self {
@@ -98,6 +102,7 @@ impl Gallery {
             release_open: std::env::var("JUBBIO_UI_RELEASE_NOTES").is_ok(),
             release_dont_show: false,
             release_selected: RELEASES[0].0,
+            failed_message: FailedMessageDemo::Failed,
         }
     }
 
@@ -564,6 +569,63 @@ impl Gallery {
                         cx.notify();
                     })),
             )
+    }
+
+    fn failed_message_notices(&self, cx: &mut Context<Self>) -> Div {
+        use FailedMessageDemo::*;
+        let retrying = self.failed_message == Retrying;
+        let editing = self.failed_message == Editing;
+        let notice = FailedMessageNotice::new("failed-message-standard",
+            if retrying { "Gönderiliyor…" } else { "Mesaj gönderilemedi" },
+            "@Ada, toplantı notlarını ekledim.", "Tekrar dene", "Sil")
+            .retrying(retrying)
+            .on_retry(cx.listener(|this, _, _, cx| {
+                this.failed_message = Retrying;
+                cx.notify();
+                cx.spawn(async move |this, cx| {
+                    cx.background_executor().timer(std::time::Duration::from_secs(3)).await;
+                    let _ = this.update(cx, |this, cx| {
+                        this.failed_message = Failed;
+                        cx.notify();
+                    });
+                }).detach();
+            }))
+            .edit("Düzenle", false, cx.listener(|this, _, _, cx| {
+                this.failed_message = Editing;
+                cx.notify();
+            }))
+            .on_discard(cx.listener(|this, _, _, cx| {
+                this.failed_message = Dismissed;
+                cx.notify();
+            }));
+        let composer = Input::new("failed-message-composer")
+            .icon("icons/solar-paperclip-bold-duotone.svg")
+            .right(icon("icons/lucide-send.svg", 16.0, Theme::text_muted()))
+            .child(if editing {
+                h_flex().gap(px(4.0))
+                    .child(div().px(px(4.0)).rounded(px(3.0)).bg(Theme::accent_subtle())
+                        .text_color(Theme::accent_primary_text()).child("@Ada"))
+                    .child(", toplantı notlarını ekledim.")
+            } else {
+                div().text_color(Theme::text_muted()).child("#genel kanalına mesaj gönder")
+            });
+        section("Failed message notice", "chat/composer.rs → FailedMessageNotice")
+            .child(row("Message composer").child(v_flex().w(px(540.0)).max_w_full().gap(px(8.0))
+                .when(matches!(self.failed_message, Failed | Retrying), |body| body.child(notice))
+                .when(editing, |body| body.child(h_flex().gap(px(8.0)).p(px(8.0)).rounded(px(8.0))
+                    .bg(Theme::surface_overlay()).child(icon("icons/solar-file-bold-duotone.svg", 16.0, Theme::text_muted()))
+                    .child(div().text_px(text::SM).child("toplanti-notlari.pdf"))))
+                .child(composer)
+                .when(matches!(self.failed_message, Editing | Dismissed), |body| {
+                    body.child(Button::new("reset-failed-message", "Örneği sıfırla")
+                        .variant(ButtonVariant::Ghost).size(ButtonSize::Sm)
+                        .on_click(cx.listener(|this, _, _, cx| { this.failed_message = Failed; cx.notify(); })))
+                })))
+            .child(row("Narrow · retrying").child(div().w(px(270.0)).max_w_full().child(
+                FailedMessageNotice::new("failed-message-narrow", "Gönderiliyor…",
+                    "Uzun bir mesajın tamamı dar sohbet alanına sığmayabilir.", "Tekrar dene", "Sil")
+                    .retrying(true).edit("Düzenle", true, |_, _, _| {}),
+            )))
     }
 
     fn tokens(&self) -> Div {
@@ -1780,6 +1842,7 @@ impl Render for Gallery {
             .gap(px(24.0))
             .p(px(32.0))
             .child(self.header(cx))
+            .child(self.failed_message_notices(cx))
             .child(self.tour_example(tour_target.as_ref(), cx))
             .child(update_cards())
             .child(self.release_notes_section(cx))

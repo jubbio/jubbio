@@ -70,45 +70,39 @@ impl HomeView {
 
     /// React `stopAndSend`: the recording goes out as an attachment named `voice-message.<ext>`.
     fn stop_and_send_voice(&mut self, cx: &mut Context<Self>) {
-        let Some(rec) = self.voice_rec.take() else { return };
-        cx.notify();
-        let Some(recorder) = rec.recorder else { return };
-        if !self
-            .open_scope()
-            .is_some_and(|(guild, channel)| guild == rec.guild && channel == rec.channel)
+        let Some((guild, channel)) = self.open_scope() else { return };
+        if self.composer_retry_remaining().is_some()
+            || self.message_ui.composer_sending.contains_key(&channel)
+            || !self.message_channel_permission(super::message_policy::SEND_MESSAGES)
+            || !self.guard_message_moderation(guild.as_deref(), cx)
         {
             return;
         }
+        let Some(rec) = self.voice_rec.take() else { return };
+        cx.notify();
+        let Some(recorder) = rec.recorder else { return };
+        if guild != rec.guild || channel != rec.channel {
+            return;
+        }
         let wav = recorder.finish();
-        let dir = std::env::temp_dir().join(format!("jubbio-voice-{}", crate::navigation::next_request_epoch()));
-        let path = dir.join("voice-message.wav");
-        if let Err(error) = std::fs::create_dir_all(&dir).and_then(|_| std::fs::write(&path, &wav)) {
+        let dir = std::env::temp_dir().join(format!("jubbio-voice-{:032x}", rand::random::<u128>()));
+        if let Err(error) = std::fs::create_dir(&dir) {
             eprintln!("voice message could not be saved: {error}");
             return;
         }
-        let (guild, channel) = (rec.guild, rec.channel);
-        let reply_to_id = self.reply.take().map(|reply| reply.id);
-        let generation = self.realtime.generation;
-        self.run_in_background(
-            move |api| {
-                let result = crate::chat::composer::send_files(&api, guild.as_deref(), &channel, String::new(), reply_to_id, vec![path], Default::default());
-                let _ = std::fs::remove_dir_all(&dir);
-                result
-            },
-            move |this, result, cx| {
-                if this.realtime.generation != generation {
-                    return;
-                }
-                match result {
-                    Ok(response) if response.get("id").is_some() => {
-                        this.apply(vec![crate::gateway::parse_event("message_created", response)], cx);
-                    }
-                    Ok(_) => {}
-                    Err(error) => eprintln!("voice message send failed: {}", error.message),
-                }
-            },
-            cx,
-        );
+        let path = dir.join("voice-message.wav");
+        let attachment = super::composer::TemporaryAttachment(path.clone());
+        if let Err(error) = std::fs::write(&path, &wav) {
+            eprintln!("voice message could not be saved: {error}");
+            return;
+        }
+        self.message_ui.temporary_attachments.push(attachment);
+        let draft = super::composer::PendingSend {
+            files: vec![path],
+            reply: self.reply.take(),
+            ..super::composer::PendingSend::new()
+        };
+        self.send_chat_draft(guild, channel, draft, cx);
     }
 
     /// The bar that replaces the composer while recording, or `None` when not recording.

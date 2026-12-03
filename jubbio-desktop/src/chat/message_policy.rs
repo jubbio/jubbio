@@ -28,6 +28,17 @@ pub(crate) fn message_author_id(message: &Message) -> String {
         .unwrap_or_else(|| message.author_id.clone())
 }
 
+/// Server creation time orders confirmed rows. Snowflakes break ties and date older payloads
+/// that omit `created_at`.
+pub(crate) fn message_order_key(message: &Message) -> (i64, u64) {
+    const JUBBIO_EPOCH_MS: i64 = 1_640_995_200_000;
+    let id = message.id.parse::<u64>().unwrap_or_default();
+    let sent_at = chrono::DateTime::parse_from_rfc3339(&message.created_at)
+        .map(|time| time.timestamp_micros())
+        .unwrap_or_else(|_| if id == 0 { 0 } else { (JUBBIO_EPOCH_MS + (id >> 22) as i64) * 1000 });
+    (sent_at, id)
+}
+
 pub(crate) fn patch_message_content(message: &mut Message, response: &serde_json::Value) {
     if let Some(content) = response.get("content") {
         message.content = content.as_str().unwrap_or_default().to_owned();

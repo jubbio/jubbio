@@ -64,6 +64,10 @@ impl HomeView {
         self.message_ui.expiry.dialog = None;
     }
 
+    pub(super) fn restore_composer_expiry(&mut self, scope: Scope, (seconds, at): (Option<i64>, Option<String>)) {
+        self.message_ui.expiry.selection = (seconds.is_some() || at.is_some()).then_some((scope, seconds, at));
+    }
+
 
     pub(super) fn update_expiry_clock(&mut self, cx: &mut Context<Self>) {
         let Some(scope) = self.open_scope() else { return };

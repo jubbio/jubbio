@@ -36,7 +36,6 @@ pub(crate) struct GifSection {
     epoch: u64,
     scroll: ScrollHandle,
     hover: Option<String>,
-    sending: bool,
 }
 
 struct Cell {
@@ -84,7 +83,6 @@ impl GifSection {
             epoch: 0,
             scroll: ScrollHandle::new(),
             hover: None,
-            sending: false,
         }
     }
 }
@@ -229,58 +227,27 @@ impl HomeView {
     }
 
     fn gif_send(&mut self, url: String, width: i64, height: i64, id: String, cx: &mut Context<Self>) {
-        let Some(picker) = self.message_ui.emoji_picker.as_mut() else { return };
-        if picker.gif.sending {
-            return;
-        }
-        picker.gif.sending = true;
+        let Some(picker) = self.message_ui.emoji_picker.as_ref() else { return };
         let (guild, channel, query) = (picker.guild.clone(), picker.channel.clone(), picker.gif.query.clone());
-        if !self
-            .open_scope()
-            .is_some_and(|(open_guild, open_channel)| open_guild == guild && open_channel == channel)
-        {
+        if self.open_scope().as_ref() != Some(&(guild.clone(), channel.clone())) {
             self.message_ui.emoji_picker = None;
             cx.notify();
             return;
         }
-        let reply_to_id = self.reply.take().map(|reply| reply.id);
-        // Web `handleGifSelectInternal`: the picker closes after the choice.
+        if self.editing.is_some() || self.composer_retry_remaining().is_some()
+            || self.message_ui.composer_sending.contains_key(&channel)
+            || !self.message_channel_permission(crate::chat::message_policy::SEND_MESSAGES)
+            || !self.guard_message_moderation(guild.as_deref(), cx)
+        {
+            return;
+        }
         self.message_ui.emoji_picker = None;
-        let generation = self.realtime.generation;
-        self.run_in_background(
-            move |api| {
-                let scope = match &guild {
-                    Some(guild) => crate::app_api::ChatScope::Guild { guild_id: guild, channel_id: &channel },
-                    None => crate::app_api::ChatScope::Dm { channel_id: &channel },
-                };
-                let response = api.post_message(
-                    scope,
-                    &crate::app_api::OutgoingMessage {
-                        reply_to_id,
-                        gif: Some(serde_json::json!({
-                            "url": url, "width": width, "height": height, "filename": format!("{id}.gif"),
-                        })),
-                        ..Default::default()
-                    },
-                )?;
-                let _ = crate::rest::tenor::register_share(&api, &id, (!query.is_empty()).then_some(query.as_str()));
-                Ok(response)
-            },
-            move |this, result, cx| {
-                if this.realtime.generation != generation {
-                    return;
-                }
-                match result {
-                    Ok(response) if response.get("id").is_some() => {
-                        this.apply(vec![crate::gateway::parse_event("message_created", response)], cx);
-                    }
-                    Ok(_) => {}
-                    Err(error) => eprintln!("gif send failed: {}", error.message),
-                }
-            },
-            cx,
-        );
-        cx.notify();
+        let draft = crate::chat::composer::PendingSend {
+            reply: self.reply.take(),
+            gif: Some(crate::chat::composer::PendingGif { id, query, url, width, height }),
+            ..crate::chat::composer::PendingSend::new()
+        };
+        self.send_chat_draft(guild, channel, draft, cx);
     }
 
     #[allow(clippy::too_many_arguments)]

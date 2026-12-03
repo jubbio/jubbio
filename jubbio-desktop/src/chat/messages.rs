@@ -10,6 +10,7 @@
 //! - Skeleton loading state
 //! - System message rendering
 use crate::app_api::Message;
+use super::{composer::PendingMessage, message_policy::message_order_key};
 use crate::chat::emoji::{self, Segment};
 use crate::chat::text::{self, Mentions};
 use crate::home::HomeView;
@@ -118,6 +119,7 @@ enum ChatItem {
     System(usize),
     /// A real message. `grouped` collapses the avatar/header for a same-author follow-up.
     Message { index: usize, grouped: bool, group_gap: bool },
+    Pending { draft: Rc<PendingMessage>, grouped: bool, group_gap: bool },
 }
 
 impl ChatItem {
@@ -142,13 +144,19 @@ impl ChatRows {
         self.items.len()
     }
 
-    fn message_id(&self, item: &ChatItem) -> Option<&str> {
-        item.message_index().map(|index| self.messages[index].id.as_str())
+    fn message_id<'a>(&'a self, item: &'a ChatItem) -> Option<&'a str> {
+        match item {
+            ChatItem::Pending { draft, .. } => Some(&draft.message.id),
+            _ => item.message_index().map(|index| self.messages[index].id.as_str()),
+        }
     }
 
     /// Whether the row was written by `me`. The gateway may send `author_id` as a float number
     /// (or omit it), so the nested `author.id` integer is the reliable fallback.
     fn is_by(&self, item: &ChatItem, me: &str) -> bool {
+        if let ChatItem::Pending { draft, .. } = item {
+            return draft.message.author_id == me;
+        }
         item.message_index().is_some_and(|index| {
             let message = &self.messages[index];
             message.author_id == me || message.author.as_ref().is_some_and(|author| author.id.to_string() == me)
@@ -164,6 +172,7 @@ pub(crate) struct ChatHistory {
 
 struct CachedChatLayout {
     items: Rc<[ChatItem]>,
+    pending: Vec<Rc<PendingMessage>>,
     has_more: bool,
     first_unread: Option<String>,
     language: &'static str,
@@ -195,20 +204,22 @@ impl ChatHistory {
         Rc::make_mut(&mut self.messages)
     }
 
-    pub(crate) fn chat_rows(&self, meta: &ChatMeta) -> ChatRows {
-        self.chat_rows_at(meta, chrono::Local::now(), crate::i18n::language())
+    pub(crate) fn chat_rows(&self, meta: &ChatMeta, pending: &[Rc<PendingMessage>]) -> ChatRows {
+        self.chat_rows_at(meta, pending, chrono::Local::now(), crate::i18n::language())
     }
 
     #[cfg(debug_assertions)]
     pub(crate) fn preview_rows(self) -> ChatRows {
-        let (items, _) = HomeView::build_chat_items(&self.messages, chrono::Local::now());
+        let (items, _) = HomeView::build_chat_items(&self.messages, &[], chrono::Local::now());
         ChatRows { items: items.into(), messages: self.messages, loading_older: false }
     }
 
-    fn chat_rows_at(&self, meta: &ChatMeta, now: chrono::DateTime<chrono::Local>, language: &'static str) -> ChatRows {
+    fn chat_rows_at(&self, meta: &ChatMeta, pending: &[Rc<PendingMessage>], now: chrono::DateTime<chrono::Local>, language: &'static str) -> ChatRows {
         let mut layout = self.layout.borrow_mut();
         let items = if let Some(cached) = layout.as_ref().filter(|cached| {
             cached.has_more == meta.has_more
+                && cached.pending.len() == pending.len()
+                && cached.pending.iter().zip(pending).all(|(before, after)| Rc::ptr_eq(before, after))
                 && cached.first_unread == meta.first_unread
                 && cached.language == language
                 && cached.created_at.date_naive() == now.date_naive()
@@ -218,10 +229,11 @@ impl ChatHistory {
         }) {
             cached.items.clone()
         } else {
-            let (items, expires_at) = HomeView::build_chat_items(&self.messages, now);
+            let (items, expires_at) = HomeView::build_chat_items(&self.messages, pending, now);
             let items = Rc::from(HomeView::with_chat_list_markers(items, &self.messages, meta));
             *layout = Some(CachedChatLayout {
                 items: Rc::clone(&items),
+                pending: pending.to_vec(),
                 has_more: meta.has_more,
                 first_unread: meta.first_unread.clone(),
                 language,
@@ -2577,6 +2589,10 @@ impl HomeView {
     /// Renders a single message row with avatar, header, content, and hover actions.
     /// `grouped` collapses the avatar/header for a same-author follow-up message.
     pub(crate) fn message_row(&mut self, message: &Message, grouped: bool, cx: &mut Context<Self>) -> AnyElement {
+        self.message_row_with_pending(message, grouped, None, cx)
+    }
+
+    fn message_row_with_pending(&mut self, message: &Message, grouped: bool, pending_files: Option<&[String]>, cx: &mut Context<Self>) -> AnyElement {
         let author = message.author.clone().unwrap_or_default();
         let display = author
             .display_name
@@ -2611,6 +2627,14 @@ impl HomeView {
             return self.interaction_card(message, &display, cx);
         }
         let mut body = self.message_body(message, cx);
+        if let Some(files) = pending_files {
+            body = body.children(files.iter().map(|name| {
+                div().mt(px(4.0)).flex().items_center().gap(px(6.0)).text_size(px(13.0))
+                    .text_color(Theme::text_secondary())
+                    .child(icon("icons/solar-file-bold-duotone.svg", 16.0, Theme::text_muted()))
+                    .child(SharedString::from(name.clone()))
+            }));
+        }
 
         let menu_message = message.clone();
         let msg_key = format!("msg-{}", message.id);
@@ -2622,7 +2646,7 @@ impl HomeView {
         // Hover actions toolbar (reply / edit / delete / more)
         // The 34px toolbar straddles the row's actual top edge without changing
         // message padding or reserving space in the row's layout.
-        let hover_toolbar = if !self.message_ui.read_only && !message.deferred && self.editing.as_deref() != Some(&message.id) && message.deleted_at.is_none() {
+        let hover_toolbar = if pending_files.is_none() && !self.message_ui.read_only && !message.deferred && self.editing.as_deref() != Some(&message.id) && message.deleted_at.is_none() {
             self.hover_actions(message, cx)
         } else { div().into_any_element() };
 
@@ -2645,7 +2669,7 @@ impl HomeView {
                         this.insert_composer_mention(author_id, window, cx);
                     }
                 }));
-            let block = !message.attachments.is_empty()
+            let block = pending_files.is_some() || !message.attachments.is_empty()
                 || message.embeds.as_array().is_some_and(|embeds| !embeds.is_empty())
                 || message.components.as_ref().is_some_and(|nodes| !nodes.is_empty())
                 || message.poll.as_ref().is_some_and(|poll| !poll.is_null());
@@ -2847,6 +2871,10 @@ impl HomeView {
                 .child(hover_toolbar)
         };
         
+        if pending_files.is_some() {
+            return row.opacity(0.7).into_any_element();
+        }
+
         // Pinned highlight (React: amber left border + faint amber wash on a pinned message).
         let editing = self.editing.as_deref() == Some(&message.id);
         let mentioned = self.data().is_some_and(|data| super::message_actions::mentions_user(message, data.me.id));
@@ -2929,16 +2957,37 @@ impl HomeView {
 
     fn build_chat_items(
         messages: &[Message],
+        pending: &[Rc<PendingMessage>],
         now: chrono::DateTime<chrono::Local>,
     ) -> (Vec<ChatItem>, Option<chrono::DateTime<chrono::FixedOffset>>) {
-        let mut items: Vec<ChatItem> = Vec::with_capacity(messages.len() + 8);
+        enum Source<'a> {
+            Confirmed(usize),
+            Pending(&'a Rc<PendingMessage>),
+        }
+
+        let mut confirmed = messages.iter().enumerate().peekable();
+        let mut pending = pending.iter().map(|draft| (message_order_key(&draft.message).0, draft)).collect::<Vec<_>>();
+        pending.sort_by_key(|(sent_at, _)| *sent_at);
+        let mut pending = pending.into_iter().peekable();
+        let mut items: Vec<ChatItem> = Vec::with_capacity(messages.len() + pending.len() + 8);
         let mut previous: Option<(String, Option<String>, i64, bool)> = None;
         let mut previous_date: Option<String> = None;
         let mut previous_day = None;
         let today = now.date_naive();
         let mut next_expiry = None;
 
-        for (index, message) in messages.iter().enumerate() {
+        loop {
+            let pending_first = pending.peek().is_some_and(|(sent_at, _)| {
+                confirmed.peek().is_none_or(|(_, next)| *sent_at < message_order_key(next).0)
+            });
+            let (source, message) = if pending_first {
+                let (_, draft) = pending.next().expect("peeked pending message");
+                (Source::Pending(draft), &draft.message)
+            } else if let Some((index, message)) = confirmed.next() {
+                (Source::Confirmed(index), message)
+            } else {
+                break;
+            };
             if let Some(expires_at) = message.expires_at.as_deref()
                 .and_then(|at| chrono::DateTime::parse_from_rfc3339(at).ok())
             {
@@ -2960,10 +3009,13 @@ impl HomeView {
                 previous_day = Some(day);
             }
             // System messages (join/leave/boost/pin) reset grouping and render inline.
-            if super::message_policy::system_message(message) {
-                items.push(ChatItem::System(index));
-                previous = None;
-                continue;
+            match source {
+                Source::Confirmed(index) if super::message_policy::system_message(message) => {
+                    items.push(ChatItem::System(index));
+                    previous = None;
+                    continue;
+                }
+                _ => {}
             }
 
             let when = time.map_or(0, |time| time.timestamp());
@@ -2987,10 +3039,9 @@ impl HomeView {
                 && message.reply_to.is_none();
             previous = Some((author, message.webhook_id.clone(), when, expires));
 
-            items.push(ChatItem::Message {
-                index,
-                grouped,
-                group_gap,
+            items.push(match source {
+                Source::Confirmed(index) => ChatItem::Message { index, grouped, group_gap },
+                Source::Pending(draft) => ChatItem::Pending { draft: draft.clone(), grouped, group_gap },
             });
         }
 
@@ -3045,6 +3096,9 @@ impl HomeView {
             ChatItem::Welcome => self.welcome_block(meta, cx),
             ChatItem::DateSeparator { date } => self.date_separator(date),
             ChatItem::NewMessages { date } => self.new_message_marker(date.as_deref()),
+            ChatItem::Pending { draft, grouped, group_gap } => {
+                self.chat_message_item(&draft.message, *grouped, *group_gap, Some(&draft.files), cx)
+            }
             ChatItem::System(index) => {
                 let message = &messages[*index];
                 div().id(SharedString::from(format!("system-message-{}", message.id))).group("system-message").relative()
@@ -3052,13 +3106,19 @@ impl HomeView {
                     .into_any_element()
             }
             ChatItem::Message { index, grouped, group_gap } => {
-                let message = &messages[*index];
-                let compact = self.data().is_some_and(|data| data.me.settings.pointer("/appearance/messageDensity").and_then(|value| value.as_str()) == Some("compact"));
-                // Padding is part of the virtual row's measured height; a root margin is not.
-                div().w_full().pt(px(if *group_gap && !compact { 8.0 } else { 0.0 }))
-                    .child(self.message_row(message, *grouped, cx)).into_any_element()
+                self.chat_message_item(&messages[*index], *grouped, *group_gap, None, cx)
             }
         }
+    }
+
+    fn chat_message_item(&mut self, message: &Message, grouped: bool, group_gap: bool,
+        pending_files: Option<&[String]>, cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let compact = self.data().is_some_and(|data| data.me.settings.pointer("/appearance/messageDensity")
+            .and_then(|value| value.as_str()) == Some("compact"));
+        // Padding is part of the virtual row's measured height.
+        div().w_full().pt(px(if group_gap && !compact { 8.0 } else { 0.0 }))
+            .child(self.message_row_with_pending(message, grouped, pending_files, cx)).into_any_element()
     }
 
     /// Reveal a message in either chat, fetching its surrounding history if needed.
@@ -3122,7 +3182,7 @@ impl HomeView {
                     this.toast(crate::auth::ToastKind::Error, &crate::i18n::tr("messageJump.notFound"), "", cx);
                     return;
                 }
-                page.messages.sort_by_key(|row| row.id.parse::<u64>().unwrap_or(0));
+                page.messages.sort_by_cached_key(message_order_key);
                 this.realtime.history_epoch = this.realtime.history_epoch.wrapping_add(1);
                 pagination.has_more = page.page_info.has_next;
                 pagination.oldest_cursor = (!page.page_info.next_cursor.is_empty()).then_some(page.page_info.next_cursor);
@@ -4176,6 +4236,12 @@ impl HomeView {
         let bar = self.compose_bar(cx);
         let composer_box = if self.attachment_preview_open() { div().into_any_element() } else { self.composer_box(bar, cx) };
         let failed_sends = self.failed_send_rows(cx);
+        let pending_without_history = if items.is_none() && self.can_read_chat_history() {
+            self.open_scope().and_then(|(_, channel)| self.message_ui.pending_messages.get(&channel))
+                .map(|pending| Self::build_chat_items(&[], pending, chrono::Local::now()).0)
+        } else {
+            None
+        };
         let dm_privacy = self.own_dm_privacy_banner(cx);
         let has_privacy_banner = dm_privacy.is_some();
         let around_history = self.server.as_ref().map(|s|s.pagination.around_history).or_else(||self.dm.as_ref().map(|s|s.pagination.around_history)).unwrap_or(false);
@@ -4273,6 +4339,13 @@ impl HomeView {
             .relative()
             .group("chat-body")
             .child(message_area)
+            .children(pending_without_history.into_iter().flatten().filter_map(|item| {
+                if let ChatItem::Pending { draft, grouped, group_gap } = item {
+                    Some(self.chat_message_item(&draft.message, grouped, group_gap, Some(&draft.files), cx))
+                } else {
+                    None
+                }
+            }))
             .children(failed_sends)
             .when(!typing.is_empty(), |body| body.child(self.typing_indicator_row(&typing, cx)))
             .child(
@@ -4359,7 +4432,7 @@ mod pagination_tests {
     #[test]
     fn same_day_has_one_leading_separator() {
         let messages = [msg("1", "2024-12-09T10:00:00Z"), msg("2", "2024-12-09T10:05:00Z")];
-        let (items, _) = HomeView::build_chat_items(&messages, chrono::Local::now());
+        let (items, _) = HomeView::build_chat_items(&messages, &[], chrono::Local::now());
         assert!(matches!(items.first(), Some(ChatItem::DateSeparator { .. })));
         assert_eq!(items.iter().filter(|item| matches!(item, ChatItem::DateSeparator { .. })).count(), 1);
     }
@@ -4372,7 +4445,7 @@ mod pagination_tests {
             msg("3", "invalid"),
             msg("4", "2024-12-09T10:05:00Z"),
         ];
-        let (items, _) = HomeView::build_chat_items(&messages, chrono::Local::now());
+        let (items, _) = HomeView::build_chat_items(&messages, &[], chrono::Local::now());
         let labels: Vec<_> = items.iter().filter_map(|item| match item {
             ChatItem::DateSeparator { date } => Some(date.as_str()),
             _ => None,
@@ -4389,7 +4462,7 @@ mod pagination_tests {
     fn has_more_hides_top_separator_and_welcome() {
         let messages = [msg("1", "2024-12-09T10:00:00Z"), msg("2", "2024-12-09T10:05:00Z")];
         let history = ChatHistory::from(Vec::from(messages));
-        let items = history.chat_rows(&meta(true, false)).items;
+        let items = history.chat_rows(&meta(true, false), &[]).items;
         assert!(!matches!(items.first(), Some(ChatItem::DateSeparator { .. })));
         assert!(!items.iter().any(|i| matches!(i, ChatItem::Welcome)));
     }
@@ -4399,9 +4472,9 @@ mod pagination_tests {
     fn loading_older_reuses_the_same_message_rows() {
         let messages = [msg("1", "2024-12-09T10:00:00Z")];
         let history = ChatHistory::from(Vec::from(messages));
-        let before = history.chat_rows(&meta(true, false));
-        let loading = history.chat_rows(&meta(true, true));
-        let after = history.chat_rows(&meta(true, false));
+        let before = history.chat_rows(&meta(true, false), &[]);
+        let loading = history.chat_rows(&meta(true, true), &[]);
+        let after = history.chat_rows(&meta(true, false), &[]);
         assert!(Rc::ptr_eq(&before.items, &loading.items));
         assert!(Rc::ptr_eq(&loading.items, &after.items));
         assert!(loading.loading_older);
@@ -4414,7 +4487,7 @@ mod pagination_tests {
     fn oldest_page_shows_welcome_at_top() {
         let messages = [msg("1", "2024-12-09T10:00:00Z"), msg("2", "2024-12-09T10:05:00Z")];
         let history = ChatHistory::from(Vec::from(messages));
-        let items = history.chat_rows(&meta(false, false)).items;
+        let items = history.chat_rows(&meta(false, false), &[]).items;
         assert!(matches!(items.first(), Some(ChatItem::Welcome)));
         assert!(matches!(items.get(1), Some(ChatItem::DateSeparator { .. })));
     }
@@ -4430,6 +4503,7 @@ mod pagination_tests {
         };
         let (items, _) = HomeView::build_chat_items(
             &[row("1", 7, "2024-12-09T10:00:00Z"), row("2", 8, "2024-12-09T10:01:00Z"), row("3", 8, "2024-12-09T10:02:00Z")],
+            &[],
             chrono::Local::now(),
         );
         let grouped: Vec<bool> = items
@@ -4443,6 +4517,28 @@ mod pagination_tests {
     }
 
     #[test]
+    fn pending_rows_group_at_their_local_send_time() {
+        let incoming = Message { author_id: "2".into(), ..msg("3", "2026-11-29T11:00:02Z") };
+        let history = ChatHistory::from(vec![msg("1", "2026-11-29T11:00:00Z"), incoming]);
+        let pending = |id: &str, time: &str, reply_to| Rc::new(super::PendingMessage {
+            nonce: id.into(),
+            message: Message { reply_to, ..msg(id, time) },
+            files: Vec::new(),
+        });
+        let pending = [
+            pending("pending-a", "2026-11-29T11:00:01Z", None),
+            pending("pending-b", "2026-11-29T11:00:03Z", None),
+            pending("pending-c", "2026-11-29T11:00:04Z", Some(serde_json::json!({"id": "1"}))),
+        ];
+        let rows = history.chat_rows(&meta(true, false), &pending);
+        let ids = rows.items.iter().filter_map(|item| rows.message_id(item)).collect::<Vec<_>>();
+        assert_eq!(ids, ["1", "pending-a", "3", "pending-b", "pending-c"]);
+        assert!(matches!(rows.items[1], ChatItem::Pending { grouped: true, group_gap: false, .. }));
+        assert!(matches!(rows.items[3], ChatItem::Pending { grouped: false, group_gap: true, .. }));
+        assert!(matches!(rows.items[4], ChatItem::Pending { grouped: false, group_gap: true, .. }));
+    }
+
+    #[test]
     fn cache_reuses_rows_until_expiry_edit_or_marker_change() {
         let at = |text| chrono::DateTime::parse_from_rfc3339(text).unwrap().with_timezone(&chrono::Local);
         let now = at("2026-11-29T12:00:00Z");
@@ -4451,23 +4547,23 @@ mod pagination_tests {
             msg("2", "2026-11-29T11:01:00Z"),
         ]);
         let meta = meta(true, false);
-        let old = history.chat_rows_at(&meta, now, "en");
-        let unchanged = history.chat_rows_at(&meta, now + chrono::TimeDelta::seconds(1), "en");
+        let old = history.chat_rows_at(&meta, &[], now, "en");
+        let unchanged = history.chat_rows_at(&meta, &[], now + chrono::TimeDelta::seconds(1), "en");
         assert!(Rc::ptr_eq(&old.items, &unchanged.items));
         assert!(Rc::ptr_eq(&old.messages, &unchanged.messages));
         let expired_at = at("2026-11-29T12:00:02Z");
-        let expired = history.chat_rows_at(&meta, expired_at, "en");
+        let expired = history.chat_rows_at(&meta, &[], expired_at, "en");
         assert_eq!(expired.len(), 1);
         assert_eq!(expired.message_id(&expired.items[0]), Some("2"));
         assert_eq!(old.len(), 2);
 
         history.edit()[1].content = "edited".into();
-        let edited = history.chat_rows_at(&meta, expired_at, "en");
+        let edited = history.chat_rows_at(&meta, &[], expired_at, "en");
         assert!(!Rc::ptr_eq(&expired.items, &edited.items));
         assert_eq!(edited.messages[1].content, "edited");
         assert!(expired.messages[1].content.is_empty());
 
-        let marked = history.chat_rows_at(&ChatMeta { first_unread: Some("2".into()), ..meta }, expired_at, "en");
+        let marked = history.chat_rows_at(&ChatMeta { first_unread: Some("2".into()), ..meta }, &[], expired_at, "en");
         assert!(matches!(marked.items[0], ChatItem::NewMessages { .. }));
     }
 
@@ -4477,10 +4573,10 @@ mod pagination_tests {
         let meta = meta(true, false);
         let mut pagination = crate::home::Pagination::default();
         let list = gpui::ListState::new(0, gpui::ListAlignment::Bottom, gpui::px(0.0));
-        HomeView::sync_chat_list(&history.chat_rows(&meta), Some("1"), &mut pagination, &list);
+        HomeView::sync_chat_list(&history.chat_rows(&meta, &[]), Some("1"), &mut pagination, &list);
         list.scroll_to(gpui::ListOffset { item_ix: 1, offset_in_item: gpui::px(12.0) });
         history.edit().insert(0, msg("1", "2026-11-29T11:00:00Z"));
-        let rows = history.chat_rows(&meta);
+        let rows = history.chat_rows(&meta, &[]);
         HomeView::sync_chat_list(&rows, Some("1"), &mut pagination, &list);
         let anchor = list.logical_scroll_top();
         assert_eq!(rows.message_id(&rows.items[anchor.item_ix]), Some("3"));
@@ -4492,11 +4588,11 @@ mod pagination_tests {
         let mut history = ChatHistory::from(vec![msg("2", "2026-11-29T11:01:00Z"), msg("3", "2026-11-29T11:02:00Z")]);
         let mut pagination = crate::home::Pagination::default();
         let list = gpui::ListState::new(0, gpui::ListAlignment::Bottom, gpui::px(0.0));
-        HomeView::sync_chat_list(&history.chat_rows(&meta(true, false)), Some("1"), &mut pagination, &list);
+        HomeView::sync_chat_list(&history.chat_rows(&meta(true, false), &[]), Some("1"), &mut pagination, &list);
         list.scroll_to(gpui::ListOffset { item_ix: 1, offset_in_item: gpui::px(12.0) });
         for metadata in [meta(true, true), meta(true, false), meta(true, true), meta(false, false)] {
             if !metadata.has_more { history.edit().insert(0, msg("1", "2026-11-29T11:00:00Z")); }
-            let rows = history.chat_rows(&metadata);
+            let rows = history.chat_rows(&metadata, &[]);
             HomeView::sync_chat_list(&rows, Some("1"), &mut pagination, &list);
             let anchor = list.logical_scroll_top();
             assert_eq!(rows.message_id(&rows.items[anchor.item_ix]), Some("3"));
@@ -4509,11 +4605,11 @@ mod pagination_tests {
         let mut history = ChatHistory::from(vec![msg("2", "2026-11-29T11:01:00Z"), msg("3", "2026-11-29T11:02:00Z")]);
         let mut pagination = crate::home::Pagination::default();
         let list = gpui::ListState::new(0, gpui::ListAlignment::Bottom, gpui::px(0.0));
-        HomeView::sync_chat_list(&history.chat_rows(&meta(true, false)), Some("1"), &mut pagination, &list);
+        HomeView::sync_chat_list(&history.chat_rows(&meta(true, false), &[]), Some("1"), &mut pagination, &list);
         list.scroll_to(gpui::ListOffset { item_ix: 0, offset_in_item: gpui::px(7.0) });
         history.edit().insert(0, msg("1", "2026-11-29T11:00:00Z"));
         history.edit().push(msg("4", "2026-11-29T11:03:00Z"));
-        let rows = history.chat_rows(&meta(true, false));
+        let rows = history.chat_rows(&meta(true, false), &[]);
         HomeView::sync_chat_list(&rows, Some("1"), &mut pagination, &list);
         assert!(list.is_at_bottom(gpui::px(0.0)));
         assert_eq!(list.item_count(), rows.len());
@@ -4526,17 +4622,17 @@ mod pagination_tests {
         pagination.has_more = true;
         pagination.oldest_cursor = Some("101".into());
         let list = gpui::ListState::new(0, gpui::ListAlignment::Bottom, gpui::px(0.0));
-        HomeView::sync_chat_list(&history.chat_rows(&meta(true, false)), Some("1"), &mut pagination, &list);
+        HomeView::sync_chat_list(&history.chat_rows(&meta(true, false), &[]), Some("1"), &mut pagination, &list);
         for start in [51, 1] {
             let visible_message = history[0].id.clone();
             list.scroll_to(gpui::ListOffset { item_ix: 0, offset_in_item: gpui::px(7.0) });
-            HomeView::sync_chat_list(&history.chat_rows(&meta(true, true)), Some("1"), &mut pagination, &list);
+            HomeView::sync_chat_list(&history.chat_rows(&meta(true, true), &[]), Some("1"), &mut pagination, &list);
             // More upward wheel input arrives while the HTTP request is still in flight.
             // This must remain a real message, never a transient loading row.
             list.scroll_to(gpui::ListOffset { item_ix: 0, offset_in_item: gpui::px(0.0) });
             let older = (start..start + 50).map(|id| msg(&id.to_string(), "2026-11-29T11:00:00Z"));
             history.edit().splice(0..0, older);
-            let rows = history.chat_rows(&meta(true, false));
+            let rows = history.chat_rows(&meta(true, false), &[]);
             HomeView::sync_chat_list(&rows, Some("1"), &mut pagination, &list);
             let anchor = list.logical_scroll_top();
             assert_eq!(rows.message_id(&rows.items[anchor.item_ix]), Some(visible_message.as_str()));

@@ -16,6 +16,7 @@ use gpui::{
     MouseButton, ObjectFit, Render, Rgba, ScrollHandle, SharedString, Window,
 };
 use std::collections::{HashMap, HashSet};
+use std::rc::Rc;
 use std::time::Instant;
 
 pub struct HomeData {
@@ -399,9 +400,14 @@ fn load_home(user: Option<i64>) -> Result<HomeData, RestoreError> {
 
 fn first_unread_in_page(rows: &[Message], after: Option<Option<u64>>) -> Option<&str> {
     let after = after?;
-    rows.iter().find(|message| {
-        message.id.parse::<u64>().is_ok_and(|id| after.is_none_or(|last| id > last))
-    }).map(|message| message.id.as_str())
+    rows.iter().filter_map(|message| {
+        let id = message.id.parse::<u64>().ok()?;
+        after.is_none_or(|last| id > last).then_some((id, message.id.as_str()))
+    }).min_by_key(|&(id, _)| id).map(|(_, id)| id)
+}
+
+fn latest_ack_id(rows: &[Message]) -> Option<String> {
+    rows.iter().max_by_key(|row| row.id.parse::<u64>().unwrap_or_default()).map(|row| row.id.clone())
 }
 
 pub fn load_data(session: crate::C, me: CurrentUser) -> Result<HomeData, RestoreError> {
@@ -795,7 +801,7 @@ impl HomeView {
         cx.notify();
     }
 
-    /// Posts the composer's text to the open channel or conversation, then reloads its messages.
+    /// Posts the composer's draft and shows a local row until the server confirms it.
     pub(crate) fn send(&mut self, cx: &mut Context<Self>) {
         if self.composer_is_restricted() || self.composer_retry_remaining().is_some()
             || !self.message_channel_permission(crate::chat::message_policy::SEND_MESSAGES) {
@@ -812,8 +818,7 @@ impl HomeView {
         }
         let Some((guild, channel)) = self.open_scope() else { return };
         if self.message_ui.composer_sending.contains_key(&channel) { return; }
-        // From the attachment preview the files stay (and the preview stays open, with progress) until the
-        // send succeeds — React clears the attachments only then; a failure leaves them to try again.
+        // Keep the preview visible with upload progress until the request settles.
         let from_preview = self.editing.is_none() && self.preview_open_for(&channel)
             && self.composer_attachments.get(&channel).is_some_and(|files| !files.is_empty());
         let files = if self.editing.is_some() { Vec::new() }
@@ -834,6 +839,9 @@ impl HomeView {
         }
         self.last_typing_sent = None;
         let expiry = if editing.is_none() { self.composer_expiry() } else { (None, None) };
+        if editing.is_none() && !from_preview {
+            self.clear_composer_expiry();
+        }
         let mention_here = std::mem::take(&mut self.message_ui.composer_mention_here)
             && self.message_channel_permission(524288) && text.split_whitespace().any(|word| word == "@here");
         let mention_everyone = std::mem::take(&mut self.message_ui.composer_mention_everyone)
@@ -844,21 +852,43 @@ impl HomeView {
             ..Default::default()
         });
         let draft = crate::chat::composer::PendingSend {
-            id: crate::navigation::next_request_epoch(), text, content, files, filenames,
-            reply, editing, expiry, nonce: format!("{:032x}", rand::random::<u128>()),
-            direct: Default::default(), mentions,
+            text, content, files, filenames, reply, editing, expiry, mentions,
+            ..crate::chat::composer::PendingSend::new()
         };
         self.send_chat_draft(guild, channel, draft, cx);
     }
 
     pub(crate) fn send_chat_draft(&mut self, guild: Option<String>, channel: String, draft: crate::chat::composer::PendingSend, cx: &mut Context<Self>) {
         if !self.guard_message_moderation(guild.as_deref(), cx) { return; }
-        let Some(session) = self.data().map(|data| data.session.clone()) else { return };
-        let crate::chat::composer::PendingSend { content, files, filenames, editing, expiry, nonce, direct, mentions, .. } = draft.clone();
+        let Some(data) = self.data() else { return };
+        let session = data.session.clone();
+        let retrying = self.message_ui.failed_sends.get(&channel)
+            .is_some_and(|rows| rows.iter().any(|failed| failed.id == draft.id));
+        let preview = (!retrying && draft.editing.is_none())
+            .then(|| Rc::new(draft.preview(&data.me, &channel, guild.as_deref())));
+        let crate::chat::composer::PendingSend { content, files, filenames, editing, expiry, nonce, direct, mentions, gif, .. } = draft.clone();
+        let gif_share_session = gif.is_some().then(|| session.clone());
         let reply_to_id = draft.reply.as_ref().map(|reply| reply.id.clone());
         let progress = (!files.is_empty()).then(|| std::sync::Arc::new(std::sync::atomic::AtomicU8::new(0)));
-        self.message_ui.composer_sending.insert(channel.clone(), progress.clone());
-        self.message_ui.pending_receipts.insert(channel.clone(), (nonce.clone(), false));
+        let blocks_composer = editing.is_some() || progress.is_some();
+        if blocks_composer {
+            self.message_ui.composer_sending.insert(channel.clone(), progress.clone());
+        }
+        if retrying { self.message_ui.retrying_failed_sends.insert(draft.id); }
+        if draft.editing.is_none() {
+            self.message_ui.pending_receipts.insert((channel.clone(), nonce.clone()), false);
+        }
+        if let Some(preview) = preview {
+            self.message_ui.pending_messages.entry(channel.clone()).or_default().push(preview);
+            if self.open_scope().is_some_and(|(_, open)| open == channel) {
+                if let Some(state) = self.server.as_ref() {
+                    state.messages_list.scroll_to_bottom();
+                } else if let Some(state) = self.dm.as_ref() {
+                    state.messages_list.scroll_to_bottom();
+                }
+            }
+        }
+        cx.notify();
         let sent_expiry = expiry.clone();
         let sent_channel = channel.clone();
         let sent_guild = guild.clone();
@@ -913,8 +943,11 @@ impl HomeView {
                         expires_in_seconds: expiry.0,
                         expires_at: expiry.1,
                         nonce: Some(nonce),
+                        gif: gif.map(|gif| serde_json::json!({
+                            "url": gif.url, "width": gif.width, "height": gif.height,
+                            "filename": format!("{}.gif", gif.id),
+                        })),
                         mentions,
-                        ..Default::default()
                     },
                 ),
             }
@@ -943,10 +976,22 @@ impl HomeView {
                 if this.realtime.generation != generation {
                     return;
                 }
-                this.message_ui.composer_sending.remove(&sent_channel);
-                let from_preview = this.message_ui.preview_sends.remove(&sent_channel);
-                let acknowledged = this.message_ui.pending_receipts.remove(&sent_channel).is_some_and(|(_, received)| received);
-                let response = match result {
+                if blocks_composer {
+                    this.message_ui.composer_sending.remove(&sent_channel);
+                }
+                let from_preview = blocks_composer && this.message_ui.preview_sends.remove(&sent_channel);
+                if from_preview {
+                    this.finish_preview_send(&sent_channel, &draft.files, cx);
+                    if this.open_scope().as_ref() == Some(&(sent_guild.clone(), sent_channel.clone()))
+                        && this.composer_expiry() == sent_expiry {
+                        this.clear_composer_expiry();
+                    }
+                }
+                let acknowledged = this.message_ui.pending_receipts
+                    .remove(&(sent_channel.clone(), draft.nonce.clone())).unwrap_or(false);
+                this.remove_pending_message(&sent_channel, &draft.nonce);
+                this.message_ui.retrying_failed_sends.remove(&draft.id);
+                let mut response = match result {
                     Ok(response) => response,
                     Err(_) if acknowledged => serde_json::Value::Null,
                     Err(error) => {
@@ -956,7 +1001,7 @@ impl HomeView {
                         if let Some(delay) = error.retry_after {
                             this.start_composer_retry(sent_channel.clone(), delay, cx);
                         }
-                        if draft.editing.is_some() && this.open_scope().is_some_and(|(_, channel)| channel == sent_channel)
+                        if !retrying && draft.editing.is_some() && this.open_scope().is_some_and(|(_, channel)| channel == sent_channel)
                             && this.composer.read(cx).text().is_empty() {
                             this.composer.update(cx, |input, cx| input.set_text(&draft.text, cx));
                             this.reply = draft.reply;
@@ -965,7 +1010,7 @@ impl HomeView {
                                 && draft.text.split_whitespace().any(|word| word == "@here");
                             this.message_ui.composer_mention_everyone = draft.mentions.is_some()
                                 && draft.text.split_whitespace().any(|word| word == "@everyone");
-                        } else if !from_preview {
+                        } else if !retrying {
                             this.message_ui.failed_sends.entry(sent_channel.clone()).or_default().push(draft);
                         }
                         if error.retry_after.is_none() {
@@ -976,30 +1021,59 @@ impl HomeView {
                         return;
                     }
                 };
+                if retrying { this.take_failed_send(&sent_channel, draft.id); }
                 this.release_clipboard_attachments(&draft.files);
-                if from_preview { this.finish_preview_send(&sent_channel, true, cx); }
                 for path in &draft.files {
                     this.message_ui.attachment_names.remove(&(sent_channel.clone(), path.clone()));
                 }
-                if this.open_scope().as_ref() == Some(&(sent_guild.clone(), sent_channel.clone()))
-                    && this.composer_expiry() == sent_expiry
-                {
-                    this.clear_composer_expiry();
-                }
-                if response.get("id").is_some() {
-                    if let (Some(guild), Some(message)) = (sent_guild, crate::wire::id(&response["id"])) {
-                        this.record_sidebar_onboarding_activity(guild, &sent_channel, Some(message), cx);
+                let confirmed_id = crate::wire::id(&response["id"]).filter(|id| !id.is_empty());
+                let confirmed = acknowledged || confirmed_id.is_some();
+                if let Some(message) = confirmed_id {
+                    if draft.editing.is_none() {
+                        response["nonce"] = draft.nonce.clone().into();
+                    }
+                    if crate::wire::id(&response["author_id"]).is_none_or(|id| id.is_empty()) {
+                        if let Some(data) = this.data() {
+                            response["author_id"] = data.me.id.into();
+                            if !response["author"].is_object() {
+                                response["author"] = serde_json::json!({
+                                    "id": data.me.id, "username": data.me.username,
+                                    "display_name": data.me.display_name, "avatar_url": data.me.avatar_url,
+                                });
+                            }
+                        }
+                    }
+                    if crate::wire::id(&response["channel_id"]).is_none_or(|id| id.is_empty()) {
+                        response["channel_id"] = sent_channel.clone().into();
+                    }
+                    if let Some(guild) = &sent_guild {
+                        if crate::wire::id(&response["guild_id"]).is_none_or(|id| id.is_empty()) {
+                            response["guild_id"] = guild.clone().into();
+                        }
+                        this.record_sidebar_onboarding_activity(guild.clone(), &sent_channel, Some(message), cx);
                     }
                     this.apply(vec![crate::gateway::parse_event("message_created", response)], cx);
                 }
-                if this.realtime.status == crate::gateway::ConnectionStatus::Connected {
+                if let (Some(session), Some(gif)) = (gif_share_session, draft.gif) {
+                    cx.background_spawn(async move {
+                        if let Ok(api) = AppApi::for_session(session, 0) {
+                            let query = (!gif.query.is_empty()).then_some(gif.query.as_str());
+                            let _ = crate::rest::tenor::register_share(&api, &gif.id, query);
+                        }
+                    }).detach();
+                }
+                cx.notify();
+                if confirmed || this.realtime.status == crate::gateway::ConnectionStatus::Connected {
                     return;
                 }
                 // Only a disconnected transport needs a history fallback.
+                if this.open_scope().as_ref() != Some(&(sent_guild, sent_channel.clone())) {
+                    return;
+                }
                 if this.server.as_ref().and_then(|state| state.channel.as_deref()) == Some(sent_channel.as_str()) {
-                    this.open_channel(sent_channel, cx);
+                    this.load_channel_messages(sent_channel, cx);
                 } else if let Some(index) = this.dm.as_ref().map(|state| state.index) {
-                    this.open_dm(index, cx);
+                    this.open_dm_history(index, true, cx);
                 }
             });
         })
@@ -1104,7 +1178,7 @@ impl HomeView {
                         state.pagination.last_first_index = 0;
                         state.pagination.last_item_count = 0;
                         let mut rows = page.messages;
-                        rows.sort_by_key(|row| row.id.parse::<u64>().unwrap_or(0));
+                        rows.sort_by_cached_key(crate::chat::message_policy::message_order_key);
                         if let Some(marker) = first_unread_in_page(&rows, unread_after) {
                             this.stores.mark_new_messages(&target_channel, marker);
                         }
@@ -1114,7 +1188,7 @@ impl HomeView {
                 };
                 state.scroll.scroll_to_bottom();
                 let latest = match &state.messages {
-                    Fetch::Ready(rows) => rows.last().map(|row| row.id.clone()),
+                    Fetch::Ready(rows) => latest_ack_id(rows),
                     _ => None,
                 };
                 if let Some(latest) = latest {
@@ -1361,7 +1435,7 @@ impl HomeView {
                         state.pagination.last_item_count = 0;
                         let mut rows = page.messages;
                         // oldest first, like the chat shows them
-                        rows.sort_by_key(|row| row.id.parse::<u64>().unwrap_or(0));
+                        rows.sort_by_cached_key(crate::chat::message_policy::message_order_key);
                         if let Some(marker) = first_unread_in_page(&rows, unread_after) {
                             this.stores.mark_new_messages(&channel, marker);
                         }
@@ -1371,7 +1445,7 @@ impl HomeView {
                 };
                 state.scroll.scroll_to_bottom();
                 let latest = match &state.messages {
-                    Fetch::Ready(rows) => rows.last().map(|row| row.id.clone()),
+                    Fetch::Ready(rows) => latest_ack_id(rows),
                     _ => None,
                 };
                 if let Some(latest) = latest {
@@ -1558,9 +1632,14 @@ impl HomeView {
         if older.is_empty() {
             return;
         }
-        older.sort_by_key(|row| row.id.parse::<u64>().unwrap_or(0));
+        use crate::chat::message_policy::message_order_key;
+        older.sort_by_cached_key(message_order_key);
         let current = current.edit();
+        let overlaps = older.last().zip(current.first()).is_some_and(|(older, first)| {
+            message_order_key(older) > message_order_key(first)
+        });
         older.append(current);
+        if overlaps { older.sort_by_cached_key(message_order_key); }
         *current = older;
     }
 
@@ -3061,7 +3140,9 @@ impl HomeView {
                                     let list_state = state.messages_list.clone();
                                     match &state.messages {
                                         Fetch::Ready(rows) => {
-                                            let items = rows.chat_rows(&meta);
+                                            let pending = self.message_ui.pending_messages.get(&header.channel_id)
+                                                .map_or(&[][..], Vec::as_slice);
+                                            let items = rows.chat_rows(&meta, pending);
                                             Self::sync_chat_list(&items, own.as_deref(), &mut state.pagination, &list_state);
                                             let wants = Self::near_top_wants_older(&state.pagination, &list_state);
                                             (list_state, Some(items), None, wants)

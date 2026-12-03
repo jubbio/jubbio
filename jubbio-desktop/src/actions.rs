@@ -228,10 +228,9 @@ impl HomeView {
     pub fn on_composer_edited(&mut self, cx: &mut Context<Self>) {
         self.reset_composer_autocomplete();
         self.refresh_composer_commands(cx);
-        if !self.composer.read(cx).text().split_whitespace().any(|word| word == "@here") {
-            self.message_ui.composer_mention_here = false;
-            self.message_ui.composer_mention_everyone = false;
-        }
+        let text = self.composer.read(cx).text();
+        self.message_ui.composer_mention_here &= text.split_whitespace().any(|word| word == "@here");
+        self.message_ui.composer_mention_everyone &= text.split_whitespace().any(|word| word == "@everyone");
         if self.editing.is_some() {
             return;
         }
