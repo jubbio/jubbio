@@ -134,7 +134,7 @@ impl WindowsWindowInner {
             WM_SETTINGCHANGE => self.handle_system_settings_changed(handle, wparam, lparam),
             WM_INPUTLANGCHANGE => self.handle_input_language_changed(),
             WM_SHOWWINDOW => self.handle_window_visibility_changed(handle, wparam),
-            WM_GPUI_CURSOR_STYLE_CHANGED => self.handle_cursor_changed(lparam),
+            WM_GPUI_CURSOR_STYLE_CHANGED => self.handle_cursor_changed(handle, lparam),
             WM_GPUI_FORCE_UPDATE_WINDOW => self.draw_window(handle, true),
             WM_GPUI_GPU_DEVICE_LOST => self.handle_device_lost(lparam),
             _ => None,
@@ -1082,18 +1082,31 @@ impl WindowsWindowInner {
         None
     }
 
-    fn handle_cursor_changed(&self, lparam: LPARAM) -> Option<isize> {
-        let mut state = self.state.borrow_mut();
-        let had_cursor = state.current_cursor.is_some();
-
-        state.current_cursor = if lparam.0 == 0 {
-            None
-        } else {
-            Some(HCURSOR(lparam.0 as _))
+    fn handle_cursor_changed(&self, handle: HWND, lparam: LPARAM) -> Option<isize> {
+        let cursor = (lparam.0 != 0).then_some(HCURSOR(lparam.0 as _));
+        let hovered = {
+            let mut state = self.state.borrow_mut();
+            state.current_cursor = cursor;
+            state.hovered
         };
 
-        if had_cursor != state.current_cursor.is_some() {
-            unsafe { SetCursor(state.current_cursor) };
+        // Capture suppresses WM_SETCURSOR, so apply changes here during a drag.
+        // This message is broadcast to all GPUI windows. Only the window that owns
+        // the mouse may change the native cursor.
+        unsafe {
+            let capture = GetCapture();
+            if capture == handle {
+                SetCursor(cursor);
+            } else if capture.is_invalid() && hovered && IsWindowEnabled(handle).as_bool() {
+                let mut point = POINT::default();
+                if GetCursorPos(&mut point).is_ok() && WindowFromPoint(point) == handle {
+                    let position = u32::from(point.x as u16) | (u32::from(point.y as u16) << 16);
+                    let hit = SendMessageW(handle, WM_NCHITTEST, None, Some(LPARAM(position as isize)));
+                    if hit.0 == HTCLIENT as isize {
+                        SetCursor(cursor);
+                    }
+                }
+            }
         }
 
         Some(0)

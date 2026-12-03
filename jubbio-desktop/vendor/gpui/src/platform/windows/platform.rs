@@ -247,8 +247,10 @@ impl WindowsPlatform {
             .name("VSyncProvider".to_owned())
             .spawn(move || {
                 let vsync_provider = VSyncProvider::new();
+                let mut software_rendering = unsafe { directx_device.adapter.GetDesc1() }
+                    .is_ok_and(|desc| super::directx_devices::is_software_adapter(&desc));
                 loop {
-                    vsync_provider.wait_for_vsync();
+                    vsync_provider.wait_for_vsync(software_rendering);
                     if check_device_lost(&directx_device.device) {
                         handle_gpu_device_lost(
                             &mut directx_device,
@@ -257,6 +259,8 @@ impl WindowsPlatform {
                             &all_windows,
                             &text_system,
                         );
+                        software_rendering = unsafe { directx_device.adapter.GetDesc1() }
+                            .is_ok_and(|desc| super::directx_devices::is_software_adapter(&desc));
                     }
                     let Some(all_windows) = all_windows.upgrade() else {
                         break;

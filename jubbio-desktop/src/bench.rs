@@ -310,6 +310,23 @@ impl HomeView {
     pub(crate) fn bench_frame(&mut self, window: &mut gpui::Window) {
         let Some(bench) = self.bench.as_mut() else { return };
         let now = Instant::now();
+        if bench.last_frame.is_none() && bench.window_start == bench.started {
+            let viewport = window.viewport_size();
+            eprintln!(
+                "bench-session[{}] jubbio={} viewport_dip={}x{} scale={:.2}",
+                bench.page,
+                env!("CARGO_PKG_VERSION"),
+                f32::from(viewport.width),
+                f32::from(viewport.height),
+                window.scale_factor()
+            );
+            if let Some(gpu) = window.gpu_specs() {
+                eprintln!(
+                    "bench-gpu name={:?} software={} driver={:?} version={:?}",
+                    gpu.device_name, gpu.is_software_emulated, gpu.driver_name, gpu.driver_info
+                );
+            }
+        }
         if let Some(last) = bench.last_frame {
             bench.intervals.push(now.duration_since(last).as_secs_f32() * 1000.0);
         }

@@ -152,22 +152,16 @@ impl GPUState {
         };
 
         let vertex_shader = {
-            let source = shader_resources::RawShaderBytes::new(
-                shader_resources::ShaderModule::EmojiRasterization,
-                shader_resources::ShaderTarget::Vertex,
-            )?;
+            let source = shader_resources::ShaderModule::EmojiRasterization.bytes(shader_resources::ShaderTarget::Vertex);
             let mut shader = None;
-            unsafe { device.CreateVertexShader(source.as_bytes(), None, Some(&mut shader)) }?;
+            unsafe { device.CreateVertexShader(source, None, Some(&mut shader)) }?;
             shader.unwrap()
         };
 
         let pixel_shader = {
-            let source = shader_resources::RawShaderBytes::new(
-                shader_resources::ShaderModule::EmojiRasterization,
-                shader_resources::ShaderTarget::Fragment,
-            )?;
+            let source = shader_resources::ShaderModule::EmojiRasterization.bytes(shader_resources::ShaderTarget::Fragment);
             let mut shader = None;
-            unsafe { device.CreatePixelShader(source.as_bytes(), None, Some(&mut shader)) }?;
+            unsafe { device.CreatePixelShader(source, None, Some(&mut shader)) }?;
             shader.unwrap()
         };
 

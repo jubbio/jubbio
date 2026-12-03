@@ -255,8 +255,7 @@ mod windows {
     };
 
     pub(super) fn build() {
-        // Compile HLSL shaders
-        #[cfg(not(debug_assertions))]
+        // Embed the same optimized HLSL shaders in all Windows builds.
         compile_shaders();
 
         // Embed the Windows manifest and resource file
@@ -277,11 +276,16 @@ mod windows {
 
     /// You can set the `GPUI_FXC_PATH` environment variable to specify the path to the fxc.exe compiler.
     fn compile_shaders() {
-        let shader_path = PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").unwrap())
-            .join("src/platform/windows/shaders.hlsl");
+        let shader_dir = PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").unwrap())
+            .join("src/platform/windows");
+        let shader_path = shader_dir.join("shaders.hlsl");
+        let emoji_shader_path = shader_dir.join("color_text_raster.hlsl");
         let out_dir = std::env::var("OUT_DIR").unwrap();
 
-        println!("cargo:rerun-if-changed={}", shader_path.display());
+        for path in [&shader_path, &emoji_shader_path, &shader_dir.join("alpha_correction.hlsl")] {
+            println!("cargo:rerun-if-changed={}", path.display());
+        }
+        println!("cargo:rerun-if-env-changed=GPUI_FXC_PATH");
 
         // Check if fxc.exe is available
         let fxc_path = find_fxc_compiler();
@@ -313,17 +317,13 @@ mod windows {
             );
         }
 
-        {
-            let shader_path = PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").unwrap())
-                .join("src/platform/windows/color_text_raster.hlsl");
-            compile_shader_for_module(
-                "emoji_rasterization",
-                &out_dir,
-                &fxc_path,
-                shader_path.to_str().unwrap(),
-                &rust_binding_path,
-            );
-        }
+        compile_shader_for_module(
+            "emoji_rasterization",
+            &out_dir,
+            &fxc_path,
+            emoji_shader_path.to_str().unwrap(),
+            &rust_binding_path,
+        );
     }
 
     /// You can set the `GPUI_FXC_PATH` environment variable to specify the path to the fxc.exe compiler.
