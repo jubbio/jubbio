@@ -35,6 +35,10 @@ jobs:
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: .github/release-notes
+
       - uses: actions/download-artifact@v4
         with:
           pattern: release-*
@@ -82,4 +86,10 @@ jobs:
             gh release create "$RELEASE_TAG" --draft --verify-tag --title "$RELEASE_TAG"
           fi
           gh release upload "$RELEASE_TAG" --clobber "${files[@]}"
+          notes=".github/release-notes/$RELEASE_TAG.md"
+          if [ -s "$notes" ]; then
+            gh release edit "$RELEASE_TAG" --notes-file "$notes"
+          else
+            echo "::warning::No release notes in $notes"
+          fi
           gh release edit "$RELEASE_TAG" --draft=false --latest
