@@ -49,9 +49,38 @@ pub(crate) fn patch_message_content(message: &mut Message, response: &serde_json
     if let Some(components) = response.get("components") {
         message.components = components.as_array().cloned();
     }
-    if let Some(mentions) = response.get("mentions") {
-        message.mentions = mentions.clone();
+    if let Some(mentions) = message_mentions(response, &message.mentions) {
+        message.mentions = mentions;
     }
+    if let Some(attachments) = response["attachments"].as_array() {
+        if let Ok(attachments) = serde_json::from_value(serde_json::Value::Array(attachments.clone())) {
+            message.attachments = attachments;
+        }
+    }
+}
+
+pub(crate) fn message_mentions(
+    event: &serde_json::Value,
+    current: &serde_json::Value,
+) -> Option<serde_json::Value> {
+    use serde_json::{Value, json};
+
+    let flags = ["mention_here", "mention_everyone"];
+    let mentions = event.get("mentions");
+    if !flags.iter().any(|flag| event[*flag].is_boolean()) {
+        return mentions.cloned();
+    }
+    let mut grouped = match mentions.unwrap_or(current) {
+        Value::Object(fields) => fields.clone(),
+        Value::Array(users) => serde_json::Map::from_iter([("users".into(), json!(users))]),
+        _ => serde_json::Map::new(),
+    };
+    for flag in flags {
+        if let Some(value) = event[flag].as_bool() {
+            grouped.insert(flag.into(), json!(value));
+        }
+    }
+    Some(Value::Object(grouped))
 }
 
 pub(crate) fn patch_interaction_message(

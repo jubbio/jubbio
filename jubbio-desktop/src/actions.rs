@@ -334,13 +334,19 @@ impl HomeView {
             for answer in answers {
                 let id = crate::wire::id(&answer["id"]);
                 if let Some(count) = counts.iter().find(|count| crate::wire::id(&count["id"]) == id)
-                    .and_then(|count| count["vote_count"].as_u64())
+                    .and_then(|count| crate::wire::id(&count["vote_count"]))
+                    .and_then(|count| count.parse::<i64>().ok())
                 {
                     answer["vote_count"] = json!(count);
                 }
             }
         }
-        if let Some(total) = data["total_votes"].as_u64() { poll["total_votes"] = json!(total); }
+        if let Some(total) = crate::wire::id(&data["total_votes"]).and_then(|total| total.parse::<i64>().ok()) {
+            poll["total_votes"] = json!(total);
+        }
+        if let Some(minimum) = crate::wire::uint(&data["min_votes_to_reveal"]) {
+            poll["min_votes_to_reveal"] = json!(minimum);
+        }
         if kind == "poll_ended" {
             poll["is_finalized"] = json!(true);
         } else if voter.is_some() && voter == me {

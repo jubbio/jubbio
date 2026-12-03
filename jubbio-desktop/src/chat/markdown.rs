@@ -178,20 +178,9 @@ fn underscore_italic(rest: &str, previous: Option<char>) -> Option<(Token, usize
     Some((Token::Italic(body[..close].to_owned()), close + 2))
 }
 
-fn match_at(rest: &str, previous: Option<char>) -> Option<(Token, usize)> {
+fn link_at(rest: &str) -> Option<(Token, usize)> {
     match rest.as_bytes()[0] {
         b'[' => md_link(rest),
-        b'*' => delimited(rest, "***", |_| false)
-            .map(|(inner, len)| (Token::Bold(format!("*{inner}*")), len))
-            .or_else(|| bold(rest))
-            .or_else(|| italic(rest, previous)),
-        b'_' => delimited(rest, "__", |_| false)
-            .map(|(inner, len)| (Token::Underline(inner.to_owned()), len))
-            .or_else(|| underscore_italic(rest, previous)),
-        b'~' => delimited(rest, "~~", |c| c == '\n' || c == '~')
-            .map(|(inner, len)| (Token::Strikethrough(inner.to_owned()), len)),
-        b'|' => delimited(rest, "||", |c| c == '|').map(|(inner, len)| (Token::Spoiler(inner.to_owned()), len)),
-        b'`' => delimited(rest, "`", |c| c == '\n').map(|(inner, len)| (Token::Code(inner.to_owned()), len)),
         b'h' if rest.starts_with("http://") || rest.starts_with("https://") => {
             let end = rest
                 .find(|c: char| c.is_whitespace() || c == '<' || c == '>')
@@ -203,13 +192,40 @@ fn match_at(rest: &str, previous: Option<char>) -> Option<(Token, usize)> {
     }
 }
 
+fn match_at(rest: &str, previous: Option<char>) -> Option<(Token, usize)> {
+    match rest.as_bytes()[0] {
+        b'[' | b'h' => link_at(rest),
+        b'*' => delimited(rest, "***", |_| false)
+            .map(|(inner, len)| (Token::Bold(format!("*{inner}*")), len))
+            .or_else(|| bold(rest))
+            .or_else(|| italic(rest, previous)),
+        b'_' => delimited(rest, "__", |_| false)
+            .map(|(inner, len)| (Token::Underline(inner.to_owned()), len))
+            .or_else(|| underscore_italic(rest, previous)),
+        b'~' => delimited(rest, "~~", |c| c == '\n' || c == '~')
+            .map(|(inner, len)| (Token::Strikethrough(inner.to_owned()), len)),
+        b'|' => delimited(rest, "||", |c| c == '|').map(|(inner, len)| (Token::Spoiler(inner.to_owned()), len)),
+        b'`' => delimited(rest, "`", |c| c == '\n').map(|(inner, len)| (Token::Code(inner.to_owned()), len)),
+        _ => None,
+    }
+}
+
 pub fn tokenize_inline(text: &str) -> Vec<Token> {
+    tokenize_inline_with(text, match_at)
+}
+
+/// Topic previews interpret links while leaving the surrounding text literal.
+pub fn tokenize_links(text: &str) -> Vec<Token> {
+    tokenize_inline_with(text, |rest, _| link_at(rest))
+}
+
+fn tokenize_inline_with(text: &str, matcher: impl Fn(&str, Option<char>) -> Option<(Token, usize)>) -> Vec<Token> {
     let mut tokens = Vec::new();
     let (mut last, mut index) = (0, 0);
     let mut previous = None;
     while index < text.len() {
         let rest = &text[index..];
-        if let Some((token, len)) = match_at(rest, previous) {
+        if let Some((token, len)) = matcher(rest, previous) {
             if index > last {
                 tokens.push(Token::Text(text[last..index].to_owned()));
             }
@@ -233,6 +249,19 @@ pub fn tokenize_inline(text: &str) -> Vec<Token> {
 mod tests {
     use super::*;
     use Token::*;
+
+    #[test]
+    fn topic_previews_read_masked_and_plain_links_without_parsing_other_markup() {
+        assert_eq!(
+            tokenize_links("**Sohbet** → [Sitemize gidin](https://example.com) https://example.org"),
+            [
+                Text("**Sohbet** → ".into()),
+                MdLink { text: "Sitemize gidin".into(), url: "https://example.com".into() },
+                Text(" ".into()),
+                Url("https://example.org".into()),
+            ],
+        );
+    }
 
     fn text(value: &str) -> Token {
         Text(value.to_owned())

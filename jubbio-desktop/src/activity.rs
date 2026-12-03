@@ -1,39 +1,72 @@
 //! Shared ActivityCard: the same content, typography and natural height as React's card.
-//! One window-level tick serves all visible activity timers; image corners are applied
-//! to the painted image itself, as in the discover/store cards.
+//! Each elapsed label schedules its own repaint while it is visible.
 mod model;
 use crate::home::HomeView;
 use crate::theme::{alpha, tw, Theme, ThemeKind};
 use crate::ui::icon;
-use gpui::{div, img, prelude::*, px, AnyElement, Context, FontWeight, ObjectFit, SharedString};
+use gpui::{div, img, prelude::*, px, AnyElement, App, Context, FontWeight, ObjectFit, SharedString, Window};
 use model::elapsed_label;
 pub(crate) use model::Activity;
+
+#[derive(IntoElement)]
+struct ElapsedActivity {
+    surface: &'static str,
+    start: i64,
+}
+
+impl RenderOnce for ElapsedActivity {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let start = self.start;
+        let label = window.use_keyed_state(
+            SharedString::from(format!("{}-activity-elapsed-{start}", self.surface)),
+            cx,
+            // Keep the label alive while mounted. Only the outer slot is watched
+            // by the containing view, so ticking the label does not notify it.
+            |_, cx| cx.new(|_| ElapsedLabel { start, tick_pending: false }),
+        );
+        label.read(cx).clone()
+    }
+}
+
+struct ElapsedLabel {
+    start: i64,
+    tick_pending: bool,
+}
+
+impl Render for ElapsedLabel {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if !self.tick_pending {
+            self.tick_pending = true;
+            cx.spawn(async move |label, cx| {
+                cx.background_executor().timer(std::time::Duration::from_secs(1)).await;
+                let _ = label.update(cx, |label, cx| {
+                    label.tick_pending = false;
+                    cx.notify();
+                });
+            }).detach();
+        }
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|duration| duration.as_millis() as i64)
+            .unwrap_or_default();
+        div()
+            .whitespace_nowrap()
+            .text_size(px(12.0))
+            .line_height(px(16.0))
+            .font_family("Consolas")
+            .font_weight(FontWeight::SEMIBOLD)
+            .text_color(tw::emerald_400())
+            .child(SharedString::from(elapsed_label(now, self.start)))
+    }
+}
 
 impl HomeView {
     pub(crate) fn activity_of(&self, user_id: i64) -> Option<Activity> {
         Activity::from_presence(self.stores.presence.get(&user_id.to_string())?)
     }
 
-    pub(crate) fn activity_card(&mut self, activity: &Activity, cx: &mut Context<Self>) -> AnyElement {
+    pub(crate) fn activity_card(&mut self, surface: &'static str, activity: &Activity, cx: &mut Context<Self>) -> AnyElement {
         let cover = activity.image.as_deref().and_then(|url| self.images.get(url, 64, cx));
-        let elapsed = activity.start.map(|start| {
-            let now = std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .map(|duration| duration.as_millis() as i64)
-                .unwrap_or_default();
-            elapsed_label(now, start)
-        });
-        if elapsed.is_some() && !self.activity_tick {
-            self.activity_tick = true;
-            cx.spawn(async move |this, cx| {
-                cx.background_executor().timer(std::time::Duration::from_secs(1)).await;
-                let _ = this.update(cx, |this, cx| {
-                    this.activity_tick = false;
-                    cx.notify();
-                });
-            })
-            .detach();
-        }
 
         // A percentage-height normal-flow image cannot resolve against an auto-height row.
         // Stretch the cover slot with the text and pin the image to its four edges instead.
@@ -118,7 +151,7 @@ impl HomeView {
                             .text_color(Theme::text_tertiary())
                             .child(SharedString::from(crate::i18n::tr("member.playingLabel"))),
                     )
-                    .children(elapsed.map(|elapsed| {
+                    .children(activity.start.map(|start| {
                         div()
                             .mt(px(2.0))
                             .h(px(16.0))
@@ -127,16 +160,7 @@ impl HomeView {
                             .items_center()
                             .gap(px(6.0))
                             .child(icon("icons/solar-gamepad-bold.svg", 12.0, tw::emerald_500()))
-                            .child(
-                                div()
-                                    .whitespace_nowrap()
-                                    .text_size(px(12.0))
-                                    .line_height(px(16.0))
-                                    .font_family("Consolas")
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .text_color(tw::emerald_400())
-                                    .child(SharedString::from(elapsed)),
-                            )
+                            .child(ElapsedActivity { surface, start })
                     })),
             )
             .into_any_element()

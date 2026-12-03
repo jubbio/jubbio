@@ -5,7 +5,19 @@ use crate::app_api::{AppApi, Message, Presence};
 use crate::gateway::{Gateway, GatewayEvent};
 use crate::home::{Fetch, HomeView};
 use gpui::{AppContext, Context};
-use std::time::{Duration, Instant};
+use std::{collections::HashMap, time::{Duration, Instant}};
+
+const TYPING_TIMEOUT: Duration = Duration::from_secs(10);
+
+fn visible_typing_order(users: &HashMap<String, Instant>, now: Instant) -> Vec<String> {
+    let mut users: Vec<_> = users.iter()
+        .filter(|(_, at)| now.duration_since(**at) < TYPING_TIMEOUT)
+        .collect();
+    users.sort_unstable_by(|(left_id, left_at), (right_id, right_at)| {
+        left_at.cmp(right_at).then_with(|| left_id.cmp(right_id))
+    });
+    users.into_iter().map(|(id, _)| id.clone()).collect()
+}
 
 pub(crate) struct RealtimeState {
     pub generation: u64,
@@ -343,6 +355,15 @@ impl HomeView {
             .is_some_and(|dm| dm.channel_id == channel)
     }
 
+    fn typing_change_targets(&self, channel: &str) -> (bool, bool) {
+        let server_sidebar = self.server.as_ref().is_some_and(|server| {
+            matches!(&server.channels, Fetch::Ready(categories)
+                if categories.iter().flat_map(|category| &category.channels).any(|row| row.id == channel))
+        });
+        let dm_sidebar = self.data().is_some_and(|data| data.dms.iter().any(|dm| dm.channel_id == channel));
+        (self.is_open(channel) || server_sidebar, dm_sidebar)
+    }
+
     /// Reads the open channel up to `message`: locally, and on the server so other devices follow.
     pub fn acknowledge(&mut self, guild: Option<String>, channel: String, message: String, cx: &mut Context<Self>) {
         self.unread.clear(&channel);
@@ -459,9 +480,12 @@ impl HomeView {
                             if users.is_empty() { self.typing.remove(channel); }
                         }
                     }
-                    changed |= typing_stopped;
+                    if typing_stopped {
+                        let (chat, sidebar) = self.typing_change_targets(channel);
+                        changed |= chat;
+                        dm_sidebar_changed |= sidebar;
+                    }
                     if created.guild_id.as_deref().is_none_or(|id| id.is_empty() || id == "0") {
-                        dm_sidebar_changed |= typing_stopped;
                         if self.apply_dm_message(&created.raw, channel) {
                             self.bump_dm(channel);
                             dm_sidebar_changed = true;
@@ -616,23 +640,24 @@ impl HomeView {
                     changed = true;
                 }
                 GatewayEvent::MessageUpdated(updated) => {
+                    let last = self.data_mut()
+                        .and_then(|data| data.dms.iter_mut().find(|dm| dm.channel_id == updated.channel_id))
+                        .and_then(|dm| dm.last_message.as_mut())
+                        .filter(|message| message.id == updated.message_id);
+                    if let Some(last) = last {
+                        if patch_dm_message_preview(last, &updated.raw) {
+                            dm_sidebar_changed = true;
+                        }
+                    }
                     if let Some(rows) = self.open_messages(&updated.channel_id) {
                         if let Some(index) = rows.iter().position(|row| row.id == updated.message_id) {
-                            let row = &mut rows.edit()[index];
-                            crate::chat::message_policy::patch_message_content(row, &updated.raw);
-                            if let Some(flags) = crate::wire::uint(&updated.raw["flags"]).and_then(|flags| i64::try_from(flags).ok()) {
-                                row.flags = flags;
-                            }
-                            if let Ok(Some(edited_at)) = crate::app_api::de_opt_timestamp(&updated.raw["edited_at"]) {
-                                row.edited_at = Some(edited_at);
-                            }
-                            row.is_edited = true;
+                            patch_realtime_message(&mut rows.edit()[index], &updated.raw);
                             changed = true;
                         }
                     }
                 }
                 GatewayEvent::MessageDeleted(deleted) => {
-                    self.inbox_delete_message(&deleted.message_id);
+                    changed |= self.inbox_delete_message(&deleted.message_id);
                     if let Some(rows) = self.open_messages(&deleted.channel_id) {
                         if rows.iter().any(|row| row.id == deleted.message_id) {
                             rows.edit().retain(|row| row.id != deleted.message_id);
@@ -662,28 +687,47 @@ impl HomeView {
                     }
                 }
                 GatewayEvent::TypingStart(typing) => {
-                    // Track who is typing in each channel; entries expire after 10 s.
                     let now = Instant::now();
-                    let users = self.typing.entry(typing.channel_id.clone()).or_default();
-                    for uid in &typing.user_ids {
-                        users.insert(uid.clone(), now);
+                    let me = self.me_id();
+                    let channel = &typing.channel_id;
+                    let (chat, sidebar) = self.typing_change_targets(channel);
+                    let active = self.is_open(channel);
+                    let users = self.typing.entry(channel.clone()).or_default();
+                    let before = active.then(|| visible_typing_order(users, now));
+                    let mut new_typist = false;
+                    for uid in typing.user_ids.into_iter().filter(|uid| Some(uid.as_str()) != me.as_deref()) {
+                        new_typist |= users.insert(uid, now).is_none_or(|at| now.duration_since(at) >= TYPING_TIMEOUT);
                     }
-                    // Purge stale entries (across all channels).
-                    for channel_users in self.typing.values_mut() {
-                        channel_users.retain(|_, t| now.duration_since(*t).as_secs() < 10);
+                    changed |= (chat && new_typist)
+                        || before.is_some_and(|before| before != visible_typing_order(users, now));
+                    dm_sidebar_changed |= sidebar && new_typist;
+                    if users.is_empty() {
+                        self.typing.remove(channel);
                     }
-                    self.typing.retain(|_, users| !users.is_empty());
-                    if self.realtime.typing_task.is_none() {
+                    if !self.typing.is_empty() && self.realtime.typing_task.is_none() {
                         let generation = self.realtime.generation;
                         self.realtime.typing_task = Some(cx.spawn(async move |this, cx| loop {
                             cx.background_executor().timer(Duration::from_secs(1)).await;
                             let keep = this.update(cx, |this, cx| {
                                 if this.realtime.generation != generation { return false; }
-                                let before: usize = this.typing.values().map(std::collections::HashMap::len).sum();
-                                for users in this.typing.values_mut() { users.retain(|_, at| at.elapsed() < Duration::from_secs(10)); }
-                                this.typing.retain(|_, users| !users.is_empty());
-                                if before != this.typing.values().map(std::collections::HashMap::len).sum::<usize>() {
+                                let now = Instant::now();
+                                let mut expired = Vec::new();
+                                this.typing.retain(|channel, users| {
+                                    let before = users.len();
+                                    users.retain(|_, at| now.duration_since(*at) < TYPING_TIMEOUT);
+                                    if before != users.len() {
+                                        expired.push(channel.clone());
+                                    }
+                                    !users.is_empty()
+                                });
+                                let (chat, sidebar) = expired.iter().fold((false, false), |targets, channel| {
+                                    let (chat, sidebar) = this.typing_change_targets(channel);
+                                    (targets.0 || chat, targets.1 || sidebar)
+                                });
+                                if sidebar {
                                     this.invalidate_dm_sidebar(cx);
+                                }
+                                if chat {
                                     cx.notify();
                                 }
                                 if this.typing.is_empty() { this.realtime.typing_task = None; return false; }
@@ -692,8 +736,6 @@ impl HomeView {
                             if !keep { break; }
                         }));
                     }
-                    dm_sidebar_changed |= self.data().is_some_and(|data| data.dms.iter().any(|dm| dm.channel_id == typing.channel_id));
-                    changed = true;
                 }
                 GatewayEvent::Session { data, .. } => {
                     // a restricted account's READY carries only its `moderation` state (realtime-service
@@ -999,7 +1041,7 @@ impl HomeView {
                         if let Some(id) = crate::wire::id(&data["message_id"]).or_else(|| crate::wire::id(&data["id"])) {
                             if let Some(rows) = self.open_rows_mut() { if let Some(row) = rows.iter_mut().find(|row| row.id == id) {
                                 row.is_pinned = pinned;
-                                row.pinned_at = pinned.then(|| data["pinned_at"].as_str().map(str::to_owned)).flatten();
+                                row.pinned_at = if pinned { crate::app_api::de_opt_timestamp(&data["pinned_at"]).ok().flatten() } else { None };
                                 row.pinned_by = if pinned { crate::wire::id(&data["pinned_by"]) } else { None };
                             } }
                         }
@@ -1100,7 +1142,7 @@ impl HomeView {
         if dm_sidebar_changed {
             self.invalidate_dm_sidebar(cx);
         }
-        if changed || dm_sidebar_changed {
+        if changed {
             cx.notify();
         }
     }
@@ -1306,7 +1348,6 @@ impl HomeView {
                     None => dm.last_message = None,
                 }
                 this.invalidate_dm_sidebar(cx);
-                cx.notify();
             },
             cx,
         );
@@ -1482,7 +1523,8 @@ pub(crate) fn dm_last_message_from_event(raw: &serde_json::Value) -> crate::app_
             avatar_url: text(&raw["avatar_url"]).or_else(|| from_author("avatar_url")),
             ..Default::default()
         }),
-        mentions: raw.get("mentions").filter(|value| !value.is_null()).cloned().unwrap_or(serde_json::Value::Null),
+        mentions: crate::chat::message_policy::message_mentions(raw, &serde_json::Value::Null)
+            .unwrap_or(serde_json::Value::Null),
     }
 }
 
@@ -1491,7 +1533,7 @@ pub(crate) fn dm_last_message_from_event(raw: &serde_json::Value) -> crate::app_
 /// `Vec` / number / string field made the whole message fail to parse and vanish until the channel was reloaded.
 /// Retry without the nulls before giving up.
 pub(crate) fn parse_realtime_message(raw: &serde_json::Value) -> Option<Message> {
-    match serde_json::from_value::<Message>(raw.clone()) {
+    let mut message = match serde_json::from_value::<Message>(raw.clone()) {
         Ok(message) => Some(message),
         Err(first) => {
             let mut cleaned = raw.clone();
@@ -1506,12 +1548,128 @@ pub(crate) fn parse_realtime_message(raw: &serde_json::Value) -> Option<Message>
                 }
             }
         }
+    }?;
+
+    if let Some(mentions) = crate::chat::message_policy::message_mentions(raw, &message.mentions) {
+        message.mentions = mentions;
     }
+    // Gateway events carry flat reply fields, while the history API and the
+    // message renderer use a nested reply_to object.
+    let mut reply = message.reply_to.take().and_then(|value| match value {
+        serde_json::Value::Object(fields) => Some(fields),
+        _ => None,
+    }).unwrap_or_default();
+    let nested_id = reply.get("id").and_then(crate::wire::id).filter(|id| !id.is_empty());
+    let flat_id = crate::wire::id(&raw["reply_to_id"]).filter(|id| !id.is_empty());
+    if let Some(id) = nested_id.as_ref().or(flat_id.as_ref()) {
+        reply.insert("id".into(), serde_json::Value::String(id.clone()));
+        if nested_id.is_none() || flat_id.as_ref().is_none_or(|flat| flat == id) {
+            for (field, flat) in [
+                ("content", "reply_to_preview"),
+                ("author", "reply_to_author"),
+                ("mentions", "reply_to_mentions"),
+            ] {
+                if let Some(value) = raw.get(flat).filter(|value| {
+                    !value.is_null() && reply.get(field).is_none_or(serde_json::Value::is_null)
+                }) {
+                    reply.insert(field.into(), value.clone());
+                }
+            }
+        }
+        message.reply_to = Some(serde_json::Value::Object(reply));
+    }
+    Some(message)
+}
+
+fn patch_realtime_message(message: &mut Message, raw: &serde_json::Value) {
+    crate::chat::message_policy::patch_message_content(message, raw);
+    if let Some(flags) = crate::wire::uint(&raw["flags"]).and_then(|flags| i64::try_from(flags).ok()) {
+        message.flags = flags;
+    }
+    if let Some(pinned) = raw["is_pinned"].as_bool() {
+        message.is_pinned = pinned;
+    }
+    if raw["is_pinned"] == false {
+        message.pinned_at = None;
+        message.pinned_by = None;
+    } else {
+        if let Some(value) = raw.get("pinned_at") {
+            if let Ok(timestamp) = crate::app_api::de_opt_timestamp(value) {
+                message.pinned_at = timestamp;
+            }
+        }
+        if let Some(value) = raw.get("pinned_by") {
+            message.pinned_by = crate::wire::id(value);
+        }
+    }
+    if let Some(value) = raw.get("edited_at") {
+        if let Ok(timestamp) = crate::app_api::de_opt_timestamp(value) {
+            message.edited_at = timestamp;
+            message.is_edited = message.edited_at.is_some();
+        }
+    }
+    if let Some(edited) = raw["is_edited"].as_bool() {
+        message.is_edited = edited;
+    }
+}
+
+fn patch_dm_message_preview(preview: &mut crate::app_api::DMLastMessage, raw: &serde_json::Value) -> bool {
+    let mut changed = false;
+    if let Some(content) = raw.get("content").map(|content| content.as_str().unwrap_or_default())
+        .filter(|content| *content != preview.content)
+    {
+        preview.content = content.to_owned();
+        changed = true;
+    }
+    if let Some(mentions) = crate::chat::message_policy::message_mentions(raw, &preview.mentions)
+        .filter(|mentions| *mentions != preview.mentions)
+    {
+        preview.mentions = mentions;
+        changed = true;
+    }
+    if let Some(has_attachments) = raw["attachments"].as_array().map(|attachments| !attachments.is_empty())
+        .filter(|has_attachments| Some(*has_attachments) != preview.has_attachments)
+    {
+        preview.has_attachments = Some(has_attachments);
+        changed = true;
+    }
+    changed
 }
 
 #[cfg(test)]
 mod realtime_message_tests {
     use super::parse_realtime_message;
+
+    #[test]
+    fn duplicate_dm_preview_updates_do_not_need_a_redraw() {
+        let mut preview = crate::app_api::DMLastMessage::default();
+        let first = serde_json::json!({"content": "new text", "attachments": [], "mentions": {"users": []}});
+        assert!(super::patch_dm_message_preview(&mut preview, &first));
+        assert!(!super::patch_dm_message_preview(&mut preview, &first));
+        assert_eq!(preview.content, "new text");
+    }
+
+    #[test]
+    fn live_patch_updates_attachments_and_pins_without_marking_a_text_edit() {
+        let mut message = crate::app_api::Message::default();
+        super::patch_realtime_message(&mut message, &serde_json::json!({
+            "attachments": [{"attachment_id": "8", "thumbnail_url": "https://cdn.example/cover.png"}],
+            "is_pinned": true, "pinned_at": 1764200050.0, "pinned_by": "9",
+        }));
+        assert_eq!(message.attachments[0].id, "8");
+        assert_eq!(message.attachments[0].thumbnail_url.as_deref(), Some("https://cdn.example/cover.png"));
+        assert!(message.is_pinned);
+        assert!(message.pinned_at.is_some());
+        assert_eq!(message.pinned_by.as_deref(), Some("9"));
+        assert!(!message.is_edited);
+
+        super::patch_realtime_message(&mut message, &serde_json::json!({"is_pinned": false}));
+        assert_eq!(message.attachments.len(), 1);
+        assert!(!message.is_pinned);
+        assert!(message.pinned_at.is_none() && message.pinned_by.is_none());
+        super::patch_realtime_message(&mut message, &serde_json::json!({"attachments": []}));
+        assert!(message.attachments.is_empty());
+    }
 
     /// A real DM `message_created` of the gateway: numbers as floats, `participants`, an empty `guild_id`.
     #[test]

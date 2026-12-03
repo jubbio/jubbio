@@ -200,7 +200,7 @@ impl HomeView {
         use serde_json::json;
         let state = self.server.as_mut().unwrap();
         if screen == "channel-list" {
-            state.channels = Fetch::Ready((0..40).map(|group| ChannelCategory {
+            state.set_channels(Fetch::Ready((0..40).map(|group| ChannelCategory {
                 category_id: format!("category-{group}"),
                 category_name: format!("Kategori {group}"),
                 channels: (0..25).map(|ix| Channel {
@@ -210,12 +210,13 @@ impl HomeView {
                     ..Default::default()
                 }).collect(),
                 ..Default::default()
-            }).collect());
+            }).collect()));
         } else {
             let channel = "qa-forum".to_owned();
             if let Fetch::Ready(categories) = &mut state.channels {
                 categories[0].channels.push(Channel { id: channel.clone(), name: "forum".into(),
                     channel_type: "forum".into(), effective_permissions: Some(u64::MAX), ..Default::default() });
+                state.sidebar_layout = None;
             }
             state.channel = Some(channel.clone());
             let mut forum = crate::forum::ForumState::new(channel, cx);
@@ -292,7 +293,7 @@ impl HomeView {
         use crate::app_api::{Channel, ChannelCategory};
         self.select(Some(0), cx);
         let state = self.server.as_mut().unwrap();
-        state.channels = Fetch::Ready(vec![ChannelCategory {
+        state.set_channels(Fetch::Ready(vec![ChannelCategory {
             category_id: "qa-category".into(),
             category_name: "Test kategorisi".into(),
             channels: vec![
@@ -300,7 +301,7 @@ impl HomeView {
                 Channel { id: "qa-chat".into(), name: "test-kanalı".into(), channel_type: kind.into(), ..Default::default() },
             ],
             ..Default::default()
-        }]);
+        }]));
         state.channel = Some("qa-lobby".into());
         state.messages = Fetch::Ready(Default::default());
         state.members = Fetch::Ready(Vec::new());

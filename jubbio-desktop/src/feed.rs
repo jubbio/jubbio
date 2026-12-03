@@ -361,6 +361,7 @@ impl HomeView {
             && self.server_settings.is_none()
             && self.channel_settings.is_none()
             && self.category_settings.is_none()
+            && self.server.as_ref().is_none_or(|state| state.channel_topic_open_for.is_none())
             && self.report.is_none()
             && self.forward.is_none()
             && self.pending_external_url.is_none()

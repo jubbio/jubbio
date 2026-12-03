@@ -487,7 +487,7 @@ impl HomeView {
         let name_block = self.pm_name_block(&person, &palette.at(0.38), owner, is_self, &friend, cx);
         let badges = self.pm_badges(&palette.at(0.52), cx);
         let activity = self.activity_of(person.user_id).map(|activity| {
-            div().px(px(20.0)).pb(px(12.0)).child(self.activity_card(&activity, cx))
+            div().px(px(20.0)).pb(px(12.0)).child(self.activity_card("profile-modal", &activity, cx))
         });
         let bio = person
             .bio

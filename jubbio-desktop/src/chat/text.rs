@@ -7,7 +7,6 @@ use crate::home::HomeView;
 use crate::theme::Theme;
 use gpui::{div, prelude::*, px, AnyElement, Context, ElementId, FontWeight, ObjectFit, Rgba, SharedString};
 use serde_json::Value;
-use unicode_segmentation::UnicodeSegmentation;
 
 const BLUE_300: u32 = 0x93c5fd;
 const BLUE_400: u32 = 0x60a5fa;
@@ -160,6 +159,7 @@ pub struct Flow<'a, 'c> {
     view: &'a mut HomeView,
     cx: &'a mut Context<'c, HomeView>,
     out: Vec<AnyElement>,
+    last_line_break: Option<usize>,
     mentions: &'a Mentions,
     key: String,
     counter: usize,
@@ -233,6 +233,7 @@ fn render_flow<'a, 'c>(
         view,
         cx,
         out: Vec::new(),
+        last_line_break: None,
         mentions,
         key: key.to_owned(),
         counter: 0,
@@ -316,27 +317,8 @@ impl Flow<'_, '_> {
         if style.italic {
             element = element.italic();
         }
-        if style.underline && !style.link {
+        if style.underline || style.link {
             element = element.underline();
-        }
-        if style.link {
-            // Links share the surrounding inline flow and may wrap between graphemes.
-            // Font underlines restart on each fragment (especially visible with italics).
-            // Fill each complete advance box instead, so adjacent fragments form one solid
-            // line, without changing their layout or giving the link its own wrapping column.
-            element = element.relative().child(
-                gpui::canvas(
-                    |_, _, _| {},
-                    |bounds, _, window, _| {
-                        window.paint_quad(gpui::fill(bounds, window.text_style().color));
-                    },
-                )
-                .absolute()
-                .left_0()
-                .right_0()
-                .bottom(px(1.0))
-                .h(px(1.0)),
-            );
         }
         if style.strike {
             element = element.line_through();
@@ -355,22 +337,22 @@ impl Flow<'_, '_> {
 
     fn newline(&mut self) {
         self.selection_text.push('\n');
-        self.out.push(div().w_full().h(px(0.0)).into_any_element());
+        let blank = self.last_line_break == Some(self.out.len());
+        // A break after a populated row only wraps. A consecutive break also
+        // needs a line box at the text container's line height.
+        self.out.push(
+            div().w_full().flex_none()
+                .when(blank, |line| line.child("\u{200b}"))
+                .when(!blank, |line| line.h(px(0.0)))
+                .into_any_element(),
+        );
+        self.last_line_break = Some(self.out.len());
     }
 
     fn words(&mut self, text: &str, style: Style) {
         for (index, line) in text.split('\n').enumerate() {
             if index > 0 {
                 self.newline();
-            }
-            if style.link {
-                // Link fragments belong to the message's wrapping row. None of them
-                // gets a separate wrapping width or starts its own text column.
-                for fragment in line.graphemes(true) {
-                    let element = self.selectable(fragment, style);
-                    self.out.push(element);
-                }
-                continue;
             }
             for word in line.split_inclusive(' ') {
                 let element = self.selectable(word, style);
@@ -772,7 +754,9 @@ impl Flow<'_, '_> {
 
     fn nested(&mut self, tokens: &[Token], style: Style) -> Vec<AnyElement> {
         let outer = std::mem::take(&mut self.out);
+        let outer_line_break = self.last_line_break.take();
         self.tokens(tokens, style);
+        self.last_line_break = outer_line_break;
         std::mem::replace(&mut self.out, outer)
     }
 
@@ -1081,7 +1065,8 @@ impl Flow<'_, '_> {
                 div()
                     .id(ElementId::Name(SharedString::from(key)))
                     .flex_none()
-                    .whitespace_nowrap()
+                    .min_w_0()
+                    .max_w_full()
                     .cursor_pointer()
                     .child(child)
                     .on_click(self.cx.listener(move |this, _, _, cx| {

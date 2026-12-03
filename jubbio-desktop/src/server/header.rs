@@ -31,6 +31,89 @@ pub(crate) fn mute_state(row: Option<&Value>) -> (bool, Option<DateTime<Utc>>) {
 }
 
 impl HomeView {
+    pub(crate) fn open_channel_topic(&mut self, cx: &mut Context<Self>) {
+        if let Some(server) = self.server.as_mut() {
+            server.channel_topic_open_for.clone_from(&server.channel);
+            cx.notify();
+        }
+    }
+
+    pub(crate) fn channel_topic_layer(&mut self, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let server = self.server.as_mut()?;
+        let opened_for = server.channel_topic_open_for.as_deref()?;
+        if server.channel.as_deref() != Some(opened_for) || server.orientation.is_some() {
+            server.channel_topic_open_for = None;
+            return None;
+        }
+        let Fetch::Ready(categories) = &server.channels else { return None };
+        let channel_id = server.forum.as_ref().map_or(opened_for, |forum| forum.channel.as_str());
+        let channel = categories
+            .iter()
+            .flat_map(|category| &category.channels)
+            .find(|channel| channel.id == channel_id);
+        let Some((channel, topic)) = channel.and_then(|channel| {
+            channel.topic.as_deref().filter(|topic| !topic.trim().is_empty())
+                .map(|topic| (channel, topic.replace("\r\n", "\n").replace('\r', "\n")))
+        }) else {
+            server.channel_topic_open_for = None;
+            return None;
+        };
+        let title = channel.name.clone();
+        let icon_path = channel_icon(channel);
+        let key = format!("channel-topic-{channel_id}");
+        let content = crate::chat::text::pre_line(
+            self,
+            cx,
+            &key,
+            &topic,
+            crate::chat::text::Style {
+                size: 14.0,
+                color: Theme::text_secondary(),
+                ..crate::chat::text::Style::body()
+            },
+            22.0,
+        );
+        let home = cx.weak_entity();
+        Some(
+            crate::ui::Dialog::new("channel-topic-dialog")
+                .plain()
+                .corner_radius(16.0)
+                .priority(205)
+                .on_dismiss(move |_, cx| {
+                    let _ = home.update(cx, |this, cx| {
+                        if let Some(server) = this.server.as_mut() {
+                            server.channel_topic_open_for = None;
+                        }
+                        cx.notify();
+                    });
+                })
+                .child(
+                    div().flex().items_center().gap(px(10.0))
+                        .pl(px(20.0)).pr(px(56.0)).py(px(19.0))
+                        .border_b_1().border_color(Theme::border_default())
+                        .child(
+                            div().size(px(36.0)).flex_none().flex().items_center().justify_center()
+                                .rounded(px(8.0)).bg(Theme::surface_overlay())
+                                .child(crate::ui::icon(icon_path, 20.0, Theme::text_secondary())),
+                        )
+                        .child(
+                            div().flex_1().min_w_0().truncate().text_size(px(16.0))
+                                .font(crate::theme::inter(FontWeight::SEMIBOLD))
+                                .text_color(Theme::text_primary())
+                                .child(SharedString::from(title)),
+                        ),
+                )
+                .child(
+                    div().id("channel-topic-body")
+                        .w_full()
+                        .max_h((window.viewport_size().height - px(136.0)).clamp(px(60.0), px(360.0)))
+                        .overflow_y_scroll().px(px(20.0)).py(px(16.0))
+                        .child(content),
+                )
+                .into_any_element(),
+        )
+    }
+
     pub(crate) fn server_members_visible(&self) -> bool {
         self.server
             .as_ref()

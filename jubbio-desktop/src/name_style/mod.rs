@@ -254,7 +254,7 @@ mod tests {
 
 /// A window with every style's chip, for looking at the fonts: `cargo test --bin Jubbio name_style::sheet -- --ignored --nocapture`
 /// opens it (titled "NAMESTYLE-SHEET") for 40 seconds so it can be photographed (`NAMESTYLE_SAMPLE`, `NAMESTYLE_SIZE`); it first
-/// prints which font families DirectWrite did not register (`NAMESTYLE_ONLY_CHECK=1` stops there). Not part of the normal run.
+/// checks which fonts the native text system resolves (`NAMESTYLE_ONLY_CHECK=1` stops before opening the window).
 #[cfg(test)]
 mod sheet {
     use gpui::{div, prelude::*, px, rgb, rgba, Application, Context, IntoElement, Render, Window, WindowOptions};
@@ -301,6 +301,20 @@ mod sheet {
                 }
             }
             println!("registered {} names, missing from the font collection: {:?}", known.len(), missing);
+            let fonts = cx.text_system();
+            for style in super::styles::ALL {
+                for letter in "ÇçĞğİıÖöŞşÜü".chars() {
+                    let family = style.family_for(letter).expect("Turkish character coverage");
+                    let mut font = gpui::font(family);
+                    font.weight = gpui::FontWeight(f32::from(style.weight));
+                    if style.italic { font = font.italic(); }
+                    let id = fonts.resolve_font(&font);
+                    assert_eq!(fonts.get_font_for_id(id).as_ref().map(|font| font.family.as_ref()), Some(family),
+                        "{} resolved {letter} through a fallback", style.id);
+                    assert!(fonts.typographic_bounds(id, px(16.0), letter).is_ok(),
+                        "{} has no native glyph for {letter}", style.id);
+                }
+            }
             if std::env::var_os("NAMESTYLE_ONLY_CHECK").is_some() {
                 cx.quit();
                 return;

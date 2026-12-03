@@ -387,15 +387,16 @@ impl HomeView {
                 let viewport = window.viewport_size();
                 let video_w = (f32::from(viewport.width) - 32.0).clamp(160.0, 800.0);
                 let video_h = (f32::from(viewport.height) - 40.0 - 32.0 - 110.0).clamp(120.0, 480.0);
-                let ready = !closing && seen.elapsed() >= std::time::Duration::from_millis(220);
-                if !ready { window.request_animation_frame(); }
+                let opening = !closing && seen.elapsed() < std::time::Duration::from_millis(220);
+                if opening { window.request_animation_frame(); }
                 div().flex_1().w_full().min_h_0().flex().items_center().justify_center()
                     .child(
                         div().relative().w(px(video_w)).h(px(video_h)).flex_none()
                             .rounded(px(16.0)).overflow_hidden().bg(tw::black())
-                            .child(div().absolute().inset_0().flex().items_center().justify_center()
-                                .child(crate::ui::spinner("attachment-preview-video-spinner", 36.0, alpha(tw::white(), 0.8))))
-                            .when(ready, |frame| frame.child(
+                            // Once mounted, the WebView shows its own loader until the first frame or a media error.
+                            .when(opening, |frame| frame.child(div().absolute().inset_0().flex().items_center().justify_center()
+                                .child(crate::ui::spinner("attachment-preview-video-spinner", 36.0, alpha(tw::white(), 0.8)))))
+                            .when(!opening && !closing, |frame| frame.child(
                                 gpui::canvas(
                                     |bounds, _, _| bounds,
                                     move |bounds, _, window, cx| crate::video::place(window, cx, &source, bounds),

@@ -1114,7 +1114,7 @@ impl HomeView {
 
         // ActivityCard (px-5, the game being played).
         if let Some(activity) = self.activity_of(person.user_id) {
-            let card = self.activity_card(&activity, cx);
+            let card = self.activity_card("dm-profile", &activity, cx);
             info = info.child(card);
         }
 

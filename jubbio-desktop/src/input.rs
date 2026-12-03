@@ -394,8 +394,11 @@ impl TextInput {
     }
 
     pub fn set_placeholder(&mut self, placeholder: impl Into<SharedString>, cx: &mut Context<Self>) {
-        self.placeholder = placeholder.into();
-        cx.notify();
+        let placeholder = placeholder.into();
+        if self.placeholder != placeholder {
+            self.placeholder = placeholder;
+            cx.notify();
+        }
     }
 
     /// Inserts `text` at the caret (replacing any selection), as typing it would.
@@ -1236,6 +1239,7 @@ impl Render for TextInput {
                 // Field chrome owns padding; adding it here doubles textarea insets.
                 .when(!self.submit_on_enter, |d| d.h_full())
                 .overflow_hidden().overflow_y_scroll().track_scroll(&self.multiline_scroll).whitespace_normal().text_color(self.ink.unwrap_or_else(Theme::text_secondary))
+                .when(self.submit_on_enter && self.content.is_empty(), |d| d.whitespace_nowrap().text_ellipsis())
                 .line_height(px(20.0)).child(multiline::MultilineElement::new(cx.entity(), self)).into_any_element()
         } else { div().h(px(20.0)).line_height(px(20.0)).w_full().min_w_0().overflow_hidden().child(TextElement { input: cx.entity() }).into_any_element() };
         div()

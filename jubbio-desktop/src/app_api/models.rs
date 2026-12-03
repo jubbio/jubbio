@@ -323,7 +323,7 @@ pub struct UserMeta {
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(default)]
 pub struct Attachment {
-    #[serde(deserialize_with = "de_id")]
+    #[serde(alias = "attachment_id", deserialize_with = "de_id")]
     pub id: String,
     #[serde(deserialize_with = "de_id")]
     pub message_id: String,
@@ -615,7 +615,7 @@ pub struct DMChannel {
 
 // ---- Friends ----
 
-#[derive(Debug, Clone, Default, Deserialize)]
+#[derive(Debug, Clone, Default, Deserialize, PartialEq, Eq)]
 #[serde(default)]
 pub struct FriendMetadata {
     #[serde(deserialize_with = "integer")]
@@ -719,7 +719,7 @@ pub struct RemoveFriendResponse {
     pub message: String,
 }
 
-#[derive(Debug, Clone, Default, Deserialize)]
+#[derive(Debug, Clone, Default, Deserialize, PartialEq, Eq)]
 #[serde(default)]
 pub struct FriendSuggestion {
     #[serde(deserialize_with = "integer")]

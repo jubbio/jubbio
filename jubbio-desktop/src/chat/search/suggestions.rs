@@ -361,16 +361,18 @@ impl HomeView {
                             .min_w_0()
                             .flex()
                             .flex_col()
-                            .gap(px(3.0))
+                            .gap(px(1.0))
                             .child(
                                 div()
                                     .text_size(px(12.0))
+                                    .line_height(px(16.0))
                                     .text_color(Theme::text_primary())
                                     .child(SharedString::from(suggestion.title)),
                             )
                             .child(
                                 div()
                                     .text_size(px(10.0))
+                                    .line_height(px(14.0))
                                     .text_color(Theme::text_muted())
                                     .child(suggestion.hint),
                             ),

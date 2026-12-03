@@ -1134,7 +1134,7 @@ fn pins_render_rich_text_with_channel_names_from_the_current_server(cx: &mut gpu
         view.update(cx, |view, cx| {
             view.bench_start("chat-search".into(), cx);
             let state = view.server.as_mut().unwrap();
-            state.channels = Fetch::Ready(vec![crate::app_api::ChannelCategory {
+            state.set_channels(Fetch::Ready(vec![crate::app_api::ChannelCategory {
                 channels: vec![crate::app_api::Channel {
                     id: "5490463146859180032".into(),
                     name: "destek".into(),
@@ -1143,7 +1143,7 @@ fn pins_render_rich_text_with_channel_names_from_the_current_server(cx: &mut gpu
                     ..Default::default()
                 }],
                 ..Default::default()
-            }]);
+            }]));
             view.message_ui.selection.key = "900".into();
             let message = crate::app_api::Message {
                 id: "900".into(),
@@ -1428,6 +1428,31 @@ pub(crate) fn channel_icon(channel: &Channel) -> &'static str {
     }
 }
 
+pub(crate) fn channel_topic_preview(topic: &str) -> gpui::StyledText {
+    use crate::chat::markdown::{tokenize_links, Token};
+
+    let one_line = topic.split_whitespace().collect::<Vec<_>>().join(" ");
+    let one_line = crate::chat::emoji::parse_shortcodes(&one_line);
+    let mut text = String::with_capacity(one_line.len());
+    let mut highlights = Vec::new();
+    for token in tokenize_links(&one_line) {
+        match token {
+            Token::Text(value) => text.push_str(&value),
+            Token::MdLink { text: label, .. } | Token::Url(label) => {
+                let start = text.len();
+                text.push_str(&label);
+                highlights.push((start..text.len(), gpui::HighlightStyle {
+                    color: Some(crate::theme::tw::blue_400().into()),
+                    underline: Some(gpui::UnderlineStyle { thickness: px(1.0), ..Default::default() }),
+                    ..Default::default()
+                }));
+            }
+            _ => unreachable!("topic previews only tokenize links and plain text"),
+        }
+    }
+    gpui::StyledText::new(text).with_highlights(highlights)
+}
+
 impl HomeView {
     /// `ChannelButton` (Slint): 44px row, 32px icon tile, name + topic, markers and the mention badge,
     /// with the unread pill at the row's left edge.
@@ -1452,7 +1477,7 @@ impl HomeView {
             .and_then(|state| self.data()?.guilds.get(state.guild))
             .is_some_and(|guild| guild.is_live == Some(true));
         let row_group = SharedString::from(format!("channel-hover-{id}"));
-        let actions = self.sidebar_channel_actions(channel, selected, manage, row_group.clone(), cx);
+        let actions = self.sidebar_channel_actions(channel, manage, row_group.clone(), cx);
         let typing = self.sidebar_typing(&id, cx);
         let guild_for_voice = join_guild.clone();
         let voice_target = channel.id.clone();
@@ -1480,14 +1505,15 @@ impl HomeView {
             .into_any_element(),
         };
         let pill = if mentions > 0 { 10.0 } else { 6.0 };
-        let label = div().min_w_0().truncate().text_size(px(14.0))
+        let label = div().min_w_0().truncate().text_size(px(14.0)).line_height(px(18.0))
             .font(crate::theme::inter(FontWeight::MEDIUM))
             .text_color(if strong { Theme::text_primary() } else { Theme::text_tertiary() })
             .child(SharedString::from(channel.name.clone()));
-        let label = if let Some(topic) = channel.topic.as_deref().filter(|topic| !topic.is_empty()) {
-            div().flex_1().min_w_0().flex().flex_col().justify_center().child(label)
-                .child(div().truncate().text_size(px(11.0)).font(crate::theme::inter(FontWeight::MEDIUM))
-                    .text_color(Theme::text_muted()).child(SharedString::from(topic.to_owned())))
+        let label = if let Some(topic) = channel.topic.as_deref().filter(|topic| !topic.trim().is_empty()) {
+            div().flex_1().min_w_0().flex().flex_col().justify_center().child(label.w_full())
+                .child(div().w_full().min_w_0().truncate().text_size(px(11.0)).line_height(px(14.0))
+                    .font(crate::theme::inter(FontWeight::MEDIUM))
+                    .text_color(Theme::text_muted()).child(channel_topic_preview(topic)))
                 .into_any_element()
         } else {
             label.flex_1().into_any_element()

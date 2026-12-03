@@ -130,15 +130,18 @@ impl HomeView {
         });
     }
 
-    pub(crate) fn inbox_delete_message(&mut self, message: &str) {
+    pub(crate) fn inbox_delete_message(&mut self, message: &str) -> bool {
         if self.inbox.loading {
             self.inbox.deleted_messages.insert(message.to_owned());
         }
-        self.inbox.previews.retain(|key, _| !key.ends_with(&format!(":{message}")));
+        let suffix = format!(":{message}");
+        self.inbox.previews.retain(|key, _| !key.ends_with(&suffix));
+        let before = (self.inbox.rows.len(), self.inbox.bookmarks_rows.len());
         self.inbox.rows.retain(|row| row.message.as_deref() != Some(message));
         self.inbox
             .bookmarks_rows
             .retain(|row| row.message.as_deref() != Some(message));
+        self.inbox.open && before != (self.inbox.rows.len(), self.inbox.bookmarks_rows.len())
     }
 
     pub(crate) fn inbox_sync_friends(&mut self) {

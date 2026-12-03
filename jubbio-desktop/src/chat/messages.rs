@@ -14,7 +14,7 @@ use super::{composer::PendingMessage, message_policy::message_order_key};
 use crate::chat::emoji::{self, Segment};
 use crate::chat::text::{self, Mentions};
 use crate::home::HomeView;
-use crate::theme::{alpha, tw, Theme};
+use crate::theme::{alpha, mix, tw, Theme};
 use crate::ui::presence::presence_badge;
 use crate::ui::tooltip::{Side, SimpleTooltip};
 use crate::ui::icon;
@@ -921,15 +921,18 @@ impl HomeView {
     /// Renders the hover actions toolbar for a message (React: MessageHoverActions.tsx)
     fn hover_actions(&mut self, message: &Message, cx: &mut Context<Self>) -> AnyElement {
         use super::message_actions::{ADD_REACTIONS, SEND_MESSAGES};
+        // The toolbar overlaps the preceding row. An invisible mouse blocker
+        // would still intercept that row's hover during hit testing.
+        if self.message_ui.hovered_message.as_deref() != Some(message.id.as_str()) {
+            return div().absolute().into_any_element();
+        }
         let ephemeral = Self::message_ephemeral(message);
-        let hovered = self.message_ui.hovered_message.as_deref() == Some(message.id.as_str());
         let hover_id = message.id.clone();
         let mut bar = div().id(ElementId::Name(format!("hover-bar-{}", message.id).into())).absolute().top(px(-17.0)).right(px(12.0))
             .h(px(34.0)).p(px(2.0)).flex().items_center().rounded(px(6.0))
             .border_1().border_color(Theme::border_strong())
             .bg(gpui::Rgba { a: 1.0, ..Theme::surface_overlay() }).shadow_lg()
             .block_mouse_except_scroll()
-            .when(!hovered, |bar| bar.invisible())
             .child(crate::ui::anchor::surface_probe(format!("message-toolbar-bounds-{}", message.id)))
             .on_hover(cx.listener(move |this, over, window, cx| {
                 this.message_hover_changed(&hover_id, *over, window, cx);
@@ -1235,9 +1238,8 @@ impl HomeView {
     }
 
     // ==================== ATTACHMENTS ====================
-    /// One visual (image / gif / video) attachment drawn in a frame of exactly `w` x `h`
-    /// (React `MediaSingle` / `MediaGridItem`). `cover` crops the picture to the frame (grid cells,
-    /// known sizes), otherwise it is fitted whole. The frame opens the gallery on a click, shows the
+    /// One visual attachment (React `MediaSingle` / `MediaGridItem`). Grid frames fill their cell,
+    /// while single frames use the requested dimensions. The frame opens the gallery on click, shows the
     /// GIF badge, the play badge of a video, and the download button on hover.
     #[allow(clippy::too_many_arguments)]
     fn media_frame(
@@ -1245,7 +1247,7 @@ impl HomeView {
         att: &crate::app_api::Attachment,
         w: f32,
         h: f32,
-        cover: bool,
+        grid_cell: bool,
         items: &std::rc::Rc<Vec<crate::app_api::Attachment>>,
         index: usize,
         cx: &mut Context<Self>,
@@ -1259,15 +1261,11 @@ impl HomeView {
             &att.url
         };
         let side = w.max(h) as u32;
-        // A cropped frame gets a picture cut to its own ratio, so the rounded corners show.
-        let picture = if cover && !(kind == MediaKind::Gif) {
-            self.images.get_cover_playing(still_url, w as u32, h as u32, !is_video, cx)
-        } else if kind == MediaKind::Gif && !crate::media::is_gif(still_url) {
+        let picture = if kind == MediaKind::Gif && !crate::media::is_gif(still_url) {
             self.images.get_fit_animated(still_url, side, cx)
         } else {
             self.images.get_fit_playing(still_url, side, !is_video, cx)
         };
-        let known_size = att.width.is_some() && att.height.is_some();
         let group = SharedString::from(format!("att-{}-{index}", att.id));
         let open_items = items.clone();
         let (download_url, download_id) = (att.url.clone(), format!("att-dl-{}-{index}", att.id));
@@ -1276,11 +1274,10 @@ impl HomeView {
         let mut frame = div()
             .id(gpui::ElementId::Name(group.clone()))
             .group(group.clone())
-            .relative()
-            .flex_none()
-            .w(px(w))
-            .h(px(h))
-            .max_w_full()
+            .when(grid_cell, |frame| frame.absolute().inset_0())
+            .when(!grid_cell, |frame| {
+                frame.relative().flex_none().w(px(w)).h(px(h)).max_w_full()
+            })
             .rounded(px(8.0))
             .overflow_hidden()
             .border_1()
@@ -1293,7 +1290,7 @@ impl HomeView {
                 crate::media::picture(picture, format!("attachment-{}-{index}", att.url))
                     .size_full()
                     .rounded(px(7.0))
-                    .object_fit(if cover || known_size { ObjectFit::Cover } else { ObjectFit::Contain }),
+                    .object_fit(if grid_cell { ObjectFit::Cover } else { ObjectFit::Contain }),
             ),
             None => frame.child(div().absolute().inset_0().bg(alpha(Theme::surface_inset(), 0.3))),
         };
@@ -1392,24 +1389,32 @@ impl HomeView {
                 _ => (400.0, 260.0),
             }
         };
-        // fit 400 wide and 350 (image / gif) or 500 (video) tall
+        // Match React's small-media scaling. A wide, short GIF keeps its aspect ratio.
+        let minimum = match kind {
+            MediaKind::Gif => Some((200.0, 150.0)),
+            MediaKind::Video => Some((250.0, 150.0)),
+            _ => None,
+        };
+        if let Some((min_w, min_h)) = minimum.filter(|&(min_w, min_h)| w < min_w && h < min_h) {
+            let scale = (min_w / w).min(min_h / h);
+            w = (w * scale).round();
+            h = (h * scale).round();
+        }
         let max_h = if kind == MediaKind::Video { 500.0 } else { 350.0 };
         if w > 400.0 {
-            h *= 400.0 / w;
+            h = (h * (400.0 / w)).round();
             w = 400.0;
         }
         if h > max_h {
-            w *= max_h / h;
+            w = (w * (max_h / h)).round();
             h = max_h;
         }
-        // MIN_DIMS: a gif is at least 200x150, a video 250x150
-        let (min_w, min_h) = match kind {
-            MediaKind::Gif => (200.0, 150.0),
-            MediaKind::Video => (250.0, 150.0),
-            _ => (32.0, 32.0),
-        };
-        let (w, h) = (w.max(min_w), h.max(min_h));
-        self.media_frame(att, w, h, false, items, index, cx)
+        if kind == MediaKind::Video {
+            // Leave room for the video controls, as React's MediaSingle does.
+            w = w.max(320.0);
+            h = h.max(180.0);
+        }
+        self.media_frame(att, w.max(1.0), h.max(1.0), false, items, index, cx)
     }
 
     /// The audio pill (React `AudioPlayer`): round accent play button, 32 waveform bars and the time. It only looks like the player: a
@@ -1603,25 +1608,42 @@ impl HomeView {
     /// visuals as two squares, three or more as the 3:2 grid with the "+N" overlay, files and audio
     /// below. The grid is `min(45vw, 100%)` wide. SuppressAttachments flag (bit 32768) hides all.
     fn attachments_block(&mut self, message: &Message, cx: &mut Context<Self>) -> Option<AnyElement> {
-        if message.attachments.is_empty() || (message.flags & 32768) != 0 {
+        if (message.flags & 32768) != 0 {
             return None;
         }
         // The gallery pages through every attachment of the message, in the message's order.
-        let items = std::rc::Rc::new(message.attachments.clone());
-        let visuals: Vec<(usize, &crate::app_api::Attachment)> = message
-            .attachments
+        let attachments = if message.attachments.is_empty() {
+            message.forwarded_from.as_ref()
+                .and_then(|forward| forward.get("attachments"))
+                .and_then(|attachments| serde_json::from_value(attachments.clone()).ok())
+                .unwrap_or_default()
+        } else {
+            message.attachments.clone()
+        };
+        if attachments.is_empty() {
+            return None;
+        }
+        let items = std::rc::Rc::new(attachments);
+        let visuals: Vec<(usize, &crate::app_api::Attachment)> = items
             .iter()
             .enumerate()
             .filter(|(_, a)| is_visual_media(&a.content_type) && !a.url.is_empty())
             .collect();
         let others: Vec<(usize, &crate::app_api::Attachment)> =
-            message.attachments.iter().enumerate().filter(|(_, a)| !is_visual_media(&a.content_type)).collect();
+            items.iter().enumerate().filter(|(_, a)| !is_visual_media(&a.content_type)).collect();
 
         // GRID_WIDTH_CLASS `w-[min(45vw,100%)]`, GRID_3_HEIGHT_CLASS `h-[min(30vw,420px)]`
-        let grid_w = (self.viewport_w * 0.45).clamp(240.0, 640.0);
-        let grid_h = (self.viewport_w * 0.30).min(420.0).max(160.0);
+        let grid_w = self.viewport_w * 0.45;
+        let grid_h = (self.viewport_w * 0.30).min(420.0);
 
-        let mut block = div().mt(px(4.0)).flex().flex_col().gap(px(4.0));
+        let mut block = div()
+            .mt(px(4.0))
+            .min_w_0()
+            .max_w_full()
+            .when(items.len() > 1, |block| block.w(px(grid_w)))
+            .flex()
+            .flex_col()
+            .gap(px(4.0));
         match visuals.len() {
             0 => {}
             1 => {
@@ -1630,9 +1652,11 @@ impl HomeView {
             }
             2 => {
                 let cell = (grid_w - 4.0) / 2.0;
-                let mut row = div().flex().gap(px(4.0)).w(px(grid_w)).max_w_full();
+                let mut row = div().grid().grid_cols(2).gap(px(4.0)).w(px(grid_w)).max_w_full();
                 for (index, att) in &visuals {
-                    row = row.child(self.media_frame(att, cell, cell, true, &items, *index, cx));
+                    let mut tile = div().relative().w_full().min_w_0();
+                    tile.style().aspect_ratio = Some(1.0);
+                    row = row.child(tile.child(self.media_frame(att, cell, cell, true, &items, *index, cx)));
                 }
                 block = block.child(row);
             }
@@ -1642,12 +1666,15 @@ impl HomeView {
                 let (left_w, right_w) = (inner * 3.0 / 5.0, inner * 2.0 / 5.0);
                 let cell_h = (grid_h - 4.0) / 2.0;
                 let remaining = total.saturating_sub(3);
-                let big = self.media_frame(visuals[0].1, left_w, grid_h, true, &items, visuals[0].0, cx);
-                let mut col = div().flex().flex_col().gap(px(4.0)).w(px(right_w)).flex_none();
+                let mut big = div().relative().flex_1().min_w_0();
+                big.style().flex_grow = Some(3.0);
+                let big = big.child(self.media_frame(visuals[0].1, left_w, grid_h, true, &items, visuals[0].0, cx));
+                let mut col = div().flex().flex_col().gap(px(4.0)).flex_1().min_w_0();
+                col.style().flex_grow = Some(2.0);
                 for (position, (index, att)) in visuals.iter().enumerate().take(3).skip(1) {
                     let frame = self.media_frame(att, right_w, cell_h, true, &items, *index, cx);
-                    let cell = if position == 2 && remaining > 0 {
-                        div().relative().child(frame).child(
+                    let cell = div().relative().flex_1().min_h_0().child(frame)
+                        .when(position == 2 && remaining > 0, |cell| cell.child(
                             div()
                                 .absolute()
                                 .inset_0()
@@ -1663,10 +1690,7 @@ impl HomeView {
                                         .text_color(tw::white())
                                         .child(SharedString::from(format!("+{remaining}"))),
                                 ),
-                        )
-                    } else {
-                        div().child(frame)
-                    };
+                        ));
                     col = col.child(cell);
                 }
                 block = block.child(div().flex().gap(px(4.0)).w(px(grid_w)).max_w_full().h(px(grid_h)).overflow_hidden().rounded(px(8.0)).child(big).child(col));
@@ -1843,8 +1867,9 @@ impl HomeView {
             .child(body);
 
         // Footer strip (React: footer text / timestamp below the card).
-        let timestamp = embed["timestamp"].as_str().or_else(|| embed["created_at"].as_str())
-            .and_then(|value| chrono::DateTime::parse_from_rfc3339(value).ok())
+        let timestamp = ["timestamp", "created_at"].into_iter()
+            .filter_map(|field| crate::app_api::de_opt_timestamp(&embed[field]).ok().flatten())
+            .find_map(|value| chrono::DateTime::parse_from_rfc3339(&value).ok())
             .map(|value| crate::dates::date_time(&value.with_timezone(&chrono::Local), crate::dates::DateStyle::Short));
         let mut stack = div().min_w_0().flex().flex_col().gap(px(6.0)).child(card);
         if footer_text.is_some() || timestamp.is_some() {
@@ -1906,10 +1931,8 @@ impl HomeView {
         if (message.flags & 4) != 0 {
             return None;
         }
-        let list = message.embeds.as_array()?;
-        if list.is_empty() {
-            return None;
-        }
+        let list = message.embeds.as_array().filter(|embeds| !embeds.is_empty())
+            .or_else(|| message.forwarded_from.as_ref()?.get("embeds")?.as_array().filter(|embeds| !embeds.is_empty()))?;
         let mut block = div().min_w_0().flex_none().flex().flex_col().gap(px(4.0));
         let can_suppress = !self.message_ui.read_only && self.open_scope().is_some_and(|(guild, _)| guild.is_some()) && (self.message_own(message) || self.message_can_pin());
         for (index, embed) in list.iter().enumerate() {
@@ -1932,12 +1955,12 @@ impl HomeView {
     /// through `vote_poll` so a click toggles the user's vote. Winner(s) highlighted when finalized.
     fn poll_card(&mut self, message: &Message, poll: &serde_json::Value, cx: &mut Context<Self>) -> AnyElement {
         let question = poll["question"].as_str().unwrap_or("");
-        let total_votes = poll["total_votes"].as_i64().unwrap_or(0);
+        let total_votes = crate::wire::id(&poll["total_votes"]).and_then(|count| count.parse::<i64>().ok()).unwrap_or(-1);
         let results_hidden = total_votes == -1;
         let allow_multi = poll["allow_multiselect"].as_bool().unwrap_or(false);
         let is_anonymous = poll["is_anonymous"].as_bool().unwrap_or(false);
         let hide_until_vote = poll["hide_results_until_vote"].as_bool().unwrap_or(false);
-        let min_votes_reveal = poll["min_votes_to_reveal"].as_i64().unwrap_or(0);
+        let min_votes_reveal = crate::wire::uint(&poll["min_votes_to_reveal"]).unwrap_or(0);
         let expires_at = poll["expires_at"].as_str().unwrap_or("");
         let expired = chrono::DateTime::parse_from_rfc3339(expires_at)
             .map(|t| t <= chrono::Utc::now())
@@ -1948,8 +1971,8 @@ impl HomeView {
             a.iter().filter_map(|v| v.as_str()).collect()
         });
         let has_voted = !my_votes.is_empty();
-        let can_see_results =
-            !results_hidden && (has_voted || is_finalized || (!hide_until_vote && min_votes_reveal == 0));
+        let can_see_results = !results_hidden
+            && (is_finalized || (total_votes.max(0) as u64 >= min_votes_reveal && (has_voted || !hide_until_vote)));
 
         let mut answers: Vec<&serde_json::Value> = poll["answers"].as_array().map_or_else(Vec::new, |a| a.iter().collect());
         answers.sort_by_key(|a| a["position"].as_i64().unwrap_or(0));
@@ -2296,6 +2319,7 @@ impl HomeView {
         // Rich blocks need their natural height. Plain messages still fill the available width
         // in the grouped layout so selection and text wrapping use the full message column.
         let rich = message.embeds.as_array().is_some_and(|embeds| !embeds.is_empty())
+            || message.forwarded_from.as_ref().is_some_and(|forward| forward["embeds"].as_array().is_some_and(|embeds| !embeds.is_empty()))
             || message.components.as_ref().is_some_and(|nodes| !nodes.is_empty());
         let mut body = div().flex().flex_col().min_w(px(0.0))
             .when(rich, |body| body.flex_none())
@@ -2305,6 +2329,10 @@ impl HomeView {
         if message.forwarded_from.as_ref().is_some_and(|f| !f.is_null()) {
             body = body.child(Self::forward_header());
         }
+
+        let attachments = self.attachments_block(message, cx);
+        let has_attachments = attachments.is_some();
+        body = body.children(attachments);
 
         // Legacy GIF: the whole content is just a Tenor URL — render it as a GIF, not a link.
         let legacy_gif = is_tenor_gif_url(message.content.trim());
@@ -2341,7 +2369,11 @@ impl HomeView {
                 );
             }
         } else if !words.is_empty() {
-            body = body.child(div().w_full().flex().flex_wrap().items_center().line_height(px(22.0)).children(words));
+            body = body.child(
+                div().w_full().flex().flex_wrap().items_center().line_height(px(22.0))
+                    .when(has_attachments, |text| text.mt(px(4.0)))
+                    .children(words),
+            );
         }
 
         if show_edited {
@@ -2354,10 +2386,7 @@ impl HomeView {
             );
         }
 
-        // Attachments (images grid / video / audio / files), embeds, and polls.
-        if let Some(block) = self.attachments_block(message, cx) {
-            body = body.child(block);
-        }
+        // Embeds and polls follow the message text.
         if let Some(block) = self.embeds_block(message, cx) {
             body = body.child(block);
         }
@@ -2410,20 +2439,24 @@ impl HomeView {
                         .rounded(px(10.0))
                         .border_1()
                         .border_color(if mine {
-                            Theme::accent_primary()
+                            mix(Theme::border_default(), Theme::accent_primary(), 0.28)
                         } else {
                             Theme::border_default()
                         })
                         .bg(if mine {
-                            Theme::accent_subtle()
+                            mix(Theme::surface_raised(), Theme::accent_primary(), 0.10)
                         } else {
                             Theme::surface_raised()
                         })
                         .cursor_pointer()
-                        .hover(|style| style.bg(Theme::interactive_hover()))
+                        .hover(move |style| style.bg(if mine {
+                            mix(Theme::interactive_hover(), Theme::accent_primary(), 0.14)
+                        } else {
+                            Theme::interactive_hover()
+                        }))
                         .text_size(px(14.0))
                         .text_color(if mine {
-                            Theme::accent_primary()
+                            Theme::text_primary()
                         } else {
                             Theme::text_secondary()
                         })
@@ -2656,12 +2689,48 @@ impl HomeView {
                 .child(crate::i18n::tr("moderation.reportUI.deleted")));
         }
 
+        // Full-width reply row above the message (React's `ReplyPreview` with its L connector).
+        let reply_row = message.reply_to.as_ref().and_then(|reply| {
+            let id = crate::wire::id(&reply["id"])?;
+            let preview = self.reply_preview(reply, cx)?;
+            Some(
+                div()
+                    .id(ElementId::Name(format!("reply-row-{}", message.id).into()))
+                    .w_full()
+                    .flex()
+                    .items_start()
+                    .rounded(px(2.0))
+                    .cursor_pointer()
+                    .hover(|s| s.bg(Theme::interactive_active()))
+                    .on_click(cx.listener(move |this, _, _, cx| this.jump_to_message(id.clone(), cx)))
+                    .child(
+                        // ml-[21px] mr-1 mt-2 w-[33px] h-[13px] border-l-2 border-t-2 rounded-tl-lg.
+                        div()
+                            .ml(px(if compact { 32.0 } else { 21.0 }))
+                            .mr(px(4.0))
+                            .mt(px(8.0))
+                            .w(px(if compact { 12.0 } else { 33.0 }))
+                            .h(px(13.0))
+                            .flex_none()
+                            .border_l_2()
+                            .border_t_2()
+                            .rounded_tl(px(8.0))
+                            .border_color(Theme::border_default()),
+                    )
+                    .child(div().pt(px(1.0)).flex_1().min_w(px(0.0)).child(preview)),
+            )
+        });
+
         let row = if compact {
             let name = div().id(SharedString::from(format!("compact-name-{}", message.id)))
+                .flex().items_center().gap(px(4.0))
                 .text_size(px(15.0)).font(crate::theme::inter(FontWeight::MEDIUM))
                 .text_color(author_color(author.color).map(Into::into).unwrap_or(Theme::text_primary()))
                 .when(author_clickable, |name| name.cursor_pointer().hover(|style| style.underline()))
                 .child(SharedString::from(format!("{display}:")))
+                .when(message.webhook_id.is_some(), |name| name.child(Self::message_badge(
+                    "HOOK", tw::purple_400(), alpha(tw::purple_500(), 0.15),
+                )))
                 .on_click(cx.listener(move |this, _: &gpui::ClickEvent, window, cx| {
                     // React: the name inserts a mention into the composer (the avatar opens the profile)
                     if author_clickable {
@@ -2669,16 +2738,18 @@ impl HomeView {
                         this.insert_composer_mention(author_id, window, cx);
                     }
                 }));
-            let block = pending_files.is_some() || !message.attachments.is_empty()
+            let block = pending_files.is_some() || !message.attachments.is_empty() || message.forwarded_from.is_some()
                 || message.embeds.as_array().is_some_and(|embeds| !embeds.is_empty())
                 || message.components.as_ref().is_some_and(|nodes| !nodes.is_empty())
                 || message.poll.as_ref().is_some_and(|poll| !poll.is_null());
             div().id(ElementId::Name(msg_key.clone().into())).group("").relative().w_full().px(px(16.0)).py(px(2.0))
-                .flex().items_start().gap(px(8.0))
-                .child(div().w(px(40.0)).flex_none().pt(px(3.0)).mt(px(4.0)).text_right().text_size(px(12.0)).text_color(Theme::text_muted())
-                    .child(SharedString::from(short_time(&message.created_at))))
-                .child(div().flex_1().min_w_0().flex().when(block, |content| content.flex_col()).gap(px(8.0)).child(name)
-                    .child(body.when(!block, |body| body.flex_1())))
+                .flex().flex_col()
+                .children(reply_row)
+                .child(div().w_full().flex().items_start().gap(px(8.0))
+                    .child(div().w(px(40.0)).flex_none().pt(px(3.0)).mt(px(4.0)).text_right().text_size(px(12.0)).text_color(Theme::text_muted())
+                        .child(SharedString::from(short_time(&message.created_at))))
+                    .child(div().flex_1().min_w_0().flex().when(block, |content| content.flex_col()).gap(px(8.0)).child(name)
+                        .child(body.when(!block, |body| body.flex_1()))))
                 .child(hover_toolbar)
         } else if grouped {
             // Same author within ten minutes: show the clock on hover, aligned with the text.
@@ -2796,41 +2867,6 @@ impl HomeView {
                 )).simple_tooltip(format!("{msg_key}-pinned"), crate::i18n::tr("chat.message.pinned")));
             }
             
-            // Full-width reply row above the message (React's `ReplyPreview` with its L connector).
-            let reply_row = message.reply_to.clone().and_then(|reply| {
-                let id = reply["id"]
-                    .as_str()
-                    .map(str::to_owned)
-                    .or_else(|| reply["id"].as_i64().map(|id| id.to_string()))?;
-                let preview = self.reply_preview(&reply, cx)?;
-                Some(
-                    div()
-                        .id(ElementId::Name(format!("reply-row-{id}").into()))
-                        .w_full()
-                        .flex()
-                        .items_start()
-                        .rounded(px(2.0))
-                        .cursor_pointer()
-                        .hover(|s| s.bg(Theme::interactive_active()))
-                        .on_click(cx.listener(move |this, _, _, cx| this.jump_to_message(id.clone(), cx)))
-                        .child(
-                            // ml-[21px] mr-1 mt-2 w-[33px] h-[13px] border-l-2 border-t-2 rounded-tl-lg.
-                            div()
-                                .ml(px(21.0))
-                                .mr(px(4.0))
-                                .mt(px(8.0))
-                                .w(px(33.0))
-                                .h(px(13.0))
-                                .flex_none()
-                                .border_l_2()
-                                .border_t_2()
-                                .rounded_tl(px(8.0))
-                                .border_color(Theme::border_default()),
-                        )
-                        .child(div().pt(px(1.0)).flex_1().min_w(px(0.0)).child(preview)),
-                )
-            });
-
             div()
                 .id(ElementId::Name(msg_key.clone().into()))
                 .group("")
@@ -3629,7 +3665,8 @@ impl HomeView {
                 .child(icon(kind_icon, 16.0, Theme::text_tertiary()))
                 .into_any_element(),
         };
-        let topic = topic.filter(|t| !t.is_empty());
+        let topic = topic.as_deref().filter(|topic| !topic.trim().is_empty());
+        let has_topic = topic.is_some();
         // ChannelHeaderBar (Slint) / ChannelHeader (React): h-[57px] mx-3 mt-3 px-3, a 30px
         // icon tile, the name (16px semibold) and the topic after a small dot.
         div()
@@ -3645,23 +3682,31 @@ impl HomeView {
             .border_1()
             .border_color(Theme::border_subtle())
             .bg(Theme::surface_raised())
-            .child(tile)
             .child(
                 div()
+                    .id("channel-topic-trigger")
                     .flex_1()
                     .min_w(px(0.0))
                     .flex()
                     .items_center()
-                    .gap(px(8.0))
+                    .gap(px(10.0))
+                    .when(has_topic, |header| {
+                        header.cursor_pointer().on_click(cx.listener(|this, _, _, cx| {
+                            this.open_channel_topic(cx);
+                        }))
+                    })
+                    .child(tile)
                     .child(
                         div()
-                            .flex_none()
+                            .min_w_0()
+                            .truncate()
+                            .when(has_topic, |title| title.max_w(gpui::relative(0.65)))
                             .text_size(px(16.0))
                             .font(crate::theme::inter(FontWeight::SEMIBOLD))
                             .text_color(Theme::text_secondary())
                             .child(SharedString::from(title)),
                     )
-                    .children(topic.clone().map(|_| div().size(px(6.0)).flex_none().rounded_full().bg(Theme::surface_inset())))
+                    .when(has_topic, |header| header.child(div().size(px(6.0)).flex_none().rounded_full().bg(Theme::surface_inset())))
                     .children(topic.map(|topic| {
                         div()
                             .flex_1()
@@ -3670,7 +3715,7 @@ impl HomeView {
                             .text_size(px(14.0))
                             .font(crate::theme::inter(FontWeight::MEDIUM))
                             .text_color(Theme::text_muted())
-                            .child(SharedString::from(topic))
+                            .child(crate::server::channel_topic_preview(topic))
                     })),
             )
             .children(extra)

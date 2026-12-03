@@ -173,7 +173,7 @@ impl HomeView {
             );
         }
         if let Some(activity) = self.activity_of(me.id) {
-            let card = self.activity_card(&activity, cx);
+            let card = self.activity_card("user-menu", &activity, cx);
             info = info.child(div().mt(px(12.0)).child(card));
         }
         if let Some(bio) = me.bio.filter(|b| !b.trim().is_empty()) {

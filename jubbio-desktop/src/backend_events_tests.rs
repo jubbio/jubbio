@@ -145,6 +145,26 @@ fn message_created_payloads_become_messages() {
             .unwrap_or_else(|| panic!("{}: the message was dropped as unreadable", case.source));
         assert_eq!(message.id, created.message_id, "{}", case.source);
         assert!(!message.created_at.is_empty(), "{}: created_at lost (the backend sends unix seconds)", case.source);
+        if let Some(id) = crate::wire::id(&created.raw["reply_to_id"]) {
+            let reply = message.reply_to.expect("live message keeps its reply preview");
+            assert_eq!(reply["id"], id);
+            assert_eq!(reply["content"], created.raw["reply_to_preview"]);
+            assert_eq!(reply["author"], created.raw["reply_to_author"]);
+            assert_eq!(reply["mentions"], created.raw["reply_to_mentions"]);
+        }
+        if let Some(attachments) = created.raw["attachments"].as_array() {
+            assert_eq!(message.attachments.len(), attachments.len());
+            for (attachment, raw) in message.attachments.iter().zip(attachments) {
+                let id = crate::wire::id(&raw["attachment_id"]).or_else(|| crate::wire::id(&raw["id"]));
+                assert_eq!(Some(attachment.id.as_str()), id.as_deref());
+                assert_eq!(attachment.thumbnail_url.as_deref(), raw["thumbnail_url"].as_str());
+            }
+        }
+        for flag in ["mention_here", "mention_everyone"] {
+            if let Some(value) = created.raw[flag].as_bool() {
+                assert_eq!(message.mentions[flag], value);
+            }
+        }
     }
 }
 

@@ -156,6 +156,16 @@ mod embedded {
 use jubbio_ui::assets::Assets as EmbeddedAssets;
 
 fn main() {
+    #[cfg(target_os = "macos")]
+    if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--check-webrtc-linkage")) {
+        let has_category = objc2::runtime::AnyClass::get(c"NSString")
+            .is_some_and(|class| class.class_method(objc2::sel!(stringForStdString:)).is_some());
+        if !has_category {
+            eprintln!("WebRTC: +[NSString stringForStdString:] is missing from the application executable");
+            std::process::exit(1);
+        }
+        return;
+    }
     #[cfg(windows)]
     {
         let mut args = std::env::args_os().skip(1);
@@ -269,7 +279,9 @@ fn main() {
 
 /// Registers close-to-tray and the native tray, and remembers the main window handle.
 fn install_shell(window: &gpui::WindowHandle<home::HomeView>, cx: &mut App) {
-    let _ = window.update(cx, |_, window, cx| {
+    let _ = window.update(cx, |_home, window, cx| {
+        #[cfg(target_os = "macos")]
+        _home.overlay_install_shortcut_monitor(window, cx);
         #[cfg(windows)]
         {
             use wry::raw_window_handle::{HasWindowHandle, RawWindowHandle};

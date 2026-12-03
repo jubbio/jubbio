@@ -191,7 +191,7 @@ fn fixture<'a>(cx: &'a mut TestAppContext, server: &MockServer) -> (Entity<HomeV
         view.bench = None;
         view.message_search.search_open = false;
         view.data_mut().unwrap().session = Arc::new(LocalSession(format!("http://{}", server.address)));
-        view.server.as_mut().unwrap().channels = Fetch::Ready(categories());
+        view.server.as_mut().unwrap().set_channels(Fetch::Ready(categories()));
         view
     });
     cx.simulate_resize(size(px(1280.0), px(800.0)));
@@ -375,7 +375,7 @@ fn voice_sidebar_hover_and_context_menu_open_the_channel_chat(cx: &mut TestAppCo
             effective_permissions: Some(u64::MAX),
             ..Default::default()
         });
-        view.server.as_mut().unwrap().channels = Fetch::Ready(channels);
+        view.server.as_mut().unwrap().set_channels(Fetch::Ready(channels));
         view.server.as_mut().unwrap().channel = Some("qa-voice".into());
         cx.notify();
     });
@@ -510,9 +510,11 @@ fn search_result_click_opens_the_other_channel_and_reveals_the_message(cx: &mut 
 fn channel_sidebar_scroll_keeps_the_current_channel_selected(cx: &mut TestAppContext) {
     let server = MockServer::new();
     let (view, cx) = fixture(cx, &server);
+    cx.update(|window, cx| window.draw(cx).clear());
     let list = view.update(cx, |view, cx| {
         let state = view.server.as_mut().unwrap();
-        let Fetch::Ready(categories) = &mut state.channels else { panic!("expected channel list") };
+        let Fetch::Ready(categories) = &state.channels else { panic!("expected channel list") };
+        let mut categories = categories.clone();
         categories[0].channels.extend((0..100).map(|index| Channel {
             id: format!("scroll-channel-{index}"),
             name: format!("Channel {index}"),
@@ -520,11 +522,14 @@ fn channel_sidebar_scroll_keeps_the_current_channel_selected(cx: &mut TestAppCon
             effective_permissions: Some(u64::MAX),
             ..Default::default()
         }));
+        state.set_channels(Fetch::Ready(categories));
         cx.notify();
         state.channels_list.clone()
     });
     cx.update(|window, cx| window.draw(cx).clear());
-    let selected = view.update(cx, |view, _| view.open_scope());
+    let (selected, cached_rows) = view.update(cx, |view, _| {
+        (view.open_scope(), view.server.as_ref().unwrap().sidebar_rows.as_ptr())
+    });
     assert!(list.item_count() >= 100);
     let before = list.logical_scroll_top();
     cx.simulate_event(gpui::ScrollWheelEvent {
@@ -537,7 +542,10 @@ fn channel_sidebar_scroll_keeps_the_current_channel_selected(cx: &mut TestAppCon
     assert_eq!(after.item_ix, before.item_ix);
     assert!(after.offset_in_item > before.offset_in_item);
     cx.update(|window, cx| window.draw(cx).clear());
-    view.update(cx, |view, _| assert_eq!(view.open_scope(), selected));
+    view.update(cx, |view, _| {
+        assert_eq!(view.open_scope(), selected);
+        assert_eq!(view.server.as_ref().unwrap().sidebar_rows.as_ptr(), cached_rows);
+    });
 }
 
 #[gpui::test]

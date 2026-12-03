@@ -543,7 +543,7 @@ impl HomeView {
         });
 
         // ---- ActivityCard: px-4 py-3 ----
-        let activity_row = self.activity_of(user_id).map(|activity| div().px(px(16.0)).py(px(12.0)).child(self.activity_card(&activity, cx)));
+        let activity_row = self.activity_of(user_id).map(|activity| div().px(px(16.0)).py(px(12.0)).child(self.activity_card("user-popover", &activity, cx)));
 
         // ---- quick message (border-t px-4 pb-4 pt-3) ----
         let has_text = !message.read(cx).text().trim().is_empty();

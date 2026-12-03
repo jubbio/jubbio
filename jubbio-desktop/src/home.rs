@@ -84,8 +84,10 @@ pub struct ServerState {
     pub(crate) channels_list: ListState,
     pub(crate) sidebar_rows: Vec<crate::server::sidebar::SidebarRow>,
     pub(crate) sidebar_row_keys: Vec<crate::server::sidebar::SidebarRowKey<'static>>,
+    pub(crate) sidebar_layout: Option<crate::server::sidebar::SidebarLayout>,
     pub(crate) collapsed_categories: std::collections::HashSet<String>,
     pub(crate) channel_sidebar_dialog: Option<crate::server::sidebar::SidebarDialog>,
+    pub(crate) channel_topic_open_for: Option<String>,
     pub(crate) sidebar_show_all_channels: bool,
     pub(crate) sidebar_notice: Option<(&'static str, String)>,
     pub(crate) orientation: Option<crate::server::sidebar::OrientationPanel>,
@@ -102,6 +104,13 @@ pub struct ServerState {
     /// post's `thread_channel_id` so the chat composer and message load target the thread, exactly
     /// as React renders the `Chat` component with the thread channel id.
     pub forum: Option<crate::forum::ForumState>,
+}
+
+impl ServerState {
+    pub(crate) fn set_channels(&mut self, channels: Fetch<Vec<ChannelCategory>>) {
+        self.channels = channels;
+        self.sidebar_layout = None;
+    }
 }
 
 /// How long the jump-to-message highlight wash stays on a row (React uses 2500ms).
@@ -164,7 +173,6 @@ pub struct HomeView {
     pub(crate) api_feedback_task: Option<gpui::Task<()>>,
     pub unread: crate::unread::Unread,
     pub(crate) panes: Option<crate::panes::Panes>,
-    pub(crate) activity_tick: bool,
     pub(crate) gallery: Option<crate::gallery::Gallery>,
     pub(crate) gallery_focus: gpui::FocusHandle,
     /// Width of the window in px, kept for layouts sized in `vw` (attachment grids).
@@ -314,6 +322,7 @@ pub struct HomeView {
     /// The item count the `dm_list` was last sized to (1 + DM rows). A change means the set of rows
     /// changed and the list must be `reset`; an unchanged count means only data within rows moved.
     dm_list_len: usize,
+    pub(crate) dm_row_order: crate::dm_cards::DmRowOrder,
     /// Scroll handle for the DM profile side panel's scrollable card column (thin overlay scrollbar).
     pub(crate) dm_profile_scroll: ScrollHandle,
     /// The user settings panel (`user_settings.rs`, React `UserSettingsPanel` +
@@ -427,7 +436,6 @@ impl HomeView {
 
     pub(crate) fn create(cx: &mut Context<Self>, restore: bool) -> Self {
         let composer = cx.new(|cx| TextInput::new("", false, cx).with_inline_emojis().with_composer_mode());
-        cx.observe(&composer, |_, _, cx| cx.notify()).detach();
         cx.subscribe(&composer, |this, _, _: &Submit, cx| this.send(cx))
             .detach();
         // Key bindings run before key listeners, so the suggestion list reads Up/Down/Enter/Tab/Escape in an
@@ -488,7 +496,6 @@ impl HomeView {
             api_feedback_task: None,
             unread: Default::default(),
             panes: None,
-            activity_tick: false,
             gallery: None,
             gallery_focus: cx.focus_handle(),
             viewport_w: 1280.0,
@@ -564,6 +571,7 @@ impl HomeView {
             reactions_dialog: None,
             dm_list: ListState::new(0, ListAlignment::Top, px(0.0)),
             dm_list_len: 0,
+            dm_row_order: Default::default(),
             dm_profile_scroll: ScrollHandle::new(),
             settings: None,
             crop_atlas_image: None,
@@ -780,10 +788,12 @@ impl HomeView {
                 channels_list: ListState::new(0, ListAlignment::Top, px(112.0)),
                 sidebar_rows: Vec::new(),
                 sidebar_row_keys: Vec::new(),
+                sidebar_layout: None,
                 collapsed_categories: crate::server::sidebar::load_collapsed_categories(
                     self.data().map(|data| data.me.id),
                 ),
                 channel_sidebar_dialog: None,
+                channel_topic_open_for: None,
                 sidebar_show_all_channels: false,
                 sidebar_notice: None,
                 orientation: None,
@@ -2876,6 +2886,7 @@ impl HomeView {
                     let forum_create = self.forum_create_layer(window, cx);
                     let forum_edit = self.forum_edit_layer(window, cx);
                     let forum_delete = self.forum_delete_layer(cx);
+                    let channel_topic = self.channel_topic_layer(window, cx);
                     let shell = self.compose_shell(sidebar, content, None, true, window, cx);
                     root.child(shell)
                         .children(menu)
@@ -2895,6 +2906,7 @@ impl HomeView {
                         .children(forum_create)
                         .children(forum_edit)
                         .children(forum_delete)
+                        .children(channel_topic)
                         .children(link_warning)
                         .children(report)
                         .children(forward)
