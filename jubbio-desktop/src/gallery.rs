@@ -132,11 +132,10 @@ impl HomeView {
                     let factor=motion.value();let moving=motion.is_animating();
                     let gallery=self.gallery.as_ref().unwrap();
                     let pan=zoom::clamp_pan(gallery.pan,w,h,factor);
-                    let dragging=gallery.drag.is_some();
                     let image=div().id("gallery-image-hitbox").absolute()
                         .left(px((content_w-w*factor)*0.5+pan[0])).top(px((content_h-h*factor)*0.5+pan[1]))
                         .w(px(w*factor)).h(px(h*factor))
-                        .cursor(if dragging { gpui::CursorStyle::ClosedHand } else if factor>1.001 { gpui::CursorStyle::OpenHand } else { gpui::CursorStyle::Arrow })
+                        .cursor(if factor > 1.001 { gpui::CursorStyle::OpenHand } else { gpui::CursorStyle::Arrow })
                         .on_mouse_down(gpui::MouseButton::Left,cx.listener(move|this,event:&gpui::MouseDownEvent,_,cx|{
                             cx.stop_propagation();
                             if let Some(gallery)=this.gallery.as_mut(){
@@ -351,13 +350,23 @@ impl HomeView {
                         if dx.abs()+dy.abs()>3.0 {gallery.dragged=true;}
                         gallery.pan=[origin[0]+dx,origin[1]+dy];cx.stop_propagation();cx.notify();
                     }))
-                    .on_mouse_up(gpui::MouseButton::Left,cx.listener(|this,_,_,cx|{
-                        if let Some(gallery)=this.gallery.as_mut(){if gallery.drag.take().is_some(){cx.notify();}}
+                    .capture_any_mouse_up(cx.listener(|this, event: &gpui::MouseUpEvent, _, cx| {
+                        if event.button == gpui::MouseButton::Left
+                            && this.gallery.as_mut().and_then(|gallery| gallery.drag.take()).is_some()
+                        {
+                            cx.notify();
+                        }
                     }))
-                    .on_mouse_up_out(gpui::MouseButton::Left,cx.listener(|this,_,_,cx|{
-                        if let Some(gallery)=this.gallery.as_mut(){if gallery.drag.take().is_some(){cx.notify();}}
+                    .on_mouse_up_out(gpui::MouseButton::Left, cx.listener(|this, _, _, cx| {
+                        if this.gallery.as_mut().and_then(|gallery| gallery.drag.take()).is_some() {
+                            cx.notify();
+                        }
                     }))
-                    .when(self.gallery.as_ref().is_some_and(|gallery|gallery.drag.is_some()),|d|d.cursor(gpui::CursorStyle::ClosedHand))
+                    .when(self.gallery.as_ref().is_some_and(|gallery| gallery.drag.is_some()), |layer| {
+                        layer.child(gpui::canvas(|_, _, _| (), |_, _, window, _| {
+                            window.set_window_cursor_style(gpui::CursorStyle::ClosedHand);
+                        }).absolute().inset_0())
+                    })
                     .on_click(cx.listener(|this, _, window, cx| {
                         if let Some(gallery)=this.gallery.as_mut(){if gallery.dragged{gallery.dragged=false;cx.stop_propagation();return;}}
                         this.close_gallery(window, cx)
