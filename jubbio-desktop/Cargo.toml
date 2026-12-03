@@ -1,6 +1,6 @@
 [package]
 name = "jubbio-gpui"
-version = "4.0.3"
+version = "4.0.4"
 description = "Jubbio desktop client on GPUI (successor of jubbio-native, which is Slint)"
 edition = "2021"
 publish = false
@@ -55,6 +55,7 @@ sha1 = "0.10"
 pbkdf2 = { version = "0.12", default-features = false, features = ["hmac"] }
 
 [build-dependencies]
+cc = "1"
 embed-resource = "3.0"
 
 # Task Manager shows the exe file name; ship as Jubbio.exe.

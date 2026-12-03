@@ -4359,12 +4359,13 @@ dependencies = [
 
 [[package]]
 name = "jubbio-gpui"
-version = "4.0.3"
+version = "4.0.4"
 dependencies = [
  "aes-gcm",
  "base64 0.22.1",
  "block2",
  "cbc",
+ "cc",
  "chrono",
  "cpal",
  "ed25519-dalek",
