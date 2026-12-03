@@ -1,14 +1,13 @@
-// One-off tool: rebuild assets/jubbio.ico from assets/desktop-app-logo.png.
+// Rebuild assets/jubbio.ico from assets/desktop-app-logo.png:
+// cargo run --offline --example gen-icon
 // Sizes must match the previous ICO (tray picks the largest, Windows scales).
 // Corners are rounded at 25% radius with transparency; Windows does not mask icons.
 use image::{RgbaImage};
 
 fn main() {
-    let root = std::path::Path::new("assets");
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("assets");
     let source = image::open(root.join("desktop-app-logo.png")).expect("source PNG").into_rgba8();
     let source = square(&source);
-    let radius = (source.width() * 25) / 100;
-    eprintln!("src center alpha: {}", source.get_pixel(750, 750).0[3]);
     let sizes = [16u32, 24, 32, 48, 64, 128, 256];
     let mut images = Vec::new();
     for size in sizes {
@@ -83,8 +82,11 @@ fn encode_bmp(frame: &RgbaImage) -> Vec<u8> {
     bmp.extend(1u16.to_le_bytes()); // planes
     bmp.extend(32u16.to_le_bytes()); // bpp
     bmp.extend(0u32.to_le_bytes()); // BI_RGB
-    bmp.extend((row * size + and_row * size).to_le_bytes()); // biSizeImage
+    // Win32's biSizeImage is a DWORD even on 64-bit hosts. Serializing usize here
+    // writes 8 bytes and shifts every pixel by one BGRA pixel (the left-edge artifact).
+    bmp.extend(((row * size + and_row * size) as u32).to_le_bytes()); // biSizeImage
     bmp.extend([0; 16]); // xppm, yppm, colors, important
+    assert_eq!(bmp.len(), 40, "BITMAPINFOHEADER must end exactly where the pixel rows start");
     for y in (0..size).rev() {
         for x in 0..size {
             let pixel = frame.get_pixel(x as u32, y as u32).0;
@@ -92,6 +94,7 @@ fn encode_bmp(frame: &RgbaImage) -> Vec<u8> {
         }
     }
     bmp.extend(std::iter::repeat(0).take(and_row * size));
+    assert_eq!(bmp.len(), 40 + row * size + and_row * size, "unexpected ICO frame bytes");
     bmp
 }
 
