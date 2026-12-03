@@ -7,6 +7,7 @@ mod div;
 mod image_cache;
 mod img;
 mod list;
+mod scroll_physics;
 mod scale;
 mod surface;
 mod svg;

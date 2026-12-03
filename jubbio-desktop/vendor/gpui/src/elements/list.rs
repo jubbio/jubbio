@@ -17,6 +17,7 @@ use collections::VecDeque;
 use refineable::Refineable as _;
 use std::{cell::RefCell, ops::Range, rc::Rc};
 use sum_tree::{Bias, Dimensions, SumTree};
+use super::scroll_physics::{spring_scroll_step, DEFAULT_TIME_CONSTANT, SCROLL_EPSILON};
 
 type RenderItemFn = dyn FnMut(usize, &mut Window, &mut App) -> AnyElement + 'static;
 
@@ -80,6 +81,9 @@ struct StateInner {
     pending_scroll: Pixels,
     pending_scroll_last_step: Option<std::time::Instant>,
     wheel_time_constant: f32,
+    wheel_spring: bool,
+    wheel_velocity: Pixels,
+    snap_scroll_to_pixels: bool,
 }
 
 /// Whether the list is scrolling from top to bottom or bottom to top.
@@ -236,7 +240,10 @@ impl ListState {
             measuring_behavior: ListMeasuringBehavior::default(),
             pending_scroll: px(0.),
             pending_scroll_last_step: None,
-            wheel_time_constant: 0.07,
+            wheel_time_constant: DEFAULT_TIME_CONSTANT,
+            wheel_spring: true,
+            wheel_velocity: px(0.),
+            snap_scroll_to_pixels: false,
         })));
         this.splice(0..0, item_count);
         this
@@ -328,7 +335,28 @@ impl ListState {
 
     /// Sets the easing time constant for wheel notches on this list. Precise deltas stay direct.
     pub fn with_wheel_easing(self, time_constant: std::time::Duration) -> Self {
-        self.0.borrow_mut().wheel_time_constant = time_constant.as_secs_f32().max(0.001);
+        {
+            let mut state = self.0.borrow_mut();
+            state.wheel_spring = false;
+            state.wheel_time_constant = time_constant.as_secs_f32().max(0.001);
+        }
+        self
+    }
+
+    /// Use a critically damped wheel response. Consecutive notches preserve velocity
+    /// instead of immediately changing speed when another event adds distance.
+    pub fn with_wheel_spring(self, time_constant: std::time::Duration) -> Self {
+        {
+            let mut state = self.0.borrow_mut();
+            state.wheel_spring = true;
+            state.wheel_time_constant = time_constant.as_secs_f32().max(0.001);
+        }
+        self
+    }
+
+    /// Preserve fractional row positions during scrolling rather than snapping each frame.
+    pub fn with_subpixel_scroll(self) -> Self {
+        self.0.borrow_mut().snap_scroll_to_pixels = false;
         self
     }
 
@@ -351,6 +379,7 @@ impl ListState {
         state.logical_scroll_top = None;
         state.pending_scroll = px(0.);
         state.pending_scroll_last_step = None;
+        state.wheel_velocity = px(0.);
     }
 
     /// Scroll the list by the given offset
@@ -460,6 +489,7 @@ impl ListState {
         let mut state = self.0.borrow_mut();
         state.pending_scroll = px(0.);
         state.pending_scroll_last_step = None;
+        state.wheel_velocity = px(0.);
         // JUBBIO PATCH: freeze the ESTIMATED content height, matching the thumb's estimated-space
         // visual (see `max_offset_for_scrollbar`), so the thumb size/position stays put during the
         // drag even as rows get measured.
@@ -659,21 +689,32 @@ impl StateInner {
     // any absolute target would shift under the view; a relative step from the anchor item does not.
     // Returns true while distance remains, so the caller requests another animation frame.
     fn step_scroll_animation(&mut self, height: Pixels) -> bool {
-        if self.pending_scroll.abs() < Pixels(0.5) {
+        let threshold = if self.snap_scroll_to_pixels { px(0.5) } else { SCROLL_EPSILON };
+        if self.pending_scroll.abs() < threshold {
             // Finish the remaining distance rather than discarding it at a fractional pixel.
             self.scroll_by_px(self.pending_scroll, height);
             self.pending_scroll = px(0.);
             self.pending_scroll_last_step = None;
+            self.wheel_velocity = px(0.);
             return false;
         }
         let now = std::time::Instant::now();
         let elapsed = self
             .pending_scroll_last_step
-            .map(|t| now.duration_since(t).as_secs_f32().min(0.05))
+            .map(|t| now.duration_since(t).as_secs_f32())
             .unwrap_or(0.0);
         self.pending_scroll_last_step = Some(now);
-        let share = 1.0 - (-elapsed / self.wheel_time_constant).exp();
-        let step = self.pending_scroll * share;
+        // A delayed paint must not consume nearly the whole wheel movement in one frame.
+        // Keep the remaining distance queued and ease it over subsequent frames.
+        let elapsed = elapsed.min(1.0 / 30.0);
+        let step = if self.wheel_spring {
+            let (remaining, velocity) = spring_scroll_step(self.pending_scroll, self.wheel_velocity, elapsed, self.wheel_time_constant);
+            self.wheel_velocity = velocity;
+            self.pending_scroll - remaining
+        } else {
+            let share = 1.0 - (-elapsed / self.wheel_time_constant).exp();
+            self.pending_scroll * share
+        };
         self.scroll_by_px(step, height);
         self.pending_scroll -= step;
         true
@@ -685,6 +726,7 @@ impl StateInner {
         if (self.pending_scroll > px(0.) && delta < px(0.)) || (self.pending_scroll < px(0.) && delta > px(0.)) {
             self.pending_scroll = px(0.);
             self.pending_scroll_last_step = None;
+            self.wheel_velocity = px(0.);
         }
         if self.pending_scroll_last_step.is_none() {
             self.pending_scroll_last_step = Some(std::time::Instant::now());
@@ -1052,7 +1094,8 @@ impl StateInner {
                 // Advance the unrounded origin so snapping never accumulates across rows.
                 let scale = window.scale_factor();
                 for item in &mut layout_response.item_layouts {
-                    let paint_origin = Point::new(item_origin.x, snap_row_y(item_origin.y, scale));
+                    let y = if self.snap_scroll_to_pixels { snap_row_y(item_origin.y, scale) } else { item_origin.y };
+                    let paint_origin = Point::new(item_origin.x, y);
                     window.with_content_mask(Some(ContentMask { bounds }), |window| {
                         item.element.prepaint_at(paint_origin, window, cx);
                     });
@@ -1379,6 +1422,7 @@ impl Element for List {
                         let mut state = list_state.0.borrow_mut();
                         state.pending_scroll = px(0.);
                         state.pending_scroll_last_step = None;
+                        state.wheel_velocity = px(0.);
                     }
                     let pixel_delta = event.delta.pixel_delta(line_height);
                     list_state.0.borrow_mut().scroll(
@@ -1489,6 +1533,56 @@ mod test {
     use gpui::{ScrollDelta, ScrollWheelEvent};
 
     use crate::{self as gpui, TestAppContext};
+
+    #[test]
+    fn spring_scroll_is_consistent_across_frame_rates() {
+        let expected = super::spring_scroll_step(gpui::px(120.0), gpui::px(0.0), 0.2, 0.04);
+        for frames in [6, 12, 24, 48] {
+            let (mut remaining, mut velocity) = (gpui::px(120.0), gpui::px(0.0));
+            for _ in 0..frames {
+                let previous = remaining;
+                (remaining, velocity) = super::spring_scroll_step(remaining, velocity, 0.2 / frames as f32, 0.04);
+                assert!(remaining >= gpui::px(0.0) && remaining <= previous, "wheel motion must not reverse or overshoot");
+            }
+            assert!((remaining - expected.0).abs() < gpui::px(0.001));
+            assert!((velocity - expected.1).abs() < gpui::px(0.01));
+        }
+    }
+
+    #[test]
+    fn spring_scroll_preserves_velocity_until_direction_changes_or_drag_starts() {
+        let list = gpui::ListState::new(0, gpui::ListAlignment::Top, gpui::px(0.0))
+            .with_wheel_spring(std::time::Duration::from_millis(40)).with_subpixel_scroll();
+        {
+            let mut state = list.0.borrow_mut();
+            state.push_scroll(gpui::px(70.0));
+            state.wheel_velocity = gpui::px(200.0);
+            state.push_scroll(gpui::px(20.0));
+            assert_eq!(state.wheel_velocity, gpui::px(200.0));
+            state.push_scroll(gpui::px(-30.0));
+            assert_eq!(state.wheel_velocity, gpui::px(0.0));
+            assert_eq!(state.pending_scroll, gpui::px(-30.0));
+            state.wheel_velocity = gpui::px(-200.0);
+        }
+        list.scrollbar_drag_started();
+        assert_eq!(list.0.borrow().wheel_velocity, gpui::px(0.0));
+        let unchanged = gpui::ListState::new(0, gpui::ListAlignment::Bottom, gpui::px(0.0));
+        assert!(unchanged.0.borrow().wheel_spring);
+        assert!(!unchanged.0.borrow().snap_scroll_to_pixels);
+    }
+
+    #[test]
+    fn a_late_frame_keeps_the_rest_of_the_wheel_notch_queued() {
+        let list = gpui::ListState::new(0, gpui::ListAlignment::Bottom, gpui::px(0.0));
+        let mut state = list.0.borrow_mut();
+        let notch = gpui::px(72.0);
+        for direction in [-1.0, 1.0] {
+            state.push_scroll(notch * direction);
+            state.pending_scroll_last_step = Some(std::time::Instant::now() - std::time::Duration::from_millis(500));
+            assert!(state.step_scroll_animation(gpui::px(200.0)));
+            assert!(state.pending_scroll.abs() > notch * 0.75 && state.pending_scroll.abs() < notch);
+        }
+    }
 
     #[test]
     fn a_fractional_row_keeps_pixel_phase_when_it_becomes_the_anchor() {

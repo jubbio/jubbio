@@ -3351,29 +3351,25 @@ impl ScrollHandle {
 // ---- JUBBIO PATCH: smooth mouse-wheel scrolling -------------------------------------------------
 //
 // A wheel notch used to move the content by its whole step in one frame. Notches (`ScrollDelta::Lines`)
-// now only move a target offset; every frame the visible offset eases toward it (exponential smoothing,
+// now only move a target offset; every frame the visible offset eases toward it (a damped spring,
 // time based, so the feel does not depend on the frame rate). Precise devices (touchpads send
 // `ScrollDelta::Pixels`) keep scrolling directly: they are already smooth.
 //
-// JUBBIO PATCH: made `pub(crate)` so `list()` (list.rs) can reuse the exact same easing. The
-// `list` element has its own wheel handler (it scrolls in item + offset_in_item space, not a flat
-// pixel offset like div), so it cannot go through div's handler, but it can drive this identical
-// animation to get the identical feel. Sharing the module keeps one source of truth and avoids a
-// second, drifting easing implementation.
+// Lists retain their item anchors; both paths use elements::scroll_physics for identical motion.
 pub(crate) mod smooth_scroll {
     use crate::{Pixels, Point};
+    use crate::elements::scroll_physics::{spring_scroll_step, DEFAULT_TIME_CONSTANT, MAX_STEP_SECONDS, SCROLL_EPSILON};
     use std::cell::RefCell;
     use std::collections::HashMap;
     use std::time::{Duration, Instant};
 
-    /// Time constant of the easing: about two thirds of the way after this long.
-    const TIME_CONSTANT: f32 = 0.032;
-    const MAX_TAIL: Duration = Duration::from_millis(140);
+    const STALE_AFTER: Duration = Duration::from_secs(2);
 
     struct Animation {
         target: Point<Pixels>,
+        velocity: Point<Pixels>,
         last_step: Instant,
-        deadline: Instant,
+        last_input: Instant,
     }
 
     thread_local! {
@@ -3386,19 +3382,30 @@ pub(crate) mod smooth_scroll {
             let mut animations = animations.borrow_mut();
             let now = Instant::now();
             if animations.len() > 256 {
-                animations.retain(|_, animation| animation.deadline > now);
+                animations.retain(|_, animation| now.duration_since(animation.last_input) < STALE_AFTER);
             }
             let animation = animations.entry(key).or_insert(Animation {
                 target: current,
+                velocity: Point::default(),
                 last_step: now,
-                deadline: now,
+                last_input: now,
             });
-            if animation.deadline <= now {
+            if now.duration_since(animation.last_input) >= STALE_AFTER {
                 animation.target = current;
+                animation.velocity = Point::default();
                 animation.last_step = now;
             }
+            let remaining = animation.target - current;
+            if opposite(remaining.x, delta.x) {
+                animation.target.x = current.x;
+                animation.velocity.x = Pixels::ZERO;
+            }
+            if opposite(remaining.y, delta.y) {
+                animation.target.y = current.y;
+                animation.velocity.y = Pixels::ZERO;
+            }
             animation.target += delta;
-            animation.deadline = now + MAX_TAIL;
+            animation.last_input = now;
         });
     }
 
@@ -3420,12 +3427,17 @@ pub(crate) mod smooth_scroll {
         ANIMATIONS.with(|animations| {
             let mut animations = animations.borrow_mut();
             let now = Instant::now();
-            let animation = animations.entry(key).or_insert(Animation { target: current, last_step: now, deadline: now });
-            if animation.deadline <= now {
+            let animation = animations.entry(key).or_insert(Animation { target: current, velocity: Point::default(), last_step: now, last_input: now });
+            if now.duration_since(animation.last_input) >= STALE_AFTER {
+                animation.velocity = Point::default();
                 animation.last_step = now;
             }
+            let before = animation.target - current;
+            let after = target - current;
+            if opposite(before.x, after.x) { animation.velocity.x = Pixels::ZERO; }
+            if opposite(before.y, after.y) { animation.velocity.y = Pixels::ZERO; }
             animation.target = target;
-            animation.deadline = now + MAX_TAIL;
+            animation.last_input = now;
         });
     }
 
@@ -3438,6 +3450,14 @@ pub(crate) mod smooth_scroll {
 
     /// Moves `offset` one step toward the target. Returns whether another frame is needed.
     pub fn step(key: usize, offset: &mut Point<Pixels>, max: crate::Size<Pixels>) -> bool {
+        step_at(key, offset, max, Instant::now())
+    }
+
+    fn opposite(a: Pixels, b: Pixels) -> bool {
+        a > Pixels::ZERO && b < Pixels::ZERO || a < Pixels::ZERO && b > Pixels::ZERO
+    }
+
+    fn step_at(key: usize, offset: &mut Point<Pixels>, max: crate::Size<Pixels>, now: Instant) -> bool {
         ANIMATIONS.with(|animations| {
             let mut animations = animations.borrow_mut();
             let Some(animation) = animations.get_mut(&key) else {
@@ -3445,19 +3465,78 @@ pub(crate) mod smooth_scroll {
             };
             animation.target.x = animation.target.x.clamp(-max.width, Pixels::ZERO);
             animation.target.y = animation.target.y.clamp(-max.height, Pixels::ZERO);
-            let now = Instant::now();
-            let elapsed = now.duration_since(animation.last_step).as_secs_f32().min(0.05);
+            let elapsed = now.duration_since(animation.last_step).as_secs_f32().min(MAX_STEP_SECONDS);
             animation.last_step = now;
-            let share = 1.0 - (-elapsed / TIME_CONSTANT).exp();
             let remaining = animation.target - *offset;
-            if now >= animation.deadline || (remaining.x.abs() < Pixels(0.5) && remaining.y.abs() < Pixels(0.5)) {
+            if remaining.x.abs() < SCROLL_EPSILON && remaining.y.abs() < SCROLL_EPSILON {
                 *offset = animation.target;
                 animations.remove(&key);
                 false
             } else {
-                *offset += remaining * share;
+                let (x, vx) = spring_scroll_step(remaining.x, animation.velocity.x, elapsed, DEFAULT_TIME_CONSTANT);
+                let (y, vy) = spring_scroll_step(remaining.y, animation.velocity.y, elapsed, DEFAULT_TIME_CONSTANT);
+                animation.velocity = crate::point(vx, vy);
+                *offset = animation.target - crate::point(x, y);
                 true
             }
         })
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+        use crate::{point, px, size};
+
+        #[test]
+        fn panel_motion_uses_the_same_spring_as_virtual_lists_without_a_deadline_jump() {
+            let key = 1;
+            cancel(key);
+            let mut offset = point(px(0.), px(0.));
+            let max = size(px(1000.), px(1000.));
+            push_bounded(key, offset, point(px(-80.), px(-120.)), max);
+            let start = ANIMATIONS.with(|a| a.borrow()[&key].last_step);
+            assert!(step_at(key, &mut offset, max, start + Duration::from_millis(200)));
+            let (rx, _) = spring_scroll_step(px(-80.), px(0.), 0.2, DEFAULT_TIME_CONSTANT);
+            let (ry, _) = spring_scroll_step(px(-120.), px(0.), 0.2, DEFAULT_TIME_CONSTANT);
+            assert!((offset.x - (px(-80.) - rx)).abs() < px(0.001));
+            assert!((offset.y - (px(-120.) - ry)).abs() < px(0.001));
+            cancel(key);
+        }
+
+        #[test]
+        fn reversing_a_panel_wheel_cancels_the_old_target_and_velocity() {
+            let key = 2;
+            cancel(key);
+            let mut offset = point(px(0.), px(-200.));
+            let max = size(px(0.), px(1000.));
+            push_bounded(key, offset, point(px(0.), px(-80.)), max);
+            let start = ANIMATIONS.with(|a| a.borrow()[&key].last_step);
+            step_at(key, &mut offset, max, start + Duration::from_millis(16));
+            ANIMATIONS.with(|a| assert!(a.borrow()[&key].velocity.y < px(0.)));
+            push_bounded(key, offset, point(px(0.), px(30.)), max);
+            ANIMATIONS.with(|a| {
+                let a = a.borrow();
+                assert_eq!(a[&key].target.y, offset.y + px(30.));
+                assert_eq!(a[&key].velocity.y, px(0.));
+            });
+            cancel(key);
+            let before = offset;
+            assert!(!step_at(key, &mut offset, max, start + Duration::from_millis(32)));
+            assert_eq!(offset, before);
+        }
+
+        #[test]
+        fn panel_targets_stay_bounded_and_closer_drag_targets_do_not_overshoot() {
+            let key = 3;
+            cancel(key);
+            let offset = point(px(0.), px(-50.));
+            let max = size(px(0.), px(100.));
+            push_bounded(key, offset, point(px(0.), px(-1000.)), max);
+            ANIMATIONS.with(|a| assert_eq!(a.borrow()[&key].target.y, px(-100.)));
+            set_target(key, offset, point(px(0.), px(-40.)));
+            ANIMATIONS.with(|a| assert_eq!(a.borrow()[&key].velocity.y, px(0.)));
+            assert_eq!(spring_scroll_step(px(1.), px(2000.), 0.016, DEFAULT_TIME_CONSTANT), (px(0.), px(0.)));
+            cancel(key);
+        }
     }
 }

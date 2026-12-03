@@ -151,8 +151,7 @@ impl ForumState {
             settings: None,
             post: None,
             pending_sidebar_post: None,
-            list_scroll: gpui::ListState::new(0, gpui::ListAlignment::Top, px(144.0))
-                .with_wheel_easing(std::time::Duration::from_millis(60)),
+            list_scroll: gpui::ListState::new(0, gpui::ListAlignment::Top, px(144.0)),
             list_plan: ForumListPlan::default(),
             sort: crate::rest::types::forum::ItemSortOrder::LatestActivity,
             status: None,
