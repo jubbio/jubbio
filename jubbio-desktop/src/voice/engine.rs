@@ -155,6 +155,7 @@ pub struct Snapshot {
     pub server_stream_blocked: bool,
     pub sources: Vec<Source>,
     pub videos: BTreeMap<String, Video>,
+    pub picker_camera_error: Option<(String, &'static str)>,
     /// LiveKit identities (user ids) currently speaking.
     pub speaking: std::collections::BTreeSet<String>,
     pub quality: BTreeMap<String, Quality>,
@@ -182,7 +183,7 @@ pub enum Command {
     Processing { auto_gain: bool, noise_suppression: bool, input_volume: f32 },
     Sources,
     /// A local camera capture that is shown but never published (`Some`), or stopped (`None`).
-    PreviewCamera(Option<Source>),
+    PreviewCamera { source: Option<Source>, picker: bool },
     /// `audio`: whether the screen share carries the desktop sound; `None` follows the stored preference.
     Video { source: Source, audio: Option<bool> },
     StopVideo { screen: bool },
@@ -854,8 +855,7 @@ async fn session(
     sync_restrictions(&room, state);
     let mut camera: Option<Published> = None;
     let mut screen: Option<Published> = None;
-    // the camera menu's local preview: the capture and the reader that turns its frames into pictures
-    let mut cam_preview: Option<(capture::Capture, tokio::task::JoinHandle<()>)> = None;
+    let mut cam_preview: Option<CameraPreview> = None;
     // who watches which stream: what the other participants announced, and what this client watches itself
     let mut viewers_remote: BTreeMap<String, Vec<String>> = BTreeMap::new();
     let mut viewers_local: Vec<String> = Vec::new();
@@ -880,9 +880,11 @@ async fn session(
             _ = capture_health.tick(), if camera.is_some() || screen.is_some() => {
                 if camera.as_ref().is_some_and(|p| p.capture.finished()) {
                     stop_video(&room, &mut camera, false, config, state).await;
+                    state.send_modify(|s| s.error = Some(capture::StartError::Capture.message(false)));
                 }
                 if screen.as_ref().is_some_and(|p| p.capture.finished()) {
                     stop_video(&room, &mut screen, true, config, state).await;
+                    state.send_modify(|s| s.error = Some(capture::StartError::Capture.message(true)));
                 }
             }
             command = commands.recv() => {
@@ -1002,18 +1004,14 @@ async fn session(
                         if !video { stop_video(&room, &mut camera, false, config, state).await; }
                         if !stream { stop_video(&room, &mut screen, true, config, state).await; }
                     }
-                    Command::PreviewCamera(source) => {
-                        if let Some((_, reader)) = cam_preview.take() {
-                            reader.abort();
-                            state.send_modify(|s| { s.videos.remove("preview"); });
+                    Command::PreviewCamera { source, picker } => {
+                        if source.is_none() && cam_preview.as_ref().is_some_and(|preview| preview.picker != picker) {
+                            continue;
                         }
+                        stop_camera_preview(&mut cam_preview, state).await;
                         if let Some(source) = source {
-                            let limits = capture::VideoLimits::new(1280, 720, 24, 1000);
-                            if let Ok(capture) = capture::start(source, limits).await {
-                                let track = LocalVideoTrack::create_video_track("preview", capture.source());
-                                let reader = video_reader(track.rtc_track(), "preview".to_owned(), "preview".to_owned(), false, state.clone());
-                                cam_preview = Some((capture, reader));
-                            }
+                            let track = camera.as_ref().filter(|p| p.selection == source).map(|p| p.track.rtc_track());
+                            cam_preview = Some(CameraPreview::start(source, picker, track, state.clone()));
                         }
                     }
                     Command::StopVideo { screen: is_screen } => {
@@ -1021,7 +1019,17 @@ async fn session(
                     }
                     Command::Video { source, audio: share_audio } => {
                         let is_screen = source.screen();
-                        if if is_screen { !config.stream } else { !config.video } { continue; }
+                        if if is_screen { !config.stream } else { !config.video } {
+                            state.send_modify(|s| s.error = Some(if is_screen {
+                                "voicePermission.streamTitle"
+                            } else {
+                                "voicePermission.videoTitle"
+                            }));
+                            continue;
+                        }
+                        if !is_screen {
+                            stop_camera_preview(&mut cam_preview, state).await;
+                        }
                         let slot = if is_screen { &mut screen } else { &mut camera };
                         start_video(&room, slot, source, share_audio, false, config, state).await;
                     }
@@ -1303,45 +1311,131 @@ fn video_reader(
     screen: bool,
     state: watch::Sender<Snapshot>,
 ) -> tokio::task::JoinHandle<()> {
-    tokio::spawn(async move {
-        let mut stream = NativeVideoStream::new(track);
-        static NEXT_STREAM: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
-        let stream_id = NEXT_STREAM.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        let mut playback: Option<Arc<super::video_image::VideoPlayback>> = None;
-        let mut dimensions = (0, 0);
-        while let Some(frame) = stream.next().await {
-            let buffer = frame.buffer;
-            let (w, h) = (buffer.width(), buffer.height());
-            if w == 0 || h == 0 || w > 7680 || h > 4320 {
-                continue;
+    tokio::spawn(read_video(track, key, identity, screen, state))
+}
+
+struct CameraPreview {
+    key: String,
+    picker: bool,
+    task: tokio::task::JoinHandle<()>,
+}
+
+impl CameraPreview {
+    fn start(
+        source: Source, picker: bool, track: Option<livekit::webrtc::video_track::RtcVideoTrack>,
+        state: watch::Sender<Snapshot>,
+    ) -> Self {
+        let key = if picker { super::ui::picker_camera_key(&source) } else { "preview".to_owned() };
+        let frame_key = key.clone();
+        let task = tokio::spawn(async move {
+            if let Some(track) = track {
+                read_video(track, frame_key, "preview".into(), false, state).await;
+                return;
             }
-            {
-                let pixels = Arc::new(super::video_image::VideoImage::new(buffer));
-                let image = Arc::new(gpui::RenderImage::from_planar(stream_id, pixels.clone()));
-                let player = playback.get_or_insert_with(|| Arc::new(super::video_image::VideoPlayback::new(image.clone())));
-                player.publish(image);
-                // A frame update changes only video paint. Publish a UI snapshot for a new track/size.
-                if dimensions == (w, h) { continue; }
-                dimensions = (w, h);
-                let source: Arc<dyn gpui::ImageStream> = player.clone();
-                let image = Arc::new(gpui::RenderImage::from_planar(stream_id, pixels).with_stream(Arc::downgrade(&source)));
-                state.send_modify(|s| {
-                    s.videos.insert(
-                        key.clone(),
-                        Video {
-                            identity: identity.clone(),
-                            screen,
-                            image,
-                            _playback: player.clone(),
-                        },
-                    );
-                });
+            let limits = if picker {
+                capture::VideoLimits::new(640, 360, 20, 1000)
+            } else {
+                capture::VideoLimits::new(1280, 720, 24, 1000)
+            };
+            let mut capture = match capture::start(source, limits).await {
+                Ok(capture) => capture,
+                Err(error) => {
+                    camera_preview_error(&state, &frame_key, picker, error);
+                    return;
+                }
+            };
+            let track = LocalVideoTrack::create_video_track("preview", capture.source());
+            let mut health = tokio::time::interval(Duration::from_secs(1));
+            let ended = async {
+                loop {
+                    health.tick().await;
+                    if capture.finished() { break; }
+                }
+            };
+            tokio::select! {
+                _ = ended => {},
+                _ = read_video(track.rtc_track(), frame_key.clone(), "preview".into(), false, state.clone()) => {},
             }
-        }
-        state.send_modify(|s| {
-            s.videos.remove(&key);
+            capture.shutdown().await;
+            camera_preview_error(&state, &frame_key, picker, capture::StartError::Capture);
         });
-    })
+        Self { key, picker, task }
+    }
+}
+
+impl Drop for CameraPreview {
+    fn drop(&mut self) {
+        self.task.abort();
+    }
+}
+
+async fn stop_camera_preview(slot: &mut Option<CameraPreview>, state: &watch::Sender<Snapshot>) {
+    if let Some(mut preview) = slot.take() {
+        preview.task.abort();
+        // Wait for the previous capture to release the device before opening it again.
+        let _ = (&mut preview.task).await;
+        state.send_modify(|s| {
+            s.videos.remove(&preview.key);
+            if preview.picker { s.picker_camera_error = None; }
+        });
+    }
+}
+
+fn camera_preview_error(state: &watch::Sender<Snapshot>, key: &str, picker: bool, error: capture::StartError) {
+    state.send_modify(|s| {
+        s.videos.remove(key);
+        if picker {
+            s.picker_camera_error = Some((key.into(), error.message(false)));
+        } else {
+            s.error = Some(error.message(false));
+        }
+    });
+}
+
+async fn read_video(
+    track: livekit::webrtc::video_track::RtcVideoTrack,
+    key: String,
+    identity: String,
+    screen: bool,
+    state: watch::Sender<Snapshot>,
+) {
+    let mut stream = NativeVideoStream::new(track);
+    static NEXT_STREAM: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+    let stream_id = NEXT_STREAM.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let mut playback: Option<Arc<super::video_image::VideoPlayback>> = None;
+    let mut dimensions = (0, 0);
+    while let Some(frame) = stream.next().await {
+        let buffer = frame.buffer;
+        let (w, h) = (buffer.width(), buffer.height());
+        if w == 0 || h == 0 || w > 7680 || h > 4320 {
+            continue;
+        }
+        {
+            let pixels = Arc::new(super::video_image::VideoImage::new(buffer));
+            let image = Arc::new(gpui::RenderImage::from_planar(stream_id, pixels.clone()));
+            let player = playback.get_or_insert_with(|| Arc::new(super::video_image::VideoPlayback::new(image.clone())));
+            player.publish(image);
+            // A frame update changes only video paint. Publish a UI snapshot for a new track/size.
+            if dimensions == (w, h) { continue; }
+            dimensions = (w, h);
+            let source: Arc<dyn gpui::ImageStream> = player.clone();
+            let image = Arc::new(gpui::RenderImage::from_planar(stream_id, pixels).with_stream(Arc::downgrade(&source)));
+            state.send_modify(|s| {
+                s.videos.insert(
+                    key.clone(),
+                    Video {
+                        identity: identity.clone(),
+                        screen,
+                        image,
+                        _playback: player.clone(),
+                    },
+                );
+            });
+        }
+    }
+    state.send_modify(|s| {
+        s.videos.remove(&key);
+    });
 }
 
 /// Starts the microphone. Publishing a device-backed track makes WebRTC start (and initialise) capture on its own thread
@@ -1535,7 +1629,12 @@ async fn start_video(
         }
         match published {
             Ok(publication) => Ok((capture, track, publication)),
-            Err(_) => { let mut capture = capture; capture.shutdown().await; Err(()) }
+            Err(error) => {
+                eprintln!("voice: publishing {} failed: {error}", if is_screen { "screen" } else { "camera" });
+                let mut capture = capture;
+                capture.shutdown().await;
+                Err(capture::StartError::Publish)
+            }
         }
     }.await;
     match result {
@@ -1548,9 +1647,9 @@ async fn start_video(
             state.send_modify(|s| { if is_screen { s.screen = true; } else { s.camera = true; } s.error = audio_failed.then_some("voice.desktopAudioFailed"); });
             notify(config, is_screen, true).await;
         }
-        Err(()) => {
+        Err(error) => {
             if let Some(audio) = retained_audio { let _ = room.local_participant().unpublish_track(&audio.sid).await; }
-            state.send_modify(|s| s.error = Some(if is_screen { "voice.screenShare.watchFailed" } else { "voice.screenShare.noCamera" }));
+            state.send_modify(|s| s.error = Some(error.message(is_screen)));
         }
     }
 }

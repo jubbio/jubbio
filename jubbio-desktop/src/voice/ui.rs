@@ -36,6 +36,10 @@ pub(crate) fn source_key(source: &Source) -> String {
     }
 }
 
+pub(super) fn picker_camera_key(source: &Source) -> String {
+    format!("picker-{}", source_key(source))
+}
+
 impl HomeView {
     /// Dialog stack of the voice feature: permission/blocked/reconnect first (they belong to the join flow), then the
     /// source picker with the quality dialog above it (the picker's quality key opens it).
@@ -68,8 +72,7 @@ impl HomeView {
     }
 
     /// React `ScreenShareModal` (desktop picker): the title and the three tabs, the source tiles or the cameras, and the
-    /// footer with the quality key, the share key and the preview menu. The web draws a thumbnail on each tile; the
-    /// native client has no capture thumbnails yet, so a tile shows the placeholder icon the web falls back to.
+    /// footer with the quality key, the share key and the preview menu.
     fn voice_picker_dialog(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
         self.voice.picker?;
         let tab = self.voice.picker_tab;
@@ -106,8 +109,11 @@ impl HomeView {
                     .child(icon(glyph, 15.0, if active { Theme::text_primary() } else { Theme::text_tertiary() }))
                     .child(tr(label))
                     .on_click(cx.listener(move |this, _, _, cx| {
+                        if this.voice.picker_tab == kind { return; }
+                        this.stop_picker_camera();
                         this.voice.picker_tab = kind;
                         this.voice.picker_selected = None;
+                        this.sync_picker_camera(cx);
                         cx.notify();
                     })),
             );
@@ -119,7 +125,7 @@ impl HomeView {
             .child(div().mb(px(16.0)).child(dialog_title(tr("voice.screenShare.title"), 15.0)))
             .child(strip);
 
-        // Content: tiles (applications, screens), camera cards, or the empty state (`h-40`, a 56px tile with the glyph).
+        // Screen/window tiles, a single camera preview, or the empty state.
         let camera = tab == PickerTab::Camera;
         let mut content = div().id("voice-sources-scroll").px(px(20.0)).pb(px(16.0)).max_h(px(340.0)).overflow_y_scroll();
         if sources.is_empty() {
@@ -153,6 +159,13 @@ impl HomeView {
                             .child(tr(if camera { "voice.screenShare.noCamera" } else { "voice.screenShare.noSource" })),
                     ),
             );
+        } else if camera {
+            if let Some(source) = sources.iter().find(|source| selected.as_ref().is_some_and(|key| *key == source_key(source))) {
+                content = content.child(self.picker_camera_preview(source, &sources, cx));
+            } else {
+                content = content.child(div().h(px(198.0)).flex().items_center().justify_center()
+                    .text_size(px(12.0)).text_color(Theme::text_muted()).child(tr("voice.screenShare.cameraLoading")));
+            }
         } else {
             let mut grid = div().w_full().grid().grid_cols(2).gap(px(12.0)).p(px(2.0));
             for (index, source) in sources.iter().cloned().enumerate() {
@@ -180,117 +193,76 @@ impl HomeView {
                         .child(icon("icons/lucide-check.svg", 12.0, tw::black()))
                 });
                 let id = ElementId::Name(format!("voice-source-{index}").into());
-                if camera {
-                    // `p-6` card: a 32px camera glyph and the device name (`line-clamp-2`), ring 2.5px when chosen.
-                    grid = grid.child(
-                        div()
-                            .id(id)
-                            .relative()
-                            .min_w_0()
-                            .p(px(24.0))
-                            .rounded(px(12.0))
-                            .cursor_pointer()
-                            .border_1()
-                            .when(chosen, |d| d.border_color(Theme::accent_primary()).bg(alpha(Theme::accent_primary(), 0.08)))
-                            .when(!chosen, |d| {
-                                d.border_color(alpha(tw::white(), 0.06)).bg(alpha(tw::white(), 0.02)).hover(|s| s.bg(alpha(tw::white(), 0.04)))
-                            })
-                            .flex()
-                            .flex_col()
-                            .items_center()
-                            .justify_center()
-                            .gap(px(10.0))
-                            .child(icon(
-                                "icons/solar-camera-bold-duotone.svg",
-                                32.0,
-                                if chosen { Theme::accent_primary_text() } else { Theme::text_tertiary() },
-                            ))
-                            .child(
-                                div()
-                                    .max_w_full()
-                                    .text_size(px(11.0))
-                                    .line_height(px(13.0))
-                                    .font(crate::theme::inter(FontWeight::MEDIUM))
-                                    .text_color(if chosen { Theme::accent_primary_text() } else { Theme::text_secondary() })
-                                    .text_center()
-                                    .line_clamp(2)
-                                    .child(SharedString::from(name)),
-                            )
-                            .children(check)
-                            .on_click(pick),
-                    );
-                } else {
-                    // `aspect-video` tile on a black/80 ground: the still of the source (the placeholder glyph until it
-                    // arrives or when the preview switch is off), the name over a dark strip.
-                    let thumb = if self.voice.preview_disabled { None } else { self.voice.thumbs.get(&key).cloned() };
-                    grid = grid.child(
-                        div()
-                            .id(id)
-                            .relative()
-                            .min_w_0()
-                            .h(px(97.0))
-                            .rounded(px(12.0))
-                            .overflow_hidden()
-                            .cursor_pointer()
-                            .bg(alpha(tw::black(), 0.8))
-                            .border_1()
-                            .when(chosen, |d| d.border_color(Theme::accent_primary()))
-                            .when(!chosen, |d| d.border_color(alpha(tw::white(), 0.06)).hover(|s| s.border_color(alpha(tw::white(), 0.14))))
-                            .child(match thumb {
-                                Some(picture) => crate::media::picture(picture, format!("voice-thumb-{key}"))
-                                    .absolute()
-                                    .inset_0()
-                                    .size_full()
-                                    .object_fit(gpui::ObjectFit::Contain)
-                                    .into_any_element(),
-                                None => div()
-                                    .absolute()
-                                    .inset_0()
-                                    .flex()
-                                    .items_center()
-                                    .justify_center()
-                                    .bg(alpha(Theme::surface_inset(), 0.5))
-                                    .child(icon("icons/solar-screencast-bold-duotone.svg", 32.0, alpha(tw::white(), 0.2)))
-                                    .into_any_element(),
-                            })
-                            .child(
-                                div()
-                                    .absolute()
-                                    .left_0()
-                                    .right_0()
-                                    .bottom_0()
-                                    .h(px(40.0))
-                                    .bg(gpui::linear_gradient(
-                                        180.0,
-                                        gpui::linear_color_stop(alpha(tw::black(), 0.0), 0.0),
-                                        gpui::linear_color_stop(alpha(tw::black(), 0.9), 1.0),
-                                    )),
-                            )
-                            .child(
-                                div()
-                                    .absolute()
-                                    .left_0()
-                                    .right_0()
-                                    .bottom_0()
-                                    .px(px(10.0))
-                                    .pb(px(8.0))
-                                    .text_size(px(11.0))
-                                    .line_height(px(11.0))
-                                    .font(crate::theme::inter(FontWeight::MEDIUM))
-                                    .text_color(alpha(tw::white(), 0.9))
-                                    .truncate()
-                                    .child(SharedString::from(name)),
-                            )
-                            .children(check)
-                            .on_click(pick),
-                    );
-                }
+                // `aspect-video` tile on a black/80 ground: the still of the source (the placeholder glyph until it
+                // arrives or when the preview switch is off), the name over a dark strip.
+                let thumb = if self.voice.preview_disabled { None } else { self.voice.thumbs.get(&key).cloned() };
+                grid = grid.child(
+                    div()
+                        .id(id)
+                        .relative()
+                        .min_w_0()
+                        .h(px(97.0))
+                        .rounded(px(12.0))
+                        .overflow_hidden()
+                        .cursor_pointer()
+                        .bg(alpha(tw::black(), 0.8))
+                        .border_1()
+                        .when(chosen, |d| d.border_color(Theme::accent_primary()))
+                        .when(!chosen, |d| d.border_color(alpha(tw::white(), 0.06)).hover(|s| s.border_color(alpha(tw::white(), 0.14))))
+                        .child(match thumb {
+                            Some(picture) => crate::media::picture(picture, format!("voice-thumb-{key}"))
+                                .absolute()
+                                .inset_0()
+                                .size_full()
+                                .object_fit(gpui::ObjectFit::Contain)
+                                .into_any_element(),
+                            None => div()
+                                .absolute()
+                                .inset_0()
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .bg(alpha(Theme::surface_inset(), 0.5))
+                                .child(icon("icons/solar-screencast-bold-duotone.svg", 32.0, alpha(tw::white(), 0.2)))
+                                .into_any_element(),
+                        })
+                        .child(
+                            div()
+                                .absolute()
+                                .left_0()
+                                .right_0()
+                                .bottom_0()
+                                .h(px(40.0))
+                                .bg(gpui::linear_gradient(
+                                    180.0,
+                                    gpui::linear_color_stop(alpha(tw::black(), 0.0), 0.0),
+                                    gpui::linear_color_stop(alpha(tw::black(), 0.9), 1.0),
+                                )),
+                        )
+                        .child(
+                            div()
+                                .absolute()
+                                .left_0()
+                                .right_0()
+                                .bottom_0()
+                                .px(px(10.0))
+                                .pb(px(8.0))
+                                .text_size(px(11.0))
+                                .line_height(px(11.0))
+                                .font(crate::theme::inter(FontWeight::MEDIUM))
+                                .text_color(alpha(tw::white(), 0.9))
+                                .truncate()
+                                .child(SharedString::from(name)),
+                        )
+                        .children(check)
+                        .on_click(pick),
+                );
             }
             content = content.child(grid);
         }
 
         // Footer: the quality key (green dot while sharing), the share key, the preview menu key.
-        let can_share = selected.is_some();
+        let can_share = self.voice_picker_choice().is_some();
         let key_button = |id: &'static str| {
             div()
                 .id(id)
@@ -357,9 +329,7 @@ impl HomeView {
                 .max_width(400.0)
                 .on_dismiss(move |_, cx| {
                     let _ = weak.update(cx, |this, cx| {
-                        this.voice.picker = None;
-                        this.voice.picker_selected = None;
-                        this.clear_voice_thumbnails();
+                        this.close_voice_picker();
                         cx.notify();
                     });
                 })
@@ -368,6 +338,112 @@ impl HomeView {
                 .child(footer)
                 .into_any_element(),
         )
+    }
+
+    fn picker_camera_preview(&self, source: &Source, sources: &[Source], cx: &mut Context<Self>) -> impl IntoElement {
+        let key = picker_camera_key(source);
+        let picture = self.voice.snapshot.videos.get(&key).map(|video| video.image.clone());
+        let error = self.voice.snapshot.picker_camera_error.as_ref()
+            .filter(|(failed, _)| *failed == key).map(|(_, error)| *error);
+        let retry_source = source.clone();
+        let panel = div().id("voice-picker-camera-preview").relative().w_full().h(px(198.0))
+            .rounded(px(12.0)).overflow_hidden().bg(tw::black()).border_1().border_color(Theme::border_subtle())
+            .child(match picture {
+                Some(image) => crate::media::picture(image, key)
+                    .absolute().inset_0().size_full().object_fit(gpui::ObjectFit::Cover).into_any_element(),
+                None => div().absolute().inset_0().flex().flex_col().gap(px(8.0)).items_center().justify_center()
+                    .text_size(px(12.0)).text_color(Theme::text_secondary())
+                    .child(tr(error.unwrap_or("voice.screenShare.cameraLoading")))
+                    .when(error.is_some(), |status| status.child(
+                        div().id("voice-picker-camera-retry").px(px(12.0)).py(px(6.0)).rounded(px(8.0))
+                            .bg(Theme::surface_overlay()).cursor_pointer().child(tr("voicePermission.retry"))
+                            .on_click(cx.listener(move |this, _, _, cx| this.select_picker_camera(retry_source.clone(), cx))),
+                    )).into_any_element(),
+            })
+            .child(div().absolute().left_0().right_0().bottom_0().px(px(12.0)).py(px(8.0))
+                .bg(gpui::linear_gradient(
+                    180.0,
+                    gpui::linear_color_stop(alpha(tw::black(), 0.0), 0.0),
+                    gpui::linear_color_stop(alpha(tw::black(), 0.8), 1.0),
+                ))
+                .text_size(px(11.0)).text_color(tw::white()).truncate().child(source.name().to_owned()));
+        let mut view = div().w_full().flex().flex_col().gap(px(12.0)).child(panel);
+        if sources.len() > 1 {
+            let mut devices = div().flex().flex_wrap().gap(px(8.0));
+            for (index, device) in sources.iter().enumerate() {
+                let active = device == source;
+                let device = device.clone();
+                devices = devices.child(div().id(("voice-picker-camera-device", index))
+                    .max_w_full().truncate().px(px(12.0)).py(px(6.0)).rounded(px(8.0))
+                    .text_size(px(11.0)).cursor_pointer()
+                    .when(active, |row| row.bg(Theme::accent_subtle()).text_color(Theme::accent_primary_text()))
+                    .when(!active, |row| row.bg(Theme::surface_overlay()).text_color(Theme::text_secondary())
+                        .hover(|style| style.text_color(Theme::text_primary())))
+                    .child(device.name().to_owned())
+                    .on_click(cx.listener(move |this, _, _, cx| this.select_picker_camera(device.clone(), cx))));
+            }
+            view = view.child(devices);
+        }
+        view
+    }
+
+    pub(super) fn open_camera_picker(&mut self, cx: &mut Context<Self>) {
+        self.close_voice_picker();
+        self.voice.picker = Some(false);
+        self.voice.picker_tab = PickerTab::Camera;
+        self.sync_picker_camera(cx);
+        if let Some(engine) = &self.voice.engine {
+            engine.send(engine::Command::Sources);
+        }
+    }
+
+    pub(super) fn sync_picker_camera(&mut self, cx: &mut Context<Self>) {
+        if self.voice.picker.is_none() || self.voice.picker_tab != PickerTab::Camera
+            || self.voice.snapshot.phase != engine::Phase::Connected
+        {
+            return;
+        }
+        if self.voice_picker_choice().is_some_and(|source| PickerTab::Camera.matches(&source)) {
+            return;
+        }
+        if let Some(source) = self.voice_preferred_camera().or_else(|| {
+            self.voice.snapshot.sources.iter().find(|source| PickerTab::Camera.matches(source)).cloned()
+        }) {
+            self.select_picker_camera(source, cx);
+        } else {
+            self.stop_picker_camera();
+            self.voice.picker_selected = None;
+        }
+    }
+
+    fn select_picker_camera(&mut self, source: Source, cx: &mut Context<Self>) {
+        let key = source_key(&source);
+        if self.voice.picker_selected.as_deref() == Some(&key)
+            && !self.voice.snapshot.picker_camera_error.as_ref()
+                .is_some_and(|(failed, _)| *failed == picker_camera_key(&source))
+        { return; }
+        self.voice.picker_selected = Some(key);
+        self.voice.camera_preview = false;
+        self.voice.preview_mirror = None;
+        if let Some(engine) = &self.voice.engine {
+            engine.send(engine::Command::PreviewCamera { source: Some(source), picker: true });
+        }
+        cx.notify();
+    }
+
+    fn stop_picker_camera(&self) {
+        if self.voice.picker_tab == PickerTab::Camera && self.voice.picker_selected.is_some() {
+            if let Some(engine) = &self.voice.engine {
+                engine.send(engine::Command::PreviewCamera { source: None, picker: true });
+            }
+        }
+    }
+
+    pub(super) fn close_voice_picker(&mut self) {
+        self.stop_picker_camera();
+        self.voice.picker = None;
+        self.voice.picker_selected = None;
+        self.clear_voice_thumbnails();
     }
 
     /// The source the share key would start.
@@ -379,12 +455,10 @@ impl HomeView {
     /// `handleShare`: starts the capture of the chosen source and moves to the room.
     pub(crate) fn start_picked_source(&mut self, source: Source, cx: &mut Context<Self>) {
         if !self.guard_voice_source(&source, cx) { return; }
+        self.close_voice_picker();
         if let Some(engine) = &self.voice.engine {
             engine.send(engine::Command::Video { source, audio: None });
         }
-        self.voice.picker = None;
-        self.voice.picker_selected = None;
-        self.clear_voice_thumbnails();
         self.open_voice_media(cx);
     }
 

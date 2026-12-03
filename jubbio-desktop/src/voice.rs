@@ -448,9 +448,7 @@ impl HomeView {
         ] {
             if allowed(self, action) { continue; }
             if self.voice.picker == Some(screen) {
-                self.voice.picker = None;
-                self.voice.picker_selected = None;
-                self.clear_voice_thumbnails();
+                self.close_voice_picker();
             }
             if self.voice.quality == Some(screen) { self.voice.quality = None; }
             if active {
@@ -756,7 +754,12 @@ impl HomeView {
                         if snapshot.phase == engine::Phase::Connected {
                             this.close_watch_if_owner_left(&snapshot.quality, cx);
                         }
+                        if snapshot.camera && !this.voice.snapshot.camera && !snapshot.videos.contains_key("preview") {
+                            this.voice.camera_preview = false;
+                            this.voice.preview_mirror = None;
+                        }
                         this.voice.snapshot = snapshot;
+                        this.sync_picker_camera(cx);
                         let effects = this.voice.room_sounds.observe(
                             this.voice.snapshot.phase,
                             this.voice.snapshot.quality.keys().cloned().collect(),
@@ -874,8 +877,18 @@ impl HomeView {
                                 "voice.noDevices" => Some(PermissionKind::NoDevice),
                                 "voice.micTestFailed" => Some(PermissionKind::MicError),
                                 "voice.screenShare.noCamera" => Some(PermissionKind::CameraNoDevice),
+                                "voicePermission.cameraPermissionTitle" => Some(PermissionKind::CameraPermissionDenied),
+                                "voicePermission.cameraErrorTitle" => Some(PermissionKind::CameraError),
+                                "voicePermission.screenPermissionTitle" => Some(PermissionKind::ScreenPermissionDenied),
+                                "voicePermission.screenErrorTitle" => Some(PermissionKind::ScreenError),
+                                "voicePermission.streamTitle" => Some(PermissionKind::Stream),
+                                "voicePermission.videoTitle" => Some(PermissionKind::Video),
                                 _ => None,
                             };
+                            if matches!(this.voice.permission, Some(PermissionKind::CameraPermissionDenied | PermissionKind::CameraError)) {
+                                this.voice.camera_preview = false;
+                                this.voice.preview_mirror = None;
+                            }
                             {
                                 let text = crate::i18n::tr(key);
                                 this.toast(crate::auth::ToastKind::Error, &text, "", cx);
@@ -1182,20 +1195,8 @@ impl HomeView {
             }
         }
         self.voice.quality = None;
-        if !screen && !self.voice.snapshot.camera && self.voice_preferred_camera().is_some() {
-            // the web starts the remembered camera at once; the device picker only opens when there is none
-            if let (Some(source), Some(engine)) = (self.voice_preferred_camera(), &self.voice.engine) {
-                engine.send(engine::Command::Video { source, audio: None });
-            }
-            self.open_voice_media(cx);
-        } else if !screen && !self.voice.snapshot.camera {
-            // the camera continues to its device picker
-            self.voice.picker = Some(false);
-            self.voice.picker_tab = ui::PickerTab::Camera;
-            self.voice.picker_selected = None;
-            if let Some(engine) = &self.voice.engine {
-                engine.send(engine::Command::Sources);
-            }
+        if !screen && !self.voice.snapshot.camera {
+            self.open_camera_picker(cx);
         }
         cx.notify();
     }
@@ -2009,6 +2010,31 @@ pub struct VoiceParticipant {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[gpui::test]
+    fn camera_picker_selects_after_devices_arrive_and_keeps_a_valid_selection(cx: &mut gpui::TestAppContext) {
+        let view = cx.new(|cx| HomeView::create(cx, false));
+        view.update(cx, |view, cx| {
+            view.voice.snapshot.phase = engine::Phase::Connected;
+            view.open_camera_picker(cx);
+            assert!(view.voice_picker_choice().is_none());
+
+            let camera = |id: &str| capture::Source::Camera { id: id.into(), name: id.into() };
+            let first = camera("test-picker-first");
+            let second = camera("test-picker-second");
+            view.voice.snapshot.sources = vec![first.clone(), second.clone()];
+            view.sync_picker_camera(cx);
+            assert_eq!(view.voice_picker_choice(), Some(first.clone()));
+
+            view.voice.picker_selected = Some(ui::source_key(&second));
+            view.sync_picker_camera(cx);
+            assert_eq!(view.voice_picker_choice(), Some(second));
+
+            view.voice.snapshot.sources.pop();
+            view.sync_picker_camera(cx);
+            assert_eq!(view.voice_picker_choice(), Some(first));
+        });
+    }
 
     #[gpui::test]
     fn gateway_takeover_clears_old_voice_and_preserves_pending_joins_and_dm_calls(cx: &mut gpui::TestAppContext) {

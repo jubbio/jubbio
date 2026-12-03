@@ -59,6 +59,21 @@ impl HomeView {
         let kind = self.voice.permission?;
         let (icon, bg, fg, _) = permission_style(kind);
         let (title, subtitle, description) = kind.keys();
+        let (subtitle, description) = if cfg!(target_os = "macos") {
+            match kind {
+                PermissionKind::CameraPermissionDenied => (
+                    "voicePermission.screenPermissionSubtitle",
+                    "voicePermission.macCameraPermissionDesc",
+                ),
+                PermissionKind::ScreenPermissionDenied => (
+                    subtitle,
+                    "voicePermission.macScreenPermissionDesc",
+                ),
+                _ => (subtitle, description),
+            }
+        } else {
+            (subtitle, description)
+        };
         let title = tr(title);
         let subtitle = tr(subtitle);
         let description = tr(description);
@@ -167,13 +182,12 @@ impl HomeView {
             PermissionKind::CameraNoDevice
             | PermissionKind::CameraError
             | PermissionKind::CameraPermissionDenied => {
-                self.voice.picker = Some(false);
-                if let Some(engine) = &self.voice.engine {
-                    engine.send(engine::Command::Sources);
-                }
+                self.open_camera_picker(cx);
             }
             PermissionKind::ScreenError | PermissionKind::ScreenPermissionDenied => {
                 self.voice.picker = Some(true);
+                self.voice.picker_tab = super::ui::PickerTab::Screens;
+                self.voice.picker_selected = None;
                 if let Some(engine) = &self.voice.engine {
                     engine.send(engine::Command::Sources);
                 }

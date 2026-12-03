@@ -131,7 +131,7 @@ impl HomeView {
             self.voice.camera_preview = false;
         }
         if let Some(engine) = &self.voice.engine {
-            engine.send(engine::Command::PreviewCamera(source));
+            engine.send(engine::Command::PreviewCamera { source, picker: false });
         }
         cx.notify();
     }
