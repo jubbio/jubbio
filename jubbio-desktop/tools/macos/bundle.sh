@@ -26,7 +26,7 @@ rm -rf "$app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 cp "$binary" "$app/Contents/MacOS/Jubbio"
 chmod +x "$app/Contents/MacOS/Jubbio"
-cp "$root/packaging/macos/icon.icns" "$app/Contents/Resources/icon.icns"
+cp "$root/packaging/macos/icon.icns" "$app/Contents/Resources/JubbioAppIcon.icns"
 sed "s/@VERSION@/$version/g" "$root/packaging/macos/Info.plist.in" > "$app/Contents/Info.plist"
 printf 'APPL????' > "$app/Contents/PkgInfo"
 plutil -lint "$app/Contents/Info.plist" 2>/dev/null || true

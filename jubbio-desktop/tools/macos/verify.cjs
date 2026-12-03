@@ -22,8 +22,16 @@ function verifyRelease(dir) {
 
 function verifyBinaries(dir, run = execFileSync) {
   const sign = process.env.MACOS_SIGN !== '0'
+  const expectedIcon = fs.readFileSync(path.join(__dirname, '../../packaging/macos/icon.icns'))
   for (const [folder, arch] of [['mac-arm64', 'arm64'], ['mac', 'x86_64']]) {
     const app = path.join(dir, folder, 'Jubbio.app')
+    const iconName = run('/usr/libexec/PlistBuddy', [
+      '-c', 'Print :CFBundleIconFile', path.join(app, 'Contents/Info.plist'),
+    ], { encoding: 'utf8' }).trim()
+    if (iconName !== 'JubbioAppIcon.icns' ||
+        !fs.readFileSync(path.join(app, 'Contents/Resources', iconName)).equals(expectedIcon)) {
+      throw Error(`${arch}: app bundle does not use the native Jubbio icon`)
+    }
     const executable = path.join(app, 'Contents/MacOS/Jubbio')
     // -verify_arch consumes every following argument as an architecture.
     run('lipo', [executable, '-verify_arch', arch], { stdio: 'inherit' })

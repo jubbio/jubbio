@@ -1,20 +1,24 @@
-// Rebuild assets/jubbio.ico from assets/desktop-app-logo.png:
+// Rebuild assets/jubbio.ico or the macOS ICNS from assets/desktop-app-logo.png:
 // cargo run --offline --example gen-icon
+// cargo run --offline --example gen-icon -- --macos
 // Sizes must match the previous ICO (tray picks the largest, Windows scales).
 // Corners are rounded at 25% radius with transparency; Windows does not mask icons.
 use image::{RgbaImage};
 
 fn main() {
-    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("assets");
-    let source = image::open(root.join("desktop-app-logo.png")).expect("source PNG").into_rgba8();
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let source = image::open(root.join("assets/desktop-app-logo.png")).expect("source PNG").into_rgba8();
     let source = square(&source);
+    if std::env::args().nth(1).as_deref() == Some("--macos") {
+        let output = root.join("packaging/macos/icon.icns");
+        std::fs::write(&output, encode_icns(&source)).expect("write macOS icon");
+        println!("wrote {}", output.display());
+        return;
+    }
     let sizes = [16u32, 24, 32, 48, 64, 128, 256];
     let mut images = Vec::new();
     for size in sizes {
-        let resized = image::imageops::resize(&source, size, size, image::imageops::FilterType::Lanczos3);
-        let radius = (size * 25) / 100;
-        let resized = apply_mask(resized, size, radius);
-        images.push((size, resized));
+        images.push((size, icon_frame(&source, size)));
         eprintln!("{} center alpha: {}", size, images.last().unwrap().1.get_pixel(size / 2, size / 2).0[3]);
     }
 
@@ -33,8 +37,38 @@ fn main() {
     file.extend((sizes.len() as u16).to_le_bytes());
     file.extend(directory.iter().flatten());
     file.extend(&payloads);
-    std::fs::write(root.join("jubbio.ico"), &file).expect("write jubbio.ico");
+    std::fs::write(root.join("assets/jubbio.ico"), &file).expect("write jubbio.ico");
     println!("wrote {} entries, {} bytes", sizes.len(), file.len());
+}
+
+fn icon_frame(source: &RgbaImage, size: u32) -> RgbaImage {
+    let resized = image::imageops::resize(source, size, size, image::imageops::FilterType::Lanczos3);
+    apply_mask(resized, size, size / 4)
+}
+
+fn encode_icns(source: &RgbaImage) -> Vec<u8> {
+    // Standard and Retina representations from a macOS iconset, encoded as PNG chunks.
+    let sizes = [
+        (16, [b"icp4"].as_slice()),
+        (32, [b"icp5", b"ic11"].as_slice()),
+        (64, [b"ic12"].as_slice()),
+        (128, [b"ic07"].as_slice()),
+        (256, [b"ic08", b"ic13"].as_slice()),
+        (512, [b"ic09", b"ic14"].as_slice()),
+        (1024, [b"ic10"].as_slice()),
+    ];
+    let mut file = b"icns\0\0\0\0".to_vec();
+    for (size, types) in sizes {
+        let png = encode_png(&icon_frame(source, size));
+        for kind in types {
+            file.extend_from_slice(*kind);
+            file.extend_from_slice(&((png.len() + 8) as u32).to_be_bytes());
+            file.extend_from_slice(&png);
+        }
+    }
+    let length = file.len() as u32;
+    file[4..8].copy_from_slice(&length.to_be_bytes());
+    file
 }
 
 fn square(image: &RgbaImage) -> RgbaImage {

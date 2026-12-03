@@ -379,7 +379,11 @@ mod platform {
     }
 }
 
-#[cfg(not(windows))]
+#[cfg(target_os = "macos")]
+#[path = "global_hook/macos.rs"]
+mod platform;
+
+#[cfg(all(not(windows), not(target_os = "macos")))]
 mod platform {
     use super::*;
     pub fn install(inner: Arc<Inner>) {
@@ -387,10 +391,7 @@ mod platform {
     }
 }
 
-/// The same hook for macOS and Linux (Electron's `uiohook-napi`): `rdev` listens to every key and mouse button of the
-/// session, the combos are matched exactly like the Windows hook does. macOS asks for the Accessibility permission once;
-/// without it (or without X11 on Linux) the listener fails and only the focused window gets the shortcuts. The module is
-/// built on every platform so Windows type-checks it; only the non-Windows install uses it.
+/// Shared key names and shortcut matching for macOS and Linux.
 #[cfg(any(not(windows), test))]
 #[allow(dead_code)]
 mod rdev_hook {
@@ -514,6 +515,7 @@ mod rdev_hook {
         }
     }
 
+    #[cfg(all(not(windows), not(target_os = "macos")))]
     pub fn install(inner: Arc<Inner>) {
         std::thread::Builder::new()
             .name("jubbio-global-hook".into())

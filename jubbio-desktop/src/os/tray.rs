@@ -293,7 +293,7 @@ fn push(command: Command) {
 }
 
 /// The app logo as RGBA at `size` pixels a side.
-#[cfg(not(windows))]
+#[cfg(target_os = "linux")]
 fn icon_rgba(size: u32) -> Option<Vec<u8>> {
     let bytes = jubbio_ui::assets::get("desktop-app-logo.png")?;
     let image = image::load_from_memory(bytes).ok()?;
@@ -312,7 +312,7 @@ fn menu_text() -> [String; 4] {
 
 #[cfg(target_os = "macos")]
 mod imp {
-    use super::{icon_rgba, menu_text, push, Command, INSTALLED};
+    use super::{menu_text, push, Command, INSTALLED};
     use crate::os::autostart;
     use std::cell::RefCell;
     use std::sync::atomic::Ordering;
@@ -322,6 +322,20 @@ mod imp {
     thread_local! {
         /// The status item belongs to the main thread; dropping it removes the icon.
         static TRAY: RefCell<Option<TrayIcon>> = const { RefCell::new(None) };
+    }
+
+    fn status_icon() -> Option<Icon> {
+        let svg = jubbio_ui::assets::get("icons/jubbio-logo-white.svg")?;
+        // AppKit displays this at 18 points. Rasterize at 2x for Retina.
+        let mut image = crate::media::rasterize_svg(svg, 36)?;
+        let (width, height) = image.dimensions();
+        // tiny-skia yields premultiplied RGBA. The tray PNG encoder expects straight alpha.
+        for pixel in image.pixels_mut() {
+            let [r, g, b, a] = pixel.0;
+            let color = resvg::tiny_skia::PremultipliedColorU8::from_rgba(r, g, b, a)?.demultiply();
+            pixel.0 = [color.red(), color.green(), color.blue(), color.alpha()];
+        }
+        Icon::from_rgba(image.into_raw(), width, height).ok()
     }
 
     pub fn install() {
@@ -337,8 +351,7 @@ mod imp {
         if menu.append_items(&[&show, &auto, &updates, &quit]).is_err() {
             return;
         }
-        let Some(rgba) = icon_rgba(32) else { return };
-        let Ok(icon) = Icon::from_rgba(rgba, 32, 32) else { return };
+        let Some(icon) = status_icon() else { return };
         MenuEvent::set_event_handler(Some(|event: MenuEvent| {
             if event.id == "show" {
                 push(Command::Show);
@@ -358,6 +371,7 @@ mod imp {
         }));
         match TrayIconBuilder::new()
             .with_icon(icon)
+            .with_icon_as_template(false)
             .with_tooltip("Jubbio")
             .with_menu(Box::new(menu))
             .with_menu_on_left_click(false)
