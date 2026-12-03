@@ -26,6 +26,9 @@ mod soundboard;
 mod soundboard_manage;
 pub(crate) mod ui;
 pub(crate) mod watch_together;
+
+/// Soundboard is switched off for now: the voice bar button is hidden and the panel cannot open.
+pub(crate) const SOUNDBOARD_ENABLED: bool = false;
 use crate::home::HomeView;
 use gpui::{AppContext as _, Context};
 use serde_json::{json, Value};
@@ -1519,6 +1522,9 @@ impl HomeView {
     }
     /// Soundboard popover: fetch the guild catalog once (React `listGuildSounds`).
     pub(crate) fn toggle_voice_soundboard(&mut self, cx: &mut Context<Self>) {
+        if !SOUNDBOARD_ENABLED {
+            return;
+        }
         self.load_soundboard_preferences();
         self.voice.soundboard_open = !self.voice.soundboard_open;
         if self.voice.soundboard_open {

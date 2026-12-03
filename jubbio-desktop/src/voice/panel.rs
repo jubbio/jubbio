@@ -1729,7 +1729,7 @@ impl HomeView {
                     chevron("voice-bar-camera-menu", camera).on_click(cx.listener(|this, _, window, cx| this.open_voice_camera_menu(window, cx))),
                 ),
             )
-            .child(sounds)
+            .children(super::SOUNDBOARD_ENABLED.then(|| sounds))
             .children(self.voice_watch_available().then(|| {
                 button("voice-bar-watch-together")
                     .child(icon("icons/solar-monitor-bold.svg", 24.0, Theme::text_secondary()))

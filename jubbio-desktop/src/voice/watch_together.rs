@@ -8,6 +8,7 @@ use crate::{
 use gpui::{div, prelude::*, px, AnyElement, Context, Entity};
 use std::{sync::Mutex, time::Instant};
 
+pub(super) const ENABLED: bool = false;
 pub(super) const TOPIC: &str = "jubbio.watch.v1";
 const PILOT_GUILD: &str = "568556917736087552";
 const MAX_POSITION: i64 = 172_799;
@@ -189,7 +190,7 @@ impl HomeView {
     }
 
     pub(crate) fn voice_watch_available(&self) -> bool {
-        self.voice.status == super::VoiceStatus::Joined
+        ENABLED && self.voice.status == super::VoiceStatus::Joined
             && self
                 .voice
                 .guild_id
@@ -374,6 +375,9 @@ impl HomeView {
     }
 
     pub(super) fn watch_together_dialog(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if !self.voice_watch_available() {
+            return None;
+        }
         let state = &self.voice.watch_together;
         let input = state.input.as_ref()?;
         let can_start = self.watch_can_start();

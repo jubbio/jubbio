@@ -1037,7 +1037,7 @@ async fn session(
                 }
                 match event {
                     RoomEvent::DataReceived { payload, topic, participant: Some(participant), .. }
-                        if topic.as_deref() == Some(super::watch_together::TOPIC) && payload.len() <= 1024 =>
+                        if super::watch_together::ENABLED && topic.as_deref() == Some(super::watch_together::TOPIC) && payload.len() <= 1024 =>
                     {
                         if let Ok(message) = serde_json::from_slice::<serde_json::Value>(&payload) {
                             if let (Some(playing), Some(pos)) = (message["playing"].as_bool(), message["pos"].as_f64()) {
@@ -1053,7 +1053,7 @@ async fn session(
                         }
                     }
                     RoomEvent::DataReceived { payload, topic, participant: None, .. }
-                        if topic.as_deref() == Some(super::watch_together::TOPIC) && payload.len() <= 1024 =>
+                        if super::watch_together::ENABLED && topic.as_deref() == Some(super::watch_together::TOPIC) && payload.len() <= 1024 =>
                     {
                         if serde_json::from_slice::<serde_json::Value>(&payload).is_ok_and(|message| {
                             message["v"] == 1 && matches!(message["t"].as_str(), Some("load" | "state" | "stop"))
