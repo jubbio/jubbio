@@ -523,6 +523,26 @@ pub struct NexusState {
 }
 
 impl HomeView {
+    /// Account-wide Nexus access. All local feature gates use this store, never the login snapshot.
+    pub(crate) fn has_nexus(&self) -> bool {
+        let Some(subscription) = &self.stores.subscription else { return false };
+        let slug = subscription["plan"]["slug"]
+            .as_str()
+            .or_else(|| subscription["plan_id"].as_str())
+            .or_else(|| subscription["planId"].as_str())
+            .unwrap_or("");
+        if slug == "free" { return false; }
+        match subscription["status"].as_str() {
+            Some("active") => true,
+            Some("cancelled") => subscription["current_period_end"]
+                .as_str()
+                .or_else(|| subscription["currentPeriodEnd"].as_str())
+                .and_then(|end| chrono::DateTime::parse_from_rfc3339(end).ok())
+                .is_some_and(|end| end > chrono::Utc::now()),
+            _ => false,
+        }
+    }
+
     /// Opens the Nexus page and loads the plan catalog + subscription status if not already open.
     /// Mutually exclusive with the other body pages, matching `open_store`.
     pub fn open_nexus(&mut self, cx: &mut Context<Self>) {
@@ -620,6 +640,8 @@ impl HomeView {
         let Some(session) = self.data().map(|data| data.session.clone()) else {
             return;
         };
+        let generation = self.realtime.generation;
+        let previous = self.stores.subscription.clone();
         let epoch = {
             let Some(state) = self.nexus.as_mut() else { return };
             state.epoch = crate::navigation::next_request_epoch();
@@ -641,6 +663,13 @@ impl HomeView {
                 }
                 match result {
                     Ok((plans_resp, status)) => {
+                        // Keep settings/upload/emoji gates in sync with the subscription page.
+                        // A newer gateway update takes precedence over this REST response.
+                        if this.realtime.generation == generation && this.stores.subscription == previous {
+                            if let Some(status) = &status {
+                                this.stores.subscription = status.subscription.as_ref().and_then(|sub| serde_json::to_value(sub).ok());
+                            }
+                        }
                         // `getPlans` returns the raw `ApiPlan` catalog; group it like the store.
                         let api_plans: Vec<ApiPlan> = plans_resp.plans.into_iter().map(plans_item_to_api).collect();
                         let plans = group_plans(&api_plans);
@@ -683,6 +712,8 @@ impl HomeView {
             };
             (state.epoch, plans.clone(), input)
         };
+        let generation = self.realtime.generation;
+        let previous = self.stores.subscription.clone();
         let work = cx.background_spawn(async move {
             let api = crate::app_api::AppApi::for_session(session, 0)?;
             subscriptions::redeem_gift_code(&api, &code)?;
@@ -691,11 +722,20 @@ impl HomeView {
         cx.spawn(async move |this, cx| {
             let result = work.await;
             let _ = this.update(cx, |this, cx| {
+                if this.realtime.generation != generation { return; }
+                let Ok(status) = result else { return };
+                if this.stores.subscription == previous {
+                    if let Some(status) = &status {
+                        this.stores.subscription = status.subscription.as_ref().and_then(|sub| serde_json::to_value(sub).ok());
+                    }
+                }
+                if status.is_none() { this.refresh_subscription_status(cx); }
+                // Updating the account store must not depend on the gift dialog staying open.
+                cx.notify();
                 let Some(state) = this.nexus.as_mut() else { return };
                 if state.epoch != epoch {
                     return;
                 }
-                let Ok(status) = result else { return };
                 if let Some(sub) = status
                     .and_then(|s| s.subscription)
                     .and_then(|sub| map_subscription(&sub, &plans))
@@ -714,7 +754,7 @@ impl HomeView {
         .detach();
     }
 
-    /// React `cancelSubscription`: POST then set the status locally (the store does not refetch).
+    /// Update the shared account status as well as the subscription page after cancellation.
     fn cancel_nexus_subscription(&mut self, cx: &mut Context<Self>) {
         let Some(session) = self.data().map(|data| data.session.clone()) else {
             return;
@@ -722,6 +762,8 @@ impl HomeView {
         let Some(epoch) = self.nexus.as_ref().map(|state| state.epoch) else {
             return;
         };
+        let generation = self.realtime.generation;
+        let previous = self.stores.subscription.clone();
         let work = cx.background_spawn(async move {
             let api = crate::app_api::AppApi::for_session(session, 0)?;
             subscriptions::cancel_subscription(&api, None)
@@ -729,8 +771,17 @@ impl HomeView {
         cx.spawn(async move |this, cx| {
             let result = work.await;
             let _ = this.update(cx, |this, cx| {
+                if this.realtime.generation != generation || result.is_err() { return; }
+                if this.stores.subscription == previous {
+                    if let Some(subscription) = this.stores.subscription.as_mut() {
+                        subscription["status"] = serde_json::json!("cancelled");
+                        subscription["autoRenew"] = serde_json::json!(false);
+                    }
+                }
+                this.refresh_subscription_status(cx);
+                cx.notify();
                 let Some(state) = this.nexus.as_mut() else { return };
-                if state.epoch != epoch || result.is_err() {
+                if state.epoch != epoch {
                     return;
                 }
                 if let Some(sub) = state.current.as_mut() {

@@ -440,6 +440,7 @@ impl HomeView {
     }
 
     pub fn open_settings(&mut self, cx: &mut Context<Self>) {
+        self.refresh_subscription_status(cx);
         let mut state = SettingsState::new();
         self.load_settings_page(&mut state);
         self.settings = Some(state);

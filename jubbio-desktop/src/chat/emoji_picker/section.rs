@@ -180,27 +180,6 @@ impl HomeView {
         }
     }
 
-    pub(crate) fn has_nexus(&self) -> bool {
-        let Some(subscription) = &self.stores.subscription else { return false };
-        let slug = subscription["plan"]["slug"]
-            .as_str()
-            .or_else(|| subscription["plan_id"].as_str())
-            .or_else(|| subscription["planId"].as_str())
-            .unwrap_or("");
-        if slug == "free" {
-            return false;
-        }
-        match subscription["status"].as_str() {
-            Some("active") => true,
-            Some("cancelled") => subscription["current_period_end"]
-                .as_str()
-                .or_else(|| subscription["currentPeriodEnd"].as_str())
-                .and_then(|end| chrono::DateTime::parse_from_rfc3339(end).ok())
-                .is_some_and(|end| end > chrono::Utc::now()),
-            _ => false,
-        }
-    }
-
     fn picker_guild_groups(&self, current: Option<&str>) -> Vec<GuildGroup> {
         let Some(data) = self.data() else { return Vec::new() };
         let group = |guild: &crate::app_api::GuildSummary| -> Option<GuildGroup> {

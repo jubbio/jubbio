@@ -152,12 +152,13 @@ impl HomeView {
     /// `jubbio://checkout/success`: the web page finished the payment. Refresh what the plan page shows, tell the
     /// person, go to the home page (React `useDeepLink`).
     pub(crate) fn nexus_checkout_success(&mut self, cx: &mut Context<Self>) {
-        self.refresh_checkout_subscription(cx);
+        self.refresh_subscription_status(cx);
         self.toast(crate::auth::ToastKind::Success, crate::i18n::tr("subscription.checkout.activated"), "", cx);
         self.open_home(cx);
     }
 
-    fn refresh_checkout_subscription(&mut self, cx: &mut Context<Self>) {
+    /// Refresh the account-wide feature gates, independently of the Nexus page being open.
+    pub(crate) fn refresh_subscription_status(&mut self, cx: &mut Context<Self>) {
         let Some(session) = self.data().map(|data| data.session.clone()) else { return };
         let generation = self.realtime.generation;
         let previous = self.stores.subscription.clone();
@@ -184,9 +185,19 @@ impl HomeView {
         if !matches!(kind, "subscription_updated" | "subscription_gift_received" | "subscription_gift_delivered") {
             return false;
         }
-        if self.nexus.is_some() {
-            self.load_nexus(cx);
-        }
+        // The dispatcher applies this event to the store after calling this hook.
+        // Capture the resulting store value, so our own event does not invalidate the refresh.
+        let home = cx.entity().downgrade();
+        let generation = self.realtime.generation;
+        cx.defer(move |cx| {
+            let _ = home.update(cx, |this, cx| {
+                if this.realtime.generation != generation { return; }
+                this.refresh_subscription_status(cx);
+                if this.nexus.is_some() {
+                    this.load_nexus(cx);
+                }
+            });
+        });
         true
     }
 

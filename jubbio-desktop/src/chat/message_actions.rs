@@ -195,26 +195,7 @@ impl HomeView {
 
     pub(crate) fn recent_message_reactions(&self) -> Vec<String> {
         let guild = self.open_scope().and_then(|(guild, _)| guild);
-        let subscription = self
-            .stores
-            .subscription
-            .as_ref()
-            .or_else(|| self.data().and_then(|data| data.me.subscription.as_ref()));
-        let nexus = subscription.is_some_and(|sub| {
-            let plan = sub["planId"]
-                .as_str()
-                .or_else(|| sub["plan_id"].as_str())
-                .unwrap_or("free");
-            let end = sub["currentPeriodEnd"]
-                .as_str()
-                .or_else(|| sub["current_period_end"].as_str());
-            plan != "free"
-                && (sub["status"] == "active"
-                    || sub["status"] == "cancelled"
-                        && end
-                            .and_then(|end| chrono::DateTime::parse_from_rfc3339(end).ok())
-                            .is_some_and(|end| end > chrono::Utc::now()))
-        });
+        let nexus = self.has_nexus();
         let mut recent = Vec::new();
         for reaction in self
             .stores
