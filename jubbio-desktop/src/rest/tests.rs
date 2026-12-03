@@ -146,6 +146,20 @@ fn component_buttons_send_fixed_numeric_type_and_required_identity() {
 }
 
 #[test]
+fn bot_modal_submission_preserves_the_source_and_text_input_rows() {
+    use super::components::app::interaction_modal::*;
+    let body = json!({"interaction_id":"200", "application_id":"300", "custom_id":"lab:modal",
+        "guild_id":"40", "channel_id":"50", "components":[{"type":1,"components":[{"type":4,"custom_id":"note","value":"Two\nlines"}]}]});
+    let input: ModalSubmitRequest = serde_json::from_value(body.clone()).unwrap();
+    let (api, server) = mock_response(json!({"id":"201","token":"token"}), move |request, _, actual| {
+        assert!(request.starts_with("POST /api/v1/interactions/modal "));
+        assert_eq!(serde_json::from_slice::<Value>(&actual).unwrap(), body);
+    });
+    assert_eq!(submit_modal(&api, &input).unwrap().id, "201");
+    server.join().unwrap();
+}
+
+#[test]
 fn backend_update_routes_and_response_shapes_are_current() {
     let (api, server) = mock_response(
         json!({"channel_id":"42","updated":{"is_private":false}}),

@@ -1,6 +1,8 @@
 pub mod composer_filters;
 pub mod emoji;
 pub mod components;
+#[cfg(test)]
+mod embed_layout_tests;
 pub mod markdown;
 pub mod messages;
 pub mod message_actions;

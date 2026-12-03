@@ -12,6 +12,26 @@ use crate::ui::icon;
 use gpui::{div, prelude::*, px, AnyElement, Context, FontWeight, KeyDownEvent, ObjectFit, SharedString, Window};
 mod zoom;
 
+/// A visual embed uses the same viewer as a message attachment, even without a filename or MIME type.
+pub(crate) fn embed_media_attachment(url: &str, content_type: &str) -> Option<Attachment> {
+    let url = reqwest::Url::parse(url).ok()?;
+    if !matches!(url.scheme(), "http" | "https") || !url.username().is_empty() || url.password().is_some() {
+        return None;
+    }
+    let filename = url.path_segments()?.next_back().filter(|part| !part.is_empty()).unwrap_or("media");
+    let mime = if content_type.starts_with("image/") || content_type.starts_with("video/") {
+        content_type
+    } else {
+        match filename.rsplit('.').next().unwrap_or("").to_ascii_lowercase().as_str() {
+            "mp4" => "video/mp4",
+            "webm" => "video/webm",
+            "mov" => "video/quicktime",
+            _ => "image/*",
+        }
+    };
+    Some(Attachment { filename: filename.to_owned(), url: url.to_string(), content_type: mime.to_owned(), ..Default::default() })
+}
+
 pub struct Gallery {
     pub items: std::rc::Rc<Vec<Attachment>>,
     pub index: usize,

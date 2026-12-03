@@ -47,12 +47,14 @@ pub struct Pagination {
     pub oldest_cursor: Option<String>,
     pub epoch: u64,
     /// The id and item-index of the first (oldest) rendered MESSAGE at the last paint, so
-    /// `sync_chat_list` can tell a front insert (older page and/or the loading skeletons added
-    /// above the read position) from a channel switch / newest append, and `splice` exactly the
+    /// `sync_chat_list` can tell a front insert (older page and/or the oldest-page header)
+    /// from a channel switch / newest append, and `splice` exactly the
     /// changed leading rows instead of `reset` — the splice shifts the scroll anchor so the view
     /// does not jump when the list grows upward. `last_first_index` is how many leading rows sat
     /// above that message last paint (the splice's `old_range` width).
     pub last_first_id: Option<String>,
+    /// The newest rendered message, used to distinguish real appends from prepended history.
+    pub last_last_id: Option<String>,
     pub last_first_index: usize,
     pub last_item_count: usize,
     pub jump: Option<String>,
@@ -623,6 +625,8 @@ impl HomeView {
     fn finish_load(&mut self, result: Result<HomeData, RestoreError>, cx: &mut Context<Self>) {
         self.load = match result {
             Ok(data) => {
+                // Feature gates use the shared subscription store from the first signed-in frame.
+                self.stores.subscription = data.me.subscription.clone().filter(serde_json::Value::is_object);
                 self.drafts = crate::drafts::Drafts::load(crate::store::drafts_path(&crate::api::base_url(), data.me.id));
                 Load::Ready(data)
             }
@@ -657,6 +661,7 @@ impl HomeView {
             self.moderation_start(cx);
         }
         if matches!(self.load, Load::Ready(_)) {
+            self.refresh_subscription_status(cx);
             self.overlay_load(cx);
         }
         // Debug aids for screenshots: JUBBIO_OPEN_SERVER / JUBBIO_OPEN_DM open the n-th one at start.
@@ -766,8 +771,7 @@ impl HomeView {
                 pagination: Pagination::default(),
                 members: Fetch::Loading,
                 show_members: None,
-                channels_list: ListState::new(0, ListAlignment::Top, px(112.0))
-                    .with_wheel_easing(std::time::Duration::from_millis(60)),
+                channels_list: ListState::new(0, ListAlignment::Top, px(112.0)),
                 sidebar_rows: Vec::new(),
                 sidebar_row_keys: Vec::new(),
                 collapsed_categories: crate::server::sidebar::load_collapsed_categories(

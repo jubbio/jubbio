@@ -19,6 +19,7 @@ pub(crate) struct State {
     pub(crate) composer_mention_here: bool,
     pub(crate) composer_mention_everyone: bool,
     pub(super) clipboard_attachments: Vec<super::composer::ClipboardAttachment>,
+    pub(super) code_copy_feedback: std::collections::HashMap<String, gpui::Task<()>>,
     pub downloads: std::collections::HashMap<String, crate::download::ChatDownload>,
     pub(super) poll_details: Option<super::poll_details::PollDetails>,
     pub polls_voting: std::collections::HashSet<String>,

@@ -339,6 +339,20 @@ struct StillEntry {
 
 impl Global for Store {}
 
+/// Populate native layout fixtures without image downloads or animation workers.
+#[cfg(test)]
+pub(crate) fn seed_test_image(url: &str, dimensions: Option<(u32, u32)>, cx: &mut App) {
+    let image = dimensions.map(|(w, h)| Arc::new(RenderImage::new(vec![image::Frame::new(image::RgbaImage::new(w, h))])));
+    let store = cx.default_global::<Store>();
+    for side in [14, 20, 64, 128, 400, 768] {
+        for crop in [false, true] {
+            for animated in [false, true] {
+                store.cache.insert(key_of(url, side, crop, animated), image.clone());
+            }
+        }
+    }
+}
+
 impl Store {
     fn cached(&mut self, key: &str) -> Option<Option<Arc<RenderImage>>> {
         if self

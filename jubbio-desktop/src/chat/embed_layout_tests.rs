@@ -1,0 +1,419 @@
+use crate::{app_api::Message, home::HomeView};
+use gpui::{
+    div, list, prelude::*, px, size, AppContext, Context, Entity, IntoElement, ListAlignment, ListState, Render,
+    TestAppContext, VisualTestContext, Window,
+};
+use serde_json::json;
+
+struct EmbedFixture {
+    home: Entity<HomeView>,
+    message: Message,
+    list: ListState,
+}
+
+#[gpui::test]
+fn copying_collapsed_code_copies_every_line_and_restarts_confirmation(cx: &mut TestAppContext) {
+    use std::time::Duration;
+
+    let code = (1..=16).map(|line| format!("line {line}")).collect::<Vec<_>>().join("\n");
+    let (view, cx) = fixture(cx, Message {
+        id: "123456".into(), flags: 32768,
+        components: Some(vec![json!({"type": 10, "content": format!("```js\n{code}\n```")})]),
+        ..Default::default()
+    });
+    draw(&view, cx, 550.0);
+    let button = cx.debug_bounds("code-copy-button").unwrap();
+    let copied = |cx: &mut VisualTestContext| view.read_with(cx, |fixture, cx| {
+        !fixture.home.read(cx).message_ui.code_copy_feedback.is_empty()
+    });
+    cx.simulate_click(button.center(), gpui::Modifiers::none());
+    cx.run_until_parked();
+    assert!(copied(cx));
+    let clipboard = cx.update(|_, cx| cx.read_from_clipboard().and_then(|item| item.text()).unwrap());
+    assert_eq!(clipboard.trim_end_matches('\n'), code);
+    cx.executor().advance_clock(Duration::from_secs(1));
+    cx.simulate_click(button.center(), gpui::Modifiers::none());
+    cx.run_until_parked();
+    cx.executor().advance_clock(Duration::from_millis(1100));
+    cx.run_until_parked();
+    assert!(copied(cx));
+    cx.executor().advance_clock(Duration::from_secs(1));
+    cx.run_until_parked();
+    assert!(!copied(cx));
+}
+impl Render for EmbedFixture {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let home = self.home.clone();
+        let message = self.message.clone();
+        div()
+            .size_full()
+            .children(self.home.update(cx, |home, cx| home.message_component_popup(cx)))
+            .child(
+                list(self.list.clone(), move |index, _, cx| {
+                    if index == 1 {
+                        return div()
+                            .h(px(300.0))
+                            .debug_selector(|| "after-embed".into())
+                            .into_any_element();
+                    }
+                    home.update(cx, |home, cx| {
+                        div()
+                            .w_full()
+                            .debug_selector(|| "embed-message-row".into())
+                            .child(home.message_row(&message, false, cx))
+                            .into_any_element()
+                    })
+                })
+                .size_full(),
+            )
+    }
+}
+
+#[gpui::test]
+fn lab_limits_text_wraps_inside_the_message_column(cx: &mut TestAppContext) {
+    let message = Message {
+        id: "123456".into(),
+        flags: 32768,
+        components: Some(
+            std::iter::once(json!({"type": 10, "content": "x".repeat(4000)}))
+                .chain((0..39).map(|_| json!({"type": 14})))
+                .collect(),
+        ),
+        ..Default::default()
+    };
+    let (view, cx) = fixture(cx, message);
+    draw(&view, cx, 550.0);
+    let row = cx.debug_bounds("embed-message-row").unwrap();
+    let text = cx.debug_bounds("message-text-123456:component:0-0").unwrap();
+    assert!(text.right() <= row.right() && text.size.height > px(100.0));
+    assert!(text.bottom() <= row.bottom());
+}
+
+#[gpui::test]
+fn component_only_edit_resolves_a_cached_user_and_omits_the_edited_label(cx: &mut TestAppContext) {
+    let (view, cx) = fixture(cx, Message {
+        id: "123456".into(),
+        flags: 32768,
+        is_edited: true,
+        edited_at: Some("2026-12-03T14:28:00Z".into()),
+        components: Some(vec![json!({"type": 10, "content": "Local SDK · <@64019563271947879>"})]),
+        ..Default::default()
+    });
+    view.update(cx, |fixture, cx| {
+        fixture.home.update(cx, |home, _| {
+            home.stores.users.insert("64019563271947879".into(), json!({"username": "polatalemdars"}));
+        });
+    });
+    draw(&view, cx, 550.0);
+    assert!(cx.debug_bounds("message-user-mention-@polatalemdars").is_some());
+    assert!(cx.debug_bounds("message-edited-label").is_none());
+
+    view.update(cx, |fixture, _| {
+        fixture.message.flags = 0;
+        fixture.message.components = None;
+        super::message_policy::patch_message_content(&mut fixture.message, &json!({
+            "content": "Updated message <@64019563271947880>",
+            "mentions": {"users": [{"id": "64019563271947880", "username": "edit-target"}]}
+        }));
+    });
+    draw(&view, cx, 550.0);
+    assert!(cx.debug_bounds("message-edited-label").is_some());
+    assert!(cx.debug_bounds("message-user-mention-@edit-target").is_some());
+}
+
+#[gpui::test]
+fn component_select_popup_matches_the_trigger_and_flips_below_near_top(cx: &mut TestAppContext) {
+    let message = Message {
+        id: "123456".into(),
+        components: Some(vec![json!({"type": 3, "custom_id": "sample", "options": [
+            {"label": "First", "value": "first", "default": true},
+            {"label": "Second", "value": "second", "description": "A second line"}
+        ]})]),
+        ..Default::default()
+    };
+    let (view, cx) = fixture(cx, message);
+    draw(&view, cx, 550.0);
+    let trigger = cx.debug_bounds("component-select-trigger-123456:component:0").unwrap();
+    cx.simulate_click(trigger.center(), gpui::Modifiers::none());
+    cx.update(|window, cx| {
+        window.draw(cx).clear();
+    });
+    let popup = cx.debug_bounds("component-select-popup").unwrap();
+    assert!((popup.left() - trigger.left()).abs() <= px(1.0));
+    assert!((popup.size.width - trigger.size.width).abs() <= px(1.0));
+    assert!((popup.top() - trigger.bottom() - px(4.0)).abs() <= px(1.0));
+}
+
+#[gpui::test]
+fn component_select_popup_moves_with_the_trigger_in_the_same_frame(cx: &mut TestAppContext) {
+    let message = Message {
+        id: "123456".into(),
+        components: Some(vec![
+            json!({"type": 10, "content": "hello\n".repeat(10)}),
+            json!({"type": 3, "custom_id": "sample", "options": [{"label": "First", "value": "first"}]}),
+        ]),
+        ..Default::default()
+    };
+    let (view, cx) = fixture(cx, message);
+    cx.simulate_resize(size(px(550.0), px(400.0)));
+    cx.update(|window, cx| window.draw(cx).clear());
+    let selector = "component-select-trigger-123456:component:1";
+    let trigger = cx.debug_bounds(selector).unwrap();
+    assert!(trigger.bottom() < px(400.0), "trigger outside the test viewport: {trigger:?}");
+    cx.simulate_click(trigger.center(), gpui::Modifiers::none());
+    cx.update(|window, cx| window.draw(cx).clear());
+    let popup = cx.debug_bounds("component-select-popup").unwrap();
+    assert!((trigger.top() - popup.bottom() - px(4.0)).abs() <= px(1.0));
+
+    view.update(cx, |fixture, cx| {
+        fixture.list.scroll_by(px(25.0));
+        cx.notify();
+    });
+    cx.update(|window, cx| window.draw(cx).clear());
+    let moved_trigger = cx.debug_bounds(selector).unwrap();
+    let moved_popup = cx.debug_bounds("component-select-popup").unwrap();
+    assert!(moved_trigger.top() < trigger.top() - px(10.0));
+    assert!((moved_trigger.top() - moved_popup.bottom() - px(4.0)).abs() <= px(1.0));
+}
+
+fn fixture(cx: &mut TestAppContext, message: Message) -> (Entity<EmbedFixture>, &mut VisualTestContext) {
+    cx.update(|cx| {
+        jubbio_ui::init(cx);
+        crate::input::bind_keys(cx);
+    });
+    cx.add_window_view(|_, cx| {
+        let key = format!("component-layout-{}", message.id);
+        let home = cx.new(|cx| {
+            let mut home = HomeView::create(cx, false);
+            home.revealed.insert(key);
+            home
+        });
+        EmbedFixture {
+            home,
+            message,
+            list: ListState::new(2, ListAlignment::Top, px(0.0)),
+        }
+    })
+}
+
+fn draw(view: &Entity<EmbedFixture>, cx: &mut VisualTestContext, width: f32) {
+    // Keep the following row visible after a resize, even when several embeds wrap.
+    cx.simulate_resize(size(px(width), px(1600.0)));
+    view.update(cx, |_, cx| cx.notify());
+    cx.update(|window, cx| {
+        window.draw(cx).clear();
+    });
+}
+
+fn assert_inside_row(cx: &mut VisualTestContext, selector: &'static str) {
+    let row = cx.debug_bounds("embed-message-row").expect("message row");
+    let content = cx
+        .debug_bounds(selector)
+        .unwrap_or_else(|| panic!("missing {selector}"));
+    let body = cx.debug_bounds("message-body-123456");
+    let container = cx.debug_bounds("component-container-123456:component:0");
+    let inner = cx.debug_bounds("component-content-123456:component:0");
+    assert!(content.bottom() <= row.bottom() + px(1.0), "{selector} extends beyond measured row: row={row:?}, content={content:?}, body={body:?}, container={container:?}, inner={inner:?}");
+    assert!(
+        content.left() >= row.left() && content.right() <= row.right() + px(1.0),
+        "{selector} overflows horizontally: row={row:?}, content={content:?}"
+    );
+    let after = cx
+        .debug_bounds("after-embed")
+        .expect("next message in the test viewport");
+    assert!(
+        after.top() >= row.bottom() - px(1.0),
+        "the next message overlaps {selector}: row={row:?}, next={after:?}"
+    );
+}
+
+#[gpui::test]
+fn component_embed_footer_stays_inside_the_measured_message_row(cx: &mut TestAppContext) {
+    let message = Message {
+        id: "123456".into(),
+        flags: 32768,
+        components: Some(vec![json!({"type":17,"accent_color": 65280,"components":[
+            {"type":10,"content":"SUPPORT / HELP CENTER"},
+            {"type":10,"content":"## Support center\nCreate a request using the button below. Our team will help you in a private channel as soon as possible."},
+            {"type":14,"divider":true},
+            {"type":10,"content":"**REQUEST TOPICS**\nComplaint\nSupport\nQuestion\nPartnership\n**PRIVATE CHANNEL**\nOnly you and the support team can see your request."},
+            {"type":14,"divider":true},
+            {"type":1,"components":[{"type":2,"style":5,"label":"Create support request","url":"https://example.com"}]},
+            {"type":10,"content":"SUPPORT SERVICE - Safe and fast help. Powered by the support team."}
+        ]})]),
+        ..Default::default()
+    };
+    let (view, cx) = fixture(cx, message);
+    for width in [320.0, 550.0, 850.0, 320.0] {
+        draw(&view, cx, width);
+        assert_inside_row(cx, "message-component-123456:component:0/6");
+    }
+}
+
+#[gpui::test]
+fn classic_embeds_wrap_fields_and_footers_without_overlapping_the_next_message(cx: &mut TestAppContext) {
+    let embed = json!({"author":{"name":"An author with a long display name that must wrap inside the card"},
+        "title":"An embed title that is long enough to occupy multiple lines in a narrow message column",
+        "description":"Description line one.\nDescription line two with additional information.\nDescription line three.",
+        "fields":[{"name":"FIRST FIELD","value":"A long field value that wraps onto several lines without a fixed height."},
+                  {"name":"SECOND FIELD","value":"One\nTwo\nThree\nFour","inline":true}],
+        "footer":{"text":"Footer text with enough detail to wrap onto multiple lines and remain inside the message row."}});
+    let message = Message {
+        id: "123456".into(),
+        embeds: json!([embed.clone(), embed]),
+        ..Default::default()
+    };
+    let (view, cx) = fixture(cx, message);
+    for width in [320.0, 550.0, 850.0, 320.0] {
+        draw(&view, cx, width);
+        assert_inside_row(cx, "message-embed-123456-0-footer");
+        assert_inside_row(cx, "message-embed-123456-1-footer");
+    }
+}
+
+#[gpui::test]
+fn embed_media_reserves_height_before_loading_and_keeps_footer_inside_after_loading(cx: &mut TestAppContext) {
+    let url = "https://embed.test/image.png";
+    let icon = "https://embed.test/icon.png";
+    let message = Message {
+        id: "123456".into(),
+        embeds: json!([{
+            "title":"Embed media", "author":{"name":"Author","icon_url":icon},
+            "image":{"url":url,"width":800,"height":400}, "thumbnail":{"url":icon},
+            "footer":{"text":"A footer that stays visible while images load.","icon_url":icon}
+        }]),
+        ..Default::default()
+    };
+    let (view, cx) = fixture(cx, message);
+    cx.update(|_, cx| {
+        crate::media::seed_test_image(url, None, cx);
+        crate::media::seed_test_image(icon, None, cx);
+    });
+    draw(&view, cx, 550.0);
+    assert_inside_row(cx, "message-embed-123456-0-footer");
+    let before = cx.debug_bounds("embed-message-row").unwrap();
+    let image = cx.debug_bounds("message-embed-123456-0-image").unwrap();
+    assert!(image.size.height > px(50.0));
+    let thumb = cx.debug_bounds("message-embed-123456-0-thumbnail").unwrap();
+    cx.simulate_click(thumb.center(), gpui::Modifiers::none());
+    view.read_with(cx, |fixture, cx| {
+        let gallery = fixture.home.read(cx).gallery.as_ref().unwrap();
+        assert_eq!(gallery.index, 1);
+        assert_eq!(gallery.items.len(), 2);
+        assert_eq!(gallery.items[gallery.index].url, icon);
+    });
+    cx.update(|_, cx| {
+        crate::media::seed_test_image(url, Some((800, 400)), cx);
+        crate::media::seed_test_image(icon, Some((64, 64)), cx);
+    });
+    draw(&view, cx, 550.0);
+    assert_inside_row(cx, "message-embed-123456-0-footer");
+    assert_eq!(
+        before.size.height,
+        cx.debug_bounds("embed-message-row").unwrap().size.height
+    );
+    draw(&view, cx, 320.0);
+    assert_inside_row(cx, "message-embed-123456-0-footer");
+}
+
+#[gpui::test]
+fn media_spoiler_fills_its_tile_and_joins_the_gallery_after_reveal(cx: &mut TestAppContext) {
+    let first = "https://embed.test/first.png";
+    let hidden = "https://embed.test/hidden.png";
+    let (view, cx) = fixture(cx, Message {
+        id: "123456".into(), flags: 32768,
+        components: Some(vec![json!({"type":12,"items":[
+            {"media":{"url":first}}, {"media":{"url":hidden},"spoiler":true}
+        ]})]),
+        ..Default::default()
+    });
+    cx.update(|_, cx| {
+        crate::media::seed_test_image(first, Some((320, 240)), cx);
+        crate::media::seed_test_image(hidden, Some((320, 240)), cx);
+    });
+    draw(&view, cx, 550.0);
+    let first_tile = cx.debug_bounds("component-media-123456:component:0/media/0/0").unwrap();
+    let spoiler = cx.debug_bounds("component-spoiler-123456:component:0/media/0/1").unwrap();
+    assert!(spoiler.size.height > px(48.0));
+    assert!((spoiler.size.height - first_tile.size.height).abs() <= px(1.0));
+    cx.simulate_click(first_tile.center(), gpui::Modifiers::none());
+    view.read_with(cx, |fixture, cx| {
+        let gallery = fixture.home.read(cx).gallery.as_ref().unwrap();
+        assert_eq!(gallery.items.len(), 1);
+        assert_eq!(gallery.items[0].url, first);
+    });
+    cx.simulate_click(spoiler.center(), gpui::Modifiers::none());
+    draw(&view, cx, 550.0);
+    let revealed = cx.debug_bounds("component-media-123456:component:0/media/0/1").unwrap();
+    assert_eq!(revealed.size, spoiler.size);
+    cx.simulate_click(revealed.center(), gpui::Modifiers::none());
+    view.read_with(cx, |fixture, cx| {
+        let gallery = fixture.home.read(cx).gallery.as_ref().unwrap();
+        assert_eq!(gallery.index, 1);
+        assert_eq!(gallery.items[1].url, hidden);
+    });
+}
+
+#[gpui::test]
+fn thinking_and_private_responses_use_their_own_cards(cx: &mut TestAppContext) {
+    let (view, cx) = fixture(cx, Message { id: "ephemeral-123456".into(), deferred: true, ..Default::default() });
+    draw(&view, cx, 550.0);
+    assert!(cx.debug_bounds("thinking-card").is_some());
+    assert!(cx.debug_bounds("private-message-footer").is_none());
+    assert!(cx.debug_bounds("message-body-ephemeral-123456").is_none());
+    view.update(cx, |fixture, _| {
+        fixture.message.deferred = false;
+        fixture.message.ephemeral = true;
+        fixture.message.content = "A private bot response".into();
+    });
+    draw(&view, cx, 550.0);
+    let card = cx.debug_bounds("private-message-card").unwrap();
+    let footer = cx.debug_bounds("private-message-footer").unwrap();
+    assert_eq!(footer.bottom(), card.bottom() - px(1.0));
+    let body = cx.debug_bounds("message-body-ephemeral-123456").unwrap();
+    assert!(body.top() >= card.top() && body.bottom() <= footer.top());
+}
+
+#[gpui::test]
+fn nested_sections_gallery_files_and_controls_keep_their_full_intrinsic_height(cx: &mut TestAppContext) {
+    let message = Message {
+        id: "123456".into(),
+        flags: 32768,
+        components: Some(vec![json!({"type":17,"components":[
+            {"type":9,"components":[{"type":10,"content":"## Section heading"},{"type":10,"content":"Section text that wraps across several lines in a narrow card."}],
+             "accessory":{"type":2,"style":5,"label":"An accessory button with a long label","url":"https://example.com"}},
+            {"type":12,"items":[{"media":{"url":"https://example.com/one.mp4","content_type":"video/mp4"}},{"media":{"url":"https://example.com/two.mp4","content_type":"video/mp4"}}]},
+            {"type":13,"file":{"url":"https://example.com/file.txt"},"name":"A downloadable file with a long name.txt","size":2048},
+            {"type":14},
+            {"type":1,"components":[{"type":3,"custom_id":"select","placeholder":"Choose an option","options":[{"label":"Option","value":"one"}]},{"type":2,"style":5,"label":"Open a support request using this button","url":"https://example.com"}]},
+            {"type":10,"content":"Final footer after the section, gallery, file and interactive controls."}
+        ]})]),
+        ..Default::default()
+    };
+    let (view, cx) = fixture(cx, message);
+    for width in [320.0, 550.0, 850.0] {
+        draw(&view, cx, width);
+        assert_inside_row(cx, "message-component-123456:component:0/5");
+    }
+}
+
+#[gpui::test]
+fn wrapped_button_rows_keep_every_line_inside_the_measured_message_row(cx: &mut TestAppContext) {
+    let button = |label: &str| json!({"type":2,"style":1,"custom_id":label,"label":label});
+    let message = Message {
+        id: "123456".into(),
+        content: "B seçili görünmeli. Temizle'ye basınca varsayılan kalkmalı.".into(),
+        components: Some(vec![
+            json!({"type":1,"components":[{"type":3,"custom_id":"select","placeholder":"Başlangıçta B seçili olmalı","options":[{"label":"A","value":"a"}]}]}),
+            json!({"type":1,"components":[
+                button("Sayaç: 0"), button("Modal → update"), button("Modal → deferUpdate"), button("Seçimi temizle")
+            ]}),
+        ]),
+        ..Default::default()
+    };
+    let (view, cx) = fixture(cx, message);
+    for width in [320.0, 550.0, 850.0, 320.0] {
+        draw(&view, cx, width);
+        assert_inside_row(cx, "message-component-button-123456:component:1/3");
+    }
+}

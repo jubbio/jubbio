@@ -111,9 +111,6 @@ enum ChatItem {
     /// Welcome / "beginning of conversation" block at the very top, shown only once the OLDEST
     /// page is loaded (React `WelcomeBlock`, gated by `topWelcome = !loading && !has_next`).
     Welcome,
-    /// One of the three top skeleton rows shown while an older page is being fetched (React
-    /// loading-older state). Rendered above the first real message.
-    OlderSkeleton,
     /// Date separator between messages from different days
     DateSeparator { date: String },
     NewMessages { date: Option<String> },
@@ -136,6 +133,7 @@ impl ChatItem {
 pub(crate) struct ChatRows {
     items: Rc<[ChatItem]>,
     messages: Rc<Vec<Message>>,
+    loading_older: bool,
 }
 
 impl ChatRows {
@@ -167,7 +165,6 @@ pub(crate) struct ChatHistory {
 struct CachedChatLayout {
     items: Rc<[ChatItem]>,
     has_more: bool,
-    loading_older: bool,
     first_unread: Option<String>,
     language: &'static str,
     created_at: chrono::DateTime<chrono::Local>,
@@ -205,14 +202,13 @@ impl ChatHistory {
     #[cfg(debug_assertions)]
     pub(crate) fn preview_rows(self) -> ChatRows {
         let (items, _) = HomeView::build_chat_items(&self.messages, chrono::Local::now());
-        ChatRows { items: items.into(), messages: self.messages }
+        ChatRows { items: items.into(), messages: self.messages, loading_older: false }
     }
 
     fn chat_rows_at(&self, meta: &ChatMeta, now: chrono::DateTime<chrono::Local>, language: &'static str) -> ChatRows {
         let mut layout = self.layout.borrow_mut();
         let items = if let Some(cached) = layout.as_ref().filter(|cached| {
             cached.has_more == meta.has_more
-                && cached.loading_older == meta.loading_older
                 && cached.first_unread == meta.first_unread
                 && cached.language == language
                 && cached.created_at.date_naive() == now.date_naive()
@@ -227,7 +223,6 @@ impl ChatHistory {
             *layout = Some(CachedChatLayout {
                 items: Rc::clone(&items),
                 has_more: meta.has_more,
-                loading_older: meta.loading_older,
                 first_unread: meta.first_unread.clone(),
                 language,
                 created_at: now,
@@ -235,15 +230,15 @@ impl ChatHistory {
             });
             items
         };
-        ChatRows { items, messages: self.messages.clone() }
+        ChatRows { items, messages: self.messages.clone(), loading_older: meta.loading_older }
     }
 }
 
 /// What `chat_body`/`build_chat_items_full` need beyond the message list to render the top-of-list
 /// states: the welcome block's text/avatar and the pagination flags. Built by the server/DM render
 /// paths. `has_more` mirrors React `pageInfo.has_next` (older messages still exist); welcome and the
-/// top date separator are shown only when it is false, and three skeletons appear while
-/// `loading_older` is true.
+/// top date separator are shown only when it is false. Loading older history uses a viewport
+/// overlay so transient loading UI never replaces the reader's scroll anchor.
 #[derive(Clone, Default)]
 pub struct ChatMeta {
     pub welcome_name: String,
@@ -351,6 +346,14 @@ fn embed_accent(color: Option<i64>) -> gpui::Rgba {
         Some(c) if c >= 0 => gpui::rgb((c as u32) & 0x00ff_ffff),
         _ => crate::theme::tw::indigo_500(),
     }
+}
+
+fn embed_image_ratio(raw: &serde_json::Value, loaded: Option<(f32, f32)>) -> f32 {
+    let valid = |(w, h): &(f32, f32)| w.is_finite() && h.is_finite() && *w > 0.0 && *h > 0.0;
+    let dimensions = raw["width"].as_f64().zip(raw["height"].as_f64())
+        .map(|(w, h)| (w as f32, h as f32)).filter(valid).or(loaded.filter(valid));
+    dimensions
+        .map(|(w, h)| (w / h).clamp(0.05, 20.0)).unwrap_or(16.0 / 9.0)
 }
 
 /// Whether `row` replies to `message_id`.
@@ -861,12 +864,6 @@ impl HomeView {
         }
 
         skeletons.into_any_element()
-    }
-
-    /// A single top-of-list skeleton row used while an older page is loading (three are rendered
-    /// above the first real message). Alternating widths mimic varied message lengths.
-    fn older_skeleton_row(&self) -> AnyElement {
-        Self::skeleton_row(0.55).into_any_element()
     }
 
     // ==================== PERMISSIONS ====================
@@ -1679,7 +1676,7 @@ impl HomeView {
     /// Render one rich embed (React `MessageEmbed.tsx`): a left accent stripe, then a card with an
     /// optional author row, title, description, inline-ish fields, and image; a square thumbnail on
     /// the right; and a footer strip. Colors/data come from the raw embed JSON.
-    fn embed_card(&mut self, embed: &serde_json::Value, cx: &mut Context<Self>) -> AnyElement {
+    fn embed_card(&mut self, embed: &serde_json::Value, key: &str, cx: &mut Context<Self>) -> AnyElement {
         let accent = embed_accent(embed["color"].as_i64());
         let title = embed["title"].as_str().filter(|s| !s.is_empty());
         let description = embed["description"].as_str().filter(|s| !s.is_empty());
@@ -1687,6 +1684,10 @@ impl HomeView {
         let author_icon = embed["author"]["icon_url"].as_str().filter(|s| !s.is_empty());
         let image_url = embed["image"]["url"].as_str().filter(|s| !s.is_empty());
         let thumb_url = embed["thumbnail"]["url"].as_str().filter(|s| !s.is_empty());
+        let image_attachment = image_url.and_then(|url| crate::gallery::embed_media_attachment(url, ""));
+        let thumb_attachment = thumb_url.and_then(|url| crate::gallery::embed_media_attachment(url, ""));
+        let thumb_index = usize::from(image_attachment.is_some());
+        let gallery = std::rc::Rc::new(image_attachment.into_iter().chain(thumb_attachment).collect::<Vec<_>>());
         let footer_text = embed["footer"]["text"].as_str().filter(|s| !s.is_empty());
         let footer_icon = embed["footer"]["icon_url"].as_str().filter(|s| !s.is_empty());
         let target = embed["url"].as_str().filter(|url| {
@@ -1697,18 +1698,17 @@ impl HomeView {
         let mut col = div().flex_1().min_w(px(0.0)).flex().flex_col().gap(px(8.0));
 
         if let Some(name) = author_name {
-            let mut row = div().flex().items_center().gap(px(8.0));
-            if let Some(picture) = author_icon.and_then(|url| self.images.get(url, 20, cx)) {
-                row = row.child(
-                    crate::media::picture(picture, format!("embed-author-{name}"))
-                        .size(px(20.0))
-                        .flex_none()
-                        .rounded_full()
-                        .object_fit(ObjectFit::Cover),
-                );
+            let mut row = div().w_full().min_w_0().flex_none().flex().items_center().gap(px(8.0));
+            if let Some(url) = author_icon {
+                row = row.child(div().size(px(20.0)).flex_none().rounded_full()
+                    .children(self.images.get(url, 20, cx).map(|picture| {
+                        crate::media::picture(picture, format!("embed-author-{name}"))
+                            .size_full().rounded_full().object_fit(ObjectFit::Cover)
+                    })));
             }
             row = row.child(
                 div()
+                    .flex_1().min_w_0().whitespace_normal()
                     .text_size(px(12.0))
                     .font(crate::theme::inter(FontWeight::MEDIUM))
                     .text_color(Theme::text_secondary())
@@ -1719,6 +1719,7 @@ impl HomeView {
 
         if let Some(title) = title {
             let label = div()
+                .w_full().min_w_0().whitespace_normal()
                 .text_size(px(14.0))
                 .font(crate::theme::inter(FontWeight::SEMIBOLD))
                 .text_color(if target.is_some() {
@@ -1747,6 +1748,7 @@ impl HomeView {
         if let Some(desc) = description {
             col = col.child(
                 div()
+                    .w_full().min_w_0().flex_none().whitespace_normal()
                     .text_size(px(13.0))
                     .text_color(Theme::text_tertiary())
                     .child(SharedString::from(desc.to_string())),
@@ -1755,13 +1757,14 @@ impl HomeView {
 
         // Fields (React renders a responsive grid; a vertical stack reads the same here).
         if let Some(fields) = embed["fields"].as_array() {
-            let mut grid = div().flex().flex_col().gap(px(6.0)).pt(px(2.0));
+            let mut grid = div().w_full().min_w_0().flex_none().flex().flex_col().gap(px(6.0)).pt(px(2.0));
             for field in fields {
                 let (Some(name), Some(value)) = (field["name"].as_str(), field["value"].as_str()) else {
                     continue;
                 };
                 grid = grid.child(
                     div()
+                        .w_full().min_w_0().flex_none()
                         .flex()
                         .flex_col()
                         .gap(px(2.0))
@@ -1783,40 +1786,43 @@ impl HomeView {
             col = col.child(grid);
         }
 
-        if let Some(url) = image_url {
-            if let Some(picture) = self.images.get_fit_playing(url, 400, true, cx) {
-                col = col.child(
-                    div()
-                        .mt(px(2.0))
-                        .max_w(px(400.0))
-                        .max_h(px(256.0))
-                        .rounded(px(6.0))
-                        .overflow_hidden()
-                        .child(
-                            crate::media::picture(picture, format!("embed-image-{url}"))
-                                .max_w(px(400.0))
-                                .max_h(px(256.0))
-                                .object_fit(ObjectFit::Contain),
-                        ),
-                );
-            }
+        if let Some(url) = image_url.filter(|_| thumb_index == 1) {
+            let picture = self.images.get_fit_playing(url, 400, true, cx);
+            let dimensions = picture.as_ref().map(|image| { let s = image.size(0); (s.width.0 as f32, s.height.0 as f32) });
+            let ratio = embed_image_ratio(&embed["image"], dimensions);
+            let items = gallery.clone();
+            let mut frame = div().id(SharedString::from(format!("{key}-image"))).relative().flex_none().w(px(400.0_f32.min(256.0 * ratio))).mt(px(2.0))
+                .max_w_full().max_h(px(256.0))
+                .rounded(px(6.0)).overflow_hidden().bg(Theme::surface_inset())
+                .debug_selector({ let key = key.to_owned(); move || format!("{key}-image") })
+                .cursor_pointer().on_click(cx.listener(move |this, _, window, cx| {
+                    cx.stop_propagation();
+                    this.open_gallery(items.clone(), 0, window, cx);
+                }));
+            frame.style().aspect_ratio = Some(ratio);
+            col = col.child(frame.children(picture.map(|picture| {
+                crate::media::picture(picture, format!("embed-image-{url}"))
+                    .absolute().inset_0().size_full().object_fit(ObjectFit::Contain)
+            })));
         }
 
         // Card body: column + optional right thumbnail.
-        let mut body = div().p(px(12.0)).flex().gap(px(12.0)).child(col);
-        if let Some(url) = thumb_url {
-            if let Some(picture) = self.images.get_playing(url, 64, true, cx) {
-                body = body.child(
+        let mut body = div().min_w_0().p(px(12.0)).flex().gap(px(12.0)).child(col);
+        if let Some(url) = thumb_url.filter(|_| gallery.len() > thumb_index) {
+            body = body.child(div().id(SharedString::from(format!("{key}-thumbnail"))).size(px(64.0)).flex_none().rounded(px(6.0))
+                .debug_selector({ let key = key.to_owned(); move || format!("{key}-thumbnail") })
+                .cursor_pointer().on_click(cx.listener(move |this, _, window, cx| {
+                    cx.stop_propagation();
+                    this.open_gallery(gallery.clone(), thumb_index, window, cx);
+                }))
+                .children(self.images.get_playing(url, 64, true, cx).map(|picture| {
                     crate::media::picture(picture, format!("embed-thumb-{url}"))
-                        .size(px(64.0))
-                        .flex_none()
-                        .rounded(px(6.0))
-                        .object_fit(ObjectFit::Cover),
-                );
-            }
+                        .size_full().rounded(px(6.0)).object_fit(ObjectFit::Cover)
+                })));
         }
 
         let card = div()
+            .flex_none().min_w_0()
             .rounded(px(8.0))
             .overflow_hidden()
             .border_1()
@@ -1825,9 +1831,14 @@ impl HomeView {
             .child(body);
 
         // Footer strip (React: footer text / timestamp below the card).
-        let mut stack = div().ml(px(12.0)).flex().flex_col().gap(px(6.0)).child(card);
-        if footer_text.is_some() {
+        let timestamp = embed["timestamp"].as_str().or_else(|| embed["created_at"].as_str())
+            .and_then(|value| chrono::DateTime::parse_from_rfc3339(value).ok())
+            .map(|value| crate::dates::date_time(&value.with_timezone(&chrono::Local), crate::dates::DateStyle::Short));
+        let mut stack = div().min_w_0().flex().flex_col().gap(px(6.0)).child(card);
+        if footer_text.is_some() || timestamp.is_some() {
             let mut footer = div()
+                .flex_none().min_w_0()
+                .debug_selector({ let key = key.to_owned(); move || format!("{key}-footer") })
                 .px(px(10.0))
                 .py(px(6.0))
                 .flex()
@@ -1837,29 +1848,33 @@ impl HomeView {
                 .border_1()
                 .border_color(Theme::border_default())
                 .bg(alpha(Theme::surface_raised(), 0.8));
-            if let Some(picture) = footer_icon.and_then(|url| self.images.get(url, 14, cx)) {
-                footer = footer.child(
-                    crate::media::picture(picture, "embed-footer-icon")
-                        .size(px(14.0))
-                        .flex_none()
-                        .rounded_full()
-                        .object_fit(ObjectFit::Cover),
-                );
+            if let Some(url) = footer_icon {
+                footer = footer.child(div().size(px(14.0)).flex_none().rounded_full()
+                    .children(self.images.get(url, 14, cx).map(|picture| {
+                        crate::media::picture(picture, "embed-footer-icon")
+                            .size_full().rounded_full().object_fit(ObjectFit::Cover)
+                    })));
             }
+            let label = match (footer_text, timestamp) {
+                (Some(text), Some(time)) => format!("{text} • {time}"),
+                (Some(text), None) => text.to_owned(),
+                (None, time) => time.unwrap_or_default(),
+            };
             footer = footer.child(
                 div()
+                    .flex_1().min_w_0().whitespace_normal()
                     .text_size(px(11.0))
                     .text_color(Theme::text_muted())
-                    .child(SharedString::from(footer_text.unwrap_or("").to_string())),
+                    .child(SharedString::from(label)),
             );
             stack = stack.child(footer);
         }
 
         // Left accent stripe + stack.
         div()
+            .min_w_0().flex_none().flex().flex_col().whitespace_normal().pl(px(12.0))
             .relative()
             .mt(px(6.0))
-            .max_w(px(432.0))
             .child(
                 div()
                     .absolute()
@@ -1883,13 +1898,13 @@ impl HomeView {
         if list.is_empty() {
             return None;
         }
-        let mut block = div().flex().flex_col().gap(px(4.0));
+        let mut block = div().min_w_0().flex_none().flex().flex_col().gap(px(4.0));
         let can_suppress = !self.message_ui.read_only && self.open_scope().is_some_and(|(guild, _)| guild.is_some()) && (self.message_own(message) || self.message_can_pin());
         for (index, embed) in list.iter().enumerate() {
             let group = SharedString::from(format!("embed-{}-{index}", message.id));
-            let card = self.embed_card(embed, cx);
+            let card = self.embed_card(embed, &format!("message-embed-{}-{index}", message.id), cx);
             let target = message.clone();
-            block = block.child(div().id(group.clone()).group(group.clone()).relative().max_w(px(432.0)).child(card)
+            block = block.child(div().id(group.clone()).group(group.clone()).relative().max_w(px(432.0)).min_w_0().flex_none().flex().flex_col().child(card)
                 .when(can_suppress, |row| row.child(div().id("suppress-embed").absolute().top(px(8.0)).right(px(4.0)).size(px(20.0))
                     .flex().items_center().justify_center().rounded_full().bg(Theme::surface_overlay()).cursor_pointer().invisible().group_hover(group, |style| style.visible())
                     .child(icon("icons/lucide-x.svg", 14.0, Theme::text_tertiary()))
@@ -2266,12 +2281,14 @@ impl HomeView {
     pub(crate) fn message_body(&mut self, message: &Message, cx: &mut Context<Self>) -> gpui::Div {
         let mentions: Mentions = text::mentions_of(&message.mentions);
         let words = text::render(self, cx, &message.id, &message.content, &mentions);
-        let mut body = div().flex().flex_col().min_w(px(0.0)).flex_1();
-        if message.deferred {
-            body = body.child(div().flex().items_center().gap(px(6.0)).child(crate::ui::spinner(SharedString::from(format!("deferred-{}", message.id)), 14.0, Theme::text_tertiary()))
-                .child(SharedString::from(crate::i18n::tr("chat.message.thinking"))));
-        }
-
+        // Rich blocks need their natural height. Plain messages still fill the available width
+        // in the grouped layout so selection and text wrapping use the full message column.
+        let rich = message.embeds.as_array().is_some_and(|embeds| !embeds.is_empty())
+            || message.components.as_ref().is_some_and(|nodes| !nodes.is_empty());
+        let mut body = div().flex().flex_col().min_w(px(0.0))
+            .when(rich, |body| body.flex_none())
+            .when(!rich, |body| body.flex_1())
+            .debug_selector({ let id = message.id.clone(); move || format!("message-body-{id}") });
         // Forwarded-from header (React forwarded-message label), above the content.
         if message.forwarded_from.as_ref().is_some_and(|f| !f.is_null()) {
             body = body.child(Self::forward_header());
@@ -2279,7 +2296,9 @@ impl HomeView {
 
         // Legacy GIF: the whole content is just a Tenor URL — render it as a GIF, not a link.
         let legacy_gif = is_tenor_gif_url(message.content.trim());
-        if let Some(invite) = self.message_invite_card(message, cx) {
+        let invite = self.message_invite_card(message, cx);
+        let show_edited = invite.is_none() && !message.content.is_empty() && message.edited_at.is_some();
+        if let Some(invite) = invite {
             body = body.child(invite);
         } else if legacy_gif {
             let source = message.content.trim();
@@ -2313,9 +2332,10 @@ impl HomeView {
             body = body.child(div().w_full().flex().flex_wrap().items_center().line_height(px(22.0)).children(words));
         }
 
-        if message.is_edited {
+        if show_edited {
             body = body.child(
                 div()
+                    .debug_selector(|| "message-edited-label".into())
                     .text_size(px(10.0))
                     .text_color(Theme::text_muted())
                     .child(crate::i18n::tr("chat.message.edited")),
@@ -2441,6 +2461,119 @@ impl HomeView {
     }
 
     // ==================== MESSAGE ROW (with hover actions) ====================
+    fn interaction_card(&mut self, message: &Message, display: &str, cx: &mut Context<Self>) -> AnyElement {
+        let thinking = message.deferred;
+        let accent = if thinking { Theme::accent_primary() } else { tw::emerald_500() };
+        let ink = if thinking { Theme::accent_primary_text() } else { tw::emerald_400() };
+        let badge = if thinking { Theme::accent_subtle() } else { alpha(accent, 0.2) };
+        let author_id = super::message_policy::message_author_id(message).parse::<i64>().unwrap_or_default();
+        let clickable = author_id > 0 && !self.message_ui.read_only;
+        let own = self.data().is_some_and(|data| data.me.id == author_id);
+        let open_profile = std::rc::Rc::new(cx.listener(move |this, event: &gpui::ClickEvent, _, cx| {
+            cx.stop_propagation();
+            this.open_user_popover(author_id, own, gpui::Bounds { origin: event.position(), size: gpui::Size::default() }, cx);
+        }));
+        let avatar = message.author.as_ref().and_then(|author| author.avatar_url.as_deref()).filter(|url| !url.is_empty());
+        let picture = avatar.and_then(|url| self.images.get(url, 32, cx));
+        let face = div().size_full().rounded_full().overflow_hidden().flex().items_center().justify_center()
+            .bg(gpui::linear_gradient(135.0, gpui::linear_color_stop(alpha(accent, 0.8), 0.0),
+                gpui::linear_color_stop(gpui::rgb(if thinking { 0x7cb302 } else { 0x065f46 }), 1.0)));
+        let face = match picture {
+            Some(picture) => face.child(img(picture).size_full().rounded_full().object_fit(ObjectFit::Cover)),
+            None => face.font(crate::theme::inter(FontWeight::BOLD)).text_size(px(12.0))
+                .text_color(if thinking { Theme::surface_raised() } else { Theme::text_primary() })
+                .child(display.chars().next().map(|ch| ch.to_uppercase().to_string()).unwrap_or_default()),
+        };
+        let avatar_profile = open_profile.clone();
+        let avatar = div().id("interaction-avatar").size(px(36.0)).flex_none().rounded_full().border_2()
+            .border_color(if thinking { alpha(accent, 0.4) } else { alpha(accent, 0.3) })
+            .when(clickable, |avatar| avatar.cursor_pointer().hover(|style| style.border_color(alpha(accent, 0.5)))
+                .on_click(move |event, window, cx| avatar_profile(event, window, cx)))
+            .child(face);
+        let identity = div().flex().items_center().gap(px(8.0)).line_height(px(20.0))
+            .child(div().id("interaction-author").min_w_0().truncate().text_size(px(14.0)).font(crate::theme::inter(FontWeight::SEMIBOLD))
+                .text_color(ink).child(display.to_owned())
+                .when(clickable, |name| name.cursor_pointer().hover(|style| style.underline())
+                    .on_click(move |event, window, cx| open_profile(event, window, cx))))
+            .child(Self::message_badge("BOT", ink, badge))
+            .when(!thinking, |row| row.child(div().flex_none().text_size(px(12.0)).text_color(Theme::text_muted()).child(short_time(&message.created_at))));
+        let mut details = div().flex_1().min_w_0().child(identity);
+        if thinking {
+            let mut dots = div().flex().items_center().gap(px(2.0));
+            for index in 0..3usize {
+                dots = dots.child(div().relative().size(px(6.0)).rounded_full().bg(accent)
+                    .with_animation(("thinking-dot", index), Animation::new(std::time::Duration::from_secs(1)).repeat(), move |dot, elapsed| {
+                        let phase = (elapsed + 1.0 - index as f32 * 0.15).fract();
+                        dot.top(px(-2.0 * (1.0 + (phase * std::f32::consts::TAU).cos())))
+                    }));
+            }
+            details = details.child(div().mt(px(4.0)).flex().items_center().gap(px(6.0))
+                .text_size(px(14.0)).line_height(px(20.0)).text_color(Theme::text_tertiary())
+                .child(crate::i18n::tr("chat.message.thinking")).child(dots));
+        }
+        let mut header = div().flex().items_center().gap(px(8.0)).child(avatar).child(details);
+        if !thinking && !self.message_ui.read_only && message.interaction_id.is_some() {
+            let message = message.clone();
+            header = header.child(div().id("dismiss-private-card").flex_none().p(px(6.0)).rounded(px(8.0))
+                .invisible().group_hover("interaction-card", |style| style.visible())
+                .cursor_pointer().hover(|style| style.bg(Theme::interactive_active()))
+                .child(icon("icons/lucide-x.svg", 16.0, Theme::text_tertiary()))
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    cx.stop_propagation();
+                    this.dismiss_ephemeral_message(&message, cx);
+                })));
+        }
+        let mut content = div().flex().flex_col().p(px(12.0)).child(header);
+        if !thinking {
+            content = content.child(div().mt(px(8.0)).pl(px(42.0)).min_w_0().child(self.message_body(message, cx)));
+        }
+        let edge = alpha(accent, if thinking { 0.4 } else { 0.0 });
+        let middle = alpha(accent, if thinking { 0.6 } else { 0.5 });
+        // GPUI overflow masks are rectangular. Round the painted halves themselves.
+        let gradient = |edge, middle, top, bottom| div().w_full().flex()
+            .child(div().flex_1().h_full().rounded_tl(top).rounded_bl(bottom)
+                .bg(gpui::linear_gradient(90.0, gpui::linear_color_stop(edge, 0.0), gpui::linear_color_stop(middle, 1.0))))
+            .child(div().flex_1().h_full().rounded_tr(top).rounded_br(bottom)
+                .bg(gpui::linear_gradient(90.0, gpui::linear_color_stop(middle, 0.0), gpui::linear_color_stop(edge, 1.0))));
+        let radius = px(12.0);
+        // Paint the top corners at their full radius, then keep the first two pixels.
+        let stripe = div().relative().h(px(2.0)).overflow_hidden()
+            .child(gradient(edge, middle, radius, px(0.0)).absolute().top_0().left_0().h(radius * 2.0));
+        let stripe = if thinking {
+            stripe.with_animation("thinking-stripe", Animation::new(std::time::Duration::from_secs(2)).repeat(), |stripe, elapsed| {
+                stripe.opacity(0.75 + 0.25 * (elapsed * std::f32::consts::TAU).cos())
+            }).into_any_element()
+        } else { stripe.into_any_element() };
+        let frame = gradient(
+            if thinking { Theme::accent_subtle() } else { alpha(accent, 0.30) },
+            if thinking { alpha(accent, 0.30) } else { alpha(ink, 0.20) },
+            radius + px(1.0),
+            radius + px(1.0),
+        ).h_full().absolute().inset_0();
+        let frame = if thinking {
+            frame.with_animation("thinking-frame", Animation::new(std::time::Duration::from_secs(2)).repeat(), |frame, elapsed| {
+                frame.opacity(0.75 + 0.25 * (elapsed * std::f32::consts::TAU).cos())
+            }).into_any_element()
+        } else { frame.opacity(0.6).into_any_element() };
+        div().w_full().px(px(15.0)).py(px(7.0))
+            .child(div().id(SharedString::from(format!("interaction-card-{}", message.id)))
+                .debug_selector(move || if thinking { "thinking-card".into() } else { "private-message-card".into() })
+                .group("interaction-card").relative().w_full().min_w_0().rounded(radius + px(1.0)).p(px(1.0))
+                .child(frame)
+                .child(div().w_full().min_w_0().rounded(radius).overflow_hidden().bg(alpha(Theme::surface_raised(), 0.95))
+                    .child(stripe).child(content)
+                    .when(!thinking, |card| card.child(div().px(px(12.0)).py(px(8.0)).flex().items_center().flex_wrap().gap(px(8.0))
+                        .debug_selector(|| "private-message-footer".into())
+                        .border_t_1().border_color(alpha(accent, 0.10)).bg(alpha(accent, 0.05))
+                        .rounded_bl(radius).rounded_br(radius)
+                        .text_size(px(12.0)).line_height(px(16.0)).text_color(alpha(ink, 0.7))
+                        .child(icon("icons/solar-eye-closed-bold-duotone.svg", 14.0, alpha(ink, 0.7)).flex_none())
+                        .child(crate::i18n::tr("chat.message.onlyYouCanSee"))
+                        .child(div().text_color(Theme::text_muted()).child("•"))
+                        .child(div().text_color(Theme::text_muted()).child(crate::i18n::tr("chat.message.notSaved")))))))
+            .into_any_element()
+    }
+
     /// Renders a single message row with avatar, header, content, and hover actions.
     /// `grouped` collapses the avatar/header for a same-author follow-up message.
     pub(crate) fn message_row(&mut self, message: &Message, grouped: bool, cx: &mut Context<Self>) -> AnyElement {
@@ -2474,6 +2607,9 @@ impl HomeView {
                 .into_any_element();
         }
 
+        if message.deferred || Self::message_ephemeral(message) {
+            return self.interaction_card(message, &display, cx);
+        }
         let mut body = self.message_body(message, cx);
 
         let menu_message = message.clone();
@@ -2495,13 +2631,6 @@ impl HomeView {
                 .child(icon("icons/solar-trash-bin-trash-bold-duotone.svg", 14.0, tw::red_400()))
                 .child(crate::i18n::tr("moderation.reportUI.deleted")));
         }
-        if Self::message_ephemeral(message) {
-            body = body.child(div().id(SharedString::from(format!("ephemeral-note-{}", message.id))).mt(px(4.0)).flex().items_center().gap(px(4.0))
-                .text_size(px(11.0)).text_color(Theme::text_muted()).child(icon("icons/solar-eye-bold-duotone.svg", 12.0, Theme::text_muted()))
-                .child(crate::i18n::tr("chat.message.onlyYouCanSee"))
-                .child("•").child(crate::i18n::tr("chat.message.notSaved"))
-                .simple_tooltip(format!("ephemeral-tip-{}", message.id), crate::i18n::tr("chat.message.ephemeralTooltip")));
-        }
 
         let row = if compact {
             let name = div().id(SharedString::from(format!("compact-name-{}", message.id)))
@@ -2516,12 +2645,16 @@ impl HomeView {
                         this.insert_composer_mention(author_id, window, cx);
                     }
                 }));
-            let block = !message.attachments.is_empty() || message.embeds.as_array().is_some_and(|embeds| !embeds.is_empty());
+            let block = !message.attachments.is_empty()
+                || message.embeds.as_array().is_some_and(|embeds| !embeds.is_empty())
+                || message.components.as_ref().is_some_and(|nodes| !nodes.is_empty())
+                || message.poll.as_ref().is_some_and(|poll| !poll.is_null());
             div().id(ElementId::Name(msg_key.clone().into())).group("").relative().w_full().px(px(16.0)).py(px(2.0))
                 .flex().items_start().gap(px(8.0))
                 .child(div().w(px(40.0)).flex_none().pt(px(3.0)).mt(px(4.0)).text_right().text_size(px(12.0)).text_color(Theme::text_muted())
                     .child(SharedString::from(short_time(&message.created_at))))
-                .child(div().flex_1().min_w_0().flex().when(block, |content| content.flex_col()).gap(px(8.0)).child(name).child(body))
+                .child(div().flex_1().min_w_0().flex().when(block, |content| content.flex_col()).gap(px(8.0)).child(name)
+                    .child(body.when(!block, |body| body.flex_1())))
                 .child(hover_toolbar)
         } else if grouped {
             // Same author within ten minutes: show the clock on hover, aligned with the text.
@@ -2736,7 +2869,6 @@ impl HomeView {
         }).when(answer, |row| row.border_l_2().border_color(tw::emerald_500()).bg(alpha(tw::emerald_500(), 0.08)))
             .when(mention_highlight, |row| row.border_l_2().border_color(Theme::accent_primary()).bg(Theme::accent_subtle()))
             .when(editing, |row| row.border_1().border_color(alpha(tw::blue_500(), 0.2)).bg(alpha(tw::blue_500(), 0.1)))
-            .when(Self::message_ephemeral(message) && !editing, |row| row.border_l_2().border_color(alpha(tw::emerald_500(), 0.4)).bg(alpha(tw::emerald_500(), 0.05)))
             .when(message.deleted_at.is_some(), |row| row.border_l_2().border_color(alpha(tw::red_500(), 0.6)).bg(alpha(tw::red_500(), 0.05)));
 
         // Jump-to-message highlight (React `highlightId`: blue wash + blue left border, ~2.5s then
@@ -2898,11 +3030,6 @@ impl HomeView {
         if !meta.has_more {
             prefix.push(ChatItem::Welcome);
         }
-        if meta.loading_older {
-            prefix.push(ChatItem::OlderSkeleton);
-            prefix.push(ChatItem::OlderSkeleton);
-            prefix.push(ChatItem::OlderSkeleton);
-        }
         if !prefix.is_empty() {
             prefix.extend(items);
             items = prefix;
@@ -2916,7 +3043,6 @@ impl HomeView {
     fn render_chat_item(&mut self, item: &ChatItem, messages: &[Message], meta: &ChatMeta, cx: &mut Context<Self>) -> AnyElement {
         match item {
             ChatItem::Welcome => self.welcome_block(meta, cx),
-            ChatItem::OlderSkeleton => self.older_skeleton_row(),
             ChatItem::DateSeparator { date } => self.date_separator(date),
             ChatItem::NewMessages { date } => self.new_message_marker(date.as_deref()),
             ChatItem::System(index) => {
@@ -3702,8 +3828,6 @@ impl HomeView {
         let text = self.composer.read(cx).text();
         let limit = self.composer_message_limit();
         let count = text.encode_utf16().count();
-        let lines = text.split('\n').map(|line| line.chars().count().div_ceil(70).max(1)).sum::<usize>().clamp(1, 6);
-        let editor_height = if lines > 1 { 16.0 + lines as f32 * 20.0 } else { 20.0 };
         let too_many_bytes = crate::chat::emoji::to_shortcodes(text).len() > limit * 4;
         let over_limit = count > limit || too_many_bytes;
         let mut emoji_urls = std::collections::HashMap::new();
@@ -3721,6 +3845,7 @@ impl HomeView {
         self.composer.update(cx, |input, _| input.set_mention_labels(mention_labels));
         let has_text = !self.composer.read(cx).text().trim().is_empty() || self.open_scope().and_then(|(_,channel)|self.composer_attachments.get(&channel)).is_some_and(|files|!files.is_empty());
         let focus = gpui::Focusable::focus_handle(self.composer.read(cx), cx);
+        let editor_focus = focus.clone();
         let sending = self.open_scope().and_then(|(_, channel)| self.message_ui.composer_sending.get(&channel));
         let progress = sending.and_then(|progress| progress.as_ref())
             .map(|progress| progress.load(std::sync::atomic::Ordering::Relaxed));
@@ -3761,8 +3886,11 @@ impl HomeView {
         if let Some(bar) = self.voice_recorder_bar(cx) {
             return bar;
         }
+        let command_input = self.composer_command_input(cx);
         div()
             .id("composer-box")
+            .w_full()
+            .min_w_0()
             .track_focus(&focus)
             .capture_action(cx.listener(|this, _: &crate::input::Paste, window, cx| this.paste_composer_attachment(window, cx)))
             .relative()
@@ -3776,14 +3904,27 @@ impl HomeView {
             .children(bar)
             .children(self.composer_formatting_toolbar(cx))
             .children(self.composer_autocomplete_layer(cx))
+            .children(self.composer_command_suggestions(cx))
             .child(
                 div()
+                    .w_full()
+                    .min_w_0()
                     .flex()
                     .items_center()
                     .gap(px(4.0))
                     .p(px(8.0))
                     .child(Self::composer_button("composer-attach", "icons/solar-paperclip-bold-duotone.svg", 22.0, false).relative().child(crate::ui::anchor::surface_probe("composer-attach")).on_click(cx.listener(|this,_,window,cx|{cx.stop_propagation();this.show_composer_attachments(window,cx);})))
-                    .child(div().flex_1().min_w_0().h(px(editor_height)).overflow_hidden().child(self.composer.clone()))
+                    // Reserve the buttons' real widths through flex layout; the shared editor
+                    // wraps and grows inside the remaining space without per-screen padding.
+                    .child(div().id("composer-editor").flex().flex_col().flex_1().min_w_0()
+                        .min_h(px(32.0)).justify_center().overflow_hidden().cursor_text()
+                        .when(command_input.is_none(), |editor| editor
+                            .on_mouse_down(gpui::MouseButton::Left, move |_, window, cx| {
+                                window.focus(&editor_focus);
+                                cx.stop_propagation();
+                            })
+                            .child(self.composer.clone()))
+                        .children(command_input))
                     .child(
                         Self::composer_button("composer-emoji", "icons/solar-emoji-funny-circle-bold.svg", 22.0, emoji_open)
                             .when(emoji_open, |b| b.bg(Theme::accent_subtle()))
@@ -3802,10 +3943,9 @@ impl HomeView {
                                 this.toggle_composer_picker(crate::chat::emoji_picker::Mode::Gif, cx);
                             })),
                     )
-                    .when(self.editing.is_none() && !sending, |row| row.child(expiry))
+                    .when(self.editing.is_none() && !sending, |row| row.child(expiry.flex_none()))
                     .child(tail),
             )
-            .children(self.composer_command_layer(cx))
             .when(count > limit * 4 / 5 || over_limit, |composer| {
                 let error = if too_many_bytes { "chat.upload.tooLongBytes" } else { "chat.upload.tooLong" };
                 composer.child(div().flex().justify_end().gap(px(4.0)).px(px(12.0)).pb(px(4.0))
@@ -3935,14 +4075,20 @@ impl HomeView {
 
         // A message sent from this client always pulls the view back to the newest message, even
         // when the user was scrolled away reading history (React's "own message ⇒ follow" rule).
-        let own_append = new_count > old_count && own_id.is_some_and(|me| {
-            items[old_count..].iter().any(|item| rows.is_by(item, me))
+        // Prepending history moves existing messages past old_count; those are not new sends.
+        // Only messages after the previous newest message can be genuine appends.
+        let previous_tail = pagination.last_first_id.as_ref().and_then(|_| {
+            pagination.last_last_id.as_deref().and_then(|id| {
+                items.iter().rposition(|item| rows.message_id(item) == Some(id))
+            })
         });
+        let own_append = previous_tail.is_some_and(|tail| own_id.is_some_and(|me| {
+            items[tail + 1..].iter().any(|item| rows.is_by(item, me))
+        }));
 
         // A FRONT change grows/shrinks only the rows ABOVE the message the user is reading, while
-        // that message stays in the list. Two things cause it: older messages prepended (the first
-        // message id becomes an older one), and the three loading skeletons appearing/disappearing
-        // (the first message id is unchanged, leading count shifts by 3). Both must keep the
+        // that message stays in the list: older messages are prepended, or the final page adds
+        // the welcome/date header. The loading indicator is outside the virtual list. Keep the
         // viewport pinned to the same message, so we anchor on the PREVIOUS first message: it sat
         // at index `old_anchor` last paint and is now at `new_anchor`; splicing `0..old_anchor`
         // for `new_anchor` items shifts every row at/after it by exactly `new_anchor - old_anchor`,
@@ -3955,7 +4101,9 @@ impl HomeView {
         match new_anchor {
             // Previous first message still present and its leading rows changed → anchored splice.
             Some(new_anchor) if new_anchor != old_anchor => {
-                let follow = own_append || list_state.is_at_bottom(px(4.0));
+                // History/loading rows preserve the reader anchor rather than enabling
+                // bottom-follow just because the previous list was near its end.
+                if !own_append { list_state.scroll_to(list_state.logical_scroll_top()); }
                 list_state.splice(0..old_anchor, new_anchor);
                 // A realtime append can arrive in the same frame as an older-page response.
                 // Reconcile both ends, otherwise the tail stays missing from the virtual list.
@@ -3965,7 +4113,7 @@ impl HomeView {
                 } else if new_count < count {
                     list_state.splice(new_count..count, 0);
                 }
-                if follow { list_state.scroll_to_bottom(); }
+                if own_append { list_state.scroll_to_bottom(); }
             }
             // Append without disturbing a reader's position. Follow only if already at the end,
             // or if the appended message is the user's own send.
@@ -3991,6 +4139,10 @@ impl HomeView {
             pagination.last_first_id = first_id.map(str::to_owned);
         }
         pagination.last_first_index = first_index.unwrap_or(0);
+        let last_id = items.iter().rev().find_map(|item| rows.message_id(item));
+        if pagination.last_last_id.as_deref() != last_id {
+            pagination.last_last_id = last_id.map(str::to_owned);
+        }
         pagination.last_item_count = new_count;
         if let Some(target) = pagination.jump.as_ref() {
             if let Some(index) = items.iter().position(|item| rows.message_id(item) == Some(target.as_str())) {
@@ -4056,6 +4208,7 @@ impl HomeView {
                 // The list is sized/spliced by the caller (`sync_chat_list`) so the scroll anchor
                 // is preserved when older messages are prepended; here we only render.
                 let this = cx.entity();
+                let loading_older = items.loading_older;
                 let bar_state = list_state.clone();
                 let message_list = list(list_state, move |ix, _window, cx| {
                     this.update(cx, |view, cx| view.render_chat_item(&items.items[ix], &items.messages, &meta, cx))
@@ -4070,6 +4223,12 @@ impl HomeView {
                     .flex()
                     .flex_col()
                     .child(message_list)
+                    .when(loading_older, |area| area.child(
+                        div().absolute().top(px(8.0)).left_0().right_0().flex().justify_center()
+                            .child(div().size(px(24.0)).rounded_full().bg(Theme::surface_overlay())
+                                .flex().items_center().justify_center()
+                                .child(crate::ui::spinner("chat-history-loading", 16.0, Theme::text_muted())))
+                    ))
                     .child(crate::ui::scrollbar(
                         "chat-messages-scrollbar",
                         crate::ui::ScrollMetrics::from_list(&bar_state),
@@ -4233,21 +4392,20 @@ mod pagination_tests {
         let items = history.chat_rows(&meta(true, false)).items;
         assert!(!matches!(items.first(), Some(ChatItem::DateSeparator { .. })));
         assert!(!items.iter().any(|i| matches!(i, ChatItem::Welcome)));
-        assert!(!items.iter().any(|i| matches!(i, ChatItem::OlderSkeleton)));
     }
 
-    // Loading an older page => exactly three skeleton rows at the very top, above everything.
+    // Loading state must not change the virtual rows or invalidate their measured heights.
     #[test]
-    fn loading_older_prepends_three_skeletons() {
+    fn loading_older_reuses_the_same_message_rows() {
         let messages = [msg("1", "2024-12-09T10:00:00Z")];
         let history = ChatHistory::from(Vec::from(messages));
-        let items = history.chat_rows(&meta(true, true)).items;
-        assert_eq!(
-            items.iter().take(3).filter(|i| matches!(i, ChatItem::OlderSkeleton)).count(),
-            3,
-            "three skeletons lead the list"
-        );
-        assert!(matches!(items.first(), Some(ChatItem::OlderSkeleton)));
+        let before = history.chat_rows(&meta(true, false));
+        let loading = history.chat_rows(&meta(true, true));
+        let after = history.chat_rows(&meta(true, false));
+        assert!(Rc::ptr_eq(&before.items, &loading.items));
+        assert!(Rc::ptr_eq(&loading.items, &after.items));
+        assert!(loading.loading_older);
+        assert!(!after.loading_older);
     }
 
     // At the oldest page (`!has_more`), the welcome block leads the list and the first-day
@@ -4319,14 +4477,72 @@ mod pagination_tests {
         let meta = meta(true, false);
         let mut pagination = crate::home::Pagination::default();
         let list = gpui::ListState::new(0, gpui::ListAlignment::Bottom, gpui::px(0.0));
-        HomeView::sync_chat_list(&history.chat_rows(&meta), None, &mut pagination, &list);
+        HomeView::sync_chat_list(&history.chat_rows(&meta), Some("1"), &mut pagination, &list);
         list.scroll_to(gpui::ListOffset { item_ix: 1, offset_in_item: gpui::px(12.0) });
         history.edit().insert(0, msg("1", "2026-11-29T11:00:00Z"));
         let rows = history.chat_rows(&meta);
-        HomeView::sync_chat_list(&rows, None, &mut pagination, &list);
+        HomeView::sync_chat_list(&rows, Some("1"), &mut pagination, &list);
         let anchor = list.logical_scroll_top();
         assert_eq!(rows.message_id(&rows.items[anchor.item_ix]), Some("3"));
         assert_eq!(anchor.offset_in_item, gpui::px(12.0));
+    }
+
+    #[test]
+    fn loading_indicators_and_final_history_page_preserve_the_reader_anchor() {
+        let mut history = ChatHistory::from(vec![msg("2", "2026-11-29T11:01:00Z"), msg("3", "2026-11-29T11:02:00Z")]);
+        let mut pagination = crate::home::Pagination::default();
+        let list = gpui::ListState::new(0, gpui::ListAlignment::Bottom, gpui::px(0.0));
+        HomeView::sync_chat_list(&history.chat_rows(&meta(true, false)), Some("1"), &mut pagination, &list);
+        list.scroll_to(gpui::ListOffset { item_ix: 1, offset_in_item: gpui::px(12.0) });
+        for metadata in [meta(true, true), meta(true, false), meta(true, true), meta(false, false)] {
+            if !metadata.has_more { history.edit().insert(0, msg("1", "2026-11-29T11:00:00Z")); }
+            let rows = history.chat_rows(&metadata);
+            HomeView::sync_chat_list(&rows, Some("1"), &mut pagination, &list);
+            let anchor = list.logical_scroll_top();
+            assert_eq!(rows.message_id(&rows.items[anchor.item_ix]), Some("3"));
+            assert_eq!(anchor.offset_in_item, gpui::px(12.0));
+        }
+    }
+
+    #[test]
+    fn a_real_own_send_still_follows_the_bottom_during_history_loading() {
+        let mut history = ChatHistory::from(vec![msg("2", "2026-11-29T11:01:00Z"), msg("3", "2026-11-29T11:02:00Z")]);
+        let mut pagination = crate::home::Pagination::default();
+        let list = gpui::ListState::new(0, gpui::ListAlignment::Bottom, gpui::px(0.0));
+        HomeView::sync_chat_list(&history.chat_rows(&meta(true, false)), Some("1"), &mut pagination, &list);
+        list.scroll_to(gpui::ListOffset { item_ix: 0, offset_in_item: gpui::px(7.0) });
+        history.edit().insert(0, msg("1", "2026-11-29T11:00:00Z"));
+        history.edit().push(msg("4", "2026-11-29T11:03:00Z"));
+        let rows = history.chat_rows(&meta(true, false));
+        HomeView::sync_chat_list(&rows, Some("1"), &mut pagination, &list);
+        assert!(list.is_at_bottom(gpui::px(0.0)));
+        assert_eq!(list.item_count(), rows.len());
+    }
+
+    #[test]
+    fn scrolling_to_the_top_while_loading_does_not_jump_to_each_new_page() {
+        let mut history = ChatHistory::from((101..=150).map(|id| msg(&id.to_string(), "2026-11-29T11:00:00Z")).collect::<Vec<_>>());
+        let mut pagination = crate::home::Pagination::default();
+        pagination.has_more = true;
+        pagination.oldest_cursor = Some("101".into());
+        let list = gpui::ListState::new(0, gpui::ListAlignment::Bottom, gpui::px(0.0));
+        HomeView::sync_chat_list(&history.chat_rows(&meta(true, false)), Some("1"), &mut pagination, &list);
+        for start in [51, 1] {
+            let visible_message = history[0].id.clone();
+            list.scroll_to(gpui::ListOffset { item_ix: 0, offset_in_item: gpui::px(7.0) });
+            HomeView::sync_chat_list(&history.chat_rows(&meta(true, true)), Some("1"), &mut pagination, &list);
+            // More upward wheel input arrives while the HTTP request is still in flight.
+            // This must remain a real message, never a transient loading row.
+            list.scroll_to(gpui::ListOffset { item_ix: 0, offset_in_item: gpui::px(0.0) });
+            let older = (start..start + 50).map(|id| msg(&id.to_string(), "2026-11-29T11:00:00Z"));
+            history.edit().splice(0..0, older);
+            let rows = history.chat_rows(&meta(true, false));
+            HomeView::sync_chat_list(&rows, Some("1"), &mut pagination, &list);
+            let anchor = list.logical_scroll_top();
+            assert_eq!(rows.message_id(&rows.items[anchor.item_ix]), Some(visible_message.as_str()));
+            assert_eq!(anchor.offset_in_item, gpui::px(0.0));
+            assert!(!HomeView::near_top_wants_older(&pagination, &list), "A preserved anchor must not trigger cascading page loads");
+        }
     }
 }
 
