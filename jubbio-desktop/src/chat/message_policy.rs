@@ -28,11 +28,7 @@ pub(crate) fn message_author_id(message: &Message) -> String {
         .unwrap_or_else(|| message.author_id.clone())
 }
 
-pub(crate) fn patch_interaction_message(
-    message: &mut Message,
-    response: &serde_json::Value,
-    interaction: &serde_json::Value,
-) {
+pub(crate) fn patch_message_content(message: &mut Message, response: &serde_json::Value) {
     if let Some(content) = response.get("content") {
         message.content = content.as_str().unwrap_or_default().to_owned();
     }
@@ -42,7 +38,18 @@ pub(crate) fn patch_interaction_message(
     if let Some(components) = response.get("components") {
         message.components = components.as_array().cloned();
     }
-    if let Some(flags) = response["flags"].as_i64() {
+    if let Some(mentions) = response.get("mentions") {
+        message.mentions = mentions.clone();
+    }
+}
+
+pub(crate) fn patch_interaction_message(
+    message: &mut Message,
+    response: &serde_json::Value,
+    interaction: &serde_json::Value,
+) {
+    patch_message_content(message, response);
+    if let Some(flags) = crate::wire::uint(&response["flags"]).and_then(|flags| i64::try_from(flags).ok()) {
         message.flags = flags | (message.flags & (64 | 32768));
     }
     message.interaction_id = crate::wire::id(&interaction["interaction_id"]);
@@ -61,7 +68,7 @@ pub(crate) fn system_message(message: &Message) -> bool {
 pub(crate) fn message_text(message: &Message) -> String {
     fn visit(nodes: &[serde_json::Value], parts: &mut Vec<String>) {
         for node in nodes {
-            if node["type"] == 10 {
+            if crate::wire::uint(&node["type"]) == Some(10) {
                 if let Some(text) = node["content"].as_str().filter(|text| !text.trim().is_empty()) {
                     parts.push(text.to_owned());
                 }
@@ -233,6 +240,7 @@ mod tests {
             content: "old".into(),
             flags: 64 | 32768,
             components: Some(vec![json!({"type":2,"custom_id":"test"})]),
+            mentions: json!({"users": [{"id": "20", "username": "peer"}]}),
             deferred: true,
             ..Default::default()
         };
@@ -243,14 +251,16 @@ mod tests {
         );
         assert_eq!(message.content, "new");
         assert!(message.components.is_some());
+        assert_eq!(message.mentions["users"][0]["username"], "peer");
         assert_eq!(message.flags, 64 | 32768 | 4);
         assert!(!message.deferred);
         patch_interaction_message(
             &mut message,
-            &json!({"components":null}),
+            &json!({"components":null, "mentions":null}),
             &json!({"interaction_id":"2"}),
         );
         assert!(message.components.is_none());
+        assert!(message.mentions.is_null());
         assert_eq!(message.content, "new");
     }
 }

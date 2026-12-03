@@ -435,7 +435,7 @@ fn first_id(value: &Value, keys: &[&str]) -> Option<String> {
 pub fn parse_event(event_type: &str, data: Value) -> GatewayEvent {
     let parsed = match event_type {
         "message_created" | "MESSAGE_CREATED" => parse_message_created(&data).map(GatewayEvent::MessageCreated),
-        "message_updated" | "MESSAGE_UPDATED" => parse_message_updated(&data).map(GatewayEvent::MessageUpdated),
+        "message_updated" | "MESSAGE_UPDATED" | "message_update" | "MESSAGE_UPDATE" => parse_message_updated(&data).map(GatewayEvent::MessageUpdated),
         "message_deleted" | "MESSAGE_DELETED" => parse_message_deleted(&data).map(GatewayEvent::MessageDeleted),
         "TYPING_START" | "typing_start" => parse_typing_start(&data).map(GatewayEvent::TypingStart),
         "PRESENCE_UPDATE" | "presence_update" => parse_presence_update(&data).map(GatewayEvent::PresenceUpdate),

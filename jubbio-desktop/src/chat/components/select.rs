@@ -1,6 +1,7 @@
 use super::*;
 use crate::input::{Submit, TextInput};
-use gpui::{Entity, Pixels, Point, Window};
+use gpui::{Bounds, Entity, Pixels, ScrollHandle, Window};
+use std::{cell::Cell, rc::Rc};
 
 pub(crate) struct Popup {
     instance: u64,
@@ -12,9 +13,8 @@ pub(crate) struct Popup {
     options: Vec<Value>,
     loading: bool,
     error: bool,
-    position: Point<Pixels>,
-    width: Pixels,
-    scroll: gpui::UniformListScrollHandle,
+    trigger: Rc<Cell<Option<Bounds<Pixels>>>>,
+    scroll: ScrollHandle,
 }
 
 impl HomeView {
@@ -76,57 +76,136 @@ impl HomeView {
                 &[("count", &values.len().to_string())],
             ),
         };
+        let label_color = if state.selected.is_empty() {
+            Theme::text_tertiary()
+        } else {
+            Theme::text_secondary()
+        };
+        let selected_emoji = match state.selected.as_slice() {
+            [value] => node["options"]
+                .as_array()
+                .and_then(|options| {
+                    options
+                        .iter()
+                        .find(|option| option["value"].as_str() == Some(value.as_str()))
+                })
+                .and_then(|option| option.get("emoji")),
+            _ => None,
+        };
+        let selected_emoji = selected_emoji.and_then(|emoji| self.component_option_emoji(emoji, cx));
         let disabled =
             self.message_ui.read_only || node["disabled"] == true || self.message_ui.components.pending.contains(&key);
         let (message, node) = (message.clone(), node.clone());
-        let capture = key.clone();
-        crate::ui::anchor::anchored(
-            key.clone(),
+        let anchor = self
+            .message_ui
+            .components
+            .popup
+            .as_ref()
+            .filter(|popup| popup.key == key)
+            .map(|popup| popup.trigger.clone());
+        let open = anchor.is_some();
+        div()
+            .id(SharedString::from(key.clone()))
+            .debug_selector({
+                let key = key.clone();
+                move || format!("component-select-trigger-{key}")
+            })
+            .relative()
+            .press_scale(false)
+            .when_some(anchor, |trigger, anchor| {
+                trigger.child(
+                    gpui::canvas(
+                        move |bounds, window, _| {
+                            let bounds = bounds.dilate(px(1.0));
+                            let visible = bounds.intersect(&window.content_mask().bounds);
+                            if visible.size.width > px(0.0) && visible.size.height > px(0.0) {
+                                anchor.set(Some(bounds));
+                            }
+                        },
+                        |_, _, _, _| {},
+                    )
+                    .absolute()
+                    .inset_0(),
+                )
+            })
+            .w_full()
+            .max_w(px(400.0))
+            .min_w_0()
+            .px(px(12.0))
+            .py(px(8.0))
+            .rounded(px(6.0))
+            .border_1()
+            .border_color(Theme::border_default())
+            .bg(if open {
+                Theme::surface_inset()
+            } else {
+                Theme::surface_overlay()
+            })
+            .flex()
+            .items_center()
+            .gap(px(8.0))
+            .text_size(px(14.0))
+            .line_height(px(20.0))
+            .text_color(label_color)
+            .when(disabled, |button| button.opacity(0.5))
+            .when(!disabled, |button| {
+                button.cursor_pointer().hover(|style| style.bg(Theme::surface_inset()))
+            })
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .items_center()
+                    .gap(px(8.0))
+                    .children(selected_emoji)
+                    .child(div().min_w_0().truncate().child(SharedString::from(label))),
+            )
+            .child(
+                icon(
+                    if open {
+                        "icons/lucide-chevron-up.svg"
+                    } else {
+                        "icons/lucide-chevron-down.svg"
+                    },
+                    16.0,
+                    Theme::text_tertiary(),
+                )
+                .flex_none(),
+            )
+            .when(!disabled, |button| {
+                button.on_click(cx.listener(move |this, _: &gpui::ClickEvent, window, cx| {
+                    cx.stop_propagation();
+                    if open {
+                        this.message_ui.components.popup = None;
+                        cx.notify();
+                    } else {
+                        this.open_message_component_select(message.clone(), node.clone(), key.clone(), window, cx);
+                    }
+                }))
+            })
+            .into_any_element()
+    }
+
+    fn component_option_emoji(&mut self, emoji: &Value, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if let Some(id) = crate::wire::id(&emoji["id"]) {
+            let url = super::super::emoji::guild_emoji_url(&id, emoji["animated"] == true);
+            let image = self.images.get_playing(&url, 20, true, cx)?;
+            return Some(
+                crate::media::picture(image, format!("component-emoji-{id}"))
+                    .size(px(20.0))
+                    .flex_none()
+                    .into_any_element(),
+            );
+        }
+        let name = emoji["name"].as_str().filter(|name| !name.is_empty())?;
+        Some(
             div()
-                .id(SharedString::from(key.clone()))
-                .relative()
-                .w_full()
-                .max_w(px(400.0))
-                .min_w(px(120.0))
-                .min_h(px(36.0))
-                .px(px(12.0))
-                .py(px(8.0))
-                .rounded(px(8.0))
-                .border_1()
-                .border_color(Theme::border_default())
-                .bg(Theme::surface_inset())
-                .flex()
-                .items_center()
-                .gap(px(8.0))
-                .text_size(px(14.0))
-                .text_color(Theme::text_secondary())
-                .when(disabled, |button| button.opacity(0.5))
-                .when(!disabled, |button| {
-                    button
-                        .cursor_pointer()
-                        .hover(|style| style.bg(Theme::interactive_active()))
-                })
-                .child(div().flex_1().min_w_0().truncate().child(SharedString::from(label)))
-                .child(icon("icons/lucide-chevron-down.svg", 16.0, Theme::text_tertiary()))
-                .when(!disabled, |button| {
-                    button.on_click(cx.listener(move |this, event: &gpui::ClickEvent, window, cx| {
-                        cx.stop_propagation();
-                        let bounds = crate::ui::anchor::bounds(&capture);
-                        this.open_message_component_select(
-                            message.clone(),
-                            node.clone(),
-                            key.clone(),
-                            bounds
-                                .map(|bounds| gpui::point(bounds.left(), bounds.top() - px(4.0)))
-                                .unwrap_or(event.position()),
-                            bounds.map(|bounds| bounds.size.width).unwrap_or(px(320.0)),
-                            window,
-                            cx,
-                        );
-                    }))
-                }),
+                .flex_none()
+                .text_size(px(16.0))
+                .child(SharedString::from(super::super::emoji::parse_shortcodes(name)))
+                .into_any_element(),
         )
-        .into_any_element()
     }
 
     fn open_message_component_select(
@@ -134,8 +213,6 @@ impl HomeView {
         message: Message,
         node: Value,
         key: String,
-        position: Point<Pixels>,
-        width: Pixels,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -160,7 +237,7 @@ impl HomeView {
             cx.notify();
         })
         .detach();
-        let dynamic = node["type"] != 3;
+        let dynamic = crate::wire::uint(&node["type"]) != Some(3);
         let options = node["options"].as_array().cloned().unwrap_or_default();
         self.message_ui.components.popup = Some(Popup {
             instance,
@@ -172,9 +249,8 @@ impl HomeView {
             options,
             loading: false,
             error: false,
-            position,
-            width: width.min(px(400.0)),
-            scroll: gpui::UniformListScrollHandle::new(),
+            trigger: Rc::default(),
+            scroll: ScrollHandle::new(),
         });
         if dynamic {
             search.read(cx).focus(window);
@@ -187,7 +263,7 @@ impl HomeView {
         let Some(popup) = self.message_ui.components.popup.as_mut() else {
             return;
         };
-        let kind = popup.node["type"].as_u64().unwrap_or(3);
+        let kind = crate::wire::uint(&popup.node["type"]).unwrap_or(3);
         let query = popup.search.read(cx).text().trim().to_owned();
         if kind == 3
             || popup.message.guild_id.is_empty()
@@ -226,7 +302,7 @@ impl HomeView {
                                 }
                             }
                             popup.options = options;
-                            popup.scroll.scroll_to_item(0, gpui::ScrollStrategy::Top);
+                            popup.scroll.set_offset(gpui::point(px(0.), px(0.)));
                         }
                         Err(_) => popup.error = true,
                     }
@@ -246,9 +322,11 @@ impl HomeView {
             return;
         }
         let (key, node, message) = (popup.key.clone(), popup.node.clone(), popup.message.clone());
-        let min = node["min_values"].as_u64().unwrap_or(1) as usize;
-        let max = node["max_values"].as_u64().unwrap_or(1).clamp(1, 25) as usize;
+        let min = crate::wire::uint(&node["min_values"]).unwrap_or(1) as usize;
+        let max = crate::wire::uint(&node["max_values"]).unwrap_or(1).clamp(1, 25) as usize;
         let choices = self.message_ui.components.choices.entry(key.clone()).or_default();
+        let previous = choices.selected.clone();
+        let snapshot = choices.snapshot.clone();
         if max == 1 {
             choices.selected = vec![value];
             self.message_ui.components.popup = None;
@@ -266,7 +344,7 @@ impl HomeView {
             return;
         }
         let Ok(kind) = crate::rest::components::app::message::message_components::SelectType::try_from(
-            node["type"].as_u64().unwrap_or(3) as u8,
+            crate::wire::uint(&node["type"]).unwrap_or(3) as u8,
         ) else {
             return;
         };
@@ -278,8 +356,14 @@ impl HomeView {
         self.message_ui.components.pending.insert(key.clone());
         self.run_in_background(
             move |api| crate::rest::components::app::message::message_components::choose_select_option(&api, &input),
-            move |this, _, cx| {
+            move |this, result, cx| {
                 this.message_ui.components.pending.remove(&key);
+                if let Err(error) = result {
+                    if let Some(choice) = this.message_ui.components.choices.get_mut(&key).filter(|choice| choice.snapshot == snapshot) {
+                        choice.selected = previous;
+                    }
+                    this.interaction_failure(&error, cx);
+                }
                 cx.notify();
             },
             cx,
@@ -289,10 +373,9 @@ impl HomeView {
 
     pub(crate) fn message_component_popup(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let popup = self.message_ui.components.popup.as_ref()?;
-        let (instance, position, width, node, search, options, busy, error, guild, key, scroll) = (
+        let (instance, trigger, node, search, options, busy, error, guild, key, scroll) = (
             popup.instance,
-            popup.position,
-            popup.width,
+            popup.trigger.clone(),
             popup.node.clone(),
             popup.search.clone(),
             popup.options.clone(),
@@ -302,7 +385,7 @@ impl HomeView {
             popup.key.clone(),
             popup.scroll.clone(),
         );
-        let dynamic = node["type"] != 3;
+        let dynamic = crate::wire::uint(&node["type"]) != Some(3);
         let selected = self
             .message_ui
             .components
@@ -312,19 +395,47 @@ impl HomeView {
             .unwrap_or_default();
         let pending = self.message_ui.components.pending.contains(&key);
         let view = cx.entity().downgrade();
-        let mut content = div().py(px(4.0)).max_h(px(300.0)).flex().flex_col();
+        let mut content = div()
+            .debug_selector(|| "component-select-popup".into())
+            .max_h(px(300.0))
+            .flex()
+            .flex_col()
+            .py(px(4.0))
+            .rounded(px(6.0))
+            .border_1()
+            .border_color(Theme::border_default())
+            .bg(alpha(Theme::surface_overlay(), 1.0))
+            .shadow_xl()
+            .overflow_hidden();
         if dynamic && !guild.is_empty() {
             content = content.child(
                 div()
-                    .p(px(8.0))
-                    .child(crate::ui::Field::new("component-option-search", &search).box_height(32.0))
+                    .flex_none()
+                    .px(px(8.0))
+                    .pt(px(4.0))
+                    .pb(px(8.0))
+                    .child(
+                        div()
+                            .id("component-option-search")
+                            .flex()
+                            .items_center()
+                            .min_h(px(34.0))
+                            .px(px(8.0))
+                            .rounded(px(4.0))
+                            .border_1()
+                            .border_color(Theme::border_default())
+                            .focus(|style| style.border_color(Theme::interactive_active()))
+                            .track_focus(&gpui::Focusable::focus_handle(search.read(cx), cx))
+                            .bg(Theme::surface_inset())
+                            .child(search.clone()),
+                    )
                     .child(
                         div()
                             .mt(px(4.0))
                             .text_size(px(11.0))
                             .text_color(Theme::text_tertiary())
                             .child(SharedString::from(crate::i18n::tr(
-                                if node["type"] == 5 || node["type"] == 7 {
+                                if matches!(crate::wire::uint(&node["type"]), Some(5 | 7)) {
                                     "messageComponents.memberSearchHint"
                                 } else {
                                     "messageComponents.searchHint"
@@ -334,16 +445,28 @@ impl HomeView {
             );
         }
         if busy {
-            content = content.child(crate::ui::spinner(
-                "component-options-loading",
-                16.0,
-                Theme::text_tertiary(),
-            ));
+            content = content.child(
+                div()
+                    .px(px(12.0))
+                    .py(px(8.0))
+                    .flex()
+                    .items_center()
+                    .gap(px(8.0))
+                    .text_size(px(12.0))
+                    .text_color(Theme::text_tertiary())
+                    .child(crate::ui::spinner(
+                        "component-options-loading",
+                        16.0,
+                        Theme::text_tertiary(),
+                    ))
+                    .child(crate::i18n::tr("messageComponents.loadingOptions")),
+            );
         } else if error {
             content = content.child(
                 div()
                     .id("component-options-retry")
-                    .p(px(12.0))
+                    .px(px(12.0))
+                    .py(px(8.0))
                     .cursor_pointer()
                     .text_size(px(12.0))
                     .child(SharedString::from(crate::i18n::tr("messageComponents.retryOptions")))
@@ -352,7 +475,8 @@ impl HomeView {
         } else if options.is_empty() {
             content = content.child(
                 div()
-                    .p(px(12.0))
+                    .px(px(12.0))
+                    .py(px(8.0))
                     .text_size(px(12.0))
                     .text_color(Theme::text_tertiary())
                     .child(SharedString::from(crate::i18n::tr(if dynamic && guild.is_empty() {
@@ -362,88 +486,118 @@ impl HomeView {
                     }))),
             );
         } else {
-            let options = std::rc::Rc::new(options);
-            let rows = gpui::uniform_list(
-                "component-options",
-                options.len(),
-                cx.processor(move |_, range: std::ops::Range<usize>, _, cx| {
-                    range
-                        .map(|index| {
-                            let option = &options[index];
-                            let value = option["value"].as_str().unwrap_or_default().to_owned();
+            let rows = div()
+                .id("component-options")
+                .min_h_0()
+                .overflow_y_scroll()
+                .track_scroll(&scroll)
+                .children(options.iter().enumerate().map(|(index, option)| {
+                    let value = option["value"].as_str().unwrap_or_default().to_owned();
+                    div()
+                        .id(("component-option", index))
+                        .w_full()
+                        .press_scale(false)
+                        .px(px(12.0))
+                        .py(px(8.0))
+                        .flex()
+                        .items_start()
+                        .gap(px(12.0))
+                        .when(selected.contains(&value), |row| {
+                            row.bg(alpha(Theme::surface_inset(), 0.5))
+                        })
+                        .when(!pending, |row| {
+                            row.cursor_pointer().hover(|style| style.bg(Theme::surface_inset()))
+                        })
+                        .children(
+                            option
+                                .get("emoji")
+                                .and_then(|emoji| self.component_option_emoji(emoji, cx))
+                                .map(|emoji| div().mt(px(2.0)).flex_none().child(emoji)),
+                        )
+                        .child(
                             div()
-                                .id(("component-option", index))
-                                .w_full()
-                                .min_h(px(44.0))
-                                .px(px(12.0))
-                                .py(px(8.0))
+                                .flex_1()
+                                .min_w_0()
                                 .flex()
-                                .items_start()
-                                .gap(px(8.0))
-                                .when(!pending, |row| {
-                                    row.cursor_pointer()
-                                        .hover(|style| style.bg(Theme::interactive_active()))
-                                })
+                                .flex_col()
                                 .child(
                                     div()
-                                        .flex_1()
-                                        .min_w_0()
-                                        .flex()
-                                        .flex_col()
-                                        .child(div().text_size(px(14.0)).text_color(Theme::text_secondary()).child(
-                                            SharedString::from(option["label"].as_str().unwrap_or_default().to_owned()),
-                                        ))
-                                        .children(
-                                            option["description"].as_str().filter(|value| !value.is_empty()).map(
-                                                |text| {
-                                                    div()
-                                                        .mt(px(2.0))
-                                                        .text_size(px(12.0))
-                                                        .text_color(Theme::text_tertiary())
-                                                        .child(SharedString::from(text.to_owned()))
-                                                },
-                                            ),
-                                        ),
+                                        .text_size(px(14.0))
+                                        .line_height(px(20.0))
+                                        .text_color(Theme::text_secondary())
+                                        .child(SharedString::from(
+                                            option["label"].as_str().unwrap_or_default().to_owned(),
+                                        )),
                                 )
-                                .when(selected.contains(&value), |row| {
-                                    row.child(icon("icons/lucide-check.svg", 16.0, tw::emerald_400()))
-                                })
-                                .when(!pending, |row| {
-                                    row.on_click(cx.listener(move |this, _, _, cx| {
-                                        cx.stop_propagation();
-                                        this.choose_message_component_option(value.clone(), cx);
-                                    }))
-                                })
+                                .children(option["description"].as_str().filter(|value| !value.is_empty()).map(
+                                    |text| {
+                                        div()
+                                            .mt(px(2.0))
+                                            .text_size(px(12.0))
+                                            .line_height(px(16.0))
+                                            .text_color(Theme::text_tertiary())
+                                            .child(SharedString::from(text.to_owned()))
+                                    },
+                                )),
+                        )
+                        .when(selected.contains(&value), |row| {
+                            row.child(div().mt(px(2.0)).flex_none().child(icon(
+                                "icons/lucide-check.svg",
+                                16.0,
+                                tw::emerald_400(),
+                            )))
                         })
-                        .collect()
-                }),
-            )
-            .track_scroll(scroll)
-            .max_h(px(240.0))
-            .w_full();
+                        .when(!pending, |row| {
+                            row.on_click(cx.listener(move |this, _, _, cx| {
+                                cx.stop_propagation();
+                                this.choose_message_component_option(value.clone(), cx);
+                            }))
+                        })
+                }));
             content = content.child(rows);
         }
-        Some(
-            crate::ui::popover(position)
-                .anchor(gpui::Corner::BottomLeft)
-                .width(width)
-                .on_dismiss(move |_, cx| {
-                    let _ = view.update(cx, |this, cx| {
-                        if this
-                            .message_ui
-                            .components
-                            .popup
-                            .as_ref()
-                            .is_some_and(|popup| popup.instance == instance)
-                        {
-                            this.message_ui.components.popup = None;
-                            cx.notify();
-                        }
-                    });
-                })
-                .child(content)
-                .into_any_element(),
+        // Resolve the trigger after the virtual list has laid out this frame's rows.
+        trigger.set(None);
+        let portal = gpui::canvas(
+            move |_, window, cx| {
+                let trigger = trigger.take()?;
+                let mut element = crate::ui::popover(trigger.origin)
+                    .above_trigger(trigger, px(4.0))
+                    .width(trigger.size.width)
+                    .bare()
+                    .defer(false)
+                    .on_dismiss(move |_, cx| {
+                        let _ = view.update(cx, |this, cx| {
+                            if this
+                                .message_ui
+                                .components
+                                .popup
+                                .as_ref()
+                                .is_some_and(|popup| popup.instance == instance)
+                            {
+                                this.message_ui.components.popup = None;
+                                cx.notify();
+                            }
+                        });
+                    })
+                    .child(content)
+                    .into_any_element();
+                element.prepaint_as_root(
+                    gpui::Point::default(),
+                    gpui::size(gpui::AvailableSpace::MinContent, gpui::AvailableSpace::MinContent),
+                    window,
+                    cx,
+                );
+                Some(element)
+            },
+            |_, element, window, cx| {
+                if let Some(mut element) = element {
+                    element.paint(window, cx);
+                }
+            },
         )
+        .absolute();
+        Some(gpui::deferred(portal).with_priority(20).into_any_element())
     }
 }
 
@@ -479,9 +633,11 @@ fn load_options(
     }
     if kind == 8 {
         let allowed = node["channel_types"].as_array();
+        let allows = |kind: i64| allowed.is_none_or(|types| types.is_empty()
+            || u64::try_from(kind).is_ok_and(|kind| types.iter().any(|value| crate::wire::uint(value) == Some(kind))));
         for category in api.list_channels(guild)? {
             if category.category_id != "0"
-                && allowed.is_none_or(|types| types.is_empty() || types.contains(&4.into()))
+                && allows(4)
                 && category.category_name.to_lowercase().contains(&query.to_lowercase())
             {
                 options.push(serde_json::json!({"value":category.category_id,"label":category.category_name,"description":format!("#{}",category.category_name)}));
@@ -499,7 +655,7 @@ fn load_options(
                     "app" => 22,
                     _ => -1,
                 };
-                if allowed.is_none_or(|types| types.is_empty() || types.contains(&kind.into()))
+                if allows(kind)
                     && channel.name.to_lowercase().contains(&query.to_lowercase())
                 {
                     options.push(serde_json::json!({"value":channel.id,"label":channel.name,"description":format!("#{}",channel.name)}));

@@ -463,12 +463,7 @@ impl HomeView {
                     dm_sidebar_changed |= self.revert_dm_last_message(&deleted.channel_id, &deleted.message_id, cx);
                 }
             }
-            let channel = match &event {
-                GatewayEvent::MessageCreated(event) => Some(&event.channel_id),
-                GatewayEvent::MessageUpdated(event) => Some(&event.channel_id),
-                GatewayEvent::MessageDeleted(event) => Some(&event.channel_id),
-                _ => None,
-            };
+            let channel = history_event_channel(&event);
             if channel.is_some_and(|channel| self.is_open(channel) && self.open_messages_loading()) {
                 if self.realtime.pending.len() >= 1024 {
                     self.realtime.pending.clear();
@@ -523,6 +518,9 @@ impl HomeView {
                         continue;
                     };
                     let channel = created.channel_id.clone();
+                    if let Some(interaction) = message.interaction_id.as_deref() {
+                        self.resolve_deferred_interaction(&channel, interaction);
+                    }
                     let me = self.data().map(|data| data.me.id);
                     let own = me.is_some_and(|me| created.author_id.as_deref() == Some(me.to_string().as_str())
                         || message.author.as_ref().is_some_and(|author| author.id == me));
@@ -600,12 +598,15 @@ impl HomeView {
                     changed = true;
                 }
                 GatewayEvent::MessageUpdated(updated) => {
-                    let (id, content) = (updated.message_id.clone(), updated.content.clone());
                     if let Some(rows) = self.open_messages(&updated.channel_id) {
-                        if let Some(index) = rows.iter().position(|row| row.id == id) {
+                        if let Some(index) = rows.iter().position(|row| row.id == updated.message_id) {
                             let row = &mut rows.edit()[index];
-                            if let Some(content) = content {
-                                row.content = content;
+                            crate::chat::message_policy::patch_message_content(row, &updated.raw);
+                            if let Some(flags) = crate::wire::uint(&updated.raw["flags"]).and_then(|flags| i64::try_from(flags).ok()) {
+                                row.flags = flags;
+                            }
+                            if let Ok(Some(edited_at)) = crate::app_api::de_opt_timestamp(&updated.raw["edited_at"]) {
+                                row.edited_at = Some(edited_at);
                             }
                             row.is_edited = true;
                             changed = true;
@@ -1172,12 +1173,7 @@ impl HomeView {
         self.restore_local_interaction_messages(channel);
         let pending = std::mem::take(&mut self.realtime.pending)
             .into_iter()
-            .filter(|event| match event {
-                GatewayEvent::MessageCreated(event) => event.channel_id == channel,
-                GatewayEvent::MessageUpdated(event) => event.channel_id == channel,
-                GatewayEvent::MessageDeleted(event) => event.channel_id == channel,
-                _ => false,
-            })
+            .filter(|event| history_event_channel(event) == Some(channel))
             .collect();
         self.apply_events(pending, true, cx);
     }
@@ -1413,6 +1409,18 @@ pub(crate) fn dm_last_message_from_message(message: &Message) -> crate::app_api:
 }
 
 /// When the message was created, as the card's time wants it (an RFC 3339 text or a unix time); now when the event has none.
+fn history_event_channel(event: &GatewayEvent) -> Option<&str> {
+    match event {
+        GatewayEvent::MessageCreated(event) => Some(&event.channel_id),
+        GatewayEvent::MessageUpdated(event) => Some(&event.channel_id),
+        GatewayEvent::MessageDeleted(event) => Some(&event.channel_id),
+        GatewayEvent::Dispatch { event_type, data }
+            if event_type.eq_ignore_ascii_case("interaction_response")
+                && crate::wire::uint(&data["type"]) == Some(7) => data["channel_id"].as_str(),
+        _ => None,
+    }
+}
+
 fn event_time(raw: &serde_json::Value) -> String {
     match &raw["created_at"] {
         serde_json::Value::String(text) if !text.is_empty() => text.clone(),

@@ -10,7 +10,7 @@ use crate::{
 };
 use gpui::{div, img, prelude::*, px, AnyElement, Context, FontWeight, SharedString};
 use serde_json::Value;
-use std::collections::{HashMap, HashSet};
+use std::{collections::{HashMap, HashSet}, rc::Rc};
 
 #[derive(Default)]
 pub(crate) struct State {
@@ -58,12 +58,30 @@ pub(crate) fn media_url(raw: &Value, message: &Message) -> Option<String> {
 fn node_key(message: &Message, path: &str) -> String {
     format!("{}:component:{path}", message.id)
 }
+
+fn component_media_attachment(message: &Message, media: &Value) -> Option<crate::app_api::Attachment> {
+    let url = media_url(media, message)?;
+    let attached = message.attachments.iter().find(|attachment| {
+        attachment.url == url || media["url"].as_str().and_then(|url| url.strip_prefix("attachment://"))
+            == Some(attachment.filename.as_str())
+    });
+    let content_type = media["content_type"].as_str()
+        .or_else(|| attached.map(|attachment| attachment.content_type.as_str())).unwrap_or_default();
+    let mut attachment = crate::gallery::embed_media_attachment(&url, content_type)?;
+    if let Some(attached) = attached {
+        attachment.filename = attached.filename.clone();
+        attachment.size = attached.size;
+        attachment.width = attached.width;
+        attachment.height = attached.height;
+    }
+    Some(attachment)
+}
 fn component_target(
     message: &Message,
     node: &Value,
 ) -> crate::rest::components::app::message::message_components::ComponentTarget {
     crate::rest::components::app::message::message_components::ComponentTarget {
-        application_id: message.application_id.clone(),
+        application_id: message.application_id.clone().filter(|id| id != "0" && !id.is_empty()),
         custom_id: node["custom_id"].as_str().unwrap_or_default().to_owned(),
         guild_id: (!message.guild_id.is_empty()).then(|| message.guild_id.clone()),
         channel_id: message.channel_id.clone(),
@@ -76,7 +94,7 @@ impl HomeView {
         let nodes = message.components.as_ref().filter(|nodes| !nodes.is_empty())?;
         let layout = nodes
             .iter()
-            .any(|node| matches!(node["type"].as_u64(), Some(9..=14 | 17)));
+            .any(|node| matches!(crate::wire::uint(&node["type"]), Some(9..=14 | 17)));
         let mut message = message.clone();
         if let Some((guild, channel)) = self.open_scope() {
             if message.channel_id.is_empty() {
@@ -88,8 +106,8 @@ impl HomeView {
         }
         let mut content =
             div()
-                .w_full()
                 .min_w_0()
+                .flex_none()
                 .flex()
                 .flex_col()
                 .gap(px(8.0))
@@ -127,15 +145,16 @@ impl HomeView {
                 .inset_0(),
             );
             let preview = div()
-                .w_full()
+                .flex().flex_col()
                 .min_w_0()
                 .when(long && !expanded, |preview| preview.max_h(px(240.0)).overflow_hidden())
                 .child(content);
             return Some(
                 div()
                     .mt(px(6.0))
+                    .flex_none()
+                    .flex().flex_col()
                     .max_w(px(448.0))
-                    .w_full()
                     .min_w_0()
                     .child(preview)
                     .when(long, |row| {
@@ -169,12 +188,29 @@ impl HomeView {
         Some(
             div()
                 .mt(px(if layout { 6.0 } else { 8.0 }))
+                .flex_none()
+                .flex().flex_col()
                 .max_w(px(if layout { 448.0 } else { 640.0 }))
-                .w_full()
                 .min_w_0()
                 .child(content)
                 .into_any_element(),
         )
+    }
+
+    fn component_spoiler(&self, key: String, cx: &mut Context<Self>) -> gpui::Stateful<gpui::Div> {
+        div().id(SharedString::from(key.clone()))
+            .debug_selector({ let key = key.clone(); move || format!("component-spoiler-{key}") })
+            .w_full().min_h(px(48.0)).px(px(12.0)).py(px(8.0))
+            .flex().items_center().justify_center().gap(px(8.0)).rounded(px(6.0))
+            .bg(alpha(Theme::surface_inset(), 0.7)).text_size(px(12.0)).text_color(Theme::text_tertiary())
+            .cursor_pointer().hover(|style| style.bg(Theme::surface_inset()))
+            .child(icon("icons/lucide-eye-off.svg", 14.0, Theme::text_tertiary()).flex_none())
+            .child(crate::i18n::tr("messageComponents.revealSpoiler"))
+            .on_click(cx.listener(move |this, _, _, cx| {
+                cx.stop_propagation();
+                this.revealed.insert(key.clone());
+                cx.notify();
+            }))
     }
 
     fn message_component_node(
@@ -190,35 +226,11 @@ impl HomeView {
             return None;
         }
         let key = node_key(message, path);
-        if node["spoiler"] == true && !self.revealed.contains(&key) {
-            return Some(
-                div()
-                    .id(SharedString::from(key.clone()))
-                    .w_full()
-                    .min_h(px(48.0))
-                    .px(px(12.0))
-                    .py(px(8.0))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .gap(px(8.0))
-                    .rounded(px(6.0))
-                    .bg(alpha(Theme::surface_inset(), 0.7))
-                    .text_size(px(12.0))
-                    .text_color(Theme::text_tertiary())
-                    .cursor_pointer()
-                    .hover(|style| style.bg(Theme::surface_inset()))
-                    .child(icon("icons/lucide-eye-off.svg", 14.0, Theme::text_tertiary()))
-                    .child(SharedString::from(crate::i18n::tr("messageComponents.revealSpoiler")))
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        cx.stop_propagation();
-                        this.revealed.insert(key.clone());
-                        cx.notify();
-                    }))
-                    .into_any_element(),
-            );
+        let kind = crate::wire::uint(&node["type"])?;
+        let hidden = node["spoiler"] == true && !self.revealed.contains(&key);
+        if hidden && kind != 11 {
+            return Some(self.component_spoiler(key, cx).into_any_element());
         }
-        let kind = node["type"].as_u64()?;
         match kind {
             1 | 9 | 17 => {
                 let children = node["components"]
@@ -251,9 +263,8 @@ impl HomeView {
                     );
                     return Some(
                         div()
-                            .max_w(px(384.0))
-                            .w_full()
                             .min_w_0()
+                            .flex_none()
                             .flex()
                             .items_start()
                             .gap(px(16.0))
@@ -276,25 +287,26 @@ impl HomeView {
                 let column = kind != 1
                     || node["components"]
                         .as_array()
-                        .is_some_and(|rows| rows.iter().any(|row| row["type"] != 2));
+                        .is_some_and(|rows| rows.iter().any(|row| crate::wire::uint(&row["type"]) != Some(2)));
                 let content = div()
                     .min_w_0()
+                    .flex_none()
                     .flex()
                     .gap(px(8.0))
                     .when(column, |row| row.flex_col())
                     .when(!column, |row| row.flex_wrap())
                     .children(children);
                 if kind == 17 {
-                    let accent = node["accent_color"]
-                        .as_u64()
+                    let accent = crate::wire::uint(&node["accent_color"])
                         .filter(|color| *color <= 0xffffff)
                         .map(|color| gpui::rgb(color as u32))
                         .unwrap_or(tw::indigo_500());
                     Some(
                         div()
-                            .w_full()
-                            .max_w(px(448.0))
+                            .debug_selector({ let key = key.clone(); move || format!("component-container-{key}") })
                             .min_w_0()
+                            .flex_none()
+                            .flex().flex_col()
                             .relative()
                             .child(
                                 div()
@@ -308,13 +320,13 @@ impl HomeView {
                             )
                             .child(
                                 content
-                                    .ml(px(12.0))
+                                    .debug_selector({ let key = key.clone(); move || format!("component-content-{key}") })
                                     .p(px(12.0))
                                     .rounded(px(8.0))
                                     .border_1()
                                     .border_color(Theme::border_default())
                                     .bg(Theme::surface_raised()),
-                            )
+                            ).pl(px(12.0))
                             .into_any_element(),
                     )
                 } else {
@@ -329,8 +341,9 @@ impl HomeView {
                 let words = super::text::render(self, cx, &key, text, &mentions);
                 Some(
                     div()
+                        .debug_selector(move || format!("message-component-{key}"))
                         .min_w_0()
-                        .w_full()
+                        .flex_none()
                         .text_size(px(14.0))
                         .line_height(px(20.0))
                         .flex()
@@ -340,31 +353,38 @@ impl HomeView {
                         .into_any_element(),
                 )
             }
-            11 => self.message_component_media(message, &node["media"], key, true, cx),
+            11 => {
+                let attachment = component_media_attachment(message, &node["media"])?;
+                let gallery = (!hidden).then(|| (std::rc::Rc::new(vec![attachment]), 0));
+                Some(self.message_component_media(gallery, key, true, cx))
+            }
             12 => {
                 let items = node["items"].as_array()?;
-                let mut gallery = div().w_full().min_w_0().flex().flex_col().gap(px(6.0));
-                for (row_index, row) in items.chunks(if items.len() == 1 { 1 } else { 2 }).enumerate() {
-                    let mut line = div().w_full().flex().gap(px(6.0));
-                    for (index, item) in row.iter().enumerate() {
-                        let item_key = format!("{key}/media/{row_index}/{index}");
-                        let rendered = if item["spoiler"] == true && !self.revealed.contains(&item_key) {
-                            let mut hidden = item.clone();
-                            hidden["type"] = 11.into();
-                            self.message_component_node(
-                                message,
-                                &hidden,
-                                &format!("{path}/media/{row_index}/{index}"),
-                                depth + 1,
-                                false,
-                                cx,
-                            )
-                        } else {
-                            self.message_component_media(message, &item["media"], item_key, false, cx)
-                        };
-                        if let Some(rendered) = rendered {
-                            line = line.child(div().flex_1().min_w_0().child(rendered));
-                        }
+                let columns = if items.len() == 1 { 1 } else { 2 };
+                let mut attachments = Vec::new();
+                let tiles: Vec<_> = items.iter().enumerate().map(|(index, item)| {
+                    let key = format!("{key}/media/{}/{}", index / columns, index % columns);
+                    let hidden = item["spoiler"] == true && !self.revealed.contains(&key);
+                    let attachment = component_media_attachment(message, &item["media"]);
+                    let valid = attachment.is_some();
+                    let index = attachment.filter(|_| !hidden).map(|attachment| {
+                        let index = attachments.len();
+                        attachments.push(attachment);
+                        index
+                    });
+                    (key, valid, index)
+                }).collect();
+                let attachments = std::rc::Rc::new(attachments);
+                let mut gallery = div().w_full().min_w_0().flex_none().flex().flex_col().gap(px(6.0));
+                for row in tiles.chunks(columns) {
+                    let mut line = div().w_full().flex_none().flex().gap(px(6.0));
+                    for (key, valid, index) in row {
+                        line = line.child(div().flex_1().min_w_0().children(valid.then(|| {
+                            self.message_component_media(index.map(|index| (attachments.clone(), index)), key.clone(), false, cx)
+                        })));
+                    }
+                    if row.len() < columns {
+                        line = line.child(div().flex_1().min_w_0());
                     }
                     gallery = gallery.child(line);
                 }
@@ -385,8 +405,7 @@ impl HomeView {
                             .unwrap_or("file")
                     })
                     .to_owned();
-                let size = node["size"]
-                    .as_u64()
+                let size = crate::wire::uint(&node["size"])
                     .or_else(|| attachment.and_then(|attachment| u64::try_from(attachment.size).ok()));
                 Some(
                     div()
@@ -431,7 +450,8 @@ impl HomeView {
             14 => Some(
                 div()
                     .w_full()
-                    .py(px(if node["spacing"] == 2 { 6.0 } else { 2.0 }))
+                    .flex_none()
+                    .py(px(if crate::wire::uint(&node["spacing"]) == Some(2) { 6.0 } else { 2.0 }))
                     .when(node["divider"] != false, |row| {
                         row.child(div().w_full().h(px(1.0)).bg(Theme::border_default()))
                     })
@@ -443,48 +463,37 @@ impl HomeView {
 
     fn message_component_media(
         &mut self,
-        message: &Message,
-        media: &Value,
+        gallery: Option<(Rc<Vec<crate::app_api::Attachment>>, usize)>,
         key: String,
         thumbnail: bool,
         cx: &mut Context<Self>,
-    ) -> Option<AnyElement> {
-        let url = media_url(media, message)?;
-        let content_type = media["content_type"]
-            .as_str()
-            .or_else(|| {
-                message
-                    .attachments
-                    .iter()
-                    .find(|attachment| attachment.url == url)
-                    .map(|attachment| attachment.content_type.as_str())
-            })
-            .unwrap_or("");
-        let video = content_type.starts_with("video/")
-            || url.split(['?', '#']).next().is_some_and(|url| {
-                [".mp4", ".webm", ".mov"]
-                    .iter()
-                    .any(|extension| url.to_lowercase().ends_with(extension))
-            });
-        let picture = (!video)
-            .then(|| self.images.get_fit(&url, if thumbnail { 128 } else { 768 }, cx))
-            .flatten();
+    ) -> AnyElement {
         let mut media = div()
-            .id(SharedString::from(key))
+            .id(SharedString::from(format!("media-{key}")))
+            .debug_selector({ let key = key.clone(); move || format!("component-media-{key}") })
             .relative()
             .rounded(px(6.0))
             .overflow_hidden()
-            .bg(alpha(Theme::surface_inset(), 0.4))
-            .cursor_pointer();
+            .bg(alpha(Theme::surface_inset(), 0.4));
         if thumbnail {
             media = media.size(px(64.0)).flex_none();
         } else {
-            media = media.w_full().max_h(px(240.0));
+            media = media.w_full().max_h(px(240.0)).flex_none();
             media.style().aspect_ratio = Some(4.0 / 3.0);
         }
+        let Some((items, index)) = gallery else {
+            return media.child(self.component_spoiler(key, cx).absolute().inset_0().min_h_0()).into_any_element();
+        };
+        let attachment = &items[index];
+        let video = attachment.content_type.starts_with("video/");
+        let picture = (!video)
+            .then(|| self.images.get_fit_playing(&attachment.url, if thumbnail { 128 } else { 768 }, true, cx))
+            .flatten();
         if let Some(picture) = picture {
             media = media.child(
                 img(picture)
+                    .absolute()
+                    .inset_0()
                     .size_full()
                     .rounded(px(6.0))
                     .object_fit(gpui::ObjectFit::Cover),
@@ -497,35 +506,10 @@ impl HomeView {
                 Theme::text_primary(),
             ));
         }
-        let video_attachment = crate::app_api::Attachment {
-            url: url.clone(),
-            content_type: content_type.to_owned(),
-            filename: url
-                .split(['?', '#'])
-                .next()
-                .unwrap_or(&url)
-                .rsplit('/')
-                .next()
-                .unwrap_or("video")
-                .to_owned(),
-            ..Default::default()
-        };
-        Some(
-            media
-                .on_click(cx.listener(move |this, _, window, cx| {
-                    cx.stop_propagation();
-                    if video && !thumbnail {
-                        let mut attachment = video_attachment.clone();
-                        if !attachment.content_type.starts_with("video/") {
-                            attachment.content_type = "video/mp4".into();
-                        }
-                        this.open_gallery(std::rc::Rc::new(vec![attachment]), 0, window, cx);
-                    } else {
-                        cx.open_url(&url);
-                    }
-                }))
-                .into_any_element(),
-        )
+        media.cursor_pointer().on_click(cx.listener(move |this, _, window, cx| {
+            cx.stop_propagation();
+            this.open_gallery(items.clone(), index, window, cx);
+        })).into_any_element()
     }
 
     fn message_component_button(
@@ -536,7 +520,7 @@ impl HomeView {
         compact: bool,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let style = node["style"].as_u64().unwrap_or(2);
+        let style = crate::wire::uint(&node["style"]).unwrap_or(2);
         let disabled =
             self.message_ui.read_only || node["disabled"] == true || self.message_ui.components.pending.contains(&key);
         let color = match style {
@@ -565,6 +549,7 @@ impl HomeView {
             .and_then(|url| self.images.get(&url, 20, cx));
         div()
             .id(SharedString::from(key.clone()))
+            .debug_selector({ let key = key.clone(); move || format!("message-component-button-{key}") })
             .min_w_0()
             .max_w_full()
             .min_h(px(if compact { 28.0 } else { 32.0 }))
@@ -613,8 +598,11 @@ impl HomeView {
                         move |api| {
                             crate::rest::components::app::message::message_components::press_button(&api, &target)
                         },
-                        move |this, _, cx| {
+                        move |this, result, cx| {
                             this.message_ui.components.pending.remove(&pending);
+                            if let Err(error) = result {
+                                this.interaction_failure(&error, cx);
+                            }
                             cx.notify();
                         },
                         cx,
