@@ -221,6 +221,10 @@ pub struct SearchMessageEmbeds {
     pub thumbnail: Option<SearchMessageEmbedsThumbnail>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub footer: Option<SearchMessageEmbedsFooter>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub author: Option<crate::rest::message::ApiMessageItemEmbedsAuthor>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fields: Option<Vec<crate::rest::message::ApiMessageItemEmbedsFields>>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",

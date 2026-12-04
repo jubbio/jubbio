@@ -1,4 +1,5 @@
 //! Shared DM/guild search, using the same filters and pagination as SearchPanel.tsx.
+mod panel;
 mod suggestions;
 #[cfg(test)]
 mod ui_tests;
@@ -16,13 +17,17 @@ pub(crate) struct SearchState {
     pub search: Option<Fetch<SearchResults>>,
     pub search_list: ListState,
     pub search_generation: u64,
-    pub search_pinned: bool,
-    pub search_bot: bool,
-    pub search_has: Option<SearchParamsHas>,
     pub scope: Option<(Option<String>, String)>,
+    pub loading: bool,
     pub loading_more: bool,
+    error: Option<String>,
+    filters_open: bool,
+    submitted: bool,
+    calendar_month: Option<(i32, u32)>,
+    query_task: Option<gpui::Task<()>>,
     pub suggestion_index: usize,
     pub active_result: Option<usize>,
+    selected_filters: Vec<suggestions::SelectedSearchFilter>,
     member_search: Option<(String, Option<Vec<crate::rest::guilds::GuildMemberListItem>>)>,
     member_search_task: Option<gpui::Task<()>>,
     raw_search: bool,
@@ -30,11 +35,15 @@ pub(crate) struct SearchState {
 
 pub(crate) struct SearchResults {
     pub total_count: i64,
-    pub messages: Vec<SearchMessage>,
+    pub messages: Vec<SearchResultItem>,
     pub next_offset: Option<usize>,
 }
 
 impl SearchResults {
+    pub(crate) fn list_count(&self) -> usize {
+        self.messages.len() + usize::from(self.next_offset.is_some())
+    }
+
     pub fn from_page(page: SearchResponse) -> Self {
         let mut results = Self {
             total_count: 0,
@@ -52,34 +61,31 @@ impl SearchResults {
         self.next_offset = (received > 0 && offset < usize::try_from(page.total_count).unwrap_or_default())
             .then_some(offset);
 
-        // Deduplicate IDs without retaining or cloning the page's surrounding message context.
-        let new_rows: Vec<_> = {
-            let mut seen: HashSet<_> = self.messages.iter().map(|message| message.id.as_str()).collect();
-            page.messages.iter().map(|row| seen.insert(row.message.id.as_str())).collect()
-        };
-        self.messages.extend(
-            page.messages.into_iter().zip(new_rows)
-                .filter_map(|(row, new)| new.then_some(row.message)),
-        );
+        let mut seen: HashSet<_> = self.messages.iter().map(|row| row.message.id.clone()).collect();
+        self.messages.extend(page.messages.into_iter().filter(|row| seen.insert(row.message.id.clone())));
     }
 }
 
 impl SearchState {
     pub fn new(cx: &mut Context<HomeView>) -> Self {
-        let input = cx.new(|cx| TextInput::new(crate::i18n::tr("search.placeholder"), false, cx));
+        let input = cx.new(|cx| TextInput::new(crate::i18n::tr("search.placeholder"), false, cx)
+            .with_text_size(14.0).with_placeholder_alpha(0.55));
         cx.subscribe(&input, |this, _, _: &Submit, cx| this.run_search(cx))
             .detach();
         cx.subscribe(&input, |this, _, _: &Cancel, cx| this.close_search(cx))
             .detach();
         cx.subscribe(&input, |this, _, _: &Edited, cx| {
-            this.message_search.search = None;
-            this.message_search.search_list.reset(0);
+            this.message_search.loading = false;
             this.message_search.loading_more = false;
+            this.message_search.error = None;
             this.message_search.search_generation = this.message_search.search_generation.wrapping_add(1);
             this.message_search.suggestion_index = 0;
             this.message_search.active_result = None;
             this.message_search.raw_search = false;
+            this.message_search.filters_open = false;
+            this.message_search.submitted = false;
             this.refresh_search_members(cx);
+            this.schedule_message_search(cx);
             cx.notify();
         })
         .detach();
@@ -89,17 +95,45 @@ impl SearchState {
             search: None,
             search_list: ListState::new(0, ListAlignment::Top, px(200.0)),
             search_generation: 0,
-            search_pinned: false,
-            search_bot: false,
-            search_has: None,
             scope: None,
+            loading: false,
             loading_more: false,
+            error: None,
+            filters_open: false,
+            submitted: false,
+            calendar_month: None,
+            query_task: None,
             suggestion_index: 0,
             active_result: None,
+            selected_filters: Vec::new(),
             member_search: None,
             member_search_task: None,
             raw_search: false,
         }
+    }
+
+    pub(crate) fn has_selected_filters(&self) -> bool {
+        !self.selected_filters.is_empty()
+    }
+
+    fn query_params(&self, text: &str) -> SearchParams {
+        let mut params = if self.raw_search {
+            SearchParams { content: (!text.is_empty()).then(|| text.to_owned()), ..Default::default() }
+        } else {
+            parse_query(text)
+        };
+        let selected = self.selected_filters.iter()
+            .map(|filter| filter.value.as_str()).collect::<Vec<_>>().join(" ");
+        let selected = parse_query(&selected);
+        params.author_id = selected.author_id.or(params.author_id);
+        params.mentions = selected.mentions.or(params.mentions);
+        params.channel_id = selected.channel_id.or(params.channel_id);
+        params.before = selected.before.or(params.before);
+        params.after = selected.after.or(params.after);
+        params.pinned = selected.pinned.or(params.pinned);
+        params.from_bot = selected.from_bot.or(params.from_bot);
+        params.has = selected.has.or(params.has);
+        params
     }
 }
 
@@ -195,6 +229,7 @@ impl HomeView {
     pub(crate) fn close_search(&mut self, cx: &mut Context<Self>) {
         self.message_search.search_open = false;
         self.message_search.active_result = None;
+        self.message_search.query_task = None;
         cx.notify();
     }
 
@@ -205,7 +240,30 @@ impl HomeView {
         self.open_message_destination(guild, channel.to_owned(), Some(message.to_owned()), cx);
     }
     pub(crate) fn run_search(&mut self, cx: &mut Context<Self>) {
+        self.message_search.query_task = None;
+        self.message_search.filters_open = false;
+        self.message_search.submitted = true;
         self.execute_message_search(false, cx);
+    }
+
+    fn schedule_message_search(&mut self, cx: &mut Context<Self>) {
+        self.message_search.query_task = None;
+        let input = self.message_search.search_input.read(cx).text().trim();
+        if filter_prefix(input).is_some() || partial_filter_prefix(input) {
+            return;
+        }
+        if input.is_empty() && !self.message_search.has_selected_filters() {
+            self.run_search(cx);
+            return;
+        }
+        self.message_search.query_task = Some(cx.spawn(async |this, cx| {
+            cx.background_executor().timer(std::time::Duration::from_millis(400)).await;
+            let _ = this.update(cx, |view, cx| {
+                if view.search_visible() {
+                    view.run_search(cx);
+                }
+            });
+        }));
     }
     pub(crate) fn search_more(&mut self, cx: &mut Context<Self>) {
         self.execute_message_search(true, cx);
@@ -242,26 +300,17 @@ impl HomeView {
     fn execute_message_search(&mut self, more: bool, cx: &mut Context<Self>) {
         let Some(scope) = self.open_scope() else { return };
         let text = self.message_search.search_input.read(cx).text().trim().to_owned();
-        let mut params = if self.message_search.raw_search {
-            SearchParams { content: Some(text.clone()), ..Default::default() }
-        } else {
-            parse_query(&text)
-        };
+        let mut params = self.message_search.query_params(&text);
         let state = &mut self.message_search;
-        if more && state.loading_more {
+        if more && (state.loading || state.query_task.is_some()) {
             return;
         }
-        if state.search_pinned {
-            params.pinned = Some(true);
-        }
-        if state.search_bot {
-            params.from_bot = Some(true);
-        }
-        if state.search_has.is_some() {
-            params.has = state.search_has.clone();
-        }
-        if text.is_empty() && params.pinned.is_none() && params.from_bot.is_none() && params.has.is_none() {
+        if text.is_empty() && !state.has_selected_filters() {
             state.search = None;
+            state.error = None;
+            state.loading = false;
+            state.loading_more = false;
+            state.active_result = None;
             state.search_list.reset(0);
             state.search_generation = state.search_generation.wrapping_add(1);
             cx.notify();
@@ -279,11 +328,14 @@ impl HomeView {
         };
         params.offset = Some(offset as i64);
         params.limit = Some(25);
+        state.error = None;
+        state.loading = true;
         state.loading_more = more;
         if !more {
-            state.search = Some(Fetch::Loading);
             state.active_result = None;
-            state.search_list.reset(0);
+            if !matches!(state.search, Some(Fetch::Ready(_))) {
+                state.search = Some(Fetch::Loading);
+            }
         }
         state.search_generation = state.search_generation.wrapping_add(1);
         state.scope = Some(scope.clone());
@@ -318,32 +370,34 @@ impl HomeView {
                     return;
                 }
                 let state = &mut this.message_search;
+                state.loading = false;
                 state.loading_more = false;
                 match result {
                     Ok(response) if more => {
                         if let Some(Fetch::Ready(previous)) = &mut state.search {
                             let old_count = previous.messages.len();
+                            let old_list_count = previous.list_count();
                             previous.append(response);
-                            let added = previous.messages.len() - old_count;
-                            if added > 0 {
-                                state.search_list.splice(old_count..old_count, added);
-                            }
+                            state.search_list.splice(old_count..old_list_count, previous.list_count() - old_count);
                         }
                     }
                     Ok(response) => {
                         let response = SearchResults::from_page(response);
-                        state.search_list.reset(response.messages.len());
+                        state.search_list.reset(response.list_count());
                         state.search = Some(Fetch::Ready(response));
                     }
-                    Err(error) if !more => {
+                    Err(error) => {
                         let message = if error.message.trim().is_empty() {
                             crate::i18n::tr("search.error").to_owned()
                         } else {
                             error.message
                         };
-                        state.search = Some(Fetch::Failed(message));
+                        if matches!(state.search, Some(Fetch::Ready(_))) {
+                            state.error = Some(message);
+                        } else {
+                            state.search = Some(Fetch::Failed(message));
+                        }
                     }
-                    Err(_) => {}
                 }
                 cx.notify();
             },
@@ -351,31 +405,41 @@ impl HomeView {
         );
         cx.notify();
     }
-    pub(crate) fn toggle_search_pinned(&mut self, cx: &mut Context<Self>) {
-        self.message_search.search_pinned = !self.message_search.search_pinned;
-        self.run_search(cx);
-    }
-    pub(crate) fn toggle_search_bot(&mut self, cx: &mut Context<Self>) {
-        self.message_search.search_bot = !self.message_search.search_bot;
-        self.run_search(cx);
-    }
-    pub(crate) fn set_search_has(&mut self, kind: SearchParamsHas, cx: &mut Context<Self>) {
-        self.message_search.search_has = if self.message_search.search_has.as_ref() == Some(&kind) {
-            None
-        } else {
-            Some(kind)
-        };
-        self.run_search(cx);
-    }
+}
+
+const FILTER_PREFIXES: [(&str, &str); 8] = [
+        ("from", "search.prefixFrom"), ("mentions", "search.prefixMentions"),
+        ("in", "search.prefixChannel"), ("has", "search.prefixHas"),
+        ("before", "search.prefixBefore"), ("after", "search.prefixAfter"),
+        ("pinned", "search.prefixPinned"), ("bot", "search.prefixBot"),
+];
+
+fn active_filter(text: &str) -> Option<(&'static str, usize, &str)> {
+    text.match_indices(':').rev().find_map(|(colon, _)| {
+        let start = text[..colon].rfind(char::is_whitespace).map_or(0, |space| {
+            space + text[space..].chars().next().map_or(0, char::len_utf8)
+        });
+        let prefix = text[start..colon].to_lowercase();
+        FILTER_PREFIXES.iter().find_map(|&(key, label)| {
+            (prefix == key || prefix == crate::i18n::tr(label).trim_end_matches(':').to_lowercase())
+                .then(|| (key, start, text[colon + 1..].trim()))
+        })
+    })
+}
+
+fn filter_prefix(text: &str) -> Option<&'static str> {
+    active_filter(text).map(|(key, _, _)| key)
+}
+
+fn partial_filter_prefix(text: &str) -> bool {
+    let text = text.trim().to_lowercase();
+    !text.is_empty() && FILTER_PREFIXES.iter().any(|&(key, label)| {
+        key.starts_with(&text) || crate::i18n::tr(label).to_lowercase().starts_with(&text)
+    })
 }
 
 fn member_filter(text: &str) -> Option<(&str, &str)> {
-    let token = text.rsplit_once(' ').map_or(text, |(_, tail)| tail);
-    let (prefix, value) = token.split_once(':')?;
-    let matches = [("from", "search.prefixFrom"), ("mentions", "search.prefixMentions")].into_iter()
-        .any(|(plain, key)| prefix.eq_ignore_ascii_case(plain)
-            || prefix.eq_ignore_ascii_case(crate::i18n::tr(key).trim_end_matches(':')));
-    matches.then_some((prefix, value.trim()))
+    active_filter(text).and_then(|(kind, _, query)| matches!(kind, "from" | "mentions").then_some((kind, query)))
 }
 
 fn same_search_scope(left: Option<&(Option<String>, String)>, right: Option<&(Option<String>, String)>) -> bool {
@@ -411,7 +475,7 @@ mod tests {
         results.append(response(&["3", "4", "4", "5"], 8));
         list.splice(old_count..old_count, results.messages.len() - old_count);
         assert_eq!(
-            results.messages.iter().map(|message| message.id.as_str()).collect::<Vec<_>>(),
+            results.messages.iter().map(|row| row.message.id.as_str()).collect::<Vec<_>>(),
             ["1", "2", "3", "4", "5"]
         );
         assert_eq!(results.total_count, 8);

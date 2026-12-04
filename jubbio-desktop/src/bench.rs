@@ -279,13 +279,29 @@ impl HomeView {
                         created_at: "2026-11-28T12:30:00Z".into(),
                         ..Default::default()
                     },
-                    ..Default::default()
+                    before: vec![SearchMessage {
+                        id: format!("before-{index}"),
+                        channel_id: "qa-lobby".into(),
+                        author: SearchMessageAuthor { id: 11, username: "Atlas".into(), ..Default::default() },
+                        content: "Önceki mesaj".into(),
+                        created_at: "2026-11-28T12:29:00Z".into(),
+                        ..Default::default()
+                    }],
+                    after: vec![SearchMessage {
+                        id: format!("after-{index}"),
+                        channel_id: "qa-lobby".into(),
+                        author: SearchMessageAuthor { id: 12, username: "Nova".into(), ..Default::default() },
+                        content: "Sonraki mesaj".into(),
+                        created_at: "2026-11-28T12:31:00Z".into(),
+                        ..Default::default()
+                    }],
                 })
                 .collect();
-            state.search_list.reset(messages.len());
-            state.search = Some(Fetch::Ready(crate::chat::search::SearchResults::from_page(
+            let results = crate::chat::search::SearchResults::from_page(
                 SearchResponse { total_count: 275, messages },
-            )));
+            );
+            state.search_list.reset(results.list_count());
+            state.search = Some(Fetch::Ready(results));
         }
     }
 

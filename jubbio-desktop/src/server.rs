@@ -19,7 +19,7 @@ pub(crate) use header::mute_state;
 mod not_in_list;
 pub(crate) mod sidebar;
 
-const CHANNEL_SIDE_PANEL_WIDTH: f32 = 288.0;
+pub(crate) const CHANNEL_SIDE_PANEL_WIDTH: f32 = 288.0;
 
 /// Global channels (category "0") first and without a header, then the categories by fractional
 /// position (`category_position` when one has none), channels by fractional position, then id.
@@ -630,497 +630,6 @@ impl HomeView {
             .into_any_element()
     }
 
-    /// The right-docked message search panel (React `SearchPanel` sidebar, first slice: plain
-    /// content search). ~380px wide, bordered on the left, with a query input + close button on
-    /// top, a result count, and the result list / loading / empty / hint states below.
-    pub(crate) fn search_panel(&mut self, cx: &mut Context<Self>) -> AnyElement {
-        let input = Some(self.message_search.search_input.clone());
-        let list_state = self.message_search.search_list.clone();
-
-        // ---- top bar: magnifer + input + close ----
-        let focus_input = input.clone();
-        let search_row = div()
-            .id("search-input-box")
-            .flex_1()
-            .min_w_0()
-            .min_h(px(42.0)).py(px(6.0))
-            .px(px(10.0))
-            .flex()
-            .items_center()
-            .gap(px(6.0))
-            .rounded(px(8.0))
-            .bg(crate::theme::alpha(Theme::surface_inset(), 0.4))
-            .border_1()
-            .border_color(Theme::border_subtle())
-            .when_some(focus_input, |d, input| {
-                d.on_mouse_down(gpui::MouseButton::Left, move |_, window, cx| input.read(cx).focus(window))
-            })
-            .child(crate::ui::icon(
-                "icons/solar-magnifer-bold-duotone.svg",
-                16.0,
-                Theme::text_muted(),
-            ))
-            .children(input.map(|input| {
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .text_size(px(13.0))
-                    .text_color(Theme::text_secondary())
-                    .child(input)
-            }));
-
-        let close = div()
-            .id("search-close-button")
-            .size(px(30.0))
-            .flex_none()
-            .flex()
-            .items_center()
-            .justify_center()
-            .rounded(px(6.0))
-            .cursor_pointer()
-            .hover(|s| s.bg(Theme::interactive_hover()))
-            .child(crate::ui::icon("icons/lucide-x.svg", 16.0, Theme::text_tertiary()))
-            .on_click(cx.listener(|this, _, _, cx| this.close_search(cx)));
-
-        let header = div()
-            .flex_none()
-            .px(px(12.0))
-            .py(px(10.0))
-            .flex()
-            .items_center()
-            .gap(px(8.0))
-            .border_b_1()
-            .border_color(Theme::border_default())
-            .child(search_row)
-            .child(close);
-
-        // ---- filter chips row (React `SearchPanel` FILTER_DEFS pinned/bot + HAS_DEFS) ----
-        let filters = if self.message_search.search.is_none(){self.search_suggestions(cx)}else{self.search_filters(cx)};
-
-        // ---- result count line (React `search.resultCount`) ----
-        let count_line = match self.message_search.search.as_ref() {
-            Some(Fetch::Ready(response)) => Some(crate::i18n::format(
-                "search.resultCount",
-                &[("count", &response.total_count.to_string())],
-            )),
-            _ => None,
-        };
-        let count = count_line.map(|label| {
-            div()
-                .flex_none()
-                .px(px(14.0))
-                .py(px(8.0))
-                .text_size(px(11.0))
-                .font(crate::theme::inter(FontWeight::MEDIUM))
-                .text_color(Theme::text_muted())
-                .child(SharedString::from(label))
-        });
-
-        // ---- body: hint / loading / failed / empty / results ----
-        let has_results = matches!(&self.message_search.search, Some(Fetch::Ready(response)) if !response.messages.is_empty());
-        let body = match &self.message_search.search {
-            Some(Fetch::Loading) => self.search_loading(),
-            Some(Fetch::Failed(error)) => self.search_message(error.clone()),
-            Some(Fetch::Ready(response)) if response.messages.is_empty() => self.search_empty(),
-            Some(Fetch::Ready(_)) => self.search_results(list_state, cx),
-            _ => div().into_any_element(),
-        };
-
-        let content = div()
-            .id("search-results-list")
-            .flex_1()
-            .min_h(px(0.0))
-            .flex()
-            .flex_col()
-            .when(!has_results, |content| content.p(px(8.0)))
-            .child(body);
-
-        let more = matches!(&self.message_search.search, Some(Fetch::Ready(response)) if response.next_offset.is_some());
-        let panel = div()
-            .id("message-search-panel")
-            .debug_selector(|| "message-search-panel".into())
-            .flex_1()
-            .min_h_0()
-            .flex()
-            .flex_col()
-            .rounded(px(8.0))
-            .border_1()
-            .border_color(crate::theme::alpha(Theme::border_strong(), 0.4))
-            .bg(Theme::surface_raised())
-            .overflow_hidden()
-            .child(header)
-            .child(filters)
-            .children(count)
-            .child(content)
-            .when(more, |panel| {
-                panel.child(
-                    div()
-                        .id("search-load-more")
-                        .flex_none()
-                        .py(px(10.0))
-                        .text_center()
-                        .text_size(px(12.0))
-                        .text_color(Theme::text_link())
-                        .cursor_pointer()
-                        .child(crate::i18n::tr("search.loadMore"))
-                        .on_click(cx.listener(|this, _, _, cx| this.search_more(cx))),
-                )
-            })
-            .child(
-                div()
-                    .flex_none()
-                    .px(px(14.0))
-                    .py(px(8.0))
-                    .border_t_1()
-                    .border_color(Theme::border_subtle())
-                    .text_size(px(10.0))
-                    .text_color(Theme::text_muted())
-                    .child(format!(
-                        "↑↓ {}   ↵ {}   esc {}",
-                        crate::i18n::tr("search.navigate"),
-                        crate::i18n::tr("search.select"),
-                        crate::i18n::tr("search.closeKey")
-                    )),
-            );
-        div().w(px(if self.open_scope().is_some_and(|s|s.0.is_none()){320.0}else{CHANNEL_SIDE_PANEL_WIDTH})).h_full().flex_none().min_h_0().py(px(12.0)).pr(px(12.0)).flex().flex_col().child(panel).into_any_element()
-    }
-
-    /// The selectable filter chips row under the search input (React `SearchPanel` FILTER_DEFS
-    /// `pinned`/`bot` toggles + HAS_DEFS attachment kinds). Each chip toggles a `SearchParams`
-    /// field and re-runs the current query. An active chip uses the accent-subtle surface + accent
-    /// text, matching the search-trigger button's active state.
-    fn search_filters(&self, cx: &mut Context<Self>) -> AnyElement {
-        use crate::rest::search::SearchParamsHas;
-        let (pinned, bot, has) = (self.message_search.search_pinned, self.message_search.search_bot, self.message_search.search_has.clone());
-
-        let pinned_chip = self.search_filter_chip(
-            "search-filter-pinned",
-            "icons/solar-pin-bold-duotone.svg",
-            crate::i18n::tr("search.hintPinned").to_owned(),
-            pinned,
-            cx.listener(|this, _, _, cx| this.toggle_search_pinned(cx)),
-        );
-        let bot_chip = self.search_filter_chip(
-            "search-filter-bot",
-            "icons/solar-ghost-bold-duotone.svg",
-            crate::i18n::tr("search.hintBot").to_owned(),
-            bot,
-            cx.listener(|this, _, _, cx| this.toggle_search_bot(cx)),
-        );
-
-        // Attachment-kind chips (React HAS_DEFS: file/image/video/link/embed), single-select.
-        let has_defs: [(&'static str, &'static str, &'static str, SearchParamsHas); 5] = [
-            ("search-filter-has-file", "icons/solar-file-text-bold-duotone.svg", "search.hasFile", SearchParamsHas::File),
-            ("search-filter-has-image", "icons/lucide-image.svg", "search.hasImage", SearchParamsHas::Image),
-            ("search-filter-has-video", "icons/solar-videocamera-record-bold-duotone.svg", "search.hasVideo", SearchParamsHas::Video),
-            ("search-filter-has-link", "icons/solar-global-bold-duotone.svg", "search.hasLink", SearchParamsHas::Link),
-            ("search-filter-has-embed", "icons/solar-link-bold-duotone.svg", "search.hasEmbed", SearchParamsHas::Embed),
-        ];
-
-        let mut row = div()
-            .flex_none()
-            .px(px(12.0))
-            .py(px(8.0))
-            .flex()
-            .flex_wrap()
-            .gap(px(6.0))
-            .border_b_1()
-            .border_color(Theme::border_subtle())
-            .child(pinned_chip)
-            .child(bot_chip);
-
-        for (id, icon, key, kind) in has_defs {
-            let active = has.as_ref() == Some(&kind);
-            let chip = self.search_filter_chip(
-                id,
-                icon,
-                crate::i18n::tr(key).to_owned(),
-                active,
-                cx.listener(move |this, _, _, cx| this.set_search_has(kind.clone(), cx)),
-            );
-            row = row.child(chip);
-        }
-
-        row.into_any_element()
-    }
-
-    /// One filter chip: icon + label, accent-subtle surface + accent text when active, hover tint
-    /// otherwise (matching `search_trigger`).
-    fn search_filter_chip(
-        &self,
-        id: &'static str,
-        icon: &'static str,
-        label: String,
-        active: bool,
-        on_click: impl Fn(&gpui::ClickEvent, &mut gpui::Window, &mut gpui::App) + 'static,
-    ) -> AnyElement {
-        let text_color = if active { Theme::accent_primary_text() } else { Theme::text_tertiary() };
-        div()
-            .id(id)
-            .h(px(26.0))
-            .px(px(8.0))
-            .flex()
-            .flex_none()
-            .items_center()
-            .gap(px(5.0))
-            .rounded(px(6.0))
-            .cursor_pointer()
-            .border_1()
-            .border_color(if active { Theme::accent_subtle() } else { Theme::border_subtle() })
-            .when(active, |b| b.bg(Theme::accent_subtle()))
-            .when(!active, |b| b.hover(|s| s.bg(Theme::interactive_hover())))
-            .child(crate::ui::icon(icon, 14.0, text_color))
-            .child(
-                div()
-                    .text_size(px(11.0))
-                    .font(crate::theme::inter(FontWeight::MEDIUM))
-                    .text_color(text_color)
-                    .child(SharedString::from(label)),
-            )
-            .on_click(on_click)
-            .into_any_element()
-    }
-
-    /// Centered loading spinner (React loading branch).
-    fn search_loading(&self) -> AnyElement {
-        div()
-            .flex()
-            .items_center()
-            .justify_center()
-            .py(px(48.0))
-            .child(crate::ui::spinner("search-spinner", 24.0, Theme::accent_primary()))
-            .into_any_element()
-    }
-
-    /// A plain error row.
-    fn search_message(&self, text: String) -> AnyElement {
-        div()
-            .px(px(12.0))
-            .py(px(24.0))
-            .text_size(px(13.0))
-            .text_color(Theme::danger())
-            .child(SharedString::from(text))
-            .into_any_element()
-    }
-
-
-    /// Empty state when a query returned no results (React `search.noResults`).
-    fn search_empty(&self) -> AnyElement {
-        let title = crate::i18n::tr("search.noResults");
-        let desc = crate::i18n::tr("search.noResultsHint");
-        self.search_placeholder("icons/solar-magnifer-bold-duotone.svg", title.to_owned(), desc.to_owned())
-    }
-
-    /// Shared centered icon + title + description placeholder.
-    fn search_placeholder(&self, icon: &'static str, title: String, desc: String) -> AnyElement {
-        div()
-            .flex()
-            .flex_col()
-            .items_center()
-            .justify_center()
-            .py(px(40.0))
-            .px(px(24.0))
-            .child(
-                div()
-                    .size(px(56.0))
-                    .flex_none()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .mb(px(12.0))
-                    .rounded(px(16.0))
-                    .bg(crate::theme::alpha(Theme::surface_overlay(), 0.6))
-                    .child(crate::ui::icon(icon, 28.0, Theme::text_muted())),
-            )
-            .child(
-                div()
-                    .mb(px(4.0))
-                    .text_size(px(14.0))
-                    .font(crate::theme::inter(FontWeight::MEDIUM))
-                    .text_color(Theme::text_secondary())
-                    .child(SharedString::from(title)),
-            )
-            .child(
-                div()
-                    .max_w(px(240.0))
-                    .text_size(px(12.0))
-                    .text_color(Theme::text_muted())
-                    .text_center()
-                    .child(SharedString::from(desc)),
-            )
-            .into_any_element()
-    }
-
-    fn search_results(
-        &self,
-        state: gpui::ListState,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let view = cx.entity();
-        let list = gpui::list(state.clone(), move |index, _, cx| {
-            view.update(cx, |view, cx| {
-                let Some(Fetch::Ready(results)) = &view.message_search.search else {
-                    return div().into_any_element();
-                };
-                let Some(message) = results.messages.get(index).cloned() else {
-                    return div().into_any_element();
-                };
-                div()
-                    .when(index != 0, |row| row.pt(px(6.0)))
-                    .child(view.search_row(message, view.message_search.active_result == Some(index), cx))
-                    .into_any_element()
-            })
-        })
-        .flex_1()
-        .p(px(8.0));
-        div()
-            .relative()
-            .flex_1()
-            .min_h_0()
-            .flex()
-            .flex_col()
-            .child(list)
-            .child(crate::ui::scrollbar(
-                "search-results-scrollbar",
-                crate::ui::ScrollMetrics::from_list(&state),
-                crate::ui::ScrollTarget::List(state),
-            ))
-            .into_any_element()
-    }
-
-    /// One search result row with a preview and a shortcut to the message.
-    fn search_row(&mut self, message: crate::rest::search::SearchMessage, active: bool, cx: &mut Context<Self>) -> AnyElement {
-        let author = &message.author;
-        let name = author
-            .display_name
-            .as_deref()
-            .filter(|value| !value.is_empty())
-            .map(str::to_owned)
-            .unwrap_or_else(|| {
-                if author.username.is_empty() {
-                    crate::i18n::tr("server.unknown").to_owned()
-                } else {
-                    author.username.clone()
-                }
-            });
-        let avatar_url = author.avatar_url.clone();
-        let time = chrono::DateTime::parse_from_rfc3339(&message.created_at)
-            .map(|value| crate::dates::date_time(&value.with_timezone(&chrono::Local), crate::dates::DateStyle::Short))
-            .unwrap_or_default();
-        let jump_id = message.id.clone();
-        let jump_channel=message.channel_id.clone();
-        let forwarded = message.forwarded_from.as_ref();
-        let text = if message.content.is_empty() {
-            forwarded.and_then(|message| message.content.as_deref()).unwrap_or_default()
-        } else {
-            &message.content
-        };
-        let content = truncate_chars(text, 280);
-        let has_content = !content.is_empty();
-        let attachments = message.attachments.as_deref()
-            .or_else(|| forwarded.and_then(|message| message.attachments.as_deref()))
-            .unwrap_or_default();
-        let has_embed = message.embeds.as_ref().is_some_and(|embeds| !embeds.is_empty());
-        let type_label = match message.r#type.as_str() {
-            "poll" => Some(crate::i18n::tr("search.poll")),
-            "forward" => Some(crate::i18n::tr("search.forwarded")),
-            _ => None,
-        };
-        let avatar = self.avatar(avatar_url.as_deref(), &name, 32.0, 13.0, cx);
-        let row_id = SharedString::from(format!("search-row-{}", message.id));
-
-        let (images, files): (Vec<_>, Vec<_>) = attachments.iter().partition(|item| {
-            item.content_type.starts_with("image/") || item.content_type.starts_with("video/") && item.thumbnail_url.is_some()
-        });
-        let mut previews = div().flex().flex_wrap().items_center().gap(px(4.0));
-        for item in images.iter().take(3) {
-            let url = item.thumbnail_url.as_deref().unwrap_or(&item.url);
-            let thumbnail = reqwest::Url::parse(url).ok().filter(|url| matches!(url.scheme(), "http" | "https"))
-                .and_then(|url| self.images.get_cover(url.as_str(), 64, 44, cx));
-            let frame = div().size(px(44.0)).rounded(px(4.0)).bg(Theme::surface_inset())
-                .flex().items_center().justify_center();
-            previews = previews.child(if let Some(image) = thumbnail {
-                frame.child(crate::media::picture(image, format!("search-thumb-{}", item.id)).size_full().rounded(px(4.0)))
-            } else {
-                frame.child(crate::ui::icon("icons/solar-gallery-bold-duotone.svg", 16.0, Theme::text_muted()))
-            });
-        }
-        if images.len() > 3 {
-            previews = previews.child(div().text_size(px(11.0)).text_color(Theme::text_muted())
-                .child(crate::i18n::format("search.moreImages", &[("count", &(images.len() - 3).to_string())])));
-        }
-        let mut file_rows = div().flex().flex_col().gap(px(2.0));
-        for item in files.iter().take(2) {
-            file_rows = file_rows.child(div().flex().items_center().gap(px(4.0)).text_size(px(11.0)).text_color(Theme::text_muted())
-                .child(crate::ui::icon("icons/solar-paperclip-bold-duotone.svg", 12.0, Theme::text_muted()))
-                .child(div().min_w_0().truncate().child(item.filename.clone())));
-        }
-        if files.len() > 2 {
-            file_rows = file_rows.child(div().text_size(px(11.0)).text_color(Theme::text_muted())
-                .child(crate::i18n::format("search.moreFiles", &[("count", &(files.len() - 2).to_string())])));
-        }
-
-        let body = div()
-            .flex_1()
-            .min_w_0()
-            .flex()
-            .flex_col()
-            .gap(px(2.0))
-            .child(
-                div()
-                    .flex()
-                    .items_baseline()
-                    .gap(px(8.0))
-                    .child(
-                        div()
-                            .text_size(px(13.0))
-                            .line_height(px(18.0))
-                            .font(crate::theme::inter(FontWeight::SEMIBOLD))
-                            .text_color(Theme::text_primary())
-                            .truncate()
-                            .child(SharedString::from(name)),
-                    )
-                    .child(
-                        div()
-                            .flex_none()
-                            .text_size(px(11.0))
-                            .line_height(px(16.0))
-                            .text_color(Theme::text_muted())
-                            .child(SharedString::from(time)),
-                    ),
-            )
-            .when(has_content, |d| {
-                d.child(
-                    div()
-                        .text_size(px(13.0))
-                        .line_height(px(18.0))
-                        .text_color(Theme::text_secondary())
-                        .child(SharedString::from(content)),
-                )
-            })
-            .when_some(type_label, |row, label| row.child(div().text_size(px(11.0)).text_color(Theme::text_muted()).child(label)))
-            .when(!has_content && type_label.is_none() && (has_embed || !attachments.is_empty()), |row| {
-                row.child(div().text_size(px(12.0)).text_color(Theme::text_muted()).child(crate::i18n::tr("search.media")))
-            })
-            .when(!images.is_empty(), |row| row.child(previews))
-            .when(!files.is_empty(), |row| row.child(file_rows));
-
-        div()
-            .debug_selector(|| format!("search-result-{}", message.id))
-            .id(row_id)
-            .rounded(px(8.0))
-            .p(px(10.0))
-            .cursor_pointer()
-            .bg(crate::theme::alpha(Theme::surface_overlay(), 0.4))
-            .when(active, |row| row.bg(Theme::interactive_hover()))
-            .hover(|s| s.bg(crate::theme::alpha(Theme::surface_overlay(), 0.7)))
-            .simple_tooltip(format!("search-jump-{}", message.id), crate::i18n::tr("search.jumpToMessage"))
-            .child(div().flex().gap(px(10.0)).child(avatar).child(body))
-            .on_click(cx.listener(move |this, _, window, cx| {
-                this.open_search_result(&jump_channel, &jump_id, window, cx);
-            }))
-            .into_any_element()
-    }
 }
 
 #[cfg(test)]
@@ -1155,16 +664,6 @@ fn pins_render_rich_text_with_channel_names_from_the_current_server(cx: &mut gpu
             assert!(!view.message_ui.read_only);
         });
     });
-}
-
-/// Truncate to at most `max` chars, appending an ellipsis (React `truncateText`).
-fn truncate_chars(text: &str, max: usize) -> String {
-    if text.chars().count() <= max {
-        return text.to_owned();
-    }
-    let mut out: String = text.chars().take(max.saturating_sub(1)).collect();
-    out.push('…');
-    out
 }
 
 /// One row of the member list: a group header or a member.
@@ -1238,8 +737,34 @@ pub(crate) fn member_of(row: &Value, status: &str, color: u32) -> Member {
     }
 }
 
+fn role_color(value: &Value) -> Option<u32> {
+    crate::wire::uint(value)
+        .or_else(|| u64::from_str_radix(value.as_str()?.strip_prefix('#')?, 16).ok())
+        .filter(|color| (1..=0xffffff).contains(color))
+        .map(|color| color as u32)
+}
+
+fn member_role_color(row: &Value, catalog: &std::collections::HashMap<&str, &Value>) -> Option<u32> {
+    crate::wire::rows(&row["roles"])
+        .iter()
+        .filter_map(|reference| {
+            let id = crate::wire::id(reference.get("id").unwrap_or(reference));
+            let role = id.as_deref().and_then(|id| catalog.get(id).copied()).unwrap_or(reference);
+            let color = role_color(&role["color"])?;
+            let rank = crate::wire::uint(&role["position"]).filter(|rank| *rank > 0).unwrap_or(u64::MAX);
+            let primary = role["is_primary"].as_bool().unwrap_or(false);
+            let label = id.unwrap_or_else(|| role["name"].as_str().unwrap_or_default().to_owned());
+            Some(((rank, !primary, label), color))
+        })
+        .min_by(|(left, _), (right, _)| left.cmp(right))
+        .map(|(_, color)| color)
+        .or_else(|| role_color(&row["effective_role_color"]))
+        .or_else(|| role_color(&row["_effectiveRoleColor"]))
+}
+
 /// `presence_groups` of the members response: online members by role, then the offline ones.
-pub fn parse_members(raw: &Value) -> Vec<Line> {
+fn parse_members(raw: &Value, roles: &[(String, Value)]) -> Vec<Line> {
+    let catalog = roles.iter().map(|(id, role)| (id.as_str(), role)).collect();
     let mut lines = Vec::new();
     let mut seen = std::collections::HashSet::new();
     let mut groups: Vec<_> = raw["presence_groups"].as_array().into_iter().flatten().collect();
@@ -1252,8 +777,9 @@ pub fn parse_members(raw: &Value) -> Vec<Line> {
             if position == 0 { i64::MAX } else { position }
         });
         for role in roles {
+            let fallback = role_color(&role["role_color"]).unwrap_or_default();
             let members: Vec<_> = role["members"].as_array().into_iter().flatten()
-                .map(|row| member_of(row, status, role["role_color"].as_u64().unwrap_or(0) as u32))
+                .map(|row| member_of(row, status, member_role_color(row, &catalog).unwrap_or(fallback)))
                 .filter(|member| member.user_id > 0 && seen.insert(member.user_id)).collect();
             if members.is_empty() {
                 continue;
@@ -1270,7 +796,8 @@ pub fn parse_members(raw: &Value) -> Vec<Line> {
             );
         }
         if let Some(members) = group["members"].as_array().filter(|members| !members.is_empty()) {
-            let members: Vec<_> = members.iter().map(|member| member_of(member, status, 0))
+            let members: Vec<_> = members.iter()
+                .map(|row| member_of(row, status, member_role_color(row, &catalog).unwrap_or_default()))
                 .filter(|member| member.user_id > 0 && seen.insert(member.user_id)).collect();
             if members.is_empty() { continue; }
             let count = group["count"].as_u64().unwrap_or(members.len() as u64);
@@ -1344,6 +871,7 @@ impl HomeView {
                     .filter(|guild| guild.id == request_guild)
                 else { return };
                 let hide_offline = guild.hide_offline;
+                let roles = if result.is_ok() { this.guild_role_rows(&request_guild) } else { Vec::new() };
                 let Some(state) = this.server.as_mut().filter(|state| {
                     state.members_request == request && state.channel.as_deref() == Some(&channel)
                 }) else { return };
@@ -1355,7 +883,7 @@ impl HomeView {
                                 groups.retain(|group| group["status"] != "offline");
                             }
                         }
-                        let rows = parse_members(&raw);
+                        let rows = parse_members(&raw, &roles);
                         if cursor.is_some() {
                             if let Fetch::Ready(current) = &mut state.members {
                                 merge_member_page(current, rows);
@@ -1995,6 +1523,38 @@ mod owner_tests {
         assert!(member.owner);
         assert_eq!(member.joined_at.as_deref(), Some("2024-03-21T10:20:30Z"));
         assert_eq!(member.account_created_at.as_deref(), Some("2023-01-02T03:04:05Z"));
+    }
+
+    #[test]
+    fn offline_member_names_use_the_highest_colored_role_or_the_effective_color() {
+        let roles = vec![
+            ("10".into(), serde_json::json!({"position": 0, "color": "#112233"})),
+            ("20".into(), serde_json::json!({"position": 2, "color": "#334455"})),
+            ("30".into(), serde_json::json!({"position": 1, "color": 0})),
+        ];
+        let raw = serde_json::json!({"presence_groups":[
+            {"status":"online","roles":[{"role_name":"Mods","role_color":4478310,"members":[{"id":1}]}]},
+            {"status":"offline","members":[
+                {"id":2,"roles":["10",30,{"id":"20","color":"#ffffff"}]},
+                {"id":3,"roles":[{"id":"40","position":1,"color":"#778899"}]},
+                {"id":4,"roles":["missing"],"effective_role_color":11259375},
+                {"id":5,"roles":["30"],"_effectiveRoleColor":"#123456"},
+                {"id":6,"roles":[]},
+            ]}
+        ]});
+        let rows = super::parse_members(&raw, &roles);
+        let colors: Vec<_> = rows.iter().filter_map(|row| match row {
+            super::Line::Member(member) => Some((member.user_id, member.offline, member.color)),
+            _ => None,
+        }).collect();
+        assert_eq!(colors, [
+            (1, false, Some(0x445566)),
+            (2, true, Some(0x334455)),
+            (3, true, Some(0x778899)),
+            (4, true, Some(0xabcdef)),
+            (5, true, Some(0x123456)),
+            (6, true, None),
+        ]);
     }
 }
 

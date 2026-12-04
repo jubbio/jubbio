@@ -22,6 +22,61 @@ fn search_fixture(cx: &mut TestAppContext) -> (Entity<HomeView>, &mut VisualTest
 }
 
 #[gpui::test]
+fn selecting_a_member_applies_a_named_filter_and_clicking_the_chip_removes_it(cx: &mut TestAppContext) {
+    let (view, cx) = search_fixture(cx);
+    cx.simulate_input("from:atlas");
+    view.update(cx, |view, cx| {
+        view.message_search.member_search_task = None;
+        view.message_search.member_search = Some(("atlas".into(), Some(vec![
+            crate::rest::guilds::GuildMemberListItem {
+                user_id: 12208,
+                username: "atlas".into(),
+                display_name: Some("Atlas".into()),
+                ..Default::default()
+            },
+        ])));
+        cx.notify();
+    });
+    cx.simulate_keystrokes("enter");
+    cx.update(|window, cx| window.draw(cx).clear());
+    view.update(cx, |view, cx| {
+        let state = &view.message_search;
+        assert_eq!(state.search_input.read(cx).text(), "");
+        assert!(state.search.is_some());
+        let params = state.query_params("welcome");
+        assert_eq!(params.author_id.as_deref(), Some("12208"));
+        assert_eq!(params.content.as_deref(), Some("welcome"));
+    });
+
+    let chip = cx.debug_bounds("search-remove-from:12208").unwrap();
+    cx.simulate_click(chip.center(), Modifiers::none());
+    view.update(cx, |view, _| {
+        assert!(!view.message_search.has_selected_filters());
+        assert!(view.message_search.search.is_none());
+    });
+}
+
+#[gpui::test]
+fn result_card_contains_context_and_filters_open_without_discarding_results(cx: &mut TestAppContext) {
+    let (view, cx) = search_fixture(cx);
+    let before = cx.debug_bounds("search-preview-0-0").unwrap();
+    let hit = cx.debug_bounds("search-preview-0-1").unwrap();
+    let after = cx.debug_bounds("search-preview-0-2").unwrap();
+    assert!(before.center().y < hit.center().y && hit.center().y < after.center().y);
+
+    let toggle = cx.debug_bounds("search-filters-toggle").unwrap();
+    cx.simulate_click(toggle.center(), Modifiers::none());
+    cx.update(|window, cx| window.draw(cx).clear());
+    view.update(cx, |view, _| {
+        assert!(view.message_search.filters_open);
+        let Some(crate::home::Fetch::Ready(results)) = &view.message_search.search else {
+            panic!("opening filters discarded the search results");
+        };
+        assert_eq!(results.messages[0].message.id, "0");
+    });
+}
+
+#[gpui::test]
 fn wrapped_message_text_can_be_selected_across_lines(cx: &mut TestAppContext) {
     let (view, cx) = search_fixture(cx);
     let text = cx.debug_bounds("message-text-119-0").unwrap();
