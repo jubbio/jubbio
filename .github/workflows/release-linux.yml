@@ -1,7 +1,5 @@
 name: Build native Linux release
 
-# Not run on GitHub yet. release.yml does not wait for it: a failure here leaves the Windows and macOS release untouched
-# (and Linux without an update). If the build stops on a missing -dev package, add it to the list below.
 on:
   workflow_call:
     secrets:
@@ -53,7 +51,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            build-essential pkg-config cmake clang libclang-dev \
+            build-essential pkg-config cmake clang libclang-dev dpkg-dev rpm \
             libssl-dev libdbus-1-dev libudev-dev \
             libx11-dev libxcb1-dev libxcb-xkb-dev libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev \
             libxext-dev libxrandr-dev libxdamage-dev libxfixes-dev libxcomposite-dev libxtst-dev libxt-dev libxdo-dev \
@@ -113,6 +111,9 @@ jobs:
           mkdir -p release
           bash tools/linux/build-appimage.sh "${{ steps.version.outputs.version }}" release
 
+      - name: Build the Debian and RPM packages
+        run: bash tools/linux/build-packages.sh "${{ steps.version.outputs.version }}" release
+
       - name: Write the update feed
         run: node tools/linux/feed.cjs "${{ steps.version.outputs.version }}" release
 
@@ -137,6 +138,8 @@ jobs:
           name: release-linux
           path: |
             jubbio-desktop/release/Jubbio.AppImage
+            jubbio-desktop/release/Jubbio.deb
+            jubbio-desktop/release/Jubbio.rpm
             jubbio-desktop/release/latest-linux.yml
             jubbio-desktop/release/latest-linux.yml.sig
             jubbio-desktop/release/electron-feed-linux
