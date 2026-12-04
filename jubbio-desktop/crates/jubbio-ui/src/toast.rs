@@ -231,7 +231,7 @@ struct Entry {
 /// `toast.custom(...)`: the bare card the web uses for message and friend-request banners.
 #[derive(Clone)]
 struct CardContent {
-    render: Rc<dyn Fn() -> gpui::AnyElement>,
+    render: Rc<dyn Fn(&mut App) -> gpui::AnyElement>,
     on_click: Option<Rc<dyn Fn(&mut Window, &mut App)>>,
 }
 
@@ -310,7 +310,7 @@ impl ToastHost {
     /// (the message banner), which runs `on_click` and goes away when it is clicked.
     pub fn push_card(
         &mut self,
-        render: impl Fn() -> gpui::AnyElement + 'static,
+        render: impl Fn(&mut App) -> gpui::AnyElement + 'static,
         on_click: Option<Rc<dyn Fn(&mut Window, &mut App)>>,
         duration: Option<Duration>,
         cx: &mut Context<Self>,
@@ -551,16 +551,24 @@ impl Render for ToastHost {
                         .border_color(Theme::border_subtle())
                         .bg(Theme::surface_raised())
                         .shadow_xl()
-                        .cursor_pointer()
-                        .hover(|style| style.bg(Theme::surface_overlay()))
+                        .relative()
                         .opacity(if back { 0.0 } else { 1.0 })
-                        .child((card.render)())
-                        .on_click(cx.listener(move |this, _, window, cx| {
-                            if let Some(handler) = &handler {
-                                handler(window, cx);
-                            }
-                            this.leave(id, 0.0, cx);
-                        }))
+                        .child((card.render)(cx))
+                        .when(!entry.leaving, |card| card.child(
+                            div().id("notification-open").absolute().inset_0().block_mouse_except_scroll()
+                                .rounded(px(12.0)).cursor_pointer()
+                                .hover(|style| style.bg(crate::theme::alpha(Theme::surface_overlay(), 0.14)))
+                                .on_mouse_down(gpui::MouseButton::Left, cx.listener(move |this, event: &gpui::MouseDownEvent, _, cx| {
+                                    this.start_drag(id, f32::from(event.position.y), cx);
+                                    cx.stop_propagation();
+                                }))
+                                .on_click(cx.listener(move |this, _, window, cx| {
+                                    if let Some(handler) = &handler {
+                                        handler(window, cx);
+                                    }
+                                    this.leave(id, 0.0, cx);
+                                })),
+                        ))
                         .into_any_element()
                 }
                 None => {
@@ -584,7 +592,7 @@ impl Render for ToastHost {
                 .flex()
                 .justify_center()
                 .child(content);
-            if !entry.leaving {
+            if !entry.leaving && entry.card.is_none() {
                 card = card.occlude().on_mouse_down(
                     gpui::MouseButton::Left,
                     cx.listener(move |this, event: &gpui::MouseDownEvent, _, cx| {

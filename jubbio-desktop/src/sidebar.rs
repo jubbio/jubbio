@@ -111,16 +111,7 @@ impl HomeView {
             .justify_center()
             .border_b_1()
             .border_color(Theme::border_subtle())
-            .child(img("icons/jubbio-logo.svg").w(px(28.0)).h(px(28.0)).flex_none())
-            .child(
-                div()
-                    .ml(px(-4.0))
-                    .pt(px(4.0))
-                    .text_size(px(25.0))
-                    .font(crate::theme::inter(FontWeight::SEMIBOLD))
-                    .text_color(Theme::text_primary())
-                    .child("ubbio"),
-            )
+            .child(jubbio_ui::jubbio_wordmark())
             .into_any_element()
     }
 

@@ -466,23 +466,34 @@ impl HomeView {
     /// Focused messages use the in-app banner. Background messages use the desktop notification window.
     pub(crate) fn message_banner(
         &mut self,
-        message_id: &str,
+        message: &crate::app_api::Message,
         display_name: String,
         username: String,
-        content: String,
         server_name: Option<String>,
         avatar_url: Option<String>,
         target: (Option<String>, String),
         cx: &mut Context<Self>,
     ) {
         let name = if display_name.is_empty() { &username } else { &display_name };
+        let content: String = message.content.replace(['\n', '\r'], " ").chars().take(140).collect();
         if let Some(data) = self.data() {
             let history_title = server_name.as_ref().map_or_else(|| name.clone(), |server| format!("{server} · {name}"));
-            crate::os::notifications::message_history(data.me.id, message_id, &target, &history_title, &content);
+            crate::os::notifications::message_history(data.me.id, &message.id, &target, &history_title, &content);
             if crate::os::notifications::sound_enabled(&data.me.settings, self.status) {
                 crate::voice::sfx::notification(50.0);
             }
         }
+        let home = cx.weak_entity();
+        let generation = self.realtime.generation;
+        let message = message.clone();
+        let preview = move |cx: &mut gpui::App| {
+            home.update(cx, |home, cx| {
+                if home.realtime.generation != generation {
+                    return gpui::div().into_any_element();
+                }
+                home.message_preview_body(&message, cx)
+            }).unwrap_or_else(|_| gpui::div().into_any_element())
+        };
         let avatar = avatar_url.as_deref().and_then(|url| self.images.get(url, 36, cx));
         if !self.auth.window_active {
             let name = if display_name.is_empty() { username } else { display_name };
@@ -502,7 +513,7 @@ impl HomeView {
                 }).to_owned(),
             };
             self.desktop_notification(
-                jubbio_ui::DesktopNotification::new(name, content, context).avatar_opt(avatar),
+                jubbio_ui::DesktopNotification::new(name, content, context).avatar_opt(avatar).preview(preview),
                 Some(target),
                 cx,
             );
@@ -511,9 +522,9 @@ impl HomeView {
         let host = self.toast_host(cx);
         host.update(cx, |host, cx| {
             host.push_card(
-                move || {
+                move |cx| {
                     let mut banner = jubbio_ui::MessageNotificationToast::new(display_name.clone(), username.clone(), content.clone())
-                        .avatar_opt(avatar.clone());
+                        .avatar_opt(avatar.clone()).preview(preview(cx));
                     if let Some(server) = &server_name {
                         banner = banner.server_name(server.clone());
                     }

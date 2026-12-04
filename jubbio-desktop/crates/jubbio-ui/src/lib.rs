@@ -107,6 +107,8 @@ pub use update_card::update_card;
 pub use release_notes::{ReleaseItem, ReleaseKind, ReleaseLabels, ReleaseList, ReleaseRow, ReleaseTimeline};
 pub use avatar::Avatar;
 pub use badge::{Badge, BadgeVariant};
+mod brand;
+pub use brand::jubbio_wordmark;
 pub use button::{Button, ButtonSize, ButtonVariant, IconButton};
 pub use calendar::{month_grid, Calendar, CalendarCell, CalendarDate, days_in_month, weekday_monday};
 pub use otp::{OtpEditor, OtpInput};

@@ -595,12 +595,6 @@ impl HomeView {
                                 .as_ref()
                                 .and_then(|author| author.display_name.clone().or_else(|| Some(author.username.clone())))
                                 .unwrap_or_else(|| "Jubbio".into());
-                            let body: String = message
-                                .content
-                                .replace(['\n', '\r'], " ")
-                                .chars()
-                                .take(140)
-                                .collect();
                             let server = guild.as_ref().and_then(|guild| {
                                 self.data().and_then(|data| data.guilds.iter().find(|item| &item.id == guild)).map(|item| item.name.clone())
                             });
@@ -609,7 +603,7 @@ impl HomeView {
                                 .as_ref()
                                 .map(|author| (author.username.clone(), author.avatar_url.clone()))
                                 .unwrap_or_default();
-                            self.message_banner(&created.message_id, author, username, body, server, avatar, (guild, channel.clone()), cx);
+                            self.message_banner(&message, author, username, server, avatar, (guild, channel.clone()), cx);
                         }
                     }
                     let mut appended = false;

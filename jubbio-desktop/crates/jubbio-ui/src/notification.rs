@@ -199,12 +199,13 @@ impl RenderOnce for NotificationContainer {
     }
 }
 
-/// `MessageNotificationToast`: avatar, server line, sender and one-line preview.
+/// `MessageNotificationToast`: avatar, server line, sender and message preview.
 #[derive(IntoElement)]
 pub struct MessageNotificationToast {
     display_name: SharedString,
     username: SharedString,
     content: SharedString,
+    preview: Option<gpui::AnyElement>,
     server_name: Option<SharedString>,
     avatar: Option<ImageSource>,
 }
@@ -219,6 +220,7 @@ impl MessageNotificationToast {
             display_name: display_name.into(),
             username: username.into(),
             content: content.into(),
+            preview: None,
             server_name: None,
             avatar: None,
         }
@@ -226,6 +228,11 @@ impl MessageNotificationToast {
 
     pub fn server_name(mut self, server: impl Into<SharedString>) -> Self {
         self.server_name = Some(server.into());
+        self
+    }
+
+    pub fn preview(mut self, content: gpui::AnyElement) -> Self {
+        self.preview = Some(content);
         self
     }
 
@@ -300,13 +307,13 @@ impl RenderOnce for MessageNotificationToast {
                             .truncate()
                             .child(name),
                     )
-                    .child(
-                        div()
-                            .text_px(12.0)
-                            .text_color(Theme::text_tertiary())
-                            .truncate()
-                            .child(self.content),
-                    ),
+                    .child(if let Some(preview) = self.preview {
+                        div().id("notification-message-preview").w_full().min_w_0().max_h(px(176.0))
+                            .overflow_x_hidden().overflow_y_scroll()
+                            .text_color(Theme::text_secondary()).child(preview).into_any_element()
+                    } else {
+                        div().text_px(12.0).text_color(Theme::text_tertiary()).truncate().child(self.content).into_any_element()
+                    }),
             )
     }
 }

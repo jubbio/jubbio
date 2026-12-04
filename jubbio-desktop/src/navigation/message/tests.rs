@@ -245,6 +245,70 @@ fn dm_sidebar_fixture<'a>(cx: &'a mut TestAppContext, server: &MockServer) -> (E
 }
 
 #[gpui::test]
+fn closing_the_active_dm_returns_to_friends_with_the_dashboard_disabled(cx: &mut TestAppContext) {
+    let server = MockServer::new();
+    let (view, cx) = dm_sidebar_fixture(cx, &server);
+    view.update(cx, |view, cx| {
+        view.open_dm_by_user(0, cx);
+        assert_eq!(view.active_route(), crate::navigation::Route::Dm("42".into()));
+        view.remove_dm_card("42", cx);
+        assert_eq!(view.active_route(), crate::navigation::Route::Friends);
+        assert!(view.data().unwrap().dms.is_empty());
+        view.open_home_by_user(cx);
+        assert_eq!(view.active_route(), crate::navigation::Route::Friends);
+        assert!(!view.dashboard_is_open());
+    });
+}
+
+#[gpui::test]
+fn foreground_notifications_render_the_chat_message_preview(cx: &mut TestAppContext) {
+    notification_preview(cx, true);
+}
+
+#[gpui::test]
+fn desktop_notifications_render_the_chat_message_preview(cx: &mut TestAppContext) {
+    notification_preview(cx, false);
+}
+
+fn notification_preview(cx: &mut TestAppContext, foreground: bool) {
+    let server = MockServer::new();
+    let (view, main) = dm_sidebar_fixture(cx, &server);
+    let embed = "https://embed.test/notice.png";
+    let emoji = crate::chat::emoji::guild_emoji_url("123456789012345678", false);
+    main.update(|_, cx| {
+        crate::media::seed_test_image(embed, Some((320, 160)), cx);
+        crate::media::seed_test_image(&emoji, Some((20, 20)), cx);
+        crate::media::seed_test_image(&crate::chat::emoji::twemoji_url("😄"), Some((20, 20)), cx);
+    });
+    view.update(main, |view, cx| {
+        view.set_toasts_active(foreground, cx);
+        view.message_banner(
+            &crate::app_api::Message {
+                id: "174".into(),
+                channel_id: "42".into(),
+                content: "Hello <:test:123456789012345678> :smile: [Link](https://example.test/)".into(),
+                embeds: json!([{"image":{"url":embed,"width":320,"height":160}}]),
+                ..Default::default()
+            },
+            "Sender".into(), "sender".into(), None, None, (None, "42".into()), cx,
+        );
+    });
+    if foreground {
+        main.update(|window, cx| window.draw(cx).clear());
+        assert!(main.debug_bounds("message-text-174-0").is_some());
+        assert!(main.debug_bounds("message-embed-174-0-image").is_some());
+    } else {
+        let popup = main.update(|_, cx| cx.windows().into_iter()
+            .find(|window| window.downcast::<jubbio_ui::DesktopNotificationPopup>().is_some())
+            .expect("desktop notification window"));
+        let mut popup = VisualTestContext::from_window(popup, cx);
+        popup.update(|window, cx| window.draw(cx).clear());
+        assert!(popup.debug_bounds("message-text-174-0").is_some());
+        assert!(popup.debug_bounds("message-embed-174-0-image").is_some());
+    }
+}
+
+#[gpui::test]
 fn incoming_dm_replaces_the_typing_label_on_the_next_frame(cx: &mut TestAppContext) {
     let server = MockServer::new();
     let (view, cx) = dm_sidebar_fixture(cx, &server);

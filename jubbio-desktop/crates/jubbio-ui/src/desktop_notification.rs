@@ -5,7 +5,7 @@ use crate::{
     Avatar, SimpleTooltip,
 };
 use gpui::{
-    div, img, prelude::*, px, App, Bounds, Context, FontWeight, ImageSource, ObjectFit, Pixels, SharedString, Task,
+    div, prelude::*, px, App, Bounds, Context, FontWeight, ImageSource, Pixels, SharedString, Task,
     Window, WindowBackgroundAppearance, WindowBounds, WindowKind, WindowOptions,
 };
 use std::{rc::Rc, time::Duration};
@@ -22,6 +22,7 @@ const PREVIEW_PADDING_Y: f32 = 6.0;
 const PREVIEW_FONT_SIZE: f32 = 13.0;
 const PREVIEW_LINE_HEIGHT: f32 = 17.0;
 const PREVIEW_MAX_LINES: usize = 2;
+const RICH_PREVIEW_MAX_HEIGHT: f32 = 176.0;
 const CARD_BASE_HEIGHT: f32 = AVATAR_SIZE + 2.0 * (CARD_PADDING + 1.0);
 const PREVIEW_CHROME: f32 = PREVIEW_GAP + 2.0 * PREVIEW_PADDING_Y;
 const FRAME_HEIGHT: f32 = HEADER_HEIGHT + 2.0 * FRAME_PADDING;
@@ -38,6 +39,7 @@ pub struct DesktopNotification {
     message: SharedString,
     context: SharedString,
     avatar: Option<ImageSource>,
+    preview: Option<Rc<dyn Fn(&mut App) -> gpui::AnyElement>>,
 }
 
 impl DesktopNotification {
@@ -51,6 +53,7 @@ impl DesktopNotification {
             message: message.into(),
             context: context.into(),
             avatar: None,
+            preview: None,
         }
     }
 
@@ -59,7 +62,15 @@ impl DesktopNotification {
         self
     }
 
+    pub fn preview(mut self, render: impl Fn(&mut App) -> gpui::AnyElement + 'static) -> Self {
+        self.preview = Some(Rc::new(render));
+        self
+    }
+
     fn height(&self, window: &Window) -> f32 {
+        if self.preview.is_some() {
+            return CARD_BASE_HEIGHT + PREVIEW_GAP + RICH_PREVIEW_MAX_HEIGHT;
+        }
         if self.message.is_empty() {
             return CARD_BASE_HEIGHT;
         }
@@ -77,12 +88,14 @@ impl DesktopNotification {
 }
 
 impl RenderOnce for DesktopNotification {
-    fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
+    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
         let initial = self
             .title
             .chars()
             .next()
             .map_or_else(|| "J".into(), |letter| letter.to_uppercase().to_string());
+        let preview = self.preview.map(|render| render(cx));
+        let plain = preview.is_none() && !self.message.is_empty();
         div()
             .w_full()
             .flex()
@@ -138,14 +151,17 @@ impl RenderOnce for DesktopNotification {
                             ),
                     ),
             )
-            .when(!self.message.is_empty(), |card| {
+            .when_some(preview, |card, preview| {
+                card.child(div().id("desktop-notification-preview").w_full().min_w_0()
+                    .max_h(px(RICH_PREVIEW_MAX_HEIGHT)).overflow_x_hidden().overflow_y_scroll()
+                    .text_color(Theme::text_secondary()).child(preview))
+            })
+            .when(plain, |card| {
                 card.child(
                     div()
-                        .debug_selector(|| "desktop-notification-message-background".into())
+                        .debug_selector(|| "desktop-notification-message".into())
                         .w_full()
                         .min_w_0()
-                        .rounded(px(8.0))
-                        .bg(Theme::surface_base())
                         .px(px(PREVIEW_PADDING_X))
                         .py(px(PREVIEW_PADDING_Y))
                         .overflow_hidden()
@@ -216,7 +232,11 @@ impl DesktopNotificationPopup {
         let display = cx.primary_display();
         let bounds = display.as_ref().map(|display| {
             let screen = display.bounds();
-            let height = FRAME_HEIGHT + STACK_GAP + MAX_CARD_HEIGHT;
+            let height = FRAME_HEIGHT + STACK_GAP + if card.preview.is_some() {
+                CARD_BASE_HEIGHT + PREVIEW_GAP + RICH_PREVIEW_MAX_HEIGHT
+            } else {
+                MAX_CARD_HEIGHT
+            };
             WindowBounds::Windowed(Bounds::new(
                 gpui::point(screen.right() - px(WIDTH + INSET), screen.bottom() - px(height + INSET)),
                 gpui::size(px(WIDTH), px(height)),
@@ -353,24 +373,11 @@ impl Render for DesktopNotificationPopup {
                     .w(inner_width)
                     .min_w_0()
                     .items_center()
-                    .gap(px(8.0))
+                    .justify_between()
                     .h(px(HEADER_HEIGHT))
                     .flex_none()
                     .px(px(CARD_PADDING + 1.0))
-                    .child(
-                        img("icons/jubbio-logo.svg")
-                            .size(px(23.0))
-                            .object_fit(ObjectFit::Contain)
-                            .flex_none(),
-                    )
-                    .child(
-                        div()
-                            .flex_1()
-                            .text_size(px(13.0))
-                            .font(inter(FontWeight::SEMIBOLD))
-                            .text_color(Theme::text_primary())
-                            .child("Jubbio"),
-                    )
+                    .child(crate::brand::compact_jubbio_wordmark())
                     .child(
                         div()
                             .id("desktop-notifications-dismiss-all")
@@ -397,10 +404,12 @@ impl NotificationEntry {
     fn render(&self, width: Pixels, cx: &mut Context<DesktopNotificationPopup>) -> impl IntoElement {
         let id = self.id;
         let clickable = self.on_open.is_some();
+        let rich = self.card.preview.is_some();
+        let expected_height = self.height;
         div()
             .id(("desktop-notification", id))
             .w(width)
-            .h(px(self.height))
+            .when(!rich, |card| card.h(px(expected_height)))
             .flex_none()
             .relative()
             .overflow_hidden()
@@ -410,21 +419,46 @@ impl NotificationEntry {
             .bg(Theme::surface_raised())
             .child(
                 div()
-                    .id("desktop-notification-open")
                     .debug_selector(move || format!("desktop-notification-open-{id}"))
-                    .size_full()
+                    .w_full()
+                    .when(!rich, |hit| hit.h_full())
                     .p(px(CARD_PADDING))
-                    .when(clickable, |hit| {
-                        hit.cursor_pointer()
-                            .hover(|style| style.bg(alpha(Theme::surface_overlay(), 0.5)))
+                    .child(self.card.clone()),
+            )
+            // Keep the popup's navigation action in front of the message's chat-only controls.
+            .when(clickable, |card| {
+                card.child(
+                    div().id("desktop-notification-open").absolute().inset_0().block_mouse_except_scroll()
+                            .cursor_pointer()
+                            .hover(|style| style.bg(alpha(Theme::surface_overlay(), 0.14)))
                             .on_click(cx.listener(move |this, _, window, cx| {
                                 if let Some(action) = this.remove(id, window, cx) {
                                     cx.defer(move |cx| action(cx));
                                 }
-                            }))
-                    })
-                    .child(self.card.clone()),
-            )
+                            })),
+                )
+            })
+            .when(rich, |card| card.child(gpui::canvas(
+                move |bounds, window, cx| {
+                    let height = f32::from(bounds.size.height) + 2.0;
+                    if (height - expected_height).abs() <= 0.5 {
+                        return;
+                    }
+                    let Some(handle) = window.window_handle().downcast::<DesktopNotificationPopup>() else { return };
+                    cx.defer(move |cx| {
+                        let _ = handle.update(cx, |popup, window, cx| {
+                            let previous_height = popup.height();
+                            if let Some(entry) = popup.entries.iter_mut().find(|entry| entry.id == id) {
+                                if (entry.height - height).abs() > 0.5 {
+                                    entry.height = height;
+                                    popup.refresh(previous_height, window, cx);
+                                }
+                            }
+                        });
+                    });
+                },
+                |_, _, _, _| {},
+            ).absolute().inset_0()))
     }
 }
 
@@ -478,7 +512,7 @@ mod tests {
         let mut visual = gpui::VisualTestContext::from_window(popup_window(cx).unwrap(), cx);
         let close_all = visual.debug_bounds("desktop-notifications-dismiss-all").unwrap();
         let card = visual.debug_bounds("desktop-notification-open-0").unwrap();
-        let preview = visual.debug_bounds("desktop-notification-message-background").unwrap();
+        let preview = visual.debug_bounds("desktop-notification-message").unwrap();
         let message = visual.debug_bounds("desktop-notification-message-text").unwrap();
         assert!(close_all.bottom() < card.top());
         assert!(preview.left() > card.left() && preview.right() < card.right());
@@ -501,7 +535,7 @@ mod tests {
         });
         let mut visual = gpui::VisualTestContext::from_window(popup_window(cx).unwrap(), cx);
         let card = visual.debug_bounds("desktop-notification-open-0").unwrap();
-        let preview = visual.debug_bounds("desktop-notification-message-background").unwrap();
+        let preview = visual.debug_bounds("desktop-notification-message").unwrap();
         let message = visual.debug_bounds("desktop-notification-message-text").unwrap();
 
         assert_eq!(message.size.height, px(PREVIEW_LINE_HEIGHT));
@@ -510,6 +544,36 @@ mod tests {
             card.size.height,
             px(CARD_BASE_HEIGHT + PREVIEW_CHROME + PREVIEW_LINE_HEIGHT - 2.0),
         );
+    }
+
+    #[gpui::test]
+    fn rich_preview_sizes_the_card_and_clicks_open_the_conversation(cx: &mut gpui::TestAppContext) {
+        let opened = Rc::new(Cell::new(false));
+        let body_clicked = Rc::new(Cell::new(false));
+        cx.update(|app| {
+            crate::init(app);
+            let body_clicked = body_clicked.clone();
+            let card = DesktopNotification::new("Ada", "", "DM").preview(move |_| {
+                let body_clicked = body_clicked.clone();
+                div().id("preview-control").debug_selector(|| "rich-notification-preview".into())
+                    .h(px(80.0)).on_click(move |_, _, cx| {
+                        body_clicked.set(true);
+                        cx.stop_propagation();
+                    }).into_any_element()
+            });
+            let opened = opened.clone();
+            DesktopNotificationPopup::show(card, "Close", Some(Rc::new(move |_| opened.set(true))), app);
+        });
+        let mut visual = gpui::VisualTestContext::from_window(popup_window(cx).unwrap(), cx);
+        visual.run_until_parked();
+        let preview = visual.debug_bounds("rich-notification-preview").unwrap();
+        let card = visual.debug_bounds("desktop-notification-open-0").unwrap();
+        assert_eq!(preview.size.height, px(80.0));
+        assert!((card.bottom() - preview.bottom() - px(CARD_PADDING)).abs() <= px(1.0));
+        visual.simulate_click(preview.center(), gpui::Modifiers::none());
+        assert!(opened.get());
+        assert!(!body_clicked.get());
+        assert!(popup_window(cx).is_none());
     }
 
     #[gpui::test]
