@@ -117,8 +117,28 @@ fn component_only_edit_resolves_a_cached_user_and_omits_the_edited_label(cx: &mu
         }));
     });
     draw(&view, cx, 550.0);
-    assert!(cx.debug_bounds("message-edited-label").is_some());
-    assert!(cx.debug_bounds("message-user-mention-@edit-target").is_some());
+    let label = cx.debug_bounds("message-edited-label").unwrap();
+    let mention = cx.debug_bounds("message-user-mention-@edit-target").unwrap();
+    assert!(label.left() >= mention.right());
+    assert!((label.center().y - mention.center().y).abs() <= px(1.0));
+}
+
+#[gpui::test]
+fn edited_label_follows_the_last_line_of_a_wrapped_message(cx: &mut TestAppContext) {
+    let content = format!("{}\nson", "uzun ".repeat(12));
+    let (view, cx) = fixture(cx, Message {
+        id: "123456".into(),
+        content,
+        edited_at: Some("2026-12-03T14:28:00Z".into()),
+        ..Default::default()
+    });
+    draw(&view, cx, 300.0);
+    let first = cx.debug_bounds("message-text-123456-0").unwrap();
+    let last = cx.debug_bounds("message-text-123456-61").unwrap();
+    let label = cx.debug_bounds("message-edited-label").unwrap();
+    assert!(last.top() > first.top());
+    assert!(label.left() >= last.right());
+    assert!((label.center().y - last.center().y).abs() <= px(1.0));
 }
 
 #[gpui::test]

@@ -1712,7 +1712,7 @@ impl HomeView {
     /// Render one rich embed (React `MessageEmbed.tsx`): a left accent stripe, then a card with an
     /// optional author row, title, description, inline-ish fields, and image; a square thumbnail on
     /// the right; and a footer strip. Colors/data come from the raw embed JSON.
-    fn embed_card(&mut self, embed: &serde_json::Value, key: &str, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn embed_card(&mut self, embed: &serde_json::Value, key: &str, search_preview: bool, cx: &mut Context<Self>) -> AnyElement {
         let accent = embed_accent(embed["color"].as_i64());
         let title = embed["title"].as_str().filter(|s| !s.is_empty());
         let description = embed["description"].as_str().filter(|s| !s.is_empty());
@@ -1764,7 +1764,7 @@ impl HomeView {
                     Theme::text_primary()
                 })
                 .child(SharedString::from(title.to_string()));
-            col = if let Some(url) = target {
+            col = if let Some(url) = target.filter(|_| !search_preview) {
                 col.child(
                     div()
                         .id(ElementId::Name(SharedString::from(format!("chat-embed-title-{url}"))))
@@ -1827,14 +1827,15 @@ impl HomeView {
             let dimensions = picture.as_ref().map(|image| { let s = image.size(0); (s.width.0 as f32, s.height.0 as f32) });
             let ratio = embed_image_ratio(&embed["image"], dimensions);
             let items = gallery.clone();
-            let mut frame = div().id(SharedString::from(format!("{key}-image"))).relative().flex_none().w(px(400.0_f32.min(256.0 * ratio))).mt(px(2.0))
-                .max_w_full().max_h(px(256.0))
+            let max_height = if search_preview { 100.0 } else { 256.0 };
+            let mut frame = div().id(SharedString::from(format!("{key}-image"))).relative().flex_none().w(px(400.0_f32.min(max_height * ratio))).mt(px(2.0))
+                .max_w_full().max_h(px(max_height))
                 .rounded(px(6.0)).overflow_hidden().bg(Theme::surface_inset())
                 .debug_selector({ let key = key.to_owned(); move || format!("{key}-image") })
-                .cursor_pointer().on_click(cx.listener(move |this, _, window, cx| {
+                .when(!search_preview, |frame| frame.cursor_pointer().on_click(cx.listener(move |this, _, window, cx| {
                     cx.stop_propagation();
                     this.open_gallery(items.clone(), 0, window, cx);
-                }));
+                })));
             frame.style().aspect_ratio = Some(ratio);
             col = col.child(frame.children(picture.map(|picture| {
                 crate::media::picture(picture, format!("embed-image-{url}"))
@@ -1847,10 +1848,10 @@ impl HomeView {
         if let Some(url) = thumb_url.filter(|_| gallery.len() > thumb_index) {
             body = body.child(div().id(SharedString::from(format!("{key}-thumbnail"))).size(px(64.0)).flex_none().rounded(px(6.0))
                 .debug_selector({ let key = key.to_owned(); move || format!("{key}-thumbnail") })
-                .cursor_pointer().on_click(cx.listener(move |this, _, window, cx| {
+                .when(!search_preview, |frame| frame.cursor_pointer().on_click(cx.listener(move |this, _, window, cx| {
                     cx.stop_propagation();
                     this.open_gallery(gallery.clone(), thumb_index, window, cx);
-                }))
+                })))
                 .children(self.images.get_playing(url, 64, true, cx).map(|picture| {
                     crate::media::picture(picture, format!("embed-thumb-{url}"))
                         .size_full().rounded(px(6.0)).object_fit(ObjectFit::Cover)
@@ -1937,7 +1938,7 @@ impl HomeView {
         let can_suppress = !self.message_ui.read_only && self.open_scope().is_some_and(|(guild, _)| guild.is_some()) && (self.message_own(message) || self.message_can_pin());
         for (index, embed) in list.iter().enumerate() {
             let group = SharedString::from(format!("embed-{}-{index}", message.id));
-            let card = self.embed_card(embed, &format!("message-embed-{}-{index}", message.id), cx);
+            let card = self.embed_card(embed, &format!("message-embed-{}-{index}", message.id), false, cx);
             let target = message.clone();
             block = block.child(div().id(group.clone()).group(group.clone()).relative().max_w(px(432.0)).min_w_0().flex_none().flex().flex_col().child(card)
                 .when(can_suppress, |row| row.child(div().id("suppress-embed").absolute().top(px(8.0)).right(px(4.0)).size(px(20.0))
@@ -2314,8 +2315,6 @@ impl HomeView {
     /// Everything under the author line: the text, attachments, embeds, poll, components, expiry notice and the
     /// reactions. The chat rows and the inbox previews (React `MessageItemLite` `contentOnly`) share it.
     pub(crate) fn message_body(&mut self, message: &Message, cx: &mut Context<Self>) -> gpui::Div {
-        let mentions: Mentions = text::mentions_of(&message.mentions);
-        let words = text::render(self, cx, &message.id, &message.content, &mentions);
         // Rich blocks need their natural height. Plain messages still fill the available width
         // in the grouped layout so selection and text wrapping use the full message column.
         let rich = message.embeds.as_array().is_some_and(|embeds| !embeds.is_empty())
@@ -2337,7 +2336,13 @@ impl HomeView {
         // Legacy GIF: the whole content is just a Tenor URL — render it as a GIF, not a link.
         let legacy_gif = is_tenor_gif_url(message.content.trim());
         let invite = self.message_invite_card(message, cx);
-        let show_edited = invite.is_none() && !message.content.is_empty() && message.edited_at.is_some();
+        let edited = (!message.content.is_empty() && message.edited_at.is_some()).then(|| {
+            div()
+                .debug_selector(|| "message-edited-label".into())
+                .text_size(px(11.0))
+                .text_color(Theme::text_tertiary())
+                .child(crate::i18n::tr("chat.message.edited"))
+        });
         if let Some(invite) = invite {
             body = body.child(invite);
         } else if legacy_gif {
@@ -2368,22 +2373,23 @@ impl HomeView {
                         ),
                 );
             }
-        } else if !words.is_empty() {
-            body = body.child(
-                div().w_full().flex().flex_wrap().items_center().line_height(px(22.0))
-                    .when(has_attachments, |text| text.mt(px(4.0)))
-                    .children(words),
-            );
-        }
-
-        if show_edited {
-            body = body.child(
-                div()
-                    .debug_selector(|| "message-edited-label".into())
-                    .text_size(px(10.0))
-                    .text_color(Theme::text_muted())
-                    .child(crate::i18n::tr("chat.message.edited")),
-            );
+            body = body.children(edited);
+        } else {
+            let mentions: Mentions = text::mentions_of(&message.mentions);
+            // Edited text uses inline spans so the marker can follow the last word on a wrapped line.
+            let words = if edited.is_some() {
+                text::render_with(self, cx, &message.id, &message.content, &mentions, text::Style::body())
+            } else {
+                text::render(self, cx, &message.id, &message.content, &mentions)
+            };
+            if !words.is_empty() || edited.is_some() {
+                body = body.child(
+                    div().w_full().flex().flex_wrap().items_center().line_height(px(22.0))
+                        .when(has_attachments, |text| text.mt(px(4.0)))
+                        .children(words)
+                        .children(edited.map(|label| label.ml(px(8.0)).flex_none().whitespace_nowrap())),
+                );
+            }
         }
 
         // Embeds and polls follow the message text.

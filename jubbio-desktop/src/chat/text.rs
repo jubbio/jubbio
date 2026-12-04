@@ -164,6 +164,7 @@ pub struct Flow<'a, 'c> {
     key: String,
     counter: usize,
     emoji: f32,
+    search_preview: bool,
     selection_text: String,
 }
 
@@ -175,7 +176,7 @@ pub fn render<'a, 'c>(
     content: &str,
     mentions: &'a Mentions,
 ) -> Vec<AnyElement> {
-    render_flow(view, cx, key, content, mentions, Style::body(), None, !key.contains(":component:"))
+    render_flow(view, cx, key, content, mentions, Style::body(), None, !key.contains(":component:"), false)
 }
 
 /// [`render`] with its own base style (size and colour): bios and other small surfaces.
@@ -201,7 +202,33 @@ pub fn render_sized<'a, 'c>(
     base: Style,
     emoji_px: Option<f32>,
 ) -> Vec<AnyElement> {
-    render_flow(view, cx, key, content, mentions, base, emoji_px, false)
+    render_flow(view, cx, key, content, mentions, base, emoji_px, false, false)
+}
+
+pub fn search_preview(
+    view: &mut HomeView,
+    cx: &mut Context<HomeView>,
+    key: &str,
+    content: &str,
+    mentions: &Mentions,
+    ink: Rgba,
+    lines: usize,
+) -> AnyElement {
+    let content = content.split_whitespace().collect::<Vec<_>>().join(" ");
+    let base = Style { size: 12.0, color: ink, ..Style::body() };
+    let row = div().min_w_0().w_full().mt(px(1.0)).text_size(px(12.0)).line_height(px(17.0)).text_color(ink);
+    if !content.contains(['@', '<', ':']) && plain_body(&content)
+        && matches!(markdown::tokenize(&content).as_slice(), [Token::Text(_)])
+    {
+        row.when(lines == 1, |row| row.truncate())
+            .when(lines > 1, |row| row.line_clamp(lines).text_ellipsis())
+            .child(content)
+            .into_any_element()
+    } else {
+        row.max_h(px(17.0 * lines as f32)).overflow_hidden().flex().flex_wrap()
+            .children(render_flow(view, cx, key, &content, mentions, base, Some(14.0), false, true))
+            .into_any_element()
+    }
 }
 
 fn render_flow<'a, 'c>(
@@ -213,6 +240,7 @@ fn render_flow<'a, 'c>(
     base: Style,
     emoji_px: Option<f32>,
     wrap_plain: bool,
+    search_preview: bool,
 ) -> Vec<AnyElement> {
     let normalized;
     let text = if content.contains('\r') {
@@ -238,6 +266,7 @@ fn render_flow<'a, 'c>(
         key: key.to_owned(),
         counter: 0,
         emoji,
+        search_preview,
         selection_text: String::new(),
     };
     let tokens = markdown::tokenize(text.trim());
@@ -252,7 +281,7 @@ fn render_flow<'a, 'c>(
         flow.view.message_ui.selection.text = flow.selection_text.clone();
     }
     // a selection over several messages is copied from what each of them showed
-    if !flow.view.message_ui.selection.key.is_empty() {
+    if !search_preview && !flow.view.message_ui.selection.key.is_empty() {
         let shown = flow.selection_text.clone();
         flow.view.message_ui.selection.texts.insert(key.to_owned(), shown);
     }
@@ -597,7 +626,7 @@ impl Flow<'_, '_> {
         let label = format!("#{name}");
         let ink = gpui::rgb(BLUE_300);
         let bg = Rgba { a: 0.25, ..gpui::rgb(BLUE_500) };
-        if let Some((_, kind)) = target.filter(|(_, kind)| matches!(kind.as_str(), "text" | "announcement" | "forum" | "thread")) {
+        if let Some((_, kind)) = target.filter(|(_, kind)| !self.search_preview && matches!(kind.as_str(), "text" | "announcement" | "forum" | "thread")) {
             let channel = id.to_owned();
             let key = format!("channel-mention-{}-{}", self.key, self.counter);
             self.counter += 1;
@@ -693,7 +722,7 @@ impl Flow<'_, '_> {
                 'u' => match mentioned_username(self.view, self.mentions, id) {
                     Some(name) => {
                         let label = format!("@{name}");
-                        if let Some(user) = id.parse::<i64>().ok().filter(|id| *id > 0 && !self.view.message_ui.read_only) {
+                        if let Some(user) = id.parse::<i64>().ok().filter(|id| *id > 0 && !self.search_preview && !self.view.message_ui.read_only) {
                             let own = self.view.data().is_some_and(|data| data.me.id == user);
                             let key = format!("user-mention-{}-{}", self.key, self.counter);
                             self.counter += 1;
@@ -722,7 +751,7 @@ impl Flow<'_, '_> {
                         let (ink, background) = if color == 0 { (accent, accent_bg) } else {
                             (gpui::rgb(color), Rgba { a: 0.2, ..gpui::rgb(color) })
                         };
-                        if self.view.open_scope().is_some_and(|(guild, _)| guild.is_some()) && !self.view.message_ui.read_only {
+                        if !self.search_preview && self.view.open_scope().is_some_and(|(guild, _)| guild.is_some()) && !self.view.message_ui.read_only {
                             let key = format!("role-mention-{}-{}", self.key, self.counter);
                             self.counter += 1;
                             self.selection_text.push_str(&label);
@@ -1056,6 +1085,10 @@ impl Flow<'_, '_> {
                 ..style
             },
         );
+        if self.search_preview {
+            self.out.extend(children);
+            return;
+        }
         for child in children {
             let target = url.to_owned();
             let selection_key = self.key.clone();
