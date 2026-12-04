@@ -112,6 +112,10 @@ unsafe fn build_classes() {
             decl.add_ivar::<*mut c_void>(WINDOW_STATE_IVAR);
             unsafe {
                 decl.add_method(sel!(dealloc), dealloc_view as extern "C" fn(&Object, Sel));
+                decl.add_method(
+                    sel!(acceptsFirstResponder),
+                    accepts_first_responder as extern "C" fn(&Object, Sel) -> BOOL,
+                );
 
                 decl.add_method(
                     sel!(performKeyEquivalent:),
@@ -1618,6 +1622,10 @@ extern "C" fn dealloc_view(this: &Object, _: Sel) {
         drop_window_state(this);
         let _: () = msg_send![super(this, class!(NSView)), dealloc];
     }
+}
+
+extern "C" fn accepts_first_responder(_: &Object, _: Sel) -> BOOL {
+    YES
 }
 
 extern "C" fn handle_key_equivalent(this: &Object, _: Sel, native_event: id) -> BOOL {

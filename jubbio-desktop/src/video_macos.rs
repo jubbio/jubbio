@@ -3,7 +3,7 @@
 //! fullscreen and then resizes the view to the new drawable area.
 use super::{bounds, page, player_url, Frame};
 use objc2::{define_class, msg_send, rc::Retained, DefinedClass, MainThreadMarker, MainThreadOnly};
-use objc2_app_kit::NSView;
+use objc2_app_kit::{NSResponder, NSView};
 use objc2_core_graphics::CGMutablePath;
 use objc2_foundation::{NSPoint, NSRect, NSSize};
 use objc2_quartz_core::{CAShapeLayer, CATransaction};
@@ -12,7 +12,7 @@ use std::ptr::NonNull;
 use wry::raw_window_handle::{
     AppKitWindowHandle, HandleError, HasWindowHandle, RawWindowHandle, WindowHandle,
 };
-use wry::{WebView, WebViewBuilder};
+use wry::{WebView, WebViewBuilder, WebViewExtMacOS};
 
 struct Parent(isize);
 
@@ -97,13 +97,45 @@ impl Surface {
         }
         let hidden = rects.is_empty();
         *self.0.ivars().borrow_mut() = rects;
-        self.0.setHidden(hidden);
+        self.set_hidden(hidden);
+    }
+
+    fn set_hidden(&self, hidden: bool) {
+        if self.0.isHidden() == hidden {
+            return;
+        }
+        if hidden {
+            self.release_input(|| self.0.setHidden(true));
+        } else {
+            self.0.setHidden(false);
+        }
+    }
+
+    fn release_input(&self, detach: impl FnOnce()) {
+        let parent = unsafe { self.0.superview() };
+        let window = self.0.window();
+        detach();
+        let (Some(parent), Some(window)) = (parent, window) else { return };
+
+        // WKWebView can leave AppKit focused on a detached view, or on the window itself.
+        // Keep a responder that still belongs to another visible surface.
+        if window.firstResponder().as_deref().is_none_or(|responder| {
+            std::ptr::eq::<NSResponder>(responder, &**window)
+                || responder.downcast_ref::<NSView>().is_some_and(|view| {
+                    view.isDescendantOf(&self.0) || view.window().is_none()
+                })
+        }) {
+            let _ = window.makeFirstResponder(Some(&parent));
+        }
+        if !window.acceptsMouseMovedEvents() {
+            window.setAcceptsMouseMovedEvents(true);
+        }
     }
 }
 
 impl Drop for Surface {
     fn drop(&mut self) {
-        self.0.removeFromSuperview();
+        self.release_input(|| self.0.removeFromSuperview());
     }
 }
 
@@ -116,15 +148,15 @@ fn child_bounds(rect: Frame) -> wry::Rect {
 }
 
 struct Chat {
-    view: WebView,
     surface: Surface,
+    view: WebView,
     url: String,
     rect: Frame,
 }
 
 struct Player {
-    view: WebView,
     surface: Surface,
+    view: WebView,
     parent: isize,
     source: String,
     rect: Frame,
@@ -135,6 +167,17 @@ struct Player {
     fullscreen: bool,
     chat: Option<Chat>,
     last_chat: Option<(Frame, Frame)>,
+}
+
+impl Drop for Player {
+    fn drop(&mut self) {
+        // End WebKit's own fullscreen/PiP session before detaching the player from GPUI.
+        let webview = self.view.webview();
+        unsafe {
+            webview.pauseAllMediaPlaybackWithCompletionHandler(None);
+            webview.closeAllMediaPresentationsWithCompletionHandler(None);
+        }
+    }
 }
 
 thread_local! {
@@ -206,6 +249,7 @@ fn place_in(
         let surface = Surface::new(parent);
         surface.layout(rect, clip, &cuts);
         let built = WebViewBuilder::new()
+            .with_focused(false)
             .with_permission_handler(crate::os::permissions::webview)
             .with_bounds(child_bounds(rect))
             .with_initialization_script_for_main_only(include_str!("../tools/stream-wheel.js"), false)
@@ -279,7 +323,7 @@ fn layout_player(player: &Player) {
 
 fn hide_chat(player: &mut Player) {
     if let Some(chat) = &player.chat {
-        chat.surface.0.setHidden(true);
+        chat.surface.set_hidden(true);
     }
 }
 
@@ -308,6 +352,7 @@ fn sync_chat(player: &mut Player, placement: Option<(Frame, Frame)>) {
     let surface = Surface::new(player.parent);
     surface.layout(rect, Some(clip), &player.chat_cuts);
     match WebViewBuilder::new()
+        .with_focused(false)
         .with_permission_handler(crate::os::permissions::webview)
         .with_bounds(child_bounds(rect))
         .with_url(&url)
@@ -327,9 +372,9 @@ fn sync_chat(player: &mut Player, placement: Option<(Frame, Frame)>) {
 
 pub(super) fn hide() {
     // dropping the views ends playback; the next open builds new ones
-    PLAYER.with(|slot| *slot.borrow_mut() = None);
+    drop(PLAYER.with(|slot| slot.borrow_mut().take()));
 }
 
 pub(super) fn hide_watch() {
-    WATCH_PLAYER.with(|slot| *slot.borrow_mut() = None);
+    drop(WATCH_PLAYER.with(|slot| slot.borrow_mut().take()));
 }

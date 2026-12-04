@@ -238,6 +238,8 @@ fn main() {
                 },
             )
             .expect("open window");
+        #[cfg(target_os = "macos")]
+        install_macos_menu(window, cx);
         if benchmark {
             cx.activate(true);
             return;
@@ -275,6 +277,25 @@ fn main() {
         poll.detach();
         cx.activate(true);
     });
+}
+
+#[cfg(target_os = "macos")]
+gpui::actions!(jubbio, [Quit]);
+
+#[cfg(target_os = "macos")]
+fn install_macos_menu(window: gpui::WindowHandle<home::HomeView>, cx: &mut App) {
+    cx.on_action(move |_: &Quit, cx| {
+        os::window_state::request_quit();
+        cx.defer(move |cx| {
+            let _ = window.update(cx, |_, window, _| os::window_state::save(window));
+            cx.quit();
+        });
+    });
+    cx.bind_keys([gpui::KeyBinding::new("cmd-q", Quit, None)]);
+    cx.set_menus(vec![gpui::Menu {
+        name: "Jubbio".into(),
+        items: vec![gpui::MenuItem::action(i18n::tr("tray.quit"), Quit)],
+    }]);
 }
 
 /// Registers close-to-tray and the native tray, and remembers the main window handle.
