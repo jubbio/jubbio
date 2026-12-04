@@ -343,8 +343,8 @@ impl HomeView {
         self.stores.reads.remove(channel);
         self.stores.new_message_markers.remove(channel);
         if open.as_deref() == Some(channel) {
-            self.open_home(cx);
-            self.nav.replace_current(crate::navigation::Route::Home);
+            self.select(None, cx);
+            self.nav.replace_current(crate::navigation::Route::Friends);
         } else if let Some(open) = open {
             if let Some(index) = self
                 .data()

@@ -132,13 +132,13 @@ impl HomeView {
         let Some(data) = self.data() else { return false };
         match route {
             Route::Friends
-            | Route::Home
             | Route::Tasks
             | Route::Feed
             | Route::Discover
             | Route::Store
             | Route::StoreApp(_)
             | Route::Nexus => true,
+            Route::Home => crate::dashboard::ENABLED,
             Route::Guild(id, _) | Route::GuildOrientation(id, _) => data.guilds.iter().any(|guild| &guild.id == id),
             Route::Dm(channel) => data.dms.iter().any(|dm| &dm.channel_id == channel),
         }
@@ -277,10 +277,10 @@ impl HomeView {
         self.nav.record(Route::Nexus);
     }
 
-    /// A click on the sidebar "Ana Sayfa" button: shows the home dashboard and records the route.
+    /// Opens the available home page and records the route.
     pub fn open_home_by_user(&mut self, cx: &mut Context<Self>) {
         self.open_home(cx);
-        self.nav.record(Route::Home);
+        self.nav.record(self.active_route());
     }
 
     /// A click on a conversation.

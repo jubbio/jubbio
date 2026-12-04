@@ -346,13 +346,19 @@ impl DashboardState {
     }
 }
 
+pub(crate) const ENABLED: bool = false;
+
 impl HomeView {
     pub(crate) fn dashboard_is_open(&self) -> bool {
-        self.home_dash.as_ref().is_some_and(|state| state.loaded_on_open)
+        ENABLED && self.home_dash.as_ref().is_some_and(|state| state.loaded_on_open)
     }
 
     /// Opens the dashboard page and loads it if not already loaded.
     pub fn open_home(&mut self, cx: &mut Context<Self>) {
+        if !ENABLED {
+            self.select(None, cx);
+            return;
+        }
         self.prepare_route(&crate::navigation::Route::Home, cx);
         let state = self.home_dash.get_or_insert_with(|| DashboardState::new(cx));
         if !state.loaded_on_open {
