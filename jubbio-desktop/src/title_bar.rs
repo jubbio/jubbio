@@ -37,7 +37,7 @@ fn overlay_symbol() -> gpui::Rgba {
 }
 
 #[cfg_attr(target_os = "macos", allow(dead_code))]
-fn win_button(kind: Control, maximized: bool, height: f32, cx: &mut Context<HomeView>) -> impl IntoElement {
+fn win_button(kind: Control, maximized: bool, height: f32, _cx: &mut Context<HomeView>) -> impl IntoElement {
     let (id, hover_bg) = match kind {
         Control::Minimize => ("win-min", Theme::interactive_active()),
         Control::Maximize => ("win-max", Theme::interactive_active()),
@@ -95,7 +95,7 @@ fn win_button(kind: Control, maximized: bool, height: f32, cx: &mut Context<Home
             )
             .into_any_element(),
     };
-    div()
+    let button = div()
         .id(id)
         .occlude()
         // The system tells the three keys apart by this: Windows 11 shows its snap layouts when the pointer rests on the
@@ -114,33 +114,26 @@ fn win_button(kind: Control, maximized: bool, height: f32, cx: &mut Context<Home
         .justify_center()
         .cursor_pointer()
         .text_color(overlay_symbol())
-        .hover(move |s| {
-            if kind == Control::Close {
-                s.bg(hover_bg)
-            } else {
-                s.bg(hover_bg)
-            }
-        })
+        .hover(move |s| s.bg(hover_bg))
+        .child(glyph);
+    // Windows dispatches these controls through the native caption hit areas above.
+    #[cfg(not(windows))]
+    let button = button
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-        .on_click(cx.listener(move |_, _, window, _cx| match kind {
+        .on_click(_cx.listener(move |_, _, window, cx| match kind {
             Control::Minimize => window.minimize_window(),
             Control::Maximize => window.zoom_window(),
             Control::Close => {
-                #[cfg(windows)]
-                crate::os::window_state::request_close(window);
-                #[cfg(not(windows))]
-                {
-                    crate::os::window_state::save(window);
-                    if crate::os::tray::available() && !crate::os::window_state::quitting() {
-                        window.minimize_window();
-                    } else {
-                        window.remove_window();
-                        _cx.quit();
-                    }
+                crate::os::window_state::save(window);
+                if crate::os::tray::available() && !crate::os::window_state::quitting() {
+                    window.minimize_window();
+                } else {
+                    window.remove_window();
+                    cx.quit();
                 }
             }
-        }))
-        .child(glyph)
+        }));
+    button
 }
 
 /// An icon that turns to `hover` while its group is hovered (the svg takes no hover style itself).

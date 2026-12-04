@@ -77,17 +77,6 @@ pub fn save(window: &Window) {
     }
 }
 
-/// Sends the same close event as the native title bar so `on_window_should_close` runs.
-#[cfg(windows)]
-pub fn request_close(window: &Window) {
-    use windows_sys::Win32::UI::WindowsAndMessaging::{PostMessageW, WM_CLOSE};
-    use wry::raw_window_handle::{HasWindowHandle, RawWindowHandle};
-    let Ok(handle) = HasWindowHandle::window_handle(window) else { return };
-    if let RawWindowHandle::Win32(win) = handle.as_raw() {
-        let _ = unsafe { PostMessageW(win.hwnd.get() as *mut _, WM_CLOSE, 0, 0) };
-    }
-}
-
 /// The tray asks for a real quit; the close button only hides to the tray.
 pub fn request_quit() {    QUIT.store(true, Ordering::SeqCst);
 }

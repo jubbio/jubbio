@@ -510,6 +510,9 @@ impl WindowsWindowInner {
     ) -> Option<isize> {
         unsafe { ReleaseCapture().log_err() };
         let mut lock = self.state.borrow_mut();
+        if button == MouseButton::Left {
+            lock.nc_button_pressed = None;
+        }
         let Some(mut func) = lock.callbacks.input.take() else {
             return Some(1);
         };
@@ -969,6 +972,12 @@ impl WindowsWindowInner {
         lparam: LPARAM,
     ) -> Option<isize> {
         let mut lock = self.state.borrow_mut();
+        let hit = wparam.0 as u32;
+        let left = button == MouseButton::Left;
+        let caption_button = left && matches!(hit, HTMINBUTTON | HTMAXBUTTON | HTCLOSE);
+        if left {
+            lock.nc_button_pressed = caption_button.then_some(hit);
+        }
         if let Some(mut func) = lock.callbacks.input.take() {
             let scale_factor = lock.scale_factor;
             let mut cursor_point = POINT {
@@ -994,7 +1003,7 @@ impl WindowsWindowInner {
             // JUBBIO PATCH: a handled press on the caption must still reach DefWindowProc, which is what
             // activates/raises the window and starts the drag. Any listener that stops propagation
             // (menus, popovers, selection resets) would otherwise leave the bar dead and the window behind.
-            if handled && !(button == MouseButton::Left && wparam.0 as u32 == HTCAPTION) {
+            if handled && !caption_button && !(left && hit == HTCAPTION) {
                 return Some(0);
             }
         } else {
@@ -1002,17 +1011,7 @@ impl WindowsWindowInner {
         };
 
         // Since these are handled in handle_nc_mouse_up_msg we must prevent the default window proc
-        if button == MouseButton::Left {
-            match wparam.0 as u32 {
-                HTMINBUTTON => self.state.borrow_mut().nc_button_pressed = Some(HTMINBUTTON),
-                HTMAXBUTTON => self.state.borrow_mut().nc_button_pressed = Some(HTMAXBUTTON),
-                HTCLOSE => self.state.borrow_mut().nc_button_pressed = Some(HTCLOSE),
-                _ => return None,
-            };
-            Some(0)
-        } else {
-            None
-        }
+        caption_button.then_some(0)
     }
 
     fn handle_nc_mouse_up_msg(
@@ -1023,7 +1022,12 @@ impl WindowsWindowInner {
         lparam: LPARAM,
     ) -> Option<isize> {
         let mut lock = self.state.borrow_mut();
-        if let Some(mut func) = lock.callbacks.input.take() {
+        let last_pressed = if button == MouseButton::Left {
+            lock.nc_button_pressed.take()
+        } else {
+            None
+        };
+        let handled = if let Some(mut func) = lock.callbacks.input.take() {
             let scale_factor = lock.scale_factor;
             drop(lock);
 
@@ -1041,21 +1045,16 @@ impl WindowsWindowInner {
             let handled = !func(input).propagate;
             self.state.borrow_mut().callbacks.input = Some(func);
 
-            if handled {
-                return Some(0);
-            }
+            handled
         } else {
             drop(lock);
-        }
+            false
+        };
 
-        let last_pressed = self.state.borrow_mut().nc_button_pressed.take();
-        if button == MouseButton::Left
-            && let Some(last_pressed) = last_pressed
-        {
-            let handled = match (wparam.0 as u32, last_pressed) {
+        if let Some(last_pressed) = last_pressed {
+            match (wparam.0 as u32, last_pressed) {
                 (HTMINBUTTON, HTMINBUTTON) => {
                     unsafe { ShowWindowAsync(handle, SW_MINIMIZE).ok().log_err() };
-                    true
                 }
                 (HTMAXBUTTON, HTMAXBUTTON) => {
                     if self.state.borrow().is_maximized() {
@@ -1063,23 +1062,19 @@ impl WindowsWindowInner {
                     } else {
                         unsafe { ShowWindowAsync(handle, SW_MAXIMIZE).ok().log_err() };
                     }
-                    true
                 }
                 (HTCLOSE, HTCLOSE) => {
                     unsafe {
                         PostMessageW(Some(handle), WM_CLOSE, WPARAM::default(), LPARAM::default())
                             .log_err()
                     };
-                    true
                 }
-                _ => false,
-            };
-            if handled {
-                return Some(0);
+                _ => {}
             }
+            return Some(0);
         }
 
-        None
+        handled.then_some(0)
     }
 
     fn handle_cursor_changed(&self, handle: HWND, lparam: LPARAM) -> Option<isize> {

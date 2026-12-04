@@ -798,6 +798,22 @@ impl Frame {
         hit_test
     }
 
+    fn window_control_at(&self, position: Point<Pixels>) -> Option<WindowControlArea> {
+        if !self
+            .window_control_hitboxes
+            .iter()
+            .any(|(_, hitbox)| hitbox.bounds.contains(&position))
+        {
+            return None;
+        }
+        let hit_test = self.hit_test(position);
+        hit_test.ids.iter().take(hit_test.hover_hitbox_count).find_map(|id| {
+            self.window_control_hitboxes
+                .iter()
+                .find_map(|(area, hitbox)| (hitbox.id == *id).then_some(*area))
+        })
+    }
+
     pub(crate) fn focus_path(&self) -> SmallVec<[FocusId; 8]> {
         self.focus
             .map(|focus_id| self.dispatch_tree.focus_path(focus_id))
@@ -815,6 +831,33 @@ impl Frame {
 
         self.scene.finish();
     }
+}
+
+#[cfg(test)]
+#[test]
+fn window_control_hit_test_uses_the_frontmost_visible_control() {
+    let mut frame = Frame::new(DispatchTree::new(Rc::default(), Rc::default()));
+    let origin = point(px(0.), px(0.));
+    let titlebar = Bounds::new(origin, size(px(200.), px(40.)));
+    let close = Bounds::new(point(px(154.), px(0.)), size(px(46.), px(40.)));
+    let hitbox = |id, bounds, behavior| Hitbox {
+        id: HitboxId(id),
+        bounds,
+        content_mask: ContentMask { bounds: titlebar },
+        behavior,
+    };
+    let drag_hitbox = hitbox(1, titlebar, HitboxBehavior::Normal);
+    let close_hitbox = hitbox(2, close, HitboxBehavior::Normal);
+    frame.hitboxes.extend([drag_hitbox.clone(), close_hitbox.clone()]);
+    frame.window_control_hitboxes.extend([
+        (WindowControlArea::Drag, drag_hitbox),
+        (WindowControlArea::Close, close_hitbox),
+    ]);
+
+    assert_eq!(frame.window_control_at(close.center()), Some(WindowControlArea::Close));
+    assert_eq!(frame.window_control_at(titlebar.center()), Some(WindowControlArea::Drag));
+    frame.hitboxes.push(hitbox(3, close, HitboxBehavior::BlockMouseExceptScroll));
+    assert_eq!(frame.window_control_at(close.center()), None);
 }
 
 /// Holds the state for a specific window.
@@ -1162,12 +1205,7 @@ impl Window {
             Box::new(move || {
                 handle
                     .update(&mut cx, |_, window, _cx| {
-                        for (area, hitbox) in &window.rendered_frame.window_control_hitboxes {
-                            if window.mouse_hit_test.ids.contains(&hitbox.id) {
-                                return Some(*area);
-                            }
-                        }
-                        None
+                        window.rendered_frame.window_control_at(window.platform_window.mouse_position())
                     })
                     .log_err()
                     .unwrap_or(None)
