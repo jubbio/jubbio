@@ -572,12 +572,7 @@ impl HomeView {
                 this.user_menu_state.account_busy = false;
                 match result {
                     Ok((session, me)) => {
-                        if let Some(account) = crate::store::load(&crate::api::base_url())
-                            .into_iter()
-                            .find(|a| a.user_id == user)
-                        {
-                            crate::store::upsert(&crate::api::base_url(), account, true);
-                        }
+                        crate::store::activate_account(&session.base(), me.id);
                         this.begin(gpui::Task::ready(crate::home::load_data(session, me)), cx);
                     }
                     Err(crate::session::RestoreError::NoSession) => this.sign_out_screen(cx),

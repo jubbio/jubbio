@@ -1,5 +1,5 @@
 //! Account-scoped credentials. Tokens are coordinated in memory; refresh tokens
-//! are persisted only in the Windows credential manager, never accounts.json.
+//! are persisted in the system credential store, never accounts.json.
 use crate::api::{Api, ApiError, AuthResponse, Me};
 use crate::session_refresh::{self, Access, Session, TokenBackend, TokenCoordinator};
 use crate::store;

@@ -849,7 +849,10 @@ impl HomeView {
             move |this, result, cx| {
                 this.auth.busy_account = None;
                 match result {
-                    Ok(data) => this.auth_next(Next::Home(Ok(data)), cx),
+                    Ok(data) => {
+                        store::activate_account(&data.session.base(), data.me.id);
+                        this.auth_next(Next::Home(Ok(data)), cx);
+                    }
                     Err(error) => {
                         this.auth.busy = false;
                         match error {

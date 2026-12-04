@@ -123,6 +123,21 @@ struct SavedAccounts {
     active_user: Option<i64>,
 }
 
+impl SavedAccounts {
+    fn activate(&mut self, user_id: i64) -> bool {
+        let Some(index) = self.accounts.iter().position(|account| account.user_id == user_id) else {
+            return false;
+        };
+        if self.active_user == Some(user_id) && index == 0 {
+            return false;
+        }
+        self.active_user = Some(user_id);
+        let account = self.accounts.remove(index);
+        self.accounts.insert(0, account);
+        true
+    }
+}
+
 #[derive(Deserialize)]
 #[serde(untagged)]
 enum AccountFile {
@@ -214,6 +229,14 @@ pub fn upsert(base: &str, account: Account, remember: bool) {
     saved.active_user = remember.then_some(account.user_id);
     saved.accounts.insert(0, account);
     save(base, &saved);
+}
+
+/// Remembers a saved account after the user successfully signs in with it.
+pub(crate) fn activate_account(base: &str, user_id: i64) {
+    let mut saved = read_accounts(base);
+    if saved.activate(user_id) {
+        save(base, &saved);
+    }
 }
 
 pub fn clear_active(base: &str, user_id: i64) {
@@ -343,6 +366,25 @@ mod session_tests {
         .into_saved();
         assert_eq!(saved.active_user, None);
         assert_eq!(saved.accounts.len(), 1);
+    }
+
+    #[test]
+    fn signing_in_with_a_saved_account_persists_it_for_the_next_launch() {
+        let mut saved = serde_json::from_str::<SavedAccounts>(
+            r#"{"accounts":[{"user_id":770,"username":"first"},{"user_id":771,"username":"chosen"}],"active_user":null}"#,
+        )
+        .unwrap();
+        assert!(!saved.activate(999));
+        assert_eq!(saved.active_user, None);
+        assert!(saved.activate(771));
+
+        let persisted = serde_json::to_vec(&saved).unwrap();
+        let mut reopened = serde_json::from_slice::<AccountFile>(&persisted).unwrap().into_saved();
+        assert_eq!(reopened.active_user, Some(771));
+        assert_eq!(reopened.accounts[0].user_id, 771);
+        assert_eq!(reopened.accounts[1].user_id, 770);
+        assert!(reopened.activate(770));
+        assert_eq!(reopened.active_user, Some(770));
     }
 
     #[test]
