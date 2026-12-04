@@ -56,7 +56,6 @@ use smallvec::SmallVec;
 use std::borrow::Cow;
 use std::hash::{Hash, Hasher};
 use std::io::Cursor;
-use std::ops;
 use std::time::{Duration, Instant};
 use std::{
     fmt::{self, Debug},
@@ -768,39 +767,60 @@ pub(crate) trait PlatformAtlas: Send + Sync {
     fn remove(&self, key: &AtlasKey);
 }
 
+// Texture IDs can outlive an atlas entry in retained paint and queued GPU uploads.
+// A retired ID must never refer to a later allocation, even after device recovery.
 struct AtlasTextureList<T> {
-    textures: Vec<Option<T>>,
-    free_list: Vec<usize>,
+    textures: std::collections::BTreeMap<u32, T>,
+    next_id: u32,
 }
 
 impl<T> Default for AtlasTextureList<T> {
     fn default() -> Self {
-        Self {
-            textures: Vec::default(),
-            free_list: Vec::default(),
-        }
-    }
-}
-
-impl<T> ops::Index<usize> for AtlasTextureList<T> {
-    type Output = Option<T>;
-
-    fn index(&self, index: usize) -> &Self::Output {
-        &self.textures[index]
+        Self { textures: Default::default(), next_id: 0 }
     }
 }
 
 impl<T> AtlasTextureList<T> {
-    #[allow(unused)]
-    fn drain(&mut self) -> std::vec::Drain<'_, Option<T>> {
-        self.free_list.clear();
-        self.textures.drain(..)
+    fn insert_with(&mut self, create: impl FnOnce(u32) -> T) -> Option<&mut T> {
+        let id = self.next_id;
+        self.next_id = id.checked_add(1)?;
+        Some(self.textures.entry(id).or_insert_with(|| create(id)))
     }
 
-    #[allow(dead_code)]
-    fn iter_mut(&mut self) -> impl DoubleEndedIterator<Item = &mut T> {
-        self.textures.iter_mut().flatten()
+    fn get(&self, id: u32) -> Option<&T> {
+        self.textures.get(&id)
     }
+
+    fn get_mut(&mut self, id: u32) -> Option<&mut T> {
+        self.textures.get_mut(&id)
+    }
+
+    fn remove(&mut self, id: u32) -> Option<T> {
+        self.textures.remove(&id)
+    }
+
+    fn drain(&mut self) -> impl Iterator<Item = T> {
+        std::mem::take(&mut self.textures).into_values()
+    }
+
+    fn iter_mut(&mut self) -> impl DoubleEndedIterator<Item = &mut T> {
+        self.textures.values_mut()
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn retired_atlas_texture_ids_are_not_reused_after_eviction_or_device_reset() {
+    let mut textures = AtlasTextureList::default();
+    let first = *textures.insert_with(|id| id).unwrap();
+    assert_eq!(textures.remove(first), Some(first));
+    let second = *textures.insert_with(|id| id).unwrap();
+    assert_ne!(first, second);
+    assert!(textures.get(first).is_none());
+    assert_eq!(textures.drain().collect::<Vec<_>>(), vec![second]);
+    let third = *textures.insert_with(|id| id).unwrap();
+    assert_ne!(second, third);
+    assert!(textures.get(second).is_none());
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

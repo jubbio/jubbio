@@ -775,7 +775,9 @@ impl BladeRenderer {
                     texture_id,
                     sprites,
                 } => {
-                    let tex_info = self.atlas.get_texture_info(texture_id);
+                    let Some(tex_info) = self.atlas.get_texture_info(texture_id) else {
+                        continue;
+                    };
                     let instance_buf =
                         unsafe { self.instance_belt.alloc_typed(sprites, &self.gpu) };
                     let mut encoder = pass.with(&self.pipelines.mono_sprites);
@@ -798,7 +800,9 @@ impl BladeRenderer {
                     texture_id,
                     sprites,
                 } => {
-                    let tex_info = self.atlas.get_texture_info(texture_id);
+                    let Some(tex_info) = self.atlas.get_texture_info(texture_id) else {
+                        continue;
+                    };
                     let instance_buf =
                         unsafe { self.instance_belt.alloc_typed(sprites, &self.gpu) };
                     let mut encoder = pass.with(&self.pipelines.poly_sprites);
@@ -911,9 +915,8 @@ impl BladeRenderer {
 
         profiling::scope!("finish");
         self.instance_belt.flush(&sync_point);
-        self.atlas.after_frame(&sync_point);
-
         self.wait_for_gpu();
+        self.atlas.after_frame(&sync_point);
         self.last_sync_point = Some(sync_point);
     }
 }
