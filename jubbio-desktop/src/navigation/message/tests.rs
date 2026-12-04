@@ -102,6 +102,9 @@ impl Drop for MockServer {
 }
 
 fn response(path: &str) -> (&'static str, Value) {
+    if path == "/api/v1/guilds/qa-guild/leave" {
+        return ("200 OK", json!({"message":"Left guild"}));
+    }
     if matches!(
         path,
         "/api/v1/guilds/qa-guild/channels" | "/api/v1/guilds/qa-other/channels"
@@ -400,6 +403,103 @@ fn voice_sidebar_hover_and_context_menu_open_the_channel_chat(cx: &mut TestAppCo
     cx.update(|window, cx| window.draw(cx).clear());
     cx.simulate_keystrokes("down enter");
     view.update(cx, |view, _| assert!(view.voice.panel.chat_open));
+}
+
+#[gpui::test]
+fn leaving_guild_with_an_image_and_custom_emoji_removes_its_rail_row(cx: &mut TestAppContext) {
+    let server = MockServer::new();
+    let (view, cx) = fixture(cx, &server);
+    let image = "https://cdn.jubbio.com/test/leave-guild.png";
+    let emoji = crate::chat::emoji::guild_emoji_url("123456789012345678", false);
+    cx.update(|_, cx| {
+        crate::media::seed_test_image(image, Some((320, 160)), cx);
+        crate::media::seed_test_image(&emoji, Some((20, 20)), cx);
+    });
+    view.update(cx, |view, cx| {
+        let guilds = &mut view.data_mut().unwrap().guilds;
+        guilds[0].name = "Media guild".into();
+        guilds[0].is_owner = Some(false);
+        guilds.push(crate::app_api::GuildSummary {
+            id: "qa-other".into(),
+            name: "Other guild".into(),
+            ..Default::default()
+        });
+        *view.open_rows_mut().unwrap() = vec![crate::app_api::Message {
+            id: "900".into(),
+            channel_id: "qa-lobby".into(),
+            guild_id: "qa-guild".into(),
+            author_id: "42".into(),
+            content: "Picture <:test:123456789012345678>".into(),
+            created_at: "2026-11-29T12:00:00Z".into(),
+            embeds: json!([{"image":{"url":image,"width":320,"height":160}}]),
+            ..Default::default()
+        }];
+        cx.notify();
+    });
+    cx.update(|window, cx| window.draw(cx).clear());
+    assert!(cx.debug_bounds("message-body-900").is_some());
+    assert!(cx.debug_bounds("message-embed-900-0-image").is_some());
+    view.update(cx, |view, _| {
+        assert!(view.rail_rows_with(&Default::default()).iter().any(|row| {
+            matches!(row, crate::rail::Row::Server { name, .. } if name == "Media guild")
+        }));
+    });
+    cx.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            view.open_rail_menu(0, gpui::point(px(48.0), px(180.0)), window, cx);
+            let open = view.open_menu.take().unwrap();
+            view.rail_picked("qa-guild".into(), 0, "leave", &open.menu, cx);
+        });
+        window.draw(cx).clear();
+    });
+    let confirm = cx.debug_bounds("leave-server-confirm").expect("leave confirmation");
+    cx.simulate_click(confirm.center(), Modifiers::none());
+    cx.run_until_parked();
+    cx.update(|window, cx| window.draw(cx).clear());
+
+    assert!(server.saw("/api/v1/guilds/qa-guild/leave"));
+    view.update(cx, |view, _| {
+        assert_eq!(view.active_route(), crate::navigation::Route::Friends);
+        assert!(view.open_rows().is_none());
+        assert_eq!(view.data().unwrap().guilds.iter().map(|guild| guild.id.as_str()).collect::<Vec<_>>(), ["qa-other"]);
+        let rail = view.rail_rows_with(&Default::default());
+        let names = rail.iter().filter_map(|row| match row {
+            crate::rail::Row::Server { name, .. } => Some(name.as_str()),
+            _ => None,
+        }).collect::<Vec<_>>();
+        assert_eq!(names, ["Other guild"]);
+    });
+}
+
+#[gpui::test]
+fn losing_guild_membership_preserves_another_open_guild_and_clears_the_active_one(cx: &mut TestAppContext) {
+    let server = MockServer::new();
+    let (view, cx) = fixture(cx, &server);
+    view.update(cx, |view, cx| {
+        let open = view.server.as_ref().unwrap().guild;
+        let retained = view.data().unwrap().guilds[open].id.clone();
+        view.data_mut().unwrap().guilds.insert(open, crate::app_api::GuildSummary {
+            id: "removed-guild".into(),
+            name: "Removed guild".into(),
+            ..Default::default()
+        });
+        view.server.as_mut().unwrap().guild += 1;
+        view.selected = Some(open + 1);
+        let current = view.active_route();
+        view.apply(vec![crate::gateway::parse_event("guild_deleted", serde_json::json!({ "guild_id": "removed-guild" }))], cx);
+        assert_eq!(view.active_route(), current);
+        assert_eq!(view.selected, Some(open));
+
+        let me = view.data().unwrap().me.id;
+        let removed = crate::gateway::parse_event("member_left", serde_json::json!({
+            "guild_id": retained,
+            "user_id": me
+        }));
+        view.apply(vec![removed], cx);
+        assert!(view.server.is_none());
+        assert_eq!(view.active_route(), crate::navigation::Route::Friends);
+        assert!(!view.data().unwrap().guilds.iter().any(|guild| guild.id == retained));
+    });
 }
 
 #[gpui::test]

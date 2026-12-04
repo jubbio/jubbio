@@ -613,6 +613,7 @@ impl HomeView {
         self.stop_gateway();
         self.prepare_route(&crate::navigation::Route::Friends, cx);
         self.nav = Default::default();
+        self.guild_actions = Default::default();
         self.members_stale = false;
         self.stores = Default::default();
         self.name_style_reset();
@@ -725,6 +726,7 @@ impl HomeView {
         self.stop_gateway();
         self.prepare_route(&crate::navigation::Route::Friends, cx);
         self.nav = Default::default();
+        self.guild_actions = Default::default();
         self.stores = Default::default();
         self.name_style_reset();
         self.message_ui = Default::default();
@@ -1405,6 +1407,7 @@ impl HomeView {
             cx.notify();
             return;
         }
+        let request_guild = guild.clone();
         let work = cx.background_spawn(async move {
             let api = AppApi::for_session(session, 0)?;
             api.list_messages(
@@ -1422,10 +1425,13 @@ impl HomeView {
                 if this.realtime.generation != generation || this.realtime.history_epoch != history_epoch {
                     return;
                 }
+                if !this.open_scope().is_some_and(|(guild, open)| guild.as_deref() == Some(&request_guild) && open == channel) {
+                    return;
+                }
                 let Some(state) = this
                     .server
                     .as_mut()
-                    .filter(|state| state.guild == index && state.channel.as_deref() == Some(channel.as_str()))
+                    .filter(|state| state.channel.as_deref() == Some(channel.as_str()))
                 else {
                     return;
                 };
@@ -1525,6 +1531,7 @@ impl HomeView {
         cx.notify();
         let before = cursor.clone();
         let target_channel = channel.clone();
+        let request_guild = guild.clone();
         let work = cx.background_spawn(async move {
             let api = AppApi::for_session(session, 0)?;
             api.list_messages(
@@ -1540,9 +1547,11 @@ impl HomeView {
         cx.spawn(async move |this, cx| {
             let result = work.await;
             let _ = this.update(cx, |this, cx| {
+                if !this.open_scope().is_some_and(|(guild, open)| guild.as_deref() == Some(&request_guild) && open == target_channel) {
+                    return;
+                }
                 let Some(state) = this.server.as_mut().filter(|state| {
-                    state.guild == index
-                        && state.channel.as_deref() == Some(target_channel.as_str())
+                    state.channel.as_deref() == Some(target_channel.as_str())
                         && state.pagination.epoch == epoch
                 }) else {
                     return;

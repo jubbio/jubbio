@@ -9,6 +9,8 @@ use gpui::{AnyElement, Context};
 
 #[derive(Default)]
 pub(crate) struct State {
+    pub(super) leave_confirm: Option<String>,
+    pub(super) leaving: std::collections::HashSet<String>,
     serial: u64,
     modal: Option<Modal>,
     /// `FuelPackModal`, over the fuel page.
@@ -27,7 +29,21 @@ impl HomeView {
         self.close_guild_invite_options();
         cx.notify();
     }
+    pub(super) fn close_guild_action_for(&mut self, guild: &str, cx: &mut Context<Self>) {
+        let matches = match self.guild_actions.modal.as_ref() {
+            Some(Modal::Invite(state)) => state.guild == guild,
+            Some(Modal::Fuel(state)) => state.guild == guild,
+            None => false,
+        };
+        if matches {
+            self.close_guild_action(cx);
+        }
+    }
+
     pub(crate) fn guild_actions_layer(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if self.guild_actions.leave_confirm.is_some() {
+            return self.leave_server_dialog(cx);
+        }
         match self.guild_actions.modal.as_ref()? {
             Modal::Invite(state) => {
                 if !self.resolved_guild_access(&state.guild).can_invite() {

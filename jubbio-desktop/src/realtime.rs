@@ -454,12 +454,6 @@ impl HomeView {
                         changed = true;
                     }
                 }
-                if matches!(kind.as_str(), "guild_delete" | "guild_deleted") {
-                    if let Some(guild) = crate::wire::id(&data["guild_id"]).or_else(|| crate::wire::id(&data["id"])) {
-                        self.inbox_remove_scope(Some(&guild), None);
-                        changed = true;
-                    }
-                }
             }
             if !replaying_history {
                 // The sidebar can update even while the open channel buffers history events.
@@ -887,26 +881,14 @@ impl HomeView {
                 GatewayEvent::Dispatch { event_type, data }
                     if matches!(
                         event_type.to_ascii_lowercase().as_str(),
-                        "guild_updated" | "guild_deleted"
+                        "guild_updated" | "guild_delete" | "guild_deleted"
                     ) =>
                 {
                     let kind = event_type.to_ascii_lowercase();
                     let gid = crate::wire::id(&data["guild_id"]).or_else(|| crate::wire::id(&data["id"]));
                     if let Some(gid) = gid {
-                        if kind == "guild_deleted" {
-                            let open_matches = self
-                                .server
-                                .as_ref()
-                                .and_then(|s| self.data()?.guilds.get(s.guild))
-                                .is_some_and(|g| g.id == gid);
-                            self.stores.remove_guild(&gid);
-                            if let Some(home) = self.data_mut() {
-                                home.guilds.retain(|g| g.id != gid);
-                            }
-                            if open_matches {
-                                self.server = None;
-                                self.selected = None;
-                            }
+                        if kind != "guild_updated" {
+                            self.remove_guild_membership(&gid, cx);
                         } else {
                             let patch = crate::guild_update::fields(&data);
                             self.ss_general_patch(&gid, patch, cx);
@@ -931,7 +913,7 @@ impl HomeView {
                 GatewayEvent::Dispatch { event_type, data }
                     if matches!(
                         event_type.to_ascii_lowercase().as_str(),
-                        "member_kick" | "member_ban"
+                        "member_kick" | "member_ban" | "member_left" | "member_removed" | "guild_member_remove"
                     ) =>
                 {
                     let me = self.data().map(|d| d.me.id);
@@ -939,21 +921,8 @@ impl HomeView {
                         .and_then(|s| s.parse::<i64>().ok())
                         .or_else(|| data["user_id"].as_i64());
                     if me.zip(target).is_some_and(|(me, t)| me == t) {
-                        let gid = crate::wire::id(&data["guild_id"]);
-                        if let Some(gid) = &gid {
-                            let open = self
-                                .server
-                                .as_ref()
-                                .and_then(|s| self.data()?.guilds.get(s.guild))
-                                .is_some_and(|g| &g.id == gid);
-                            self.stores.remove_guild(gid);
-                            if let Some(home) = self.data_mut() {
-                                home.guilds.retain(|g| &g.id != gid);
-                            }
-                            if open {
-                                self.server = None;
-                                self.selected = None;
-                            }
+                        if let Some(gid) = crate::wire::id(&data["guild_id"]).filter(|id| id != "0") {
+                            self.remove_guild_membership(&gid, cx);
                         }
                     }
                     let me = self.data().map(|d| d.me.id.to_string());
@@ -1174,6 +1143,14 @@ impl HomeView {
                 return false;
             }
         };
+        if let Some(joined) = &parsed.guilds {
+            let joined: std::collections::HashSet<_> = joined.iter().map(|row| row.id.as_str()).collect();
+            let lost: Vec<_> = data.guilds.iter().filter(|row| !joined.contains(row.id.as_str()))
+                .map(|row| row.id.clone()).collect();
+            for id in lost {
+                self.remove_guild_membership(&id, cx);
+            }
+        }
         self.store_guild_rows(core);
         if let Some(changelog) = core["changelog"].as_object().cloned().or_else(|| parts.values().find_map(|part| part["changelog"].as_object().cloned())) {
             if let Some(current) = changelog.get("current_version").and_then(|v| v.as_i64()) {

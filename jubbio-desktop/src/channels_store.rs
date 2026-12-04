@@ -60,14 +60,14 @@ impl HomeView {
         }
         match plan {
             Plan::None => {}
-            Plan::Blocking if self.channel_sync.begin(&guild) => self.fetch_channels(index, guild, cx),
+            Plan::Blocking if self.channel_sync.begin(&guild) => self.fetch_channels(guild, cx),
             Plan::Silent if self.channel_sync.begin(&guild) => match trigger {
-                Trigger::Enter => self.fetch_channels(index, guild, cx),
+                Trigger::Enter => self.fetch_channels(guild, cx),
                 // bursts of access events become one request
                 Trigger::Event { .. } => {
                     cx.spawn(async move |this, cx| {
                         cx.background_executor().timer(REFRESH_DELAY).await;
-                        let _ = this.update(cx, |this, cx| this.fetch_channels(index, guild, cx));
+                        let _ = this.update(cx, |this, cx| this.fetch_channels(guild, cx));
                     })
                     .detach();
                 }
@@ -143,8 +143,8 @@ impl HomeView {
     }
 
     /// `GET /guilds/{id}/channels`, run once per burst (`begin` was taken by the caller).
-    fn fetch_channels(&mut self, index: usize, guild: String, cx: &mut Context<Self>) {
-        let Some(session) = self.data().map(|data| data.session.clone()) else {
+    fn fetch_channels(&mut self, guild: String, cx: &mut Context<Self>) {
+        let Some(session) = self.data().filter(|data| data.guilds.iter().any(|row| row.id == guild)).map(|data| data.session.clone()) else {
             self.channel_sync.finish(&guild, None, Instant::now());
             return;
         };
@@ -162,6 +162,9 @@ impl HomeView {
                     this.channel_sync.finish(&guild, None, Instant::now());
                     return;
                 }
+                if !this.data().is_some_and(|data| data.guilds.iter().any(|row| row.id == guild)) {
+                    return;
+                }
                 match result {
                     Ok(categories) => {
                         let again = this
@@ -177,12 +180,15 @@ impl HomeView {
                             this.apply_channels(open, categories, cx);
                         }
                         if again && this.channel_sync.begin(&guild) {
-                            this.fetch_channels(index, guild, cx);
+                            this.fetch_channels(guild, cx);
                         }
                     }
                     Err(error) => {
                         this.channel_sync.finish(&guild, None, Instant::now());
-                        if let Some(state) = this.server.as_mut().filter(|state| state.guild == index) {
+                        let still_open = this.active_route();
+                        if let Some(state) = this.server.as_mut().filter(|_| matches!(
+                            &still_open, crate::navigation::Route::Guild(id, _) | crate::navigation::Route::GuildOrientation(id, _) if id == &guild
+                        )) {
                             if !matches!(state.channels, Fetch::Ready(_)) {
                                 state.set_channels(Fetch::Failed(error.message));
                             }

@@ -185,6 +185,8 @@ impl HomeView {
         cx.notify();
         let (password, google) = creds;
         let target = guild.clone();
+        let deleting = matches!(purpose, Purpose::Delete);
+        let generation = self.realtime.generation;
         let work = cx.background_spawn(async move {
             let api = crate::app_api::AppApi::for_session(session, 0).map_err(|error| error.message)?;
             let result = match &purpose {
@@ -214,6 +216,14 @@ impl HomeView {
         cx.spawn(async move |this, cx| {
             let outcome = work.await.unwrap_or_else(Outcome::Failed);
             let _ = this.update(cx, |this, cx| {
+                if this.realtime.generation != generation {
+                    return;
+                }
+                if deleting && matches!(outcome, Outcome::Done) {
+                    this.remove_guild_membership(&guild, cx);
+                    this.toast(crate::auth::ToastKind::Success, crate::i18n::tr("serverSettings.deleteServer.success"), "", cx);
+                    return;
+                }
                 let Some(flow) = this
                     .server_settings
                     .as_mut()
@@ -246,29 +256,20 @@ impl HomeView {
                         if let Some(state) = this.server_settings.as_mut() {
                             state.sensitive = None;
                         }
-                        match purpose {
-                            Purpose::Delete => {
-                                this.toast(crate::auth::ToastKind::Success, crate::i18n::tr("serverSettings.deleteServer.success"), "", cx);
-                                this.close_server_settings(cx);
-                                this.open_home_by_user(cx);
-                            }
-                            Purpose::Transfer { .. } => {
-                                this.toast(crate::auth::ToastKind::Success, crate::i18n::tr("serverSettings.ownership.transferSuccess"), "", cx);
-                                if let Some(os) = this.server_settings.as_mut().and_then(|s| s.ownership.as_mut()) {
-                                    os.clear_selection();
-                                }
-                                // like the web: the panel closes three seconds later
-                                cx.spawn(async move |this, cx| {
-                                    cx.background_executor().timer(std::time::Duration::from_secs(3)).await;
-                                    let _ = this.update(cx, |this, cx| {
-                                        if this.server_settings.as_ref().is_some_and(|s| s.instance == instance) {
-                                            this.close_server_settings(cx);
-                                        }
-                                    });
-                                })
-                                .detach();
-                            }
+                        this.toast(crate::auth::ToastKind::Success, crate::i18n::tr("serverSettings.ownership.transferSuccess"), "", cx);
+                        if let Some(os) = this.server_settings.as_mut().and_then(|s| s.ownership.as_mut()) {
+                            os.clear_selection();
                         }
+                        // like the web: the panel closes three seconds later
+                        cx.spawn(async move |this, cx| {
+                            cx.background_executor().timer(std::time::Duration::from_secs(3)).await;
+                            let _ = this.update(cx, |this, cx| {
+                                if this.server_settings.as_ref().is_some_and(|s| s.instance == instance) {
+                                    this.close_server_settings(cx);
+                                }
+                            });
+                        })
+                        .detach();
                     }
                 }
                 cx.notify();

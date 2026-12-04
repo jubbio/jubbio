@@ -39,6 +39,18 @@ fn count(value: &Value) -> Option<u64> {
 }
 
 impl Unread {
+    pub(crate) fn forget_guild(&mut self, guild: &str) {
+        self.guilds.retain(|channel, owner| {
+            if owner.as_deref() != Some(guild) {
+                return true;
+            }
+            self.reads.remove(channel);
+            self.read_revisions.remove(channel);
+            false
+        });
+        self.sidebar_revision = self.sidebar_revision.wrapping_add(1);
+    }
+
     pub(crate) fn sidebar_revision(&self) -> u64 {
         self.sidebar_revision
     }

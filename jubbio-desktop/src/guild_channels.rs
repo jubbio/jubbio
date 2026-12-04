@@ -114,6 +114,14 @@ impl GuildChannels {
         self.lists.get(guild)
     }
 
+    pub(crate) fn forget(&mut self, guild: &str) {
+        self.lists.remove(guild);
+        self.fetched.remove(guild);
+        self.stale.remove(guild);
+        self.busy.remove(guild);
+        self.dirty.remove(guild);
+    }
+
     pub fn plan(&self, guild: &str, known: bool, trigger: Trigger, now: Instant) -> Fetch {
         if !known {
             return Fetch::Blocking;

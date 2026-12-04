@@ -1166,24 +1166,101 @@ impl HomeView {
         }
     }
 
+    fn confirm_leave_server(&mut self, guild: String, cx: &mut Context<Self>) {
+        if !self.guild_actions.leaving.contains(&guild) {
+            self.guild_actions.leave_confirm = Some(guild);
+            cx.notify();
+        }
+    }
+
+    pub(super) fn leave_server_dialog(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let guild = self.guild_actions.leave_confirm.clone()?;
+        let name = &self.data()?.guilds.iter().find(|row| row.id == guild)?.name;
+        let tr = crate::i18n::tr;
+        let dismiss = cx.entity().downgrade();
+        Some(jubbio_ui::ConfirmDialog::new("leave-server", tr("server.leaveServer"), tr("server.leaveServer"), tr("common.cancel"))
+            .danger()
+            .description(crate::i18n::format("server.leaveConfirm", &[("name", name)]))
+            .on_dismiss(move |_, cx| {
+                let _ = dismiss.update(cx, |this, cx| {
+                    this.guild_actions.leave_confirm = None;
+                    cx.notify();
+                });
+            })
+            .on_confirm(cx.listener(move |this, _, _, cx| {
+                this.guild_actions.leave_confirm = None;
+                this.leave_server(guild.clone(), cx);
+                cx.notify();
+            }))
+            .on_cancel(cx.listener(|this, _, _, cx| {
+                this.guild_actions.leave_confirm = None;
+                cx.notify();
+            }))
+            .into_any_element())
+    }
+
     fn leave_server(&mut self, guild: String, cx: &mut Context<Self>) {
+        if !self.data().is_some_and(|data| data.guilds.iter().any(|row| row.id == guild))
+            || self.resolved_guild_access(&guild).owner
+            || !self.guild_actions.leaving.insert(guild.clone())
+        {
+            return;
+        }
         let removed = guild.clone();
         self.run_in_background(
             move |api| crate::rest::guilds::leave_guild(&api, &guild).map(|_| ()),
             move |this, result, cx| {
-                if result.is_ok() {
-                    if let Some(data) = this.data_mut() {
-                        data.guilds.retain(|guild| guild.id != removed);
-                    }
-                    this.stores.remove_guild(&removed);
-                    this.guild_rows.remove(&removed);
-                    this.select_by_user(None, cx);
-                    cx.notify();
+                // A membership event may already have completed the same removal.
+                if !this.guild_actions.leaving.remove(&removed) { return; }
+                match result {
+                    Ok(()) => this.remove_guild_membership(&removed, cx),
+                    Err(_) => this.toast(crate::auth::ToastKind::Error, crate::i18n::tr("server.leaveServerError"), "", cx),
                 }
             },
             cx,
         );
-        cx.notify();
     }
 
+    pub(crate) fn remove_guild_membership(&mut self, guild: &str, cx: &mut Context<Self>) {
+        self.guild_actions.leaving.remove(guild);
+        if self.guild_actions.leave_confirm.as_deref() == Some(guild) {
+            self.guild_actions.leave_confirm = None;
+        }
+        self.inbox_remove_scope(Some(guild), None);
+        self.unread.forget_guild(guild);
+        self.stores.remove_guild(guild);
+        self.guild_rows.remove(guild);
+        self.channel_sync.forget(guild);
+        self.nav.forget_guild(guild);
+        self.close_guild_action_for(guild, cx);
+        if self.voice.guild_id.as_deref() == Some(guild) {
+            self.leave_voice_with(false, cx);
+        }
+        if self.server_settings.as_ref().is_some_and(|settings| settings.guild_id == guild) {
+            self.close_server_settings(cx);
+        }
+        let removed_index = self.data_mut().and_then(|data| {
+            let index = data.guilds.iter().position(|row| row.id == guild)?;
+            data.guilds.remove(index);
+            Some(index)
+        });
+        let Some(removed_index) = removed_index else { return };
+        if self.server.as_ref().is_some_and(|state| state.guild == removed_index) {
+            self.open_menu = None;
+            self.select_by_user(None, cx);
+        } else {
+            if let Some(state) = self.server.as_mut().filter(|state| state.guild > removed_index) {
+                state.guild -= 1;
+            }
+            self.selected = self.server.as_ref().map(|state| state.guild);
+            if self.open_menu.as_ref().is_some_and(|menu| matches!(&menu.owner,
+                crate::menus::Owner::Rail(id, _) | crate::menus::Owner::ChannelSidebarHeader(id, _) if id == guild
+            )) {
+                self.open_menu = None;
+            }
+            self.sync_gateway_subscriptions();
+        }
+        self.panes(cx).invalidate_rail(cx);
+        cx.notify();
+    }
 }

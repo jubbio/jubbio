@@ -313,7 +313,7 @@ impl RenderOnce for ConfirmDialog {
 
         let footer = dialog_footer()
             .child(div().flex_1().child(cancel))
-            .child(div().flex_1().child(confirm));
+            .child(div().flex_1().debug_selector(|| format!("{}-confirm", self.id)).child(confirm));
 
         let mut dialog = Dialog::new(self.id)
             .plain()

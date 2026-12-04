@@ -1335,12 +1335,17 @@ impl HomeView {
         state.members_loading_more = true;
         let target = channel.clone();
         let page = cursor.clone();
+        let request_guild = guild.clone();
         self.run_in_background(
             move |api| api.channel_members(&guild, &target, page.as_deref()),
             move |this, result, cx| {
-                let hide_offline = this.data().and_then(|data| data.guilds.get(index)).is_some_and(|guild| guild.hide_offline);
+                let Some(guild) = this.server.as_ref()
+                    .and_then(|state| this.data()?.guilds.get(state.guild))
+                    .filter(|guild| guild.id == request_guild)
+                else { return };
+                let hide_offline = guild.hide_offline;
                 let Some(state) = this.server.as_mut().filter(|state| {
-                    state.members_request == request && state.guild == index && state.channel.as_deref() == Some(&channel)
+                    state.members_request == request && state.channel.as_deref() == Some(&channel)
                 }) else { return };
                 state.members_loading_more = false;
                 match result {

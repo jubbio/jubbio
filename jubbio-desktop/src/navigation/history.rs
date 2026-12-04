@@ -83,6 +83,23 @@ impl History {
             .filter(|channel| exists(channel))
     }
 
+    pub(crate) fn forget_guild(&mut self, guild: &str) {
+        if self.pending_guild.as_ref().is_some_and(|(id, _)| id == guild) {
+            self.pending_guild = None;
+        }
+        let mut index = 0;
+        let mut current = self.current;
+        self.entries.retain(|route| {
+            let removed = matches!(route, Route::Guild(id, _) | Route::GuildOrientation(id, _) if id == guild);
+            if removed && index < self.current {
+                current -= 1;
+            }
+            index += 1;
+            !removed
+        });
+        self.current = current.min(self.entries.len().saturating_sub(1));
+    }
+
     pub(super) fn target(&self, forward: bool, available: impl Fn(&Route) -> bool) -> Option<usize> {
         let mut indices = if forward {
             self.current.saturating_add(1)..self.entries.len()

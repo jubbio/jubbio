@@ -172,7 +172,7 @@ impl HomeView {
             "invite" if access.can_invite() => self.open_guild_invite(guild, cx),
             "server-settings" if access.can_settings() => self.open_server_settings(guild, cx),
             "applications" if access.can_applications() => self.open_guild_applications(guild, cx),
-            "leave" if !access.owner => self.leave_server(guild, cx),
+            "leave" if !access.owner => self.confirm_leave_server(guild, cx),
             "copy-id" if self.message_developer_mode() => {
                 cx.write_to_clipboard(gpui::ClipboardItem::new_string(guild));
                 self.toast(crate::auth::ToastKind::Success, tr("server.serverIdCopied"), "", cx);
