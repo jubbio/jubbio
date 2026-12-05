@@ -92,7 +92,7 @@ unsafe fn build_classes() {
             );
             decl.add_method(
                 sel!(applicationShouldHandleReopen:hasVisibleWindows:),
-                should_handle_reopen as extern "C" fn(&mut Object, Sel, id, bool),
+                should_handle_reopen as extern "C" fn(&mut Object, Sel, id, BOOL) -> BOOL,
             );
             decl.add_method(
                 sel!(applicationWillTerminate:),
@@ -1417,8 +1417,8 @@ extern "C" fn did_finish_launching(this: &mut Object, _: Sel, _: id) {
     }
 }
 
-extern "C" fn should_handle_reopen(this: &mut Object, _: Sel, _: id, has_open_windows: bool) {
-    if !has_open_windows {
+extern "C" fn should_handle_reopen(this: &mut Object, _: Sel, _: id, has_open_windows: BOOL) -> BOOL {
+    if has_open_windows == NO {
         let platform = unsafe { get_mac_platform(this) };
         let mut lock = platform.0.lock();
         if let Some(mut callback) = lock.reopen.take() {
@@ -1427,6 +1427,8 @@ extern "C" fn should_handle_reopen(this: &mut Object, _: Sel, _: id, has_open_wi
             platform.0.lock().reopen.get_or_insert(callback);
         }
     }
+    // AppKit handles restoring miniaturized windows from the Dock.
+    YES
 }
 
 extern "C" fn will_terminate(this: &mut Object, _: Sel, _: id) {
@@ -1482,39 +1484,42 @@ extern "C" fn open_urls(this: &mut Object, _: Sel, _: id, urls: id) {
 extern "C" fn handle_menu_item(this: &mut Object, _: Sel, item: id) {
     unsafe {
         let platform = get_mac_platform(this);
+        let tag: NSInteger = msg_send![item, tag];
         let mut lock = platform.0.lock();
-        if let Some(mut callback) = lock.menu_command.take() {
-            let tag: NSInteger = msg_send![item, tag];
-            let index = tag as usize;
-            if let Some(action) = lock.menu_actions.get(index) {
-                let action = action.boxed_clone();
-                drop(lock);
-                callback(&*action);
-            }
-            platform.0.lock().menu_command.get_or_insert(callback);
-        }
+        let Some(action) = lock.menu_actions.get(tag as usize) else {
+            return;
+        };
+        let action = action.boxed_clone();
+        let Some(mut callback) = lock.menu_command.take() else {
+            return;
+        };
+        drop(lock);
+
+        callback(action.as_ref());
+        platform.0.lock().menu_command.get_or_insert(callback);
     }
 }
 
 extern "C" fn validate_menu_item(this: &mut Object, _: Sel, item: id) -> bool {
     unsafe {
-        let mut result = false;
         let platform = get_mac_platform(this);
+        let tag: NSInteger = msg_send![item, tag];
         let mut lock = platform.0.lock();
-        if let Some(mut callback) = lock.validate_menu_command.take() {
-            let tag: NSInteger = msg_send![item, tag];
-            let index = tag as usize;
-            if let Some(action) = lock.menu_actions.get(index) {
-                let action = action.boxed_clone();
-                drop(lock);
-                result = callback(action.as_ref());
-            }
-            platform
-                .0
-                .lock()
-                .validate_menu_command
-                .get_or_insert(callback);
-        }
+        let Some(action) = lock.menu_actions.get(tag as usize) else {
+            return false;
+        };
+        let action = action.boxed_clone();
+        let Some(mut callback) = lock.validate_menu_command.take() else {
+            return false;
+        };
+        drop(lock);
+
+        let result = callback(action.as_ref());
+        platform
+            .0
+            .lock()
+            .validate_menu_command
+            .get_or_insert(callback);
         result
     }
 }

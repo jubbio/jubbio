@@ -1983,7 +1983,7 @@ extern "C" fn window_did_change_screen(this: &Object, _: Sel, _: id) {
 
 extern "C" fn window_did_change_key_status(this: &Object, selector: Sel, _: id) {
     let window_state = unsafe { get_window_state(this) };
-    let mut lock = window_state.lock();
+    let lock = window_state.lock();
     let is_active = unsafe { lock.native_window.isKeyWindow() == YES };
 
     // When opening a pop-up while the application isn't active, Cocoa sends a spurious
@@ -1996,10 +1996,13 @@ extern "C" fn window_did_change_key_status(this: &Object, selector: Sel, _: id) 
     // in theory, we're not supposed to invoke this method manually but it balances out
     // the spurious `becomeKeyWindow` event and helps us work around that bug.
     if selector == sel!(windowDidBecomeKey:) && !is_active {
+        let native_window = lock.native_window;
+        // AppKit can deliver windowDidResignKey: synchronously from resignKeyWindow.
+        drop(lock);
         unsafe {
-            let _: () = msg_send![lock.native_window, resignKeyWindow];
-            return;
+            let _: () = msg_send![native_window, resignKeyWindow];
         }
+        return;
     }
 
     let executor = lock.executor.clone();
@@ -2112,7 +2115,6 @@ extern "C" fn view_did_change_backing_properties(this: &Object, _: Sel) {
 
 extern "C" fn set_frame_size(this: &Object, _: Sel, size: NSSize) {
     let window_state = unsafe { get_window_state(this) };
-    let mut lock = window_state.as_ref().lock();
 
     let new_size = Size::<Pixels>::from(size);
     let old_size = unsafe {
@@ -2124,12 +2126,15 @@ extern "C" fn set_frame_size(this: &Object, _: Sel, size: NSSize) {
         return;
     }
 
-    unsafe {
+    // AppKit can deliver view and window notifications during setFrameSize:.
+    let frame: NSRect = unsafe {
         let _: () = msg_send![super(this, class!(NSView)), setFrameSize: size];
-    }
+        msg_send![this, frame]
+    };
 
+    let mut lock = window_state.as_ref().lock();
     let scale_factor = lock.scale_factor();
-    let drawable_size = new_size.to_device_pixels(scale_factor);
+    let drawable_size = Size::<Pixels>::from(frame.size).to_device_pixels(scale_factor);
     lock.renderer.update_drawable_size(drawable_size);
 
     if let Some(mut callback) = lock.resize_callback.take() {
