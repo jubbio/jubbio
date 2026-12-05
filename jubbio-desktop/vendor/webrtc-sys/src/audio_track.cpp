@@ -119,8 +119,12 @@ bool set_capture_processing(double gain,
     return false;
   }
   webrtc::AudioProcessing::Config config = apm->GetConfig();
+  // Use full-band processing when the microphone provides 48 kHz audio.
+  config.pipeline.maximum_internal_processing_rate = 48000;
   config.echo_canceller.enabled = echo_cancellation;
   config.noise_suppression.enabled = noise_suppression;
+  // Stronger suppression can erase quiet consonants along with background noise.
+  config.noise_suppression.level = webrtc::AudioProcessing::Config::NoiseSuppression::Level::kLow;
   // The analog controllers move the system microphone level; only the digital one is wanted.
   config.gain_controller1.enabled = false;
   config.gain_controller2.enabled = auto_gain_control;

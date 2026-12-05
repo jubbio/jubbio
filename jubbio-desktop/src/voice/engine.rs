@@ -1541,13 +1541,13 @@ fn apply_devices(audio: &PlatformAudio, input: &str, output: &str) -> Result<(),
         Err(errors.join("; "))
     }
 }
-/// `livekitConfig.roomOptions.publishDefaults` for the microphone: `AudioPresets.music`, mono, `red: true`, DTX on.
+// Keep quiet speech and word endings after capture processing by sending continuous audio.
 fn microphone_options() -> TrackPublishOptions {
     TrackPublishOptions {
         source: TrackSource::Microphone,
-        audio_encoding: Some(livekit::options::audio::MUSIC.encoding),
+        audio_encoding: Some(livekit::options::audio::MUSIC_HIGH_QUALITY.encoding),
         red: true,
-        dtx: true,
+        dtx: false,
         ..Default::default()
     }
 }
@@ -1760,6 +1760,15 @@ mod runtime_tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn microphone_preserves_quiet_speech_and_keeps_packet_redundancy() {
+        let options = microphone_options();
+        assert_eq!(options.source, TrackSource::Microphone);
+        assert_eq!(options.audio_encoding.unwrap().max_bitrate, 96_000);
+        assert!(!options.dtx);
+        assert!(options.red);
     }
 
     #[test]
