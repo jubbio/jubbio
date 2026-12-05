@@ -12,6 +12,7 @@ use gpui::{
     anchored, deferred, div, prelude::*, px, Context, Corner, Entity, EventEmitter, FocusHandle, Focusable,
     FontWeight, IntoElement, KeyDownEvent, Pixels, Point, Render, SharedString, Window,
 };
+use std::{cell::Cell, rc::Rc};
 
 #[derive(Clone, Default)]
 pub struct MenuEntry {
@@ -827,13 +828,21 @@ impl Render for Menu {
                     )
                 })
                 .collect();
-            Some(
+            let bounds = Rc::new(Cell::new(None));
+            let measure = Rc::clone(&bounds);
+            Some((
                 self.panel(&parent.submenu, sub_limit, false)
                     .w(px(sub_width))
                     .absolute()
                     .left(px(left))
                     .top(px(sub_top))
                     .id("menu-sub-panel")
+                    .child(crate::occluder::probe())
+                    .child(
+                        gpui::canvas(move |bounds, _, _| measure.set(Some(bounds)), |_, _, _, _| {})
+                            .absolute()
+                            .inset_0(),
+                    )
                     .on_hover(cx.listener(|this, over: &bool, _, cx| {
                         if let Some(epoch) = this.hover.panel(*over) {
                             this.hover_leave(epoch, cx);
@@ -850,8 +859,10 @@ impl Render for Menu {
                             .overflow_y_scroll()
                             .children(sub_rows),
                     ),
-            )
+                bounds,
+            ))
         });
+        let submenu_bounds = submenu.as_ref().map(|(_, bounds)| Rc::clone(bounds));
 
         let quick_row = (!self.quick.is_empty()).then(|| {
             div()
@@ -899,7 +910,16 @@ impl Render for Menu {
                         .key_context("Menu")
                         .track_focus(&self.focus)
                         .on_key_down(cx.listener(Self::key_down))
-                        .on_mouse_down_out(cx.listener(|this, _, window, cx| { this.restore(window); cx.emit(MenuEvent::Closed); }))
+                        .on_mouse_down_out(cx.listener(move |this, event: &gpui::MouseDownEvent, window, cx| {
+                            // The absolute submenu lies outside the main panel's hitbox.
+                            if submenu_bounds.as_ref().and_then(|bounds| bounds.get())
+                                .is_some_and(|bounds| bounds.contains(&event.position))
+                            {
+                                return;
+                            }
+                            this.restore(window);
+                            cx.emit(MenuEvent::Closed);
+                        }))
                         .child(crate::occluder::probe())
                         .child(
                             self.panel(&entries, height_limit, true).flex().flex_col().children(quick_row).child(
@@ -920,7 +940,7 @@ impl Render for Menu {
                                 |frame, delta| frame.opacity(delta),
                             ),
                         )
-                        .children(submenu),
+                        .children(submenu.map(|(panel, _)| panel)),
                 ),
         )
         // Above the profile modal (priority 200) and dialogs (210): a context menu is the
@@ -928,5 +948,74 @@ impl Render for Menu {
         // profile modal's own 3-dot menu rendered under it at the old priority 30). Below
         // the tooltip (300).
         .with_priority(250)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use gpui::{point, size, Modifiers, TestAppContext, VisualTestContext};
+
+    struct MenuFixture {
+        menu: Option<Entity<Menu>>,
+        events: Vec<String>,
+    }
+
+    impl MenuFixture {
+        fn new(x: f32, window: &mut Window, cx: &mut Context<Self>) -> Self {
+            let entries = vec![MenuEntry::item("input", "Input device")
+                .submenu(vec![MenuEntry::item("voice_input:headset", "Headset")])];
+            let menu = Menu::open(point(px(x), px(100.0)), entries, window, cx);
+            cx.subscribe(&menu, |fixture, _, event, cx| match event {
+                MenuEvent::Picked(action) if fixture.menu.is_some() => {
+                    fixture.events.push(action.to_string());
+                }
+                MenuEvent::Closed => {
+                    fixture.events.push("closed".to_owned());
+                    fixture.menu = None;
+                    cx.notify();
+                }
+                _ => {}
+            }).detach();
+            Self { menu: Some(menu), events: Vec::new() }
+        }
+    }
+
+    impl Render for MenuFixture {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            div().size_full().children(self.menu.clone())
+        }
+    }
+
+    fn draw(cx: &mut VisualTestContext) {
+        crate::occluder::begin_frame();
+        cx.update(|window, app| window.draw(app).clear());
+    }
+
+    #[gpui::test]
+    fn clicking_submenu_picks_before_dismissing_on_both_sides(cx: &mut TestAppContext) {
+        for x in [40.0, 650.0] {
+            let (view, visual) = cx.add_window_view(|window, cx| MenuFixture::new(x, window, cx));
+            visual.simulate_resize(size(px(900.0), px(500.0)));
+            draw(visual);
+            visual.simulate_keystrokes("down right");
+            draw(visual);
+            let bounds = crate::occluder::rects().get(1).copied().expect("submenu rendered");
+            assert_eq!(bounds.center().x > px(x), x < 100.0);
+            visual.simulate_click(bounds.center(), Modifiers::none());
+            visual.update(|_, app| assert_eq!(view.read(app).events, ["voice_input:headset", "closed"]));
+        }
+    }
+
+    #[gpui::test]
+    fn clicking_outside_both_panels_still_closes_the_menu(cx: &mut TestAppContext) {
+        let (view, visual) = cx.add_window_view(|window, cx| MenuFixture::new(40.0, window, cx));
+        visual.simulate_resize(size(px(900.0), px(500.0)));
+        draw(visual);
+        visual.simulate_keystrokes("down right");
+        draw(visual);
+        assert_eq!(crate::occluder::rects().len(), 2);
+        visual.simulate_click(point(px(850.0), px(450.0)), Modifiers::none());
+        visual.update(|_, app| assert_eq!(view.read(app).events, ["closed"]));
     }
 }
