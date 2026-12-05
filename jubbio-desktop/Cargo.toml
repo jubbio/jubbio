@@ -1,6 +1,6 @@
 [package]
 name = "jubbio-gpui"
-version = "4.0.7"
+version = "4.0.8"
 description = "Jubbio desktop client on GPUI (successor of jubbio-native, which is Slint)"
 edition = "2021"
 publish = false
@@ -85,7 +85,7 @@ debug = false
 nokhwa-bindings-windows = "0.4.6"
 # Reuse CPAL's Windows bindings and feature set for endpoint lookup.
 windows = { version = "0.54", features = ["Data_Xml_Dom", "UI_Notifications", "Win32_Media_Audio", "Win32_System_Com", "Win32_Media_DirectShow", "Win32_Media_MediaFoundation", "Win32_Graphics_Gdi", "Win32_System_Com_StructuredStorage", "Win32_System_Threading", "Win32_Foundation", "Win32_Storage_EnhancedStorage", "Win32_UI_Shell_PropertiesSystem", "Win32_System_WinRT", "implement"] }
-windows-sys = { version = "0.61", features = ["Win32_Globalization", "Win32_NetworkManagement_IpHelper", "Win32_NetworkManagement_Ndis", "Win32_UI_WindowsAndMessaging", "Win32_UI_Shell", "Win32_Graphics_Gdi", "Win32_Foundation", "Win32_System_Com", "Win32_System_DataExchange", "Win32_System_Ole", "Win32_System_LibraryLoader", "Win32_System_Threading", "Win32_UI_HiDpi", "Win32_System_Power", "Win32_System_SystemInformation", "Win32_Security_Cryptography", "Win32_System_Console"] }
+windows-sys = { version = "0.61", features = ["Win32_Globalization", "Win32_NetworkManagement_IpHelper", "Win32_NetworkManagement_Ndis", "Win32_UI_WindowsAndMessaging", "Win32_UI_Shell", "Win32_Graphics_Gdi", "Win32_Foundation", "Win32_Storage_Packaging_Appx", "Win32_System_Com", "Win32_System_DataExchange", "Win32_System_Ole", "Win32_System_LibraryLoader", "Win32_System_Threading", "Win32_UI_HiDpi", "Win32_System_Power", "Win32_System_SystemInformation", "Win32_Security_Cryptography", "Win32_System_Console"] }
 
 # wry's `build_gtk` needs the GTK container type but wry does not re-export gtk.
 [target.'cfg(target_os = "linux")'.dependencies]
