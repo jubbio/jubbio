@@ -7,6 +7,44 @@ use crate::theme::{alpha, tw, Theme};
 use crate::ui::icon;
 use gpui::{div, img, prelude::*, px, AnyElement, Context, FontWeight, SharedString};
 
+#[derive(Clone, Copy)]
+pub(crate) enum StatusSurface {
+    Settings,
+    Popover,
+    ReadOnly,
+}
+
+impl StatusSurface {
+    fn edit(self, home: &mut HomeView, window: &mut gpui::Window, cx: &mut Context<HomeView>) {
+        match self {
+            Self::Settings => {
+                home.profile_status_edit(cx);
+                if let Some(draft) = home.settings.as_ref().and_then(|settings| settings.profile.as_ref()) {
+                    draft.status_input.read(cx).focus(window);
+                }
+            }
+            Self::Popover => home.edit_popover_status(window, cx),
+            Self::ReadOnly => {}
+        }
+    }
+
+    fn cancel(self, home: &mut HomeView, cx: &mut Context<HomeView>) {
+        match self {
+            Self::Settings => home.profile_status_cancel(cx),
+            Self::Popover => home.cancel_popover_status(cx),
+            Self::ReadOnly => {}
+        }
+    }
+
+    fn submit(self, home: &mut HomeView, cx: &mut Context<HomeView>) {
+        match self {
+            Self::Settings => home.profile_status_submit(cx),
+            Self::Popover => home.submit_popover_status(cx),
+            Self::ReadOnly => {}
+        }
+    }
+}
+
 impl HomeView {
     pub(crate) fn profile_preview_card(&mut self, cx: &mut Context<Self>) -> AnyElement {
         let Some(draft) = self.settings.as_ref().and_then(|s| s.profile.as_ref()) else {
@@ -21,13 +59,13 @@ impl HomeView {
         let avatar_pick = draft.avatar_preview.clone();
         let banner_pick = draft.banner_preview.clone();
         let banner_removed = draft.banner_removed;
-        let Some((username, avatar_url, banner_url, created, status, user_id)) = self.data().map(|d| {
+        let status = self.self_custom_status();
+        let Some((username, avatar_url, banner_url, created, user_id)) = self.data().map(|d| {
             (
                 d.me.username.clone(),
                 d.me.avatar_url.clone(),
                 d.me.banner_url.clone(),
                 d.me.created_at.clone().unwrap_or_default(),
-                d.me.custom_status.clone().filter(|v| v.is_object() && !v["text"].as_str().unwrap_or("").is_empty()),
                 d.me.id,
             )
         }) else {
@@ -105,8 +143,15 @@ impl HomeView {
             );
 
         // ---- custom status bubble ----
-        let bubble_bg = if palette.themed { crate::profile_theme::bubble_background((palette.top, palette.bottom)) } else { Theme::surface_overlay() };
-        let bubble = self.profile_status_bubble(status, editing, status_input, status_emoji, bubble_bg, palette.themed, cx);
+        let bubble_bg = palette.status_background();
+        let bubble = self.profile_status_bubble(
+            StatusSurface::Settings,
+            status.as_ref(),
+            editing.then_some((status_input, status_emoji)),
+            bubble_bg,
+            palette.themed,
+            cx,
+        );
 
         let name_row = div()
             .mt(px(12.0))
@@ -191,20 +236,21 @@ impl HomeView {
     }
 
     /// `CustomStatusBubble`: the display, edit and empty states.
-    #[allow(clippy::too_many_arguments)]
-    fn profile_status_bubble(
+    pub(crate) fn profile_status_bubble(
         &mut self,
-        status: Option<serde_json::Value>,
-        editing: bool,
-        input: gpui::Entity<crate::input::TextInput>,
-        emoji: String,
+        surface: StatusSurface,
+        status: Option<&serde_json::Value>,
+        editor: Option<(gpui::Entity<crate::input::TextInput>, String)>,
         bubble_bg: gpui::Rgba,
         themed: bool,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let ink = if themed { tw::white() } else { Theme::text_primary() };
-        if editing {
-            let picture = (!emoji.is_empty()).then(|| crate::chat::messages::reaction_url(&emoji)).flatten().and_then(|u| self.images.get(&u, 16, cx));
+        if let Some((input, emoji)) = editor {
+            let placeholder = if themed { alpha(ink, 0.5) } else { Theme::text_muted() };
+            input.update(cx, |input, _| input.set_colors(ink, placeholder));
+            let button = if matches!(surface, StatusSurface::Popover) { "popover-status-emoji" } else { "status-emoji-button" };
+            let picture = self.profile_status_emoji(&emoji, cx);
             let can_save = !input.read(cx).text().trim().is_empty();
             return div()
                 .rounded(px(16.0))
@@ -219,7 +265,7 @@ impl HomeView {
                         .py(px(6.0))
                         .child(
                             div()
-                                .id("status-emoji-button")
+                                .id(button)
                                 .relative()
                                 .size(px(28.0))
                                 .flex_none()
@@ -230,12 +276,16 @@ impl HomeView {
                                 .bg(alpha(Theme::surface_overlay(), 0.5))
                                 .cursor_pointer()
                                 .hover(|s| s.bg(alpha(Theme::surface_overlay(), 0.8)))
-                                .child(crate::ui::anchor::surface_probe("status-emoji-button"))
-                                .child(match picture {
-                                    Some(image) => img(image).size(px(16.0)).into_any_element(),
-                                    None => icon("icons/solar-emoji-funny-circle-bold.svg", 16.0, if themed { alpha(ink, 0.5) } else { Theme::text_muted() }).into_any_element(),
-                                })
-                                .on_click(cx.listener(|this, _, _, cx| this.toggle_status_emoji_picker(cx))),
+                                .child(crate::ui::anchor::surface_probe(button))
+                                .child(picture.unwrap_or_else(|| icon("icons/solar-emoji-funny-circle-bold.svg", 16.0, if themed { alpha(ink, 0.5) } else { Theme::text_muted() }).into_any_element()))
+                                .on_click(cx.listener({
+                                    let input = input.clone();
+                                    move |this, _, _, cx| {
+                                        let anchor = crate::ui::anchor::bounds(button).unwrap_or_default();
+                                        let target = matches!(surface, StatusSurface::Popover).then(|| input.clone());
+                                        this.open_status_emoji_picker(anchor, target, cx);
+                                    }
+                                })),
                         )
                         .child(div().flex_1().min_w_0().h(px(28.0)).child(input.clone())),
                 )
@@ -259,7 +309,7 @@ impl HomeView {
                                 .cursor_pointer()
                                 .hover(|s| s.bg(alpha(Theme::surface_overlay(), 0.4)))
                                 .child(SharedString::from(crate::i18n::tr("userProfileMenu.cancel").to_owned()))
-                                .on_click(cx.listener(|this, _, _, cx| this.profile_status_cancel(cx))),
+                                .on_click(cx.listener(move |this, _, _, cx| surface.cancel(this, cx))),
                         )
                         .child(
                             div()
@@ -279,22 +329,22 @@ impl HomeView {
                                 .child(SharedString::from(crate::i18n::tr("userProfileMenu.save").to_owned()))
                                 .on_click(cx.listener(move |this, _, _, cx| {
                                     if can_save {
-                                        this.profile_status_submit(cx);
+                                        surface.submit(this, cx);
                                     }
                                 })),
                         ),
                 )
                 .into_any_element();
         }
-        if let Some(status) = status {
-            let text = status["text"].as_str().unwrap_or("").to_owned();
-            let emoji = status["emoji"].as_str().unwrap_or("").to_owned();
-            let picture = (!emoji.is_empty()).then(|| crate::chat::messages::reaction_url(&emoji)).flatten().and_then(|u| self.images.get(&u, 16, cx));
+        if let Some(status) = status.filter(|status| status["text"].as_str().is_some_and(|text| !text.is_empty())) {
+            let text = status["text"].as_str().unwrap_or_default().to_owned();
+            let emoji = status["emoji"].as_str().unwrap_or_default();
+            let picture = self.profile_status_emoji(emoji, cx);
             return div()
                 .id("status-bubble")
                 .group("status-bubble")
                 .flex()
-                .items_center()
+                .items_start()
                 .gap(px(8.0))
                 .pl(px(12.0))
                 .pr(px(6.0))
@@ -302,17 +352,19 @@ impl HomeView {
                 .min_h(px(40.0))
                 .rounded(px(16.0))
                 .bg(bubble_bg)
-                .children(picture.map(|image| div().mt(px(2.0)).child(img(image).size(px(16.0)))))
+                .children(picture.map(|image| div().mt(px(2.0)).flex_none().child(image)))
                 .child(
                     div()
                         .flex_1()
                         .min_w_0()
                         .text_size(px(13.0))
                         .line_height(px(19.5))
+                        .whitespace_normal()
+                        .line_clamp(3)
                         .text_color(if themed { ink } else { Theme::text_secondary() })
                         .child(SharedString::from(text)),
                 )
-                .child(
+                .when(!matches!(surface, StatusSurface::ReadOnly), |bubble| bubble.child(
                     div()
                         .flex()
                         .items_center()
@@ -332,7 +384,7 @@ impl HomeView {
                                 .cursor_pointer()
                                 .hover(|s| s.bg(alpha(Theme::surface_inset(), 0.5)))
                                 .child(icon("icons/solar-pen-bold-duotone.svg", 16.0, Theme::text_primary()))
-                                .on_click(cx.listener(|this, _, _, cx| this.profile_status_edit(cx))),
+                                .on_click(cx.listener(move |this, _, window, cx| surface.edit(this, window, cx))),
                         )
                         .child(
                             div()
@@ -344,10 +396,13 @@ impl HomeView {
                                 .cursor_pointer()
                                 .hover(|s| s.bg(alpha(tw::red_500(), 0.15)))
                                 .child(icon("icons/solar-trash-bin-trash-bold-duotone.svg", 16.0, Theme::text_primary()))
-                                .on_click(cx.listener(|this, _, _, cx| this.profile_status_clear(cx))),
+                                .on_click(cx.listener(|this, _, _, cx| { this.commit_self_custom_status(None, cx); })),
                         ),
-                )
+                ))
                 .into_any_element();
+        }
+        if matches!(surface, StatusSurface::ReadOnly) {
+            return div().into_any_element();
         }
         div()
             .id("status-empty")
@@ -370,14 +425,13 @@ impl HomeView {
                     .text_color(if themed { alpha(ink, 0.6) } else { Theme::text_muted() })
                     .child(SharedString::from(crate::i18n::tr("userProfileMenu.customStatusPlaceholder").to_owned())),
             )
-            .on_click(cx.listener(|this, _, _, cx| this.profile_status_edit(cx)))
+            .on_click(cx.listener(move |this, _, window, cx| surface.edit(this, window, cx)))
             .into_any_element()
     }
 
     pub(crate) fn profile_status_edit(&mut self, cx: &mut Context<Self>) {
         let (text, emoji) = self
-            .data()
-            .and_then(|d| d.me.custom_status.clone())
+            .self_custom_status()
             .filter(|v| v.is_object())
             .map(|v| (v["text"].as_str().unwrap_or("").to_owned(), v["emoji"].as_str().unwrap_or("").to_owned()))
             .unwrap_or_default();
@@ -394,70 +448,25 @@ impl HomeView {
         if let Some(draft) = self.settings.as_mut().and_then(|s| s.profile.as_mut()) {
             draft.status_editing = false;
             draft.status_emoji.clear();
+            self.close_status_emoji_picker(false, cx);
             cx.notify();
         }
     }
 
     pub(crate) fn profile_status_submit(&mut self, cx: &mut Context<Self>) {
-        let Some(draft) = self.settings.as_mut().and_then(|s| s.profile.as_mut()) else { return };
-        let text = draft.status_input.read(cx).text().trim().to_owned();
-        if text.is_empty() {
-            return;
+        let Some(draft) = self.settings.as_ref().and_then(|settings| settings.profile.as_ref()) else { return };
+        let status = (draft.status_input.read(cx).text().trim().to_owned(), draft.status_emoji.clone());
+        if self.commit_self_custom_status(Some(status), cx) {
+            self.profile_status_cancel(cx);
         }
-        let emoji = std::mem::take(&mut draft.status_emoji);
-        draft.status_editing = false;
-        let previous = self.data().and_then(|d| d.me.custom_status.clone());
-        let Some(session) = self.data().map(|d| d.session.clone()) else { return };
-        if let Some(data) = self.data_mut() {
-            data.me.custom_status = Some(serde_json::json!({ "text": text, "emoji": emoji }));
-        }
-        let (send_text, send_emoji) = (text, emoji);
-        let work = cx.background_spawn(async move {
-            let api = crate::app_api::AppApi::for_session(session, 0)?;
-            crate::rest::user::set_custom_status(&api, &send_text, &send_emoji).map(|_| ())
-        });
-        cx.spawn(async move |this, cx| {
-            let ok = work.await.is_ok();
-            let _ = this.update(cx, |this, cx| {
-                if !ok {
-                    if let Some(data) = this.data_mut() {
-                        data.me.custom_status = previous;
-                    }
-                }
-                cx.notify();
-            });
-        })
-        .detach();
-        cx.notify();
     }
 
-    fn profile_status_clear(&mut self, cx: &mut Context<Self>) {
-        let previous = self.data().and_then(|d| d.me.custom_status.clone());
-        let Some(session) = self.data().map(|d| d.session.clone()) else { return };
-        if let Some(data) = self.data_mut() {
-            data.me.custom_status = None;
-        }
-        let work = cx.background_spawn(async move {
-            let api = crate::app_api::AppApi::for_session(session, 0)?;
-            crate::rest::user::clear_custom_status(&api).map(|_| ())
+    pub(crate) fn profile_status_emoji(&mut self, emoji: &str, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if emoji.is_empty() { return None; }
+        let url = crate::friends::status::emoji_url(emoji);
+        let picture = self.images.get_fit_animated(&url, 16, cx).map(|image| {
+            crate::media::picture(image, "profile-status-emoji").size(px(16.0)).object_fit(gpui::ObjectFit::Contain)
         });
-        cx.spawn(async move |this, cx| {
-            let ok = work.await.is_ok();
-            let _ = this.update(cx, |this, cx| {
-                if !ok {
-                    if let Some(data) = this.data_mut() {
-                        data.me.custom_status = previous;
-                    }
-                }
-                cx.notify();
-            });
-        })
-        .detach();
-        cx.notify();
-    }
-
-    fn toggle_status_emoji_picker(&mut self, cx: &mut Context<Self>) {
-        let anchor = crate::ui::anchor::bounds("status-emoji-button").unwrap_or_default();
-        self.open_status_emoji_picker(anchor, cx);
+        Some(div().size(px(16.0)).flex_none().children(picture).into_any_element())
     }
 }

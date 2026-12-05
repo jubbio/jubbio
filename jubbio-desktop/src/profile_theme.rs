@@ -73,6 +73,10 @@ pub(crate) struct Palette {
 }
 
 impl Palette {
+    pub(crate) fn status_background(&self) -> Rgba {
+        if self.themed { bubble_background((self.top, self.bottom)) } else { Theme::surface_overlay() }
+    }
+
     pub(crate) fn new(theme: Option<&str>) -> Self {
         match theme_colors(theme) {
             Some((top, bottom)) => {

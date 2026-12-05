@@ -34,6 +34,29 @@ pub(crate) fn fill_identity(person: &mut crate::app_api::DMParticipant, fallback
     );
 }
 
+pub(crate) fn has_status_text(status: Option<&serde_json::Value>) -> bool {
+    status.and_then(|value| value["text"].as_str()).is_some_and(|text| !text.is_empty())
+}
+
+/// Absence preserves the previous status. An explicit null clears it.
+pub(crate) fn custom_status_patch(
+    row: &serde_json::Value,
+    previous: Option<&serde_json::Value>,
+) -> Option<serde_json::Value> {
+    use serde_json::{json, Value};
+    let text = row.get("custom_status_text");
+    let emoji = row.get("custom_status_emoji");
+    if text.is_some() || emoji.is_some() {
+        let text = text.or_else(|| previous.and_then(|value| value.get("text")));
+        if text.is_some_and(Value::is_null) {
+            return Some(Value::Null);
+        }
+        let emoji = emoji.or_else(|| previous.and_then(|value| value.get("emoji")));
+        return Some(json!({ "text": text.and_then(Value::as_str).unwrap_or_default(), "emoji": emoji }));
+    }
+    row.get("custom_status").or_else(|| row.get("customStatus")).cloned()
+}
+
 /// Explicit nulls from a partial socket update clear a field; absent fields preserve it.
 pub(crate) fn overlay_identity(person: &mut crate::app_api::DMParticipant, user: &serde_json::Value) {
     for (key, target) in [
@@ -71,8 +94,8 @@ pub(crate) fn overlay_identity(person: &mut crate::app_api::DMParticipant, user:
     if let Some(value) = user.get("application_id") {
         person.application_id = crate::wire::id(value);
     }
-    if let Some(value) = user.get("custom_status") {
-        person.custom_status = (!value.is_null()).then(|| value.clone());
+    if let Some(value) = custom_status_patch(user, person.custom_status.as_ref()) {
+        person.custom_status = (!value.is_null()).then_some(value);
     }
 }
 

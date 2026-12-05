@@ -2,20 +2,10 @@ use super::*;
 
 impl HomeView {
     fn self_status_emoji(&mut self, value: &str, size: f32, cx: &mut Context<Self>) -> AnyElement {
-        let url = if value.starts_with('<') {
-            let id = value.trim_end_matches('>').rsplit(':').next().unwrap_or_default();
-            crate::chat::emoji::guild_emoji_url(id, value.starts_with("<a:"))
-        } else {
-            crate::chat::emoji::twemoji_url(value)
-        };
         div()
             .size(px(size))
             .flex_none()
-            .children(
-                self.images
-                    .get_fit(&url, size as u32, cx)
-                    .map(|i| img(i).size(px(size)).object_fit(ObjectFit::Contain)),
-            )
+            .children(self.profile_status_emoji(value, cx))
             .into_any_element()
     }
     pub(super) fn user_menu_profile(&mut self, width: f32, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
@@ -257,6 +247,7 @@ impl HomeView {
                                         search.read(cx).focus(window);
                                         this.user_menu_state.emoji_search = Some(search);
                                         this.user_menu_state.sub = Some(Submenu::Emoji);
+                                        this.load_guild_emojis_for_picker(None, cx);
                                     }
                                     cx.notify();
                                 })),

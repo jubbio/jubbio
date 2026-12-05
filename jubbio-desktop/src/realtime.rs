@@ -1400,6 +1400,9 @@ pub(crate) fn apply_user_patch(dms: &mut [crate::app_api::DMChannel], friends: &
         }
     }
     for friend in friends.iter_mut().filter(|friend| friend.friend_id == user) {
+        if let Some(status) = crate::profile_store::custom_status_patch(patch, friend.custom_status.as_ref()) {
+            friend.custom_status = (!status.is_null()).then_some(status);
+        }
         let meta = &mut friend.friend_metadata;
         for (key, target) in [("username", &mut meta.username), ("display_name", &mut meta.display_name)] {
             if let Some(value) = patch.get(key).and_then(|value| value.as_str()) {

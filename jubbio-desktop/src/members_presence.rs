@@ -93,16 +93,12 @@ pub(crate) fn apply(lines: &mut Vec<Line>, event: &Value, hide_offline: bool) ->
     member.mobile_online = Some(online && event["mobile_online"].as_bool() == Some(true));
     if !online {
         member.activities = Value::Null;
-        member.custom = None;
-        member.custom_emoji = None;
-    } else {
-        if let Some(activities) = event.get("activities") {
-            member.activities = activities.clone();
-        }
-        if let Some(custom) = event.get("customStatus") {
-            member.custom = custom["text"].as_str().filter(|text| !text.is_empty()).map(str::to_owned);
-            member.custom_emoji = custom["emoji"].as_str().map(str::to_owned);
-        }
+    } else if let Some(activities) = event.get("activities") {
+        member.activities = activities.clone();
+    }
+    if let Some(custom) = event.get("customStatus").or_else(|| event.get("custom_status")) {
+        member.custom = custom["text"].as_str().filter(|text| !text.is_empty()).map(str::to_owned);
+        member.custom_emoji = custom["emoji"].as_str().map(str::to_owned);
     }
 
     let source_key = header_above(lines, at).and_then(|header| header_key(&lines[header]).map(str::to_owned)).unwrap_or_default();
@@ -209,6 +205,20 @@ mod tests {
             shape(&lines),
             ["#online:7:Mod — 2", "1:online", "2:idle", "#offline:flat:Offline — 3", "4:offline", "5:offline", "3:offline"]
         );
+    }
+
+    #[test]
+    fn going_offline_keeps_status_until_an_explicit_clear() {
+        let mut lines = list();
+        lines[4] = Line::Member(crate::server::member_of(&json!({
+            "user_id": 3, "user_metadata": {"custom_status_text": "Away", "custom_status_emoji": "👋"}
+        }), "online", 0));
+        assert_eq!(apply(&mut lines, &json!({"userId": "3", "state": "offline"}), false), PresenceChange::Applied);
+        assert!(matches!(lines.last(), Some(Line::Member(member))
+            if member.custom.as_deref() == Some("Away") && member.custom_emoji.as_deref() == Some("👋")));
+        assert_eq!(apply(&mut lines, &json!({"userId": "3", "state": "offline", "customStatus": null}), false), PresenceChange::Applied);
+        assert!(matches!(lines.last(), Some(Line::Member(member))
+            if member.custom.is_none() && member.custom_emoji.is_none()));
     }
 
     #[test]

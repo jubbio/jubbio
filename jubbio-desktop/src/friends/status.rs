@@ -47,8 +47,8 @@ pub(crate) fn status_line(
     // An explicit null from the accepted socket state clears every older fallback.
     let custom = live
         .and_then(|row| row.get("custom_status").or_else(|| row.get("customStatus")))
-        .or_else(|| dm.and_then(|row| row.get("custom_status")))
-        .or_else(|| user.and_then(|row| row.get("custom_status")));
+        .or_else(|| user.and_then(|row| row.get("custom_status")))
+        .or_else(|| dm.and_then(|row| row.get("custom_status")));
     let text = custom
         .and_then(|row| row["text"].as_str())
         .unwrap_or_default()

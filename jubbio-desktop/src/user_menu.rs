@@ -227,8 +227,9 @@ impl HomeView {
                 }
             }
         }
-        if let Some(custom) = patch.get("custom_status") {
-            self.patch_self_custom((!custom.is_null()).then(|| custom.clone()));
+        let previous = self.self_custom_status();
+        if let Some(custom) = crate::profile_store::custom_status_patch(patch, previous.as_ref()) {
+            self.patch_self_custom((!custom.is_null()).then_some(custom));
         }
     }
     pub(crate) fn reset_account_popovers(&mut self, cx: &mut Context<Self>) {
@@ -458,38 +459,46 @@ impl HomeView {
         }
     }
     pub(super) fn save_self_status(&mut self, clear: bool, cx: &mut Context<Self>) {
-        if !self.guard_moderation(crate::moderation_ui::Action::ProfileEdit, None, cx) {
-            return;
-        }
-        if self.user_menu_state.custom_busy {
-            return;
-        }
         let text = self
             .user_menu_state
             .status_input
             .as_ref()
             .map(|i| i.read(cx).text().trim().to_owned())
             .unwrap_or_default();
-        if !clear && (text.is_empty() || text.chars().count() > 128) {
-            return;
+        let status = (!clear).then(|| (text, self.user_menu_state.emoji.clone()));
+        if self.commit_self_custom_status(status, cx) {
+            self.user_menu_state.editing = false;
+            self.user_menu_state.sub = None;
+        }
+    }
+
+    pub(crate) fn commit_self_custom_status(
+        &mut self,
+        status: Option<(String, String)>,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if self.user_menu_state.custom_busy
+            || !self.guard_moderation(crate::moderation_ui::Action::ProfileEdit, None, cx)
+        {
+            return false;
+        }
+        if status.as_ref().is_some_and(|(text, _)| text.is_empty() || text.chars().count() > 128) {
+            return false;
         }
         let Some((user, session)) = self.data().map(|d| (d.me.id, d.session.clone())) else {
-            return;
+            return false;
         };
         let previous = self.self_custom_status();
-        let emoji = self.user_menu_state.emoji.clone();
-        let desired = (!clear).then(|| json!({"text": text, "emoji": emoji}));
+        let desired = status.as_ref().map(|(text, emoji)| json!({ "text": text, "emoji": emoji }));
         self.patch_self_custom(desired.clone());
         self.user_menu_state.custom_busy = true;
-        self.user_menu_state.editing = false;
-        self.user_menu_state.sub = None;
         let generation = self.realtime.generation;
         let work = cx.background_spawn(async move {
             let api = AppApi::for_session(session, 0)?;
-            if clear {
-                crate::rest::user::clear_custom_status(&api).map(|_| ())
-            } else {
+            if let Some((text, emoji)) = status {
                 crate::rest::user::set_custom_status(&api, &text, &emoji).map(|_| ())
+            } else {
+                crate::rest::user::clear_custom_status(&api).map(|_| ())
             }
         });
         cx.spawn(async move |this, cx| {
@@ -507,6 +516,7 @@ impl HomeView {
         })
         .detach();
         cx.notify();
+        true
     }
     pub(super) fn set_status(&mut self, value: i64, cx: &mut Context<Self>) {
         if !self.guard_moderation(crate::moderation_ui::Action::ProfileEdit, None, cx) {

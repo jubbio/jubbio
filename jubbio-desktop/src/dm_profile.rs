@@ -18,7 +18,7 @@ use crate::friends::Confirm;
 use crate::home::HomeView;
 use crate::input::{Edited, TextInput};
 use crate::menus::Owner;
-use crate::profile_theme::{bubble_background, Palette};
+use crate::profile_theme::Palette;
 use crate::rest::badge::UserBadge;
 use crate::rest::friends::MutualFriendItem;
 use crate::theme::{alpha, tw, Theme};
@@ -27,7 +27,7 @@ use crate::ui::presence::presence_badge;
 use crate::ui::menu::Quick;
 use crate::ui::{MenuEntry, SimpleTooltip};
 use gpui::{
-    div, ease_in_out, img, point, prelude::*, px, Animation, AnimationExt, AnyElement, Context, ElementId, Entity,
+    div, ease_in_out, point, prelude::*, px, Animation, AnimationExt, AnyElement, Context, ElementId, Entity,
     FontWeight, ObjectFit, Rgba, SharedString,
 };
 
@@ -666,76 +666,19 @@ impl HomeView {
                     ),
             );
 
-        // Custom status bubble to the right of the avatar.
-        let custom = person
-            .custom_status
-            .as_ref()
-            .and_then(|value| value["text"].as_str().filter(|text| !text.is_empty()).map(str::to_owned));
-        let bubble = custom.map(|text| {
-            let emoji = person
-                .custom_status
-                .as_ref()
-                .and_then(|value| value["emoji"].as_str())
-                .filter(|emoji| !emoji.is_empty());
-            let emoji_img = emoji
-                .map(crate::friends::status::emoji_url)
-                .and_then(|url| self.images.get_fit(&url, 16, cx));
-            let bubble_bg = if palette.themed {
-                bubble_background((palette.top, palette.bottom))
-            } else {
-                Theme::surface_overlay()
-            };
-            // Right of the avatar, vertically aligned with it. The banner is 112px tall and the
-            // avatar overlaps upward by 32px (centre ≈ 112px from the container top), so the 40px
-            // bubble sits at top ≈ 100px — matching `dm_profile.slint` (`x: 96px; y: -12px` inside
-            // the avatar-overlap rectangle that starts at the 112px banner bottom). The old 20px
-            // put it up near the banner top (the task's "wrong position" bug).
-            div()
-                .absolute()
-                .left(px(96.0))
-                .top(px(100.0))
-                .max_w(px(188.0))
-                .h(px(40.0))
-                .flex()
-                .items_center()
-                .gap(px(8.0))
-                .pl(px(8.0))
-                .pr(px(12.0))
-                .rounded(px(16.0))
-                .bg(bubble_bg)
-                .child(
-                    div()
-                        .size(px(28.0))
-                        .flex_none()
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .rounded(px(8.0))
-                        .bg(alpha(Theme::surface_overlay(), 0.5))
-                        .when_some(emoji_img, |d, picture| {
-                            d.child(img(picture).size(px(16.0)).object_fit(ObjectFit::Contain))
-                        })
-                        .when(emoji.is_none(), |d| {
-                            d.child(icon("icons/solar-emoji-funny-circle-bold.svg", 16.0, Theme::text_muted()))
-                        }),
-                )
-                .child(
-                    div()
-                        .min_w_0()
-                        .truncate()
-                        .text_size(px(12.0))
-                        .text_color(if palette.themed { tw::white() } else { Theme::text_primary() })
-                        .child(SharedString::from(text)),
-                )
-                .into_any_element()
+        let bubble = crate::profile_store::has_status_text(person.custom_status.as_ref()).then(|| {
+            let status = self.profile_status_bubble(
+                crate::user_settings_profile_preview::StatusSurface::ReadOnly,
+                person.custom_status.as_ref(), None, palette.status_background(), palette.themed, cx,
+            );
+            div().flex_1().min_w_0().max_w(px(188.0)).ml(px(-8.0)).mr(px(16.0)).mt(px(-12.0)).child(status)
         });
 
         div()
             .relative()
             .flex_none()
             .child(banner)
-            .child(avatar)
-            .children(bubble)
+            .child(div().flex().items_start().child(avatar.flex_none()).children(bubble))
             .into_any_element()
     }
 

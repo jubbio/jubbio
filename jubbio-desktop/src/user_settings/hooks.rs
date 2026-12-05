@@ -91,6 +91,7 @@ impl HomeView {
                         .with_max_len(128)
                         .with_text_size(12.0)
                 });
+                cx.subscribe(&status_input, |_, _, _: &crate::input::Edited, cx| cx.notify()).detach();
                 cx.subscribe(&status_input, |this, _, _: &crate::input::Submit, cx| this.profile_status_submit(cx))
                     .detach();
                 cx.subscribe(&status_input, |this, _, _: &crate::input::Cancel, cx| this.profile_status_cancel(cx))

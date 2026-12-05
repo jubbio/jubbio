@@ -649,6 +649,7 @@ pub struct Friend {
     #[serde(deserialize_with = "null_default")]
     pub friend_metadata: FriendMetadata,
     pub presence: Option<Presence>,
+    pub custom_status: Option<Value>,
 }
 
 /// Item of `GET /api/v1/friends/requests` (with metadata) and `GET /api/v1/friends/requests/sent`.

@@ -33,6 +33,7 @@ pub struct UserPopoverState {
     pub bio_expanded: bool,
     pub sending: bool,
     pub message: Entity<TextInput>,
+    pub(crate) status_editor: Option<(Entity<TextInput>, String)>,
 }
 
 impl HomeView {
@@ -68,6 +69,7 @@ impl HomeView {
             crate::navigation::Route::Guild(guild, _) | crate::navigation::Route::GuildOrientation(guild, _) => Some(guild),
             _ => None,
         };
+        self.close_status_emoji_picker(true, cx);
         self.user_popover = Some(UserPopoverState {
             user_id,
             is_self,
@@ -80,6 +82,7 @@ impl HomeView {
             bio_expanded: false,
             sending: false,
             message,
+            status_editor: None,
         });
         cx.notify();
         if let Some(guild) = guild {
@@ -95,7 +98,49 @@ impl HomeView {
 
     pub(crate) fn close_user_popover(&mut self, cx: &mut Context<Self>) {
         if self.user_popover.take().is_some() {
+            self.close_status_emoji_picker(true, cx);
             cx.notify();
+        }
+    }
+
+    pub(crate) fn edit_popover_status(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.user_popover.as_ref().is_some_and(|state| state.is_self)
+            || !self.guard_moderation(crate::moderation_ui::Action::ProfileEdit, None, cx)
+        {
+            return;
+        }
+        let status = self.self_custom_status().unwrap_or_default();
+        let input = cx.new(|cx| {
+            let mut input = TextInput::new(crate::i18n::tr("userProfileMenu.customStatusPlaceholder"), false, cx)
+                .with_max_len(128)
+                .with_text_size(12.0);
+            input.set_text(status["text"].as_str().unwrap_or_default(), cx);
+            input
+        });
+        cx.subscribe(&input, |_, _, _: &crate::input::Edited, cx| cx.notify()).detach();
+        cx.subscribe(&input, |this, _, _: &Submit, cx| this.submit_popover_status(cx)).detach();
+        cx.subscribe(&input, |this, _, _: &crate::input::Cancel, cx| this.cancel_popover_status(cx)).detach();
+        input.read(cx).focus(window);
+        if let Some(state) = self.user_popover.as_mut() {
+            state.status_editor = Some((input, status["emoji"].as_str().unwrap_or_default().to_owned()));
+        }
+        cx.notify();
+    }
+
+    pub(crate) fn cancel_popover_status(&mut self, cx: &mut Context<Self>) {
+        if let Some(state) = self.user_popover.as_mut() {
+            state.status_editor = None;
+        }
+        self.close_status_emoji_picker(true, cx);
+        cx.notify();
+    }
+
+    pub(crate) fn submit_popover_status(&mut self, cx: &mut Context<Self>) {
+        let Some((input, emoji)) = self.user_popover.as_ref().filter(|state| state.is_self)
+            .and_then(|state| state.status_editor.as_ref()) else { return };
+        let status = (input.read(cx).text().trim().to_owned(), emoji.clone());
+        if self.commit_self_custom_status(Some(status), cx) {
+            self.cancel_popover_status(cx);
         }
     }
 
@@ -251,7 +296,7 @@ impl HomeView {
                             .child(face),
                     )
                     .on_click(cx.listener(move |this, _, _, cx| {
-                        this.user_popover = None;
+                        this.close_user_popover(cx);
                         this.open_profile_modal_for(user_id, is_bot, is_self, cx);
                     })),
             )
@@ -587,11 +632,18 @@ impl HomeView {
                 )
         });
 
+        use crate::user_settings_profile_preview::StatusSurface;
+        let status = (is_self || crate::profile_store::has_status_text(person.custom_status.as_ref())).then(|| {
+            let surface = if is_self { StatusSurface::Popover } else { StatusSurface::ReadOnly };
+            let editor = self.user_popover.as_ref().and_then(|state| state.status_editor.clone());
+            let bubble = self.profile_status_bubble(surface, person.custom_status.as_ref(), editor, palette.status_background(), palette.themed, cx);
+            div().ml(px(100.0)).mr(px(16.0)).mt(px(-12.0)).child(bubble)
+        });
         let column = div()
             .flex()
             .flex_col()
             .child(banner)
-            .child(div().relative().h(px(28.0)).flex_none().child(avatar))
+            .child(div().relative().min_h(px(28.0)).flex_none().child(avatar).children(status))
             .child(name_block)
             .children(badge_row)
             .children(mutual_row)
@@ -668,6 +720,9 @@ impl HomeView {
                         view.update(cx, |this, cx| {
                             // the open "add role" list is a layer of its own: using it is not leaving the card
                             if this.open_menu.as_ref().is_some_and(|open| matches!(open.owner, crate::menus::Owner::PopoverRoles(..))) {
+                                return;
+                            }
+                            if this.user_popover.as_ref().is_some_and(|state| state.status_editor.is_some()) {
                                 return;
                             }
                             this.close_user_popover(cx)

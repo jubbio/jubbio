@@ -21,7 +21,7 @@ mod note;
 use std::time::Instant;
 use crate::app_api::{AppApi, DMParticipant};
 use crate::dm_profile::FriendState;
-use crate::profile_theme::{bubble_background, Palette};
+use crate::profile_theme::Palette;
 use crate::home::HomeView;
 use crate::input::{Edited, TextInput};
 use crate::rest::connections::UserConnection;
@@ -299,7 +299,7 @@ impl HomeView {
             is_blocked_by_me: Some(friend.is_blocked),
             is_blocking_me: Some(friend.is_blocked_by),
             presence: friend.presence.clone().or_else(|| self.presence_from_store(user_id)),
-            custom_status: None,
+            custom_status: friend.custom_status.clone(),
         })
     }
 
@@ -635,23 +635,6 @@ impl HomeView {
         Some(row.into_any_element())
     }
 
-    /// Live custom status: the participant snapshot first, then the presence store (which carries
-    /// the same `custom_status` for every user — React's DM-store / auth-store fallback).
-    fn custom_status_of(&self, person: &DMParticipant) -> Option<serde_json::Value> {
-        person
-            .custom_status
-            .clone()
-            .filter(|value| !value.is_null())
-            .or_else(|| {
-                self.stores
-                    .presence
-                    .get(&person.user_id.to_string())
-                    .and_then(|row| row.get("custom_status"))
-                    .filter(|value| !value.is_null())
-                    .cloned()
-            })
-    }
-
     /// Banner (16:6) + the top-left action buttons + the overlapping 120px avatar + custom status.
     fn pm_banner(
         &mut self,
@@ -784,7 +767,7 @@ impl HomeView {
             3 => tw::red_500(),
             _ => alpha(palette.raised, 0.95),
         };
-        let avatar = div().relative().h(px(72.0)).flex_none().child(
+        let avatar = div().relative().min_h(px(72.0)).flex_none().child(
             div()
                 .absolute()
                 .left(px(16.0))
@@ -832,72 +815,14 @@ impl HomeView {
                 }),
         );
 
-        // Custom status bubble to the right of the avatar.
-        // `person` may have been synthesized from the friends/presence data, which drops the
-        // custom status; the socket store always has it (React's DM/auth-store fallbacks).
-        let custom_status = self.custom_status_of(person);
-        let custom = custom_status
-            .as_ref()
-            .and_then(|value| value["text"].as_str().filter(|text| !text.is_empty()).map(str::to_owned));
-        let bubble = custom.map(|text| {
-            let emoji = custom_status
-                .as_ref()
-                .and_then(|value| value["emoji"].as_str())
-                .filter(|emoji| !emoji.is_empty());
-            let emoji_img = emoji
-                .map(crate::friends::status::emoji_url)
-                .and_then(|url| self.images.get_fit(&url, 16, cx));
-            let bubble_bg = if palette.themed { bubble_background((palette.top, palette.bottom)) } else { Theme::surface_overlay() };
-            // Right of the 120px avatar, aligned with it. The 167px banner is followed by the
-            // avatar-overlap area, and `profile_modal.slint` puts the bubble at `x: 156; y: -24`
-            // inside that area → absolute top ≈ 167 - 24 = 143. The old 44px floated it up over the
-            // banner (the task's misplaced-status bug).
-            // React's bubble is a full `max-w-60` (240px) block, not shrink-to-fit, and the emoji
-            // slot only exists when the status carries an emoji (the editable picker lives in the
-            // own-profile menu, never in this read-only modal).
-            let mut bubble = div()
-                .absolute()
-                .left(px(156.0))
-                .top(px(143.0))
-                .w(px(240.0))
-                .min_h(px(40.0))
-                .py(px(8.0))
-                .flex()
-                .items_center()
-                .gap(px(8.0))
-                .pl(px(12.0))
-                .pr(px(6.0))
-                .rounded(px(16.0))
-                .bg(bubble_bg);
-            if emoji.is_some() {
-                bubble = bubble.child(
-                    div()
-                        .size(px(28.0))
-                        .flex_none()
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .rounded(px(8.0))
-                        .bg(alpha(Theme::surface_overlay(), 0.5))
-                        .when_some(emoji_img, |d, picture| d.child(img(picture).size(px(16.0)).object_fit(ObjectFit::Contain))),
-                );
-            }
-            bubble
-                .child(
-                    div()
-                        .min_w_0()
-                        .line_height(px(19.0))
-                        // React clamps the custom status to three lines.
-                        .max_h(px(57.0))
-                        .overflow_hidden()
-                        .text_size(px(13.0))
-                        .text_color(if palette.themed { tw::white() } else { Theme::text_primary() })
-                        .child(SharedString::from(text)),
-                )
-                .into_any_element()
+        let bubble = crate::profile_store::has_status_text(person.custom_status.as_ref()).then(|| {
+            let status = self.profile_status_bubble(
+                crate::user_settings_profile_preview::StatusSurface::ReadOnly,
+                person.custom_status.as_ref(), None, palette.status_background(), palette.themed, cx,
+            );
+            div().ml(px(156.0)).mr(px(16.0)).max_w(px(240.0)).mt(px(-24.0)).child(status)
         });
-
-        div().relative().flex_none().child(strip).child(avatar).children(bubble).into_any_element()
+        div().relative().flex_none().child(strip).child(avatar.children(bubble)).into_any_element()
     }
 
     /// Name + `@username` (+ owner crown / bot badge), and the right-side action column (edit /

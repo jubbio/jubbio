@@ -158,7 +158,8 @@ fn presence_of(presence: Option<&crate::app_api::Presence>) -> i32 {
 
 impl HomeView {
     /// Status line of any user: the socket's presence first, then what the DM list knows.
-    fn status_for(&self, user: i64) -> status::StatusLine {
+    fn status_for(&self, friend: &Friend) -> status::StatusLine {
+        let user = friend.friend_id;
         let id = user.to_string();
         let dm = self.data().and_then(|data| {
             data.dms
@@ -166,6 +167,7 @@ impl HomeView {
                 .filter_map(|dm| dm.participant.as_ref())
                 .find(|person| person.user_id == user)
                 .and_then(|person| person.custom_status.as_ref())
+                .or(friend.custom_status.as_ref())
                 .map(|custom| serde_json::json!({ "custom_status": custom }))
         });
         status::status_line(self.stores.presence.get(&id), self.stores.users.get(&id), dm.as_ref())
@@ -193,7 +195,7 @@ impl HomeView {
             favorite,
             blocked_me: friend.is_blocked_by,
             can_message: existing || user.allow_direct_messages.as_deref() != Some("none"),
-            status: self.status_for(friend.friend_id),
+            status: self.status_for(friend),
         }
     }
 

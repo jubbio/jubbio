@@ -395,9 +395,11 @@ impl HomeView {
             .map(str::to_owned);
         let custom = live_presence
             .and_then(|row| row.get("custom_status"))
+            .or_else(|| live_user.and_then(|row| row.get("custom_status")))
             .map(|custom| {
                 custom["text"]
                     .as_str()
+                    .filter(|text| !text.is_empty())
                     .map(|text| (text.to_owned(), custom["emoji"].as_str().map(str::to_owned)))
             })
             .unwrap_or_else(|| member.custom.clone().map(|text| (text, member.custom_emoji.clone())));

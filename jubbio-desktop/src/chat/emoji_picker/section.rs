@@ -135,7 +135,7 @@ fn guild_item(id: &str, row: &serde_json::Value) -> Option<GuildEmojiItem> {
 
 impl HomeView {
     /// Web `ensureGuildEmojis` for the current server and every other one (3 at a time).
-    pub(super) fn load_guild_emojis_for_picker(&mut self, current: Option<String>, cx: &mut Context<Self>) {
+    pub(crate) fn load_guild_emojis_for_picker(&mut self, current: Option<String>, cx: &mut Context<Self>) {
         let Some(data) = self.data() else { return };
         let session = data.session.clone();
         let mut ids: Vec<String> = current.into_iter().collect();

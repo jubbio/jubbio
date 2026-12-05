@@ -27,6 +27,7 @@ pub(crate) enum Source {
     Reaction(Message),
     /// The custom status bubble of the profile settings (`hideGif`).
     Status,
+    PopoverStatus(gpui::Entity<crate::input::TextInput>),
     Field(gpui::Entity<crate::input::TextInput>),
     AppendField(gpui::Entity<crate::input::TextInput>),
     /// The emoji of the forum tag dialog in the channel settings (`hideGif`).
@@ -49,7 +50,7 @@ const MODE_SLIDE: Duration = Duration::from_millis(300);
 
 impl EmojiPickerState {
     fn hide_gif(&self) -> bool {
-        matches!(self.source, Source::Reaction(_) | Source::Status | Source::Field(_) | Source::AppendField(_) | Source::ForumTag)
+        matches!(self.source, Source::Reaction(_) | Source::Status | Source::PopoverStatus(_) | Source::Field(_) | Source::AppendField(_) | Source::ForumTag)
     }
 }
 
@@ -95,14 +96,27 @@ impl HomeView {
         self.open_emoji_picker(Source::Compose, mode, guild, channel, anchor, cx);
     }
 
-    /// The emoji button of the custom status bubble in the profile settings.
-    pub(crate) fn open_status_emoji_picker(&mut self, anchor: Bounds<Pixels>, cx: &mut Context<Self>) {
-        if self.message_ui.emoji_picker.is_some() {
-            self.message_ui.emoji_picker = None;
-            cx.notify();
+    pub(crate) fn open_status_emoji_picker(
+        &mut self,
+        anchor: Bounds<Pixels>,
+        popover_input: Option<gpui::Entity<crate::input::TextInput>>,
+        cx: &mut Context<Self>,
+    ) {
+        if self.close_status_emoji_picker(popover_input.is_some(), cx) {
             return;
         }
-        self.open_emoji_picker(Source::Status, Mode::Emoji, None, String::new(), anchor, cx);
+        let source = popover_input.map_or(Source::Status, Source::PopoverStatus);
+        self.open_emoji_picker(source, Mode::Emoji, None, String::new(), anchor, cx);
+    }
+
+    pub(crate) fn close_status_emoji_picker(&mut self, popover: bool, cx: &mut Context<Self>) -> bool {
+        let open = self.message_ui.emoji_picker.as_ref().is_some_and(|picker| {
+            matches!((&picker.source, popover), (Source::PopoverStatus(_), true) | (Source::Status, false))
+        });
+        if open {
+            self.close_emoji_picker(cx);
+        }
+        open
     }
 
     /// The emoji button of the forum tag dialog.
@@ -191,6 +205,13 @@ impl HomeView {
                     draft.status_emoji = emoji;
                 }
             }
+            Source::PopoverStatus(input) => {
+                if let Some((_, selected)) = self.user_popover.as_mut().and_then(|state| state.status_editor.as_mut())
+                    .filter(|(owner, _)| owner == &input)
+                {
+                    *selected = emoji;
+                }
+            }
             Source::Reaction(message) => {
                 if self
                     .open_scope()
@@ -205,7 +226,17 @@ impl HomeView {
 
     pub(crate) fn emoji_picker_layer(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         let picker = self.message_ui.emoji_picker.as_ref()?;
-        if !matches!(picker.source, Source::Status | Source::Field(_) | Source::AppendField(_) | Source::ForumTag)
+        let editor_gone = match &picker.source {
+            Source::Status => !self.settings.as_ref().and_then(|state| state.profile.as_ref()).is_some_and(|draft| draft.status_editing),
+            Source::PopoverStatus(input) => !self.user_popover.as_ref().and_then(|state| state.status_editor.as_ref())
+                .is_some_and(|(owner, _)| owner == input),
+            _ => false,
+        };
+        if editor_gone {
+            self.message_ui.emoji_picker = None;
+            return None;
+        }
+        if !matches!(picker.source, Source::Status | Source::PopoverStatus(_) | Source::Field(_) | Source::AppendField(_) | Source::ForumTag)
             && !self
                 .open_scope()
                 .is_some_and(|(guild, channel)| guild == picker.guild && channel == picker.channel)
@@ -220,8 +251,11 @@ impl HomeView {
         let anchor = picker.anchor;
         let (mode, hide_gif) = (picker.mode, picker.hide_gif());
         let (mode_from, mode_changed) = (picker.mode_from, picker.mode_changed);
-        // A field picker belongs to a dialog (priority 210) and has to paint above it.
-        let priority = if matches!(picker.source, Source::Field(_) | Source::AppendField(_) | Source::ForumTag) { 230 } else { 20 };
+        let priority = match picker.source {
+            Source::Field(_) | Source::AppendField(_) | Source::ForumTag => 230,
+            Source::PopoverStatus(_) => 30,
+            _ => 20,
+        };
 
         // side = bottom, align = end, sideOffset = 8, flipped above when it does not fit.
         let below = f32::from(anchor.bottom()) + 8.0 + height + 16.0 <= vh;

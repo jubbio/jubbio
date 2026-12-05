@@ -506,7 +506,22 @@ impl GatewayStores {
             "user_updated" if data["deleted"] == true => self.dispatch("user_deleted", data, me),
             "user_updated" => {
                 if let Some(user) = user.or_else(|| id(&data["userId"])).or_else(|| id(&data["id"])) {
-                    merge_entry(&mut self.users, &user, &data["changes"]);
+                    let patch = data.get("changes").filter(|row| row.is_object()).unwrap_or(data);
+                    let previous = self.presence.get(&user).and_then(|row| row.get("custom_status"))
+                        .or_else(|| self.users.get(&user).and_then(|row| row.get("custom_status")));
+                    let custom = crate::profile_store::custom_status_patch(patch, previous);
+                    merge_entry(&mut self.users, &user, patch);
+                    if let Some(custom) = custom {
+                        if let Some(row) = self.users.get_mut(&user).and_then(Value::as_object_mut) {
+                            row.remove("custom_status_text");
+                            row.remove("custom_status_emoji");
+                            row.remove("customStatus");
+                            row.insert("custom_status".into(), custom.clone());
+                        }
+                        if let Some(row) = self.presence.get_mut(&user) {
+                            row["custom_status"] = custom;
+                        }
+                    }
                 }
             }
             "user_deleted" => {
@@ -652,6 +667,41 @@ fn merge_entry(map: &mut Entities, key: &str, data: &Value) {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn custom_status_profile_updates_replace_stale_presence_and_keep_partial_fields() {
+        use serde_json::json;
+        let mut store = super::GatewayStores::default();
+        assert!(store.set_presence("771", &json!({
+            "epoch": 5, "state": "online", "customStatus": {"text": "old", "emoji": "👋"}
+        })));
+        store.dispatch("user_updated", &json!({
+            "userId": "771", "changes": {"custom_status_text": "new"}
+        }), None);
+        assert_eq!(store.presence["771"]["custom_status"], json!({"text": "new", "emoji": "👋"}));
+        store.dispatch("user_updated", &json!({
+            "userId": "771", "changes": {"custom_status_emoji": null}
+        }), None);
+        assert_eq!(store.users["771"]["custom_status"], json!({"text": "new", "emoji": null}));
+        store.dispatch("user_updated", &json!({
+            "userId": "771", "changes": {"custom_status_text": null, "custom_status_emoji": null}
+        }), None);
+        assert!(store.presence["771"]["custom_status"].is_null());
+        assert!(store.users["771"]["custom_status"].is_null());
+        assert!(!store.set_presence("771", &json!({"epoch": 4, "customStatus": {"text": "stale"}})));
+        assert!(store.presence["771"]["custom_status"].is_null());
+
+        store.dispatch("user_updated", &json!({
+            "userId": "772", "changes": {"custom_status_text": "old", "custom_status_emoji": null}
+        }), None);
+        store.dispatch("user_updated", &json!({
+            "userId": "772", "changes": {"custom_status": {"text": "new", "emoji": "💚"}}
+        }), None);
+        assert_eq!(
+            crate::profile_store::custom_status_patch(&store.users["772"], None),
+            Some(json!({"text": "new", "emoji": "💚"}))
+        );
+    }
+
     #[test]
     fn voice_order_and_partial_media_updates_match_react() {
         let mut store=super::GatewayStores::default();
