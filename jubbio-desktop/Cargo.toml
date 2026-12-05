@@ -1,6 +1,6 @@
 [package]
 name = "jubbio-gpui"
-version = "4.0.8"
+version = "4.0.9"
 description = "Jubbio desktop client on GPUI (successor of jubbio-native, which is Slint)"
 edition = "2021"
 publish = false
