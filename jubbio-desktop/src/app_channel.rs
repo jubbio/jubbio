@@ -9,6 +9,7 @@ use crate::rest::apps::{AppInboxRow, AppLaunch};
 use crate::theme::Theme;
 use crate::ui::dialog::{dialog_description, dialog_title, Dialog};
 use crate::ui::icon;
+use crate::ui::tooltip::SimpleTooltip;
 use gpui::{div, prelude::*, px, AnyElement, Bounds, Context, FontWeight, Pixels, SharedString};
 use std::{cell::Cell, rc::Rc};
 
@@ -70,12 +71,32 @@ impl HomeView {
         Some((guild, open.to_owned()))
     }
 
+    pub(crate) fn app_uses_floating_chat(&self) -> bool {
+        self.open_app_scope().is_some_and(|(guild, _)| {
+            self.moderation_allows(crate::moderation_ui::Action::AppUse, Some(&guild))
+        })
+    }
+
+    /// Sidebar actions and message jumps can open chat before the app has launched.
+    pub(crate) fn set_app_chat_open(&mut self, open: bool, cx: &mut Context<Self>) {
+        let Some((guild, channel)) = self.open_app_scope() else { return };
+        if open {
+            if !self.moderation_allows(crate::moderation_ui::Action::AppUse, Some(&guild)) {
+                return;
+            }
+            self.ensure_app_launch(guild.clone(), channel.clone(), cx);
+        }
+        if let Some(app) = self.app_channel.as_mut().filter(|app| app.guild == guild && app.channel == channel) {
+            app.chat_open = open;
+            cx.notify();
+        }
+    }
+
     /// Starts the view of the open app channel, once per channel.
     fn ensure_app_launch(&mut self, guild: String, channel: String, cx: &mut Context<Self>) {
         if self.app_channel.as_ref().is_some_and(|app| app.guild == guild && app.channel == channel) {
             return;
         }
-        self.app_channel = None;
         self.app_start(guild, channel, None, 0, cx);
     }
 
@@ -126,7 +147,7 @@ impl HomeView {
                 )
                 .into_any_element()
         } else if app.launch.is_some() && app.release.is_some() {
-            self.app_surface(chat_open, cx)
+            self.app_surface()
         } else {
             app_loading()
         };
@@ -170,25 +191,23 @@ impl HomeView {
                     .text_color(Theme::text_primary())
                     .child(SharedString::from(name.to_owned())),
             )
-            // The web floats these over the iframe; a native view paints above the UI, so they sit in the header.
+            .child(
+                header_button("app-channel-chat", "icons/solar-chat-round-dots-bold-duotone.svg", chat_open)
+                    .simple_tooltip("app-channel-chat-tip", crate::i18n::tr(if chat_open { "server.closeChat" } else { "server.openChat" }))
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        let open = this.app_channel.as_ref().is_some_and(|app| app.chat_open);
+                        this.set_app_chat_open(!open, cx);
+                    })),
+            )
             .when(ready, |header| {
-                header
-                    .child(header_button("app-channel-chat", "icons/solar-chat-round-bold-duotone.svg", chat_open).on_click(
-                        cx.listener(|this, _, _, cx| {
-                            if let Some(app) = this.app_channel.as_mut() {
-                                app.chat_open = !app.chat_open;
-                                cx.notify();
-                            }
-                        }),
-                    ))
-                    .child(header_button("app-channel-menu", "icons/lucide-more-horizontal.svg", menu_open).on_click(
-                        cx.listener(|this, _, _, cx| {
-                            if let Some(app) = this.app_channel.as_mut() {
-                                app.menu_open = !app.menu_open;
-                                cx.notify();
-                            }
-                        }),
-                    ))
+                header.child(header_button("app-channel-menu", "icons/lucide-more-horizontal.svg", menu_open).on_click(
+                    cx.listener(|this, _, _, cx| {
+                        if let Some(app) = this.app_channel.as_mut() {
+                            app.menu_open = !app.menu_open;
+                            cx.notify();
+                        }
+                    }),
+                ))
             });
 
         let item = |id: &'static str, glyph: &'static str, label: &'static str| {
@@ -259,29 +278,19 @@ impl HomeView {
             .h_full()
             .relative()
             .flex()
-            .child(div().flex_1().min_w_0().h_full().flex().flex_col().child(header).child(body))
-            .when(chat_open, |row| {
-                row.child(
-                    div()
-                        .w(px(320.0))
-                        .min_w(px(256.0))
-                        .flex_none()
-                        .h_full()
-                        .flex()
-                        .flex_col()
-                        .border_l_1()
-                        .border_color(Theme::border_subtle())
-                        .bg(Theme::surface_raised())
-                        .child(chat),
-                )
-            })
-            .children(menu)
+            .child(
+                div().relative().flex_1().min_w_0().min_h_0().h_full().flex().flex_col()
+                    .child(header)
+                    .child(crate::voice::panel::floating_room_card(body))
+                    .children(menu),
+            )
+            .children(chat_open.then_some(chat))
             .children(dialogs.into_iter().flatten())
             .into_any_element()
     }
 
     /// The application area: the native view is laid over it, with the loading state underneath until the frame loaded.
-    fn app_surface(&self, _chat_open: bool, _cx: &mut Context<Self>) -> AnyElement {
+    fn app_surface(&self) -> AnyElement {
         let Some(app) = self.app_channel.as_ref() else { return div().into_any_element() };
         let (session, loaded) = (app.session, app.frame_loaded);
         let visible = self.app_native_visible();
@@ -313,9 +322,12 @@ impl HomeView {
                 gpui::canvas(
                     |_, _, _| {},
                     move |_, _, window, _cx| {
-                        if let (true, Some(bounds)) = (visible, area.get()) {
-                            crate::video::app_host::place(window, session, bounds, loaded);
-                        }
+                        let Some(bounds) = area.get().filter(|bounds| {
+                            visible && bounds.size.width > px(0.0) && bounds.size.height > px(0.0)
+                        }) else {
+                            return;
+                        };
+                        crate::video::app_host::place(window, session, bounds, loaded);
                     },
                 )
                 .absolute()

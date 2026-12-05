@@ -89,7 +89,8 @@ impl HomeView {
         if !self.moderation_allows(crate::moderation_ui::Action::AppUse, Some(&guild)) { return; }
         self.app_close_view();
         let session = SESSIONS.fetch_add(1, Ordering::Relaxed);
-        let chat_open = self.app_channel.as_ref().is_some_and(|app| app.chat_open);
+        let chat_open = self.app_channel.as_ref()
+            .is_some_and(|app| app.guild == guild && app.channel == channel && app.chat_open);
         self.app_channel = Some(AppChannel {
             guild,
             channel,

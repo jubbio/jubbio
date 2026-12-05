@@ -140,9 +140,13 @@ pub(crate) fn floating_chat(header: AnyElement, body: AnyElement) -> AnyElement 
     div().debug_selector(|| "floating-voice-chat".into())
         .w(px(400.0)).max_w(gpui::relative(0.5)).flex_none().h_full().flex().flex_col()
         .child(header)
-        .child(div().relative().flex_1().min_h_0().min_w_0().mt(px(12.0)).mb(px(12.0)).mr(px(12.0)).ml(px(12.0)).flex().flex_col()
-            .rounded(px(12.0)).bg(Theme::surface_raised()).shadow_lg().overflow_hidden().child(body))
+        .child(floating_room_card(body))
         .into_any_element()
+}
+
+pub(crate) fn floating_room_card(body: AnyElement) -> gpui::Div {
+    div().relative().flex_1().min_h_0().min_w_0().m(px(12.0)).flex().flex_col()
+        .rounded(px(12.0)).bg(Theme::surface_raised()).shadow_lg().overflow_hidden().child(body)
 }
 
 const IDLE: Duration = Duration::from_secs(3);

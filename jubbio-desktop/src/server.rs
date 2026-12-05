@@ -194,11 +194,11 @@ impl HomeView {
         let is_stream = self.stream_native_visible_scope();
         let is_app = self.open_app_scope().is_some();
         let is_voice = self.open_voice_scope().is_some();
-        let side_panel = if is_stream || is_voice { None } else { self.channel_side_panel(cx) };
+        let floating_chat = is_voice || self.app_uses_floating_chat();
+        let side_panel = if is_stream || floating_chat { None } else { self.channel_side_panel(cx) };
         let stream_name = open_name.clone();
-        let content = if is_voice {
-            // The floating voice chat uses the same channel header as text
-            // channels, without its member button or a second nested page.
+        let content = if floating_chat {
+            // Room chat has its own channel header and floating message card.
             self.composer.update(cx, |input, cx| input.set_placeholder(placeholder, cx));
             let header = self.channel_chat_header("#", open_name, open_topic, cx);
             let body = if self.search_visible() {
@@ -705,6 +705,10 @@ pub(crate) fn member_of(row: &Value, status: &str, color: u32) -> Member {
     };
     // React reads member identity as `String(m.user_id ?? m.id)` — same lenient fallback here.
     let id_of = |key: &str| row[key].as_i64().or_else(|| row[key].as_str().and_then(|s| s.parse().ok()));
+    let custom = crate::profile_store::custom_status_patch(row, None)
+        .filter(|value| !value.is_null())
+        .or_else(|| crate::profile_store::custom_status_patch(&row["user_metadata"], None))
+        .unwrap_or_default();
     Member {
         user_id: id_of("user_id").or_else(|| id_of("id")).unwrap_or(0),
         is_bot: row["is_bot"].as_bool().unwrap_or(false),
@@ -720,11 +724,11 @@ pub(crate) fn member_of(row: &Value, status: &str, color: u32) -> Member {
             .to_owned(),
         mobile_online: row["presence"]["mobile_online"].as_bool(),
         activities: row["presence"].get("activities").or_else(|| row.get("activities")).cloned().unwrap_or(Value::Null),
-        custom: row["custom_status"]["text"]
+        custom: custom["text"]
             .as_str()
             .filter(|text| !text.is_empty())
             .map(str::to_owned),
-        custom_emoji: row["custom_status"]["emoji"].as_str().map(str::to_owned),
+        custom_emoji: custom["emoji"].as_str().map(str::to_owned),
         staff: row["staff_badge"]["name"].as_str().zip(row["staff_badge"]["icon_url"].as_str())
             .map(|(name, url)| (name.to_owned(), url.to_owned())),
         booster: row["is_booster"].as_bool().unwrap_or(false),

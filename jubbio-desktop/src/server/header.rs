@@ -131,9 +131,10 @@ impl HomeView {
             return None;
         };
         let pins = (!forum_index && self.message_channel_permission(65_536)).then(|| self.pins_trigger(cx));
-        let in_voice_chat = self.open_voice_scope().is_some();
-        let search = (!forum_index && !in_voice_chat).then(|| self.search_trigger(cx));
-        let close = in_voice_chat.then(|| Self::voice_chat_close_key(cx));
+        let in_app_chat = self.app_uses_floating_chat();
+        let in_room_chat = in_app_chat || self.open_voice_scope().is_some();
+        let search = (!forum_index && !in_room_chat).then(|| self.search_trigger(cx));
+        let close = in_room_chat.then(|| Self::room_chat_close_key(in_app_chat, cx));
         Some(
             div()
                 .flex()
@@ -142,17 +143,17 @@ impl HomeView {
                 .flex_none()
                 .children(pins)
                 .child(self.channel_notification_trigger(guild, channel, cx))
-                .when(self.open_voice_scope().is_none(), |actions| actions.child(self.channel_members_trigger(forum_thread, cx)))
+                .when(!in_room_chat, |actions| actions.child(self.channel_members_trigger(forum_thread, cx)))
                 .children(search)
                 .children(close)
                 .into_any_element(),
         )
     }
 
-    /// `VoiceChatSidePanel`'s close key (`aria-label="Sohbeti kapat"`): shuts the voice chat.
-    pub(crate) fn voice_chat_close_key(cx: &mut Context<Self>) -> AnyElement {
+    pub(crate) fn room_chat_close_key(app: bool, cx: &mut Context<Self>) -> AnyElement {
+        let id = if app { "app-chat-close" } else { "voice-chat-close" };
         div()
-            .id("voice-chat-close")
+            .id(id)
             .size(px(36.0))
             .flex_none()
             .flex()
@@ -162,10 +163,14 @@ impl HomeView {
             .cursor_pointer()
             .hover(|style| style.bg(Theme::interactive_hover()))
             .child(crate::ui::icon("icons/lucide-x.svg", 16.0, Theme::text_tertiary()))
-            .simple_tooltip("voice-chat-close-tip", "Sohbeti kapat")
-            .on_click(cx.listener(|this, _, _, cx| {
-                this.voice.panel.chat_open = false;
-                cx.notify();
+            .simple_tooltip(id, tr("server.closeChat"))
+            .on_click(cx.listener(move |this, _, _, cx| {
+                if app {
+                    this.set_app_chat_open(false, cx);
+                } else {
+                    this.voice.panel.chat_open = false;
+                    cx.notify();
+                }
             }))
             .into_any_element()
     }

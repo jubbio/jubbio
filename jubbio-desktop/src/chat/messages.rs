@@ -3177,6 +3177,8 @@ impl HomeView {
         self.reveal_stream_chat_for_jump();
         if self.open_voice_scope().is_some() {
             self.voice.panel.chat_open = true;
+        } else if self.app_uses_floating_chat() {
+            self.set_app_chat_open(true, cx);
         }
         let (messages, pagination) = if let Some(state) = self.server.as_mut() {
             (&state.messages, &mut state.pagination)
@@ -3538,7 +3540,7 @@ impl HomeView {
         // which `render_body`'s DM branch binds the right-hand profile panel's visibility to.
         let panel_open = info.profile_panel_open;
         if compact {
-            actions = actions.child(Self::voice_chat_close_key(cx));
+            actions = actions.child(Self::room_chat_close_key(false, cx));
         } else {
         actions = actions.child(self.dm_header_button(
             "dm-header-profile-toggle",
@@ -3632,6 +3634,7 @@ impl HomeView {
         let kind_icon = match open_channel.as_ref().map(|(kind, _)| kind.as_str()) {
             Some("rules") => "icons/solar-shield-bold-duotone.svg",
             Some("forum") => "icons/solar-chat-round-bold-duotone.svg",
+            Some("app") => "icons/solar-widget-bold-duotone.svg",
             Some("voice") | Some("stream") => "icons/solar-volume-loud-bold-duotone.svg",
             _ if prefix == "#" => "icons/lucide-hash.svg",
             _ => "icons/solar-volume-loud-bold-duotone.svg",

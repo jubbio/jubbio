@@ -574,15 +574,17 @@ impl HomeView {
         group: SharedString,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        let voice = channel.channel_type == "voice";
-        if !voice && !manage {
+        let app = channel.channel_type == "app";
+        let room_chat = app || channel.channel_type == "voice";
+        if !room_chat && !manage {
             return None;
         }
         let id = channel.id.clone();
         let name = channel.name.clone();
         let kind = channel.channel_type.clone();
         let chat = id.clone();
-        let chat_selector = format!("sidebar-voice-chat-{id}");
+        let chat_kind = if app { "app" } else { "voice" };
+        let chat_selector = format!("sidebar-{chat_kind}-chat-{id}");
         let mut actions = div()
             .id("channel-actions")
             .absolute()
@@ -609,17 +611,17 @@ impl HomeView {
                 .child(crate::ui::icon(path, 14.0, Theme::text_secondary()))
                 .simple_tooltip(id, label)
         };
-        if voice {
+        if room_chat {
             actions = actions.child(
                 button(
-                    "voice-chat",
+                    if app { "app-chat" } else { "voice-chat" },
                     "icons/solar-chat-round-dots-bold-duotone.svg",
                     tr("server.openChat"),
                 )
                 .debug_selector(move || chat_selector.clone())
                 .on_click(cx.listener(move |this, _, _, cx| {
                     cx.stop_propagation();
-                    this.open_sidebar_voice_chat(chat.clone(), cx);
+                    this.open_sidebar_room_chat(chat.clone(), app, cx);
                 })),
             );
         }
@@ -795,8 +797,9 @@ impl HomeView {
         let mute = notification.pop();
         notification.pop();
         let mut entries = Vec::new();
-        if kind == "voice" {
-            entries.push(MenuEntry::item("open-voice-chat", tr("server.openChat"))
+        if matches!(kind, "voice" | "app") {
+            let action = if kind == "app" { "open-app-chat" } else { "open-voice-chat" };
+            entries.push(MenuEntry::item(action, tr("server.openChat"))
                 .icon("icons/solar-chat-round-dots-bold-duotone.svg"));
             entries.push(MenuEntry::separator());
         }
@@ -859,12 +862,16 @@ impl HomeView {
         );
     }
 
-    fn open_sidebar_voice_chat(&mut self, channel: String, cx: &mut Context<Self>) {
+    fn open_sidebar_room_chat(&mut self, channel: String, app: bool, cx: &mut Context<Self>) {
         if self.open_scope().is_none_or(|(_, open)| open != channel) {
             self.open_channel_by_user(channel, cx);
         }
-        self.voice.panel.chat_open = true;
-        cx.notify();
+        if app {
+            self.set_app_chat_open(true, cx);
+        } else {
+            self.voice.panel.chat_open = true;
+            cx.notify();
+        }
     }
 
     fn open_category_menu(
@@ -916,7 +923,8 @@ impl HomeView {
         };
         let manage = self.resolved_guild_access(&guild).has(MANAGE_CHANNELS);
         match action {
-            "open-voice-chat" if kind == "voice" => self.open_sidebar_voice_chat(id, cx),
+            "open-voice-chat" if kind == "voice" => self.open_sidebar_room_chat(id, false, cx),
+            "open-app-chat" if kind == "app" => self.open_sidebar_room_chat(id, true, cx),
             "mark-read" => {
                 if self.sidebar_channel_unread(&id) {
                     self.sidebar_mark_read(guild, self.sidebar_read_ids(&id), cx);
