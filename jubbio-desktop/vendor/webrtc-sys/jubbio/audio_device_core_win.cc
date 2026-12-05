@@ -20,11 +20,13 @@
 #include <dmo.h>
 #include <functiondiscoverykeys_devpkey.h>
 #include <mmsystem.h>
+#include <propkey.h>
 #include <string.h>
 #include <strsafe.h>
 #include <uuids.h>
 #include <windows.h>
 
+#include <algorithm>
 #include <iomanip>
 
 #include "api/make_ref_counted.h"
@@ -36,6 +38,7 @@
 #include "rtc_base/string_utils.h"
 #include "rtc_base/thread.h"
 #include "rtc_base/thread_annotations.h"
+#include "rtc_base/time_utils.h"
 
 // Macro that calls a COM method returning HRESULT value.
 #define EXIT_ON_ERROR(hres) \
@@ -82,19 +85,39 @@ JubbioDuckingControl : public IUnknown {
   virtual HRESULT STDMETHODCALLTYPE SetDuckingOptionsForCurrentStream(UINT32 options) = 0;
 };
 
-void ConfigureMediaStream(IAudioClient* client, bool render) {
+bool ConfigureMediaStream(IAudioClient* client, bool render, bool raw_capture = false) {
   IAudioClient2* client2 = nullptr;
   HRESULT hr = client->QueryInterface(IID_PPV_ARGS(&client2));
   if (SUCCEEDED(hr)) {
     AudioClientProperties properties = {};
     properties.cbSize = sizeof(properties);
     properties.eCategory = render ? AudioCategory_Media : AudioCategory_Other;
+    properties.Options = raw_capture ? AUDCLNT_STREAMOPTIONS_RAW
+                                     : AUDCLNT_STREAMOPTIONS_NONE;
     hr = client2->SetClientProperties(&properties);
     client2->Release();
     if (FAILED(hr)) {
       RTC_LOG(LS_WARNING) << "Jubbio: media stream policy failed: " << hr;
     }
   }
+  return SUCCEEDED(hr);
+}
+
+bool SupportsRawCapture(IMMDevice* endpoint) {
+  IPropertyStore* properties = nullptr;
+  if (FAILED(endpoint->OpenPropertyStore(STGM_READ, &properties))) {
+    return false;
+  }
+  static constexpr PROPERTYKEY kRawCapture =
+      INIT_PKEY_Devices_AudioDevice_RawProcessingSupported;
+  PROPVARIANT value;
+  PropVariantInit(&value);
+  const HRESULT hr = properties->GetValue(kRawCapture, &value);
+  const bool supported = SUCCEEDED(hr) && value.vt == VT_BOOL &&
+                         value.boolVal == VARIANT_TRUE;
+  PropVariantClear(&value);
+  properties->Release();
+  return supported;
 }
 
 bool DisableOtherStreamsDucking(IAudioClient* client) {
@@ -413,7 +436,7 @@ JubbioAudioDeviceWindowsCore::JubbioAudioDeviceWindowsCore()
       _recAudioFrameSize(0),
       _recSampleRate(0),
       _recBlockSize(0),
-      _recChannels(2),
+      _recChannels(1),
       _initialized(false),
       _recording(false),
       _playing(false),
@@ -482,8 +505,8 @@ JubbioAudioDeviceWindowsCore::JubbioAudioDeviceWindowsCore()
   _perfCounterFactor = 0.0;
 
   // list of number of channels to use on recording side
-  _recChannelsPrioList[0] = 2;  // stereo is prio 1
-  _recChannelsPrioList[1] = 1;  // mono is prio 2
+  _recChannelsPrioList[0] = 1;  // voice capture defaults to mono, like the web
+  _recChannelsPrioList[1] = 2;
   _recChannelsPrioList[2] = 4;  // quad is prio 3
 
   // list of number of channels to use on playout side
@@ -2192,9 +2215,34 @@ int32_t JubbioAudioDeviceWindowsCore::InitRecording() {
   HRESULT hr = S_OK;
   WAVEFORMATEX* pWfxIn = NULL;
   WAVEFORMATEXTENSIBLE Wfx = WAVEFORMATEXTENSIBLE();
-  WAVEFORMATEX* pWfxClosestMatch = NULL;
   UINT bufferFrameCount = 0;
-  constexpr int freqs[6] = {48000, 44100, 16000, 96000, 32000, 8000};
+  constexpr int capture_rates[] = {48000, 44100, 32000, 96000, 16000, 8000};
+  const auto initialize_capture = [&](bool raw) -> HRESULT {
+    // Prefer formats with enough bandwidth for speech before trying narrowband endpoints.
+    for (const int sample_rate : capture_rates) {
+      if (raw && sample_rate < 32000) {
+        return AUDCLNT_E_UNSUPPORTED_FORMAT;
+      }
+      for (const auto channels : _recChannelsPrioList) {
+        Wfx.Format.nChannels = channels;
+        Wfx.Format.nSamplesPerSec = sample_rate;
+        Wfx.Format.nBlockAlign = channels * sizeof(int16_t);
+        Wfx.Format.nAvgBytesPerSec = sample_rate * Wfx.Format.nBlockAlign;
+        WAVEFORMATEX* closest = nullptr;
+        const HRESULT format_hr = _ptrClientIn->IsFormatSupported(
+            AUDCLNT_SHAREMODE_SHARED, &Wfx.Format, &closest);
+        CoTaskMemFree(closest);
+        if (format_hr == S_OK) {
+          return _ptrClientIn->Initialize(
+              AUDCLNT_SHAREMODE_SHARED,
+              AUDCLNT_STREAMFLAGS_EVENTCALLBACK | AUDCLNT_STREAMFLAGS_NOPERSIST,
+              0, 0, &Wfx.Format, nullptr);
+        }
+      }
+    }
+    return AUDCLNT_E_UNSUPPORTED_FORMAT;
+  };
+  bool raw_capture = false;
 
   // Create COM object with IAudioClient interface.
   SAFE_RELEASE(_ptrClientIn);
@@ -2222,6 +2270,11 @@ int32_t JubbioAudioDeviceWindowsCore::InitRecording() {
     // number of bits per sample of mono data
     RTC_LOG(LS_VERBOSE) << "wBitsPerSample : " << pWfxIn->wBitsPerSample;
     RTC_LOG(LS_VERBOSE) << "cbSize         : " << pWfxIn->cbSize;
+    // Some microphone arrays expose a different capture layout in raw mode.
+    // Bound the channel count before bypassing the driver audio effects.
+    raw_capture = pWfxIn->nChannels > 0 && pWfxIn->nChannels <= 8 &&
+                  SupportsRawCapture(_ptrDeviceIn) &&
+                  ConfigureMediaStream(_ptrClientIn, false, true);
   }
 
   // Set wave format
@@ -2232,86 +2285,25 @@ int32_t JubbioAudioDeviceWindowsCore::InitRecording() {
   Wfx.Samples.wValidBitsPerSample = Wfx.Format.wBitsPerSample;
   Wfx.SubFormat = KSDATAFORMAT_SUBTYPE_PCM;
 
-  hr = S_FALSE;
-
-  // Iterate over frequencies and channels, in order of priority
-  for (unsigned int freq = 0; freq < sizeof(freqs) / sizeof(freqs[0]); freq++) {
-    for (unsigned int chan = 0;
-         chan < sizeof(_recChannelsPrioList) / sizeof(_recChannelsPrioList[0]);
-         chan++) {
-      Wfx.Format.nChannels = _recChannelsPrioList[chan];
-      Wfx.Format.nSamplesPerSec = freqs[freq];
-      Wfx.Format.nBlockAlign =
-          Wfx.Format.nChannels * Wfx.Format.wBitsPerSample / 8;
-      Wfx.Format.nAvgBytesPerSec =
-          Wfx.Format.nSamplesPerSec * Wfx.Format.nBlockAlign;
-      // If the method succeeds and the audio endpoint device supports the
-      // specified stream format, it returns S_OK. If the method succeeds and
-      // provides a closest match to the specified format, it returns S_FALSE.
-      hr = _ptrClientIn->IsFormatSupported(
-          AUDCLNT_SHAREMODE_SHARED, (WAVEFORMATEX*)&Wfx, &pWfxClosestMatch);
-      if (hr == S_OK) {
-        break;
-      } else {
-        if (pWfxClosestMatch) {
-          RTC_LOG(LS_INFO) << "nChannels=" << Wfx.Format.nChannels
-                           << ", nSamplesPerSec=" << Wfx.Format.nSamplesPerSec
-                           << " is not supported. Closest match: "
-                              "nChannels="
-                           << pWfxClosestMatch->nChannels << ", nSamplesPerSec="
-                           << pWfxClosestMatch->nSamplesPerSec;
-          CoTaskMemFree(pWfxClosestMatch);
-          pWfxClosestMatch = NULL;
-        } else {
-          RTC_LOG(LS_INFO) << "nChannels=" << Wfx.Format.nChannels
-                           << ", nSamplesPerSec=" << Wfx.Format.nSamplesPerSec
-                           << " is not supported. No closest match.";
-        }
-      }
-    }
-    if (hr == S_OK)
-      break;
-  }
-
-  if (hr == S_OK) {
-    _recAudioFrameSize = Wfx.Format.nBlockAlign;
-    _recSampleRate = Wfx.Format.nSamplesPerSec;
-    _recBlockSize = Wfx.Format.nSamplesPerSec / 100;
-    _recChannels = Wfx.Format.nChannels;
-
-    RTC_LOG(LS_VERBOSE) << "VoE selected this capturing format:";
-    RTC_LOG(LS_VERBOSE) << "wFormatTag        : 0x"
-                        << ToHex(Wfx.Format.wFormatTag) << " ("
-                        << Wfx.Format.wFormatTag << ")";
-    RTC_LOG(LS_VERBOSE) << "nChannels         : " << Wfx.Format.nChannels;
-    RTC_LOG(LS_VERBOSE) << "nSamplesPerSec    : " << Wfx.Format.nSamplesPerSec;
-    RTC_LOG(LS_VERBOSE) << "nAvgBytesPerSec   : " << Wfx.Format.nAvgBytesPerSec;
-    RTC_LOG(LS_VERBOSE) << "nBlockAlign       : " << Wfx.Format.nBlockAlign;
-    RTC_LOG(LS_VERBOSE) << "wBitsPerSample    : " << Wfx.Format.wBitsPerSample;
-    RTC_LOG(LS_VERBOSE) << "cbSize            : " << Wfx.Format.cbSize;
-    RTC_LOG(LS_VERBOSE) << "Additional settings:";
-    RTC_LOG(LS_VERBOSE) << "_recAudioFrameSize: " << _recAudioFrameSize;
-    RTC_LOG(LS_VERBOSE) << "_recBlockSize     : " << _recBlockSize;
-    RTC_LOG(LS_VERBOSE) << "_recChannels      : " << _recChannels;
-  }
-
-  // Create a capturing stream.
-  hr = _ptrClientIn->Initialize(
-      AUDCLNT_SHAREMODE_SHARED,  // share Audio Engine with other applications
-      AUDCLNT_STREAMFLAGS_EVENTCALLBACK |  // processing of the audio buffer by
-                                           // the client will be event driven
-          AUDCLNT_STREAMFLAGS_NOPERSIST,   // volume and mute settings for an
-                                           // audio session will not persist
-                                           // across system restarts
-      0,                    // required for event-driven shared mode
-      0,                    // periodicity
-      (WAVEFORMATEX*)&Wfx,  // selected wave format
-      NULL);                // session GUID
-
-  if (hr != S_OK) {
-    RTC_LOG(LS_ERROR) << "IAudioClient::Initialize() failed:";
+  hr = initialize_capture(raw_capture);
+  if (FAILED(hr) && raw_capture) {
+    RTC_LOG(LS_WARNING) << "Jubbio: raw microphone initialization failed: " << hr;
+    raw_capture = false;
+    SAFE_RELEASE(_ptrClientIn);
+    hr = _ptrDeviceIn->Activate(__uuidof(IAudioClient), CLSCTX_ALL, nullptr,
+                                reinterpret_cast<void**>(&_ptrClientIn));
+    EXIT_ON_ERROR(hr);
+    ConfigureMediaStream(_ptrClientIn, false);
+    hr = initialize_capture(false);
   }
   EXIT_ON_ERROR(hr);
+
+  _recAudioFrameSize = Wfx.Format.nBlockAlign;
+  _recSampleRate = Wfx.Format.nSamplesPerSec;
+  _recBlockSize = _recSampleRate / 100;
+  _recChannels = Wfx.Format.nChannels;
+  RTC_LOG(LS_INFO) << "Jubbio: microphone capture " << _recSampleRate
+                   << " Hz, " << _recChannels << " channels, raw=" << raw_capture;
 
   if (_ptrAudioBuffer) {
     // Update the audio buffer with the selected parameters
@@ -2350,7 +2342,6 @@ int32_t JubbioAudioDeviceWindowsCore::InitRecording() {
   _recIsInitialized = true;
 
   CoTaskMemFree(pWfxIn);
-  CoTaskMemFree(pWfxClosestMatch);
 
   RTC_LOG(LS_VERBOSE) << "capture side is now initialized";
   return 0;
@@ -2358,7 +2349,6 @@ int32_t JubbioAudioDeviceWindowsCore::InitRecording() {
 Exit:
   _TraceCOMError(hr);
   CoTaskMemFree(pWfxIn);
-  CoTaskMemFree(pWfxClosestMatch);
   SAFE_RELEASE(_ptrClientIn);
   SAFE_RELEASE(_ptrCaptureClient);
   return -1;
@@ -2904,13 +2894,15 @@ DWORD JubbioAudioDeviceWindowsCore::DoRenderThread() {
       // Check the current delay on the playout side.
       if (clock) {
         UINT64 pos = 0;
-        UINT64 freq = 1;
-        clock->GetPosition(&pos, NULL);
-        clock->GetFrequency(&freq);
-        playout_delay = ROUND((double(_writtenSamples) / _devicePlaySampleRate -
-                               double(pos) / freq) *
-                              1000.0);
-        _sndCardPlayDelay = playout_delay;
+        UINT64 freq = 0;
+        if (SUCCEEDED(clock->GetPosition(&pos, nullptr)) &&
+            SUCCEEDED(clock->GetFrequency(&freq)) && freq != 0) {
+          const double queued_ms =
+              (double(_writtenSamples) / _devicePlaySampleRate -
+               double(pos) / freq) * 1000.0;
+          _sndCardPlayDelay = static_cast<uint32_t>(
+              ROUND(std::clamp(queued_ms, 0.0, endpointBufferSizeMS)));
+        }
       }
 
       _UnLock();
@@ -3137,6 +3129,7 @@ DWORD JubbioAudioDeviceWindowsCore::DoCaptureThread() {
 
   BYTE* syncBuffer = NULL;
   UINT32 syncBufIndex = 0;
+  int64_t last_capture_time_ns = 0;
 
   _readSamples = 0;
   BYTE* pData = 0;
@@ -3294,22 +3287,32 @@ DWORD JubbioAudioDeviceWindowsCore::DoCaptureThread() {
         EXIT_ON_ERROR(hr);
 
         _readSamples += framesAvailable;
+        const auto buffered_frames = syncBufIndex;
         syncBufIndex += framesAvailable;
 
         QueryPerformanceCounter(&t1);
-
-        // Get the current recording and playout delay.
-        uint32_t sndCardRecDelay =
-            (uint32_t)(((((UINT64)t1.QuadPart * _perfCounterFactor) - recTime) /
-                        10000) +
-                       (10 * syncBufIndex) / _recBlockSize - 10);
-        uint32_t sndCardPlayDelay = static_cast<uint32_t>(_sndCardPlayDelay);
+        const auto now_100ns = static_cast<int64_t>(t1.QuadPart * _perfCounterFactor);
+        const auto packet_age_100ns = now_100ns - static_cast<int64_t>(recTime);
+        // Invalid driver timestamps can give the echo canceller seconds of bogus delay.
+        const bool valid_timestamp = !(flags & AUDCLNT_BUFFERFLAGS_TIMESTAMP_ERROR) &&
+                                     recTime != 0 && packet_age_100ns >= 0 &&
+                                     packet_age_100ns <= 10000000;
+        const auto now_ns = TimeNanos();
+        const auto frames_to_ns = [this](uint32_t frames) {
+          return int64_t{frames} * 1000000000 / _recSampleRate;
+        };
+        const auto oldest_sample_age_ns = frames_to_ns(buffered_frames) +
+            (valid_timestamp ? packet_age_100ns * 100 : frames_to_ns(framesAvailable));
+        int64_t capture_time_ns =
+            std::max(last_capture_time_ns + 1, now_ns - oldest_sample_age_ns);
 
         while (syncBufIndex >= _recBlockSize) {
           if (_ptrAudioBuffer) {
             _ptrAudioBuffer->SetRecordedBuffer((const int8_t*)syncBuffer,
-                                               _recBlockSize);
-            _ptrAudioBuffer->SetVQEData(sndCardPlayDelay, sndCardRecDelay);
+                                                _recBlockSize, capture_time_ns);
+            const int capture_delay_ms = static_cast<int>(
+                std::max(int64_t{0}, TimeNanos() - capture_time_ns) / 1000000);
+            _ptrAudioBuffer->SetVQEData(_sndCardPlayDelay, capture_delay_ms);
 
             _ptrAudioBuffer->SetTypingStatus(KeyPressed());
 
@@ -3332,7 +3335,8 @@ DWORD JubbioAudioDeviceWindowsCore::DoCaptureThread() {
                      &syncBuffer[_recBlockSize * _recAudioFrameSize],
                      (syncBufIndex - _recBlockSize) * _recAudioFrameSize);
           syncBufIndex -= _recBlockSize;
-          sndCardRecDelay -= 10;
+          last_capture_time_ns = capture_time_ns;
+          capture_time_ns += frames_to_ns(_recBlockSize);
         }
       } else {
         // If GetBuffer returns AUDCLNT_E_BUFFER_ERROR, the thread consuming the

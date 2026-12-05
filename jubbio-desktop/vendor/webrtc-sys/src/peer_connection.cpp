@@ -56,6 +56,8 @@ webrtc::PeerConnectionInterface::RTCConfiguration to_native_rtc_configuration(
           config.ice_transport_type);
 
   rtc_config.enable_sctp_snap = config.enable_sctp_snap;
+  // Catch up sooner after a receive-side stall while retaining NetEq's adaptive buffer.
+  rtc_config.audio_jitter_buffer_fast_accelerate = true;
 
   return rtc_config;
 }

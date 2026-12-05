@@ -50,18 +50,6 @@
 namespace livekit_ffi {
 
 namespace {
-// Builds the stock audio processing module and keeps a handle to it for `set_capture_processing`.
-class CapturingApmBuilder : public webrtc::AudioProcessingBuilderInterface {
- public:
-  webrtc::scoped_refptr<webrtc::AudioProcessing> Build(
-      const webrtc::Environment& env) override {
-    auto apm = webrtc::BuiltinAudioProcessingBuilder().Build(env);
-    remember_capture_apm(apm);
-    return apm;
-  }
-};
-}  // namespace
-namespace {
 
 constexpr char kForcePlayoutDelayFieldTrial[] =
     "WebRTC-ForcePlayoutDelay/min_ms:0,max_ms:0/";
@@ -207,7 +195,9 @@ PeerConnectionFactory::PeerConnectionFactory(
       std::move(std::make_unique<livekit_ffi::VideoDecoderFactory>());
   dependencies.audio_encoder_factory = webrtc::CreateBuiltinAudioEncoderFactory();
   dependencies.audio_decoder_factory = webrtc::CreateBuiltinAudioDecoderFactory();
-  dependencies.audio_processing_builder = std::make_unique<CapturingApmBuilder>();
+  if (!native_microphone_enabled()) {
+    dependencies.audio_processing_builder = std::make_unique<webrtc::BuiltinAudioProcessingBuilder>();
+  }
 
   webrtc::EnableMedia(dependencies);
   peer_factory_ =
@@ -262,9 +252,10 @@ std::shared_ptr<AudioTrack> PeerConnectionFactory::create_device_audio_track(
     rust::String label) const {
   // Create an audio source that uses the ADM for capture
   webrtc::AudioOptions audio_options;
-  audio_options.echo_cancellation = true;
-  audio_options.auto_gain_control = true;
-  audio_options.noise_suppression = true;
+  const bool use_apm_effects = !native_microphone_enabled();
+  audio_options.echo_cancellation = false;
+  audio_options.auto_gain_control = use_apm_effects;
+  audio_options.noise_suppression = use_apm_effects;
 
   webrtc::scoped_refptr<webrtc::AudioSourceInterface> audio_source =
       peer_factory_->CreateAudioSource(audio_options);

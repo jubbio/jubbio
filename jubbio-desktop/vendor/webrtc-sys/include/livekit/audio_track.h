@@ -16,7 +16,6 @@
 
 #pragma once
 
-#include "api/audio/audio_processing.h"
 #include "api/scoped_refptr.h"
 
 #include <memory>
@@ -77,13 +76,8 @@ class AudioTrack : public MediaStreamTrack {
 // jubbio client uses it for the per-participant volume sliders; returns false when no such track exists.
 bool set_audio_track_volume(rust::String track_id, double volume);
 
-// The audio processing module the peer connection factory was built with (the one the microphone capture runs through).
-// The factory keeps it here when it is created; `set_capture_processing` then changes what the jubbio client lets it do:
-// `gain` scales the signal before anything else (the "input volume" slider, 1 = unchanged), and echo cancellation, noise
-// suppression and the automatic gain control follow the voice settings. The automatic gain control is the digital one:
-// it never moves the operating system's microphone level. Returns false while no factory exists.
-void remember_capture_apm(webrtc::scoped_refptr<webrtc::AudioProcessing> apm);
-bool set_capture_processing(double gain, bool echo_cancellation, bool noise_suppression, bool auto_gain_control);
+// Select local microphone processing before creating a peer connection factory.
+void configure_native_microphone(uint32_t gain_percent, bool denoise);
 
 class NativeAudioSink : public webrtc::AudioTrackSinkInterface {
  public:

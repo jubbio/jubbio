@@ -16,6 +16,7 @@ use cxx::type_id;
 use cxx::ExternType;
 use std::any::Any;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
 
 use crate::impl_thread_safety;
 
@@ -26,6 +27,14 @@ pub mod ffi {
         pub echo_cancellation: bool,
         pub noise_suppression: bool,
         pub auto_gain_control: bool,
+    }
+
+    #[derive(Clone, Copy, Default)]
+    pub struct MicrophoneNoiseStats {
+        pub processed: u64,
+        pub unsupported: u64,
+        pub input_energy: u64,
+        pub output_energy: u64,
     }
 
     extern "C++" {
@@ -43,7 +52,7 @@ pub mod ffi {
         type AudioTrackSource;
 
         fn set_audio_track_volume(track_id: String, volume: f64) -> bool;
-        fn set_capture_processing(gain: f64, echo_cancellation: bool, noise_suppression: bool, auto_gain_control: bool) -> bool;
+        fn configure_native_microphone(gain_percent: u32, denoise: bool);
         fn add_sink(self: &AudioTrack, sink: &SharedPtr<NativeAudioSink>);
         fn remove_sink(self: &AudioTrack, sink: &SharedPtr<NativeAudioSink>);
         fn new_native_audio_sink(
@@ -81,6 +90,10 @@ pub mod ffi {
     extern "Rust" {
         type AudioSinkWrapper;
         type SourceContext;
+        type MicrophoneDenoiser;
+        fn new_microphone_denoiser() -> Box<MicrophoneDenoiser>;
+        fn process_microphone_frame(self: &mut MicrophoneDenoiser, pcm: &mut [i16]);
+        fn note_unsupported_microphone_frame();
 
         fn on_data(
             self: &AudioSinkWrapper,
@@ -89,6 +102,63 @@ pub mod ffi {
             nb_channels: usize,
             nb_frames: usize,
         );
+    }
+}
+
+static MEASURE_MICROPHONE_NOISE: AtomicBool = AtomicBool::new(false);
+static RNNOISE_PROCESSED: AtomicU64 = AtomicU64::new(0);
+static RNNOISE_UNSUPPORTED: AtomicU64 = AtomicU64::new(0);
+static RNNOISE_INPUT_ENERGY: AtomicU64 = AtomicU64::new(0);
+static RNNOISE_OUTPUT_ENERGY: AtomicU64 = AtomicU64::new(0);
+
+pub fn enable_microphone_noise_measurement() {
+    MEASURE_MICROPHONE_NOISE.store(true, Relaxed);
+}
+
+pub fn microphone_noise_stats() -> ffi::MicrophoneNoiseStats {
+    ffi::MicrophoneNoiseStats {
+        processed: RNNOISE_PROCESSED.load(Relaxed),
+        unsupported: RNNOISE_UNSUPPORTED.load(Relaxed),
+        input_energy: RNNOISE_INPUT_ENERGY.load(Relaxed),
+        output_energy: RNNOISE_OUTPUT_ENERGY.load(Relaxed),
+    }
+}
+
+fn note_unsupported_microphone_frame() {
+    if MEASURE_MICROPHONE_NOISE.load(Relaxed) {
+        RNNOISE_UNSUPPORTED.fetch_add(1, Relaxed);
+    }
+}
+
+struct MicrophoneDenoiser {
+    state: Box<nnnoiseless::DenoiseState<'static>>,
+}
+
+fn new_microphone_denoiser() -> Box<MicrophoneDenoiser> {
+    Box::new(MicrophoneDenoiser { state: nnnoiseless::DenoiseState::new() })
+}
+
+impl MicrophoneDenoiser {
+    fn process_microphone_frame(&mut self, pcm: &mut [i16]) {
+        let Ok(pcm) = <&mut [i16; nnnoiseless::DenoiseState::FRAME_SIZE]>::try_from(pcm) else {
+            return;
+        };
+        let input = pcm.map(f32::from);
+        let mut output = [0.0; nnnoiseless::DenoiseState::FRAME_SIZE];
+        self.state.process_frame(&mut output, &input);
+        for (sample, filtered) in pcm.iter_mut().zip(output) {
+            *sample = filtered as i16;
+        }
+        if MEASURE_MICROPHONE_NOISE.load(Relaxed) {
+            let input_energy = input.into_iter().map(|sample| (sample * sample) as u64).sum();
+            let output_energy = pcm.iter().map(|&sample| {
+                let sample = i64::from(sample);
+                (sample * sample) as u64
+            }).sum();
+            RNNOISE_INPUT_ENERGY.fetch_add(input_energy, Relaxed);
+            RNNOISE_OUTPUT_ENERGY.fetch_add(output_energy, Relaxed);
+            RNNOISE_PROCESSED.fetch_add(1, Relaxed);
+        }
     }
 }
 

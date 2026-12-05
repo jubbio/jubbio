@@ -18,6 +18,7 @@ mode = "powerset"
 [dependencies]
 cxx = "1.0"
 log = { workspace = true }
+nnnoiseless = { version = "0.5.2", default-features = false }
 
 [build-dependencies]
 webrtc-sys-build = { workspace = true }

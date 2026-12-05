@@ -15,33 +15,11 @@ impl Devices {
     }
 }
 
-/// Resolve the normal Windows default, rather than the communications endpoint
-/// or the first device in an enumeration (which need not be the default).
 #[cfg(windows)]
-pub fn system_default(input: bool) -> Result<String, String> {
-    use windows::Win32::{Media::Audio::*, System::Com::*};
-    struct ComGuard;
-    impl Drop for ComGuard {
-        fn drop(&mut self) {
-            unsafe { CoUninitialize() };
-        }
-    }
-    unsafe {
-        let initialized = CoInitializeEx(None, COINIT_MULTITHREADED);
-        // An existing STA apartment can also enumerate endpoints. Only balance
-        // CoInitializeEx when this call succeeded (including S_FALSE).
-        let _guard = initialized.is_ok().then(|| ComGuard);
-        let enumerator: IMMDeviceEnumerator =
-            CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL).map_err(|e| e.to_string())?;
-        let endpoint = enumerator
-            .GetDefaultAudioEndpoint(if input { eCapture } else { eRender }, eConsole)
-            .map_err(|e| e.to_string())?;
-        let id = endpoint.GetId().map_err(|e| e.to_string())?;
-        let result = id.to_string().map_err(|e| e.to_string());
-        CoTaskMemFree(Some(id.0.cast()));
-        result
-    }
-}
+#[path = "windows_default_audio.rs"]
+mod windows_default_audio;
+#[cfg(windows)]
+pub use windows_default_audio::system_default;
 
 /// Blocking: initializing the ADM can take a moment on a cold audio service, so call it off-thread.
 pub fn enumerate() -> Result<Devices, ()> {

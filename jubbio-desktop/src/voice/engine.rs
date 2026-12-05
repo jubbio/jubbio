@@ -19,23 +19,36 @@ use tokio::sync::{mpsc, watch};
 
 #[cfg(test)]
 mod capture_start;
+#[cfg(test)]
+mod room_audio_test;
 
 // The native ADM reports failures as a bare "start_recording failed"; the real
 // WASAPI error only exists in internal RTC_LOG output. Webrtc logging is silent
 // by default, so install a sink once and surface capture-relevant failures.
 fn install_rtc_log_sink() {
     static INSTALLED: OnceLock<()> = OnceLock::new();
+    static MESSAGES: OnceLock<std::sync::mpsc::SyncSender<String>> = OnceLock::new();
     if INSTALLED.set(()).is_err() {
         return;
     }
-    let sink = webrtc_sys::webrtc::ffi::new_log_sink(|message, _| {
-        let message = message.trim_end();
-        if message.contains("failed")
+    // ICE probes on unreachable adapters can produce hundreds of warnings on
+    // the network thread. Never wait for a terminal or a file on an RTC thread.
+    let (tx, rx) = std::sync::mpsc::sync_channel::<String>(64);
+    if std::thread::Builder::new().name("jubbio-rtc-log".into()).spawn(move || {
+        for line in rx {
+            let line = format!("[rtc] {}", line.trim_end());
+            eprintln!("{line}");
+            crate::diagnostics::record(&line);
+        }
+    }).is_err() { return; }
+    let _ = MESSAGES.set(tx);
+    let sink = webrtc_sys::webrtc::ffi::new_log_sink(|message, severity| {
+        use webrtc_sys::webrtc::ffi::LoggingSeverity;
+        if matches!(severity, LoggingSeverity::Error) || message.contains("Jubbio:")
             || message.contains("did not start up properly")
-            || message.contains("Jubbio:")
+            || (matches!(severity, LoggingSeverity::Warning) && message.contains("failed"))
         {
-            eprintln!("[rtc] {message}");
-            crate::diagnostics::record(&format!("[rtc] {message}"));
+            if let Some(tx) = MESSAGES.get() { let _ = tx.try_send(message); }
         }
     });
     // Keep the sink alive for the process lifetime; a dropped sink unregisters itself.
@@ -180,7 +193,7 @@ pub enum Command {
     InputMode { push_to_talk: bool },
     Devices { input: String, output: String },
     /// `input_volume` is the 0–200 % slider: a gain applied to the microphone before any processing.
-    Processing { auto_gain: bool, noise_suppression: bool, input_volume: f32 },
+    Processing { noise_suppression: bool, input_volume: f32 },
     Sources,
     /// A local camera capture that is shown but never published (`Some`), or stopped (`None`).
     PreviewCamera { source: Option<Source>, picker: bool },
@@ -216,7 +229,6 @@ pub struct Config {
     /// ADM device ids (`"default"` = system default) and microphone processing from the voice prefs.
     pub input_device: String,
     pub output_device: String,
-    pub auto_gain: bool,
     pub noise_suppression: bool,
     pub input_volume: f32,
     pub push_to_talk: bool,
@@ -737,7 +749,8 @@ async fn session(
     let audio = PlatformAudio::new().map_err(|error| {
         crate::diagnostics::record(&format!("voice: platform audio initialization failed: {error}"));
     })?;
-    let devices = apply_devices(&audio, &config.input_device, &config.output_device);
+    let selected_devices = (config.input_device.clone(), config.output_device.clone());
+    let devices = apply_devices(&audio, &selected_devices.0, &selected_devices.1);
     // Creating the ADM can initialize capture. Keep it stopped until a track is deliberately published.
     let _ = audio.stop_recording();
     if let Err(error) = devices {
@@ -747,9 +760,9 @@ async fn session(
         return Err(());
     }
     let _ = audio.configure_audio_processing(AudioProcessingOptions {
-        echo_cancellation: true,
-        noise_suppression: config.noise_suppression,
-        auto_gain_control: config.auto_gain,
+        echo_cancellation: false,
+        noise_suppression: false,
+        auto_gain_control: false,
         prefer_hardware_processing: false,
     });
     apply_capture_processing(config);
@@ -782,7 +795,7 @@ async fn session(
                 None => return Ok(()),
                 Some(Command::Audio { muted, deaf }) => { config.muted = muted; config.deaf = deaf; }
                 Some(Command::Devices { input, output }) => { config.input_device = input; config.output_device = output; }
-                Some(Command::Processing { auto_gain, noise_suppression, input_volume }) => { config.auto_gain = auto_gain; config.noise_suppression = noise_suppression; config.input_volume = input_volume; }
+                Some(Command::Processing { noise_suppression, input_volume }) => { config.noise_suppression = noise_suppression; config.input_volume = input_volume; }
                 Some(Command::InputMode { push_to_talk }) => { config.push_to_talk = push_to_talk; config.ptt_active = false; }
                 Some(Command::PushToTalk(active)) => { config.ptt_active = active; }
                 Some(Command::View(visible)) => viewing = visible,
@@ -795,6 +808,15 @@ async fn session(
     };
     let room = Arc::new(room);
     *cleanup = Some(room.clone());
+    // Preferences can arrive while the room is connecting. Publish from the
+    // endpoint the UI now shows, even if it changed since opening the ADM.
+    if selected_devices.0 != config.input_device || selected_devices.1 != config.output_device {
+        if let Err(error) = apply_devices(&audio, &config.input_device, &config.output_device) {
+            crate::diagnostics::record(&format!("voice: device selection failed: {error}"));
+            state.send_modify(|s| s.error = Some("voice.deviceApplyFailed"));
+            return Err(());
+        }
+    }
     if let Some(exchange) = &mut exchange {
         exchange.begin(&room);
     }
@@ -956,12 +978,9 @@ async fn session(
                         // SDK hot-swap can restart an initialized microphone.
                         apply_audio(&audio, &mic, config, state);
                     }
-                    Command::Processing { auto_gain, noise_suppression, input_volume } => {
-                        config.auto_gain = auto_gain;
+                    Command::Processing { noise_suppression, input_volume } => {
                         config.noise_suppression = noise_suppression;
                         config.input_volume = input_volume;
-                        let _ = audio.set_auto_gain_control(auto_gain, false);
-                        let _ = audio.set_noise_suppression(noise_suppression, false);
                         apply_capture_processing(config);
                     }
                     Command::Sources => {
@@ -1223,16 +1242,13 @@ async fn session(
     Ok(())
 }
 
-/// What the microphone is allowed to go through: the input volume as a gain in front of everything, and the three
-/// processing switches of the voice settings. WebRTC's own defaults (analog gain control on, which moves the system
-/// microphone level) otherwise decide it, and the settings do nothing. The engine re-applies its defaults when a track is
-/// published, so this runs again after every publish.
+/// Apply optional RNNoise and manual gain at the microphone device, before WebRTC.
 fn apply_capture_processing(config: &Config) {
-    let gain = f64::from(config.input_volume.clamp(0.0, 200.0) / 100.0);
-    let applied = webrtc_sys::audio_track::ffi::set_capture_processing(gain, true, config.noise_suppression, config.auto_gain);
+    let gain_percent = config.input_volume.clamp(0.0, 200.0).round() as u32;
+    webrtc_sys::audio_track::ffi::configure_native_microphone(gain_percent, config.noise_suppression);
     crate::diagnostics::record(&format!(
-        "voice: capture processing gain={gain:.2} noise_suppression={} auto_gain={} applied={applied}",
-        config.noise_suppression, config.auto_gain
+        "voice: native microphone gain={gain_percent}% rnnoise={}",
+        config.noise_suppression
     ));
 }
 
@@ -1438,24 +1454,18 @@ async fn read_video(
     });
 }
 
-/// Starts the microphone. Publishing a device-backed track makes WebRTC start (and initialise) capture on its own thread
-/// as soon as the first stream sends, so a start of ours right after joining races it: an `init_recording` on both
-/// sides fails, and our reset then stops the capture WebRTC just started. So: never reset, accept capture that is already
-/// initialised, and retry a few times with a short pause.
+/// Publishing can initialize the endpoint before samples start flowing.
+/// Starting an already running ADM is idempotent on its worker thread.
 fn start_capture(audio: &PlatformAudio) -> Result<(), String> {
     let mut last = String::new();
     for attempt in 0..5u64 {
-        if audio.is_recording_initialized() {
-            return Ok(());
-        }
         match audio.start_recording() {
             Ok(()) => return Ok(()),
             Err(error) => last = error.to_string(),
         }
-        std::thread::sleep(Duration::from_millis(150 * (attempt + 1)));
-    }
-    if audio.is_recording_initialized() {
-        return Ok(());
+        if attempt < 4 {
+            std::thread::sleep(Duration::from_millis(150 * (attempt + 1)));
+        }
     }
     Err(format!("capture start: {last}"))
 }
@@ -1793,7 +1803,7 @@ mod runtime_tests {
             println!("[{label}] apply_devices: {:?}", apply_devices(&audio, default, default));
             let _ = audio.stop_recording();
             let _ = audio.configure_audio_processing(AudioProcessingOptions {
-                echo_cancellation: true,
+                echo_cancellation: false,
                 noise_suppression: false,
                 auto_gain_control: false,
                 prefer_hardware_processing: false,

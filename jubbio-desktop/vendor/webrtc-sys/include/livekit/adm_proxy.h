@@ -16,6 +16,7 @@
 
 #pragma once
 
+#include <memory>
 #include <optional>
 #include <utility>
 #include <variant>
@@ -30,6 +31,9 @@
 #include "rtc_base/thread_annotations.h"
 
 namespace livekit_ffi {
+
+class MicrophoneTransport;
+bool native_microphone_enabled();
 
 /// ADM Proxy that manages synthetic and platform audio modes.
 ///
@@ -277,6 +281,7 @@ class AdmProxy : public webrtc::AudioDeviceModule {
   // onto it. Runs on the worker thread so the fresh ADM binds its sequence
   // checker there. Returns true if the ADM is available after the call.
   bool EnsurePlatformAdmCreated() RTC_RUN_ON(worker_thread_);
+  void RegisterPlatformTransport(webrtc::AudioTransport* transport) RTC_RUN_ON(worker_thread_);
 
   const webrtc::Environment env_;
   webrtc::Thread* const worker_thread_;
@@ -298,6 +303,8 @@ class AdmProxy : public webrtc::AudioDeviceModule {
   // Audio transport callback (registered by WebRTC)
   webrtc::AudioTransport* audio_transport_ RTC_GUARDED_BY(worker_thread_) =
       nullptr;
+  // Registered only with the platform ADM, which is stopped before this is destroyed.
+  std::unique_ptr<MicrophoneTransport> microphone_transport_ RTC_GUARDED_BY(worker_thread_);
 
   // State tracking
   bool playing_ RTC_GUARDED_BY(worker_thread_) = false;

@@ -725,7 +725,6 @@ impl HomeView {
             screen: self.voice.screen_setting.limits(),
             input_device: self.voice.prefs.input_device.clone(),
             output_device: self.voice.prefs.output_device.clone(),
-            auto_gain: self.voice.prefs.auto_gain,
             noise_suppression: self.voice.prefs.noise_suppression,
             input_volume: self.voice.prefs.input_volume,
             push_to_talk: self.voice.prefs.push_to_talk,
@@ -1279,7 +1278,6 @@ impl HomeView {
                 push_to_talk: self.voice.prefs.push_to_talk,
             });
             engine.send(engine::Command::Processing {
-                auto_gain: self.voice.prefs.auto_gain,
                 noise_suppression: self.voice.prefs.noise_suppression,
                 input_volume: self.voice.prefs.input_volume,
             });

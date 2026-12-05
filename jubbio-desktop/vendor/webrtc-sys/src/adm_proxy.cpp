@@ -16,9 +16,15 @@
 
 #include "livekit/adm_proxy.h"
 
+#include <algorithm>
+#include <array>
+#include <atomic>
+
 #include "api/audio/audio_device.h"
 #include "api/audio/create_audio_device_module.h"
 #include "api/make_ref_counted.h"
+#include "common_audio/resampler/include/push_resampler.h"
+#include "livekit/audio_track.h"
 #include "rtc_base/checks.h"
 #include "rtc_base/logging.h"
 
@@ -34,6 +40,128 @@
 #endif
 
 namespace livekit_ffi {
+
+namespace {
+constexpr uint32_t kNativeMicrophone = 1 << 9;
+constexpr uint32_t kDenoise = 1 << 8;
+constexpr uint32_t kGainMask = 0xff;
+std::atomic<uint32_t> microphone_config{0};
+}  // namespace
+
+void configure_native_microphone(uint32_t gain_percent, bool denoise) {
+  microphone_config.store(kNativeMicrophone | (denoise ? kDenoise : 0) |
+                              std::min(gain_percent, 200u),
+                          std::memory_order_relaxed);
+}
+
+bool native_microphone_enabled() {
+  return (microphone_config.load(std::memory_order_relaxed) & kNativeMicrophone) != 0;
+}
+
+// The platform ADM owns the callback invocation. This adapter owns only DSP state;
+// the delegate remains the WebRTC AudioTransport registered with AdmProxy.
+class MicrophoneTransport final : public webrtc::AudioTransport {
+ public:
+  explicit MicrophoneTransport(webrtc::AudioTransport* delegate)
+      : delegate_(delegate), denoiser_(new_microphone_denoiser()) {}
+
+  void SetDelegate(webrtc::AudioTransport* delegate) { delegate_.store(delegate); }
+
+  // Called on the ADM worker after StopRecording has joined the capture callback.
+  void Reset() {
+    denoiser_ = new_microphone_denoiser();
+    resampler_.emplace();
+    denoiser_used_ = false;
+    denoiser_needs_reset_ = false;
+  }
+
+  int32_t RecordedDataIsAvailable(const void* data, size_t frames,
+                                  size_t bytes_per_frame, size_t channels,
+                                  uint32_t rate, uint32_t delay, int32_t drift,
+                                  uint32_t level, bool key_pressed,
+                                  uint32_t& new_level) override {
+    return RecordedDataIsAvailable(data, frames, bytes_per_frame, channels,
+                                   rate, delay, drift, level, key_pressed,
+                                   new_level, std::nullopt);
+  }
+
+  int32_t RecordedDataIsAvailable(
+      const void* data, size_t frames, size_t bytes_per_frame, size_t channels,
+      uint32_t rate, uint32_t delay, int32_t drift, uint32_t level,
+      bool key_pressed, uint32_t& new_level,
+      std::optional<int64_t> capture_time_ns) override {
+    auto* delegate = delegate_.load();
+    if (!delegate) return 0;
+
+    // RNNoise uses 480 mono samples at 48 kHz. The platform ADM delivers 10 ms
+    // blocks of interleaved signed PCM, including when the device runs at 44.1 kHz.
+    const auto config = microphone_config.load(std::memory_order_relaxed);
+    const bool denoise = (config & kDenoise) != 0;
+    const int32_t gain = config & kGainMask;
+    if (!denoise && denoiser_used_) denoiser_needs_reset_ = true;
+    if (!(config & kNativeMicrophone) || (!denoise && gain == 100) ||
+        !data || channels == 0 || channels > 8 ||
+        bytes_per_frame != channels * sizeof(int16_t) || rate < 8000 ||
+        frames != rate / 100 || frames > mono_.size()) {
+      if (denoise) note_unsupported_microphone_frame();
+      return delegate->RecordedDataIsAvailable(data, frames, bytes_per_frame,
+          channels, rate, delay, drift, level, key_pressed, new_level, capture_time_ns);
+    }
+
+    const auto* input = static_cast<const int16_t*>(data);
+    for (size_t frame = 0; frame < frames; ++frame) {
+      int32_t sum = 0;
+      for (size_t channel = 0; channel < channels; ++channel) {
+        sum += input[frame * channels + channel];
+      }
+      mono_[frame] = static_cast<int16_t>(sum / static_cast<int32_t>(channels));
+    }
+    resampler_->Resample(webrtc::MonoView<const int16_t>(mono_.data(), frames),
+                         webrtc::MonoView<int16_t>(processed_.data(), processed_.size()));
+    if (denoise) {
+      if (denoiser_needs_reset_) {
+        denoiser_ = new_microphone_denoiser();
+        denoiser_needs_reset_ = false;
+      }
+      denoiser_->process_microphone_frame(rust::Slice<int16_t>(processed_.data(), processed_.size()));
+      denoiser_used_ = true;
+    }
+    if (gain != 100) {
+      for (auto& sample : processed_) {
+        sample = static_cast<int16_t>(std::clamp(sample * gain / 100, -32768, 32767));
+      }
+    }
+    return delegate->RecordedDataIsAvailable(processed_.data(), processed_.size(),
+        sizeof(int16_t), 1, 48000, delay, drift, level, key_pressed, new_level, capture_time_ns);
+  }
+
+  int32_t NeedMorePlayData(size_t samples, size_t bytes, size_t channels,
+                           uint32_t rate, void* data, size_t& out,
+                           int64_t* elapsed, int64_t* ntp) override {
+    auto* delegate = delegate_.load();
+    if (delegate) {
+      return delegate->NeedMorePlayData(samples, bytes, channels, rate, data, out, elapsed, ntp);
+    }
+    out = 0;
+    return 0;
+  }
+
+  void PullRenderData(int bits, int rate, size_t channels, size_t frames,
+                      void* data, int64_t* elapsed, int64_t* ntp) override {
+    if (auto* delegate = delegate_.load()) {
+      delegate->PullRenderData(bits, rate, channels, frames, data, elapsed, ntp);
+    }
+  }
+
+ private:
+  std::atomic<webrtc::AudioTransport*> delegate_;
+  rust::Box<MicrophoneDenoiser> denoiser_;
+  std::optional<webrtc::PushResampler<int16_t>> resampler_{std::in_place};
+  std::array<int16_t, 960> mono_{};
+  std::array<int16_t, 480> processed_{};
+  bool denoiser_used_ = false;
+  bool denoiser_needs_reset_ = false;
+};
 
 AdmProxy::AdmProxy(const webrtc::Environment& env, webrtc::Thread* worker_thread)
     : env_(env),
@@ -157,7 +285,7 @@ bool AdmProxy::EnsurePlatformAdmCreated() {
   // WebRTC registered its audio transport before the ADM existed,
   // pass it along so recorded audio actually reaches the pipeline
   if (audio_transport_) {
-    platform_adm_->RegisterAudioCallback(audio_transport_);
+    RegisterPlatformTransport(audio_transport_);
   }
 
   // Re-apply any device selection made before the ADM existed
@@ -327,7 +455,10 @@ void AdmProxy::SwitchRecordingAdm() {
   if (!recording_) return;
 
   // Stop platform ADM recording (only one that supports recording)
-  if (platform_adm_) platform_adm_->StopRecording();
+  if (platform_adm_ && platform_adm_->StopRecording() == 0 &&
+      microphone_transport_ && native_microphone_enabled()) {
+    microphone_transport_->Reset();
+  }
 
   // Start if new ADM supports recording
   auto* adm = RecordingAdm();
@@ -354,6 +485,20 @@ int32_t AdmProxy::ActiveAudioLayer(AudioLayer* audioLayer) const {
   });
 }
 
+void AdmProxy::RegisterPlatformTransport(webrtc::AudioTransport* transport) {
+  if (!transport) {
+    platform_adm_->RegisterAudioCallback(nullptr);
+    if (microphone_transport_) microphone_transport_->SetDelegate(nullptr);
+    return;
+  }
+  if (!microphone_transport_) {
+    microphone_transport_ = std::make_unique<MicrophoneTransport>(transport);
+  } else {
+    microphone_transport_->SetDelegate(transport);
+  }
+  platform_adm_->RegisterAudioCallback(microphone_transport_.get());
+}
+
 int32_t AdmProxy::RegisterAudioCallback(webrtc::AudioTransport* transport) {
   return RunOnWorker([this, transport] {
     RTC_DCHECK_RUN_ON(worker_thread_);
@@ -364,7 +509,7 @@ int32_t AdmProxy::RegisterAudioCallback(webrtc::AudioTransport* transport) {
       synthetic_adm_->RegisterAudioCallback(transport);
     }
     if (platform_adm_) {
-      platform_adm_->RegisterAudioCallback(transport);
+      RegisterPlatformTransport(transport);
     }
     return 0;
   });
@@ -601,8 +746,9 @@ int32_t AdmProxy::StartRecording() {
       // Recording not available - return success to avoid breaking WebRTC
       return 0;
     }
-    recording_ = true;
-    return adm->StartRecording();
+    const int32_t result = adm->Recording() ? 0 : adm->StartRecording();
+    recording_ = result == 0;
+    return result;
   });
 }
 
@@ -613,7 +759,11 @@ int32_t AdmProxy::StopRecording() {
 
     auto* adm = RecordingAdm();
     if (adm) {
-      return adm->StopRecording();
+      const int32_t result = adm->StopRecording();
+      if (result == 0 && microphone_transport_ && native_microphone_enabled()) {
+        microphone_transport_->Reset();
+      }
+      return result;
     }
     return 0;
   });
@@ -857,36 +1007,45 @@ int32_t AdmProxy::PlayoutDelay(uint16_t* delayMS) const {
 }
 
 bool AdmProxy::BuiltInAECIsAvailable() const {
+  // A newly negotiated voice channel can probe the ADM again. In native mic
+  // mode the Windows AEC DMO would replace the selected WASAPI capture stream
+  // with its own 16 kHz source, bypassing our capture format selection.
+  if (native_microphone_enabled()) return false;
   return WithPlatformAdm<bool>(false, [](webrtc::AudioDeviceModule& adm) {
     return adm.BuiltInAECIsAvailable();
   });
 }
 
 bool AdmProxy::BuiltInAGCIsAvailable() const {
+  if (native_microphone_enabled()) return false;
   return WithPlatformAdm<bool>(false, [](webrtc::AudioDeviceModule& adm) {
     return adm.BuiltInAGCIsAvailable();
   });
 }
 
 bool AdmProxy::BuiltInNSIsAvailable() const {
+  if (native_microphone_enabled()) return false;
   return WithPlatformAdm<bool>(false, [](webrtc::AudioDeviceModule& adm) {
     return adm.BuiltInNSIsAvailable();
   });
 }
 
 int32_t AdmProxy::EnableBuiltInAEC(bool enable) {
+  if (enable && native_microphone_enabled()) return -1;
   return WithPlatformAdm<int32_t>(-1, [enable](webrtc::AudioDeviceModule& adm) {
     return adm.EnableBuiltInAEC(enable);
   });
 }
 
 int32_t AdmProxy::EnableBuiltInAGC(bool enable) {
+  if (enable && native_microphone_enabled()) return -1;
   return WithPlatformAdm<int32_t>(-1, [enable](webrtc::AudioDeviceModule& adm) {
     return adm.EnableBuiltInAGC(enable);
   });
 }
 
 int32_t AdmProxy::EnableBuiltInNS(bool enable) {
+  if (enable && native_microphone_enabled()) return -1;
   return WithPlatformAdm<int32_t>(-1, [enable](webrtc::AudioDeviceModule& adm) {
     return adm.EnableBuiltInNS(enable);
   });

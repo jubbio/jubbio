@@ -1276,29 +1276,6 @@ impl HomeView {
             });
             block.wrap(body)
         };
-        let auto_gain = {
-            let block = crate::user_settings::page::cull(window, cx, "voice-auto_gain");
-            let body = block.visible.then(|| {
-            let auto_gain = self.settings_toggle_row(
-                "voice-agc",
-                "icons/solar-graph-up-bold-duotone.svg",
-                trs("voice.autoGainControl"),
-                trs("voice.autoGainControlDesc"),
-                prefs.auto_gain,
-                false,
-                |this, cx| {
-                    if let Some(state) = this.settings.as_mut() {
-                        state.voice.prefs.auto_gain = !state.voice.prefs.auto_gain;
-                    }
-                    this.settings_recompute_dirty();
-                    cx.notify();
-                },
-                cx,
-            );
-                gpui::IntoElement::into_any_element(auto_gain)
-            });
-            block.wrap(body)
-        };
         let noise = {
             let block = crate::user_settings::page::cull(window, cx, "voice-noise");
             let body = block.visible.then(|| {
@@ -1582,7 +1559,6 @@ impl HomeView {
                 .child(shortcuts_card),
         );
         sections = sections.child(signal_card);
-        sections = sections.child(card(vec![auto_gain]));
         sections = sections.child(
             div()
                 .flex()

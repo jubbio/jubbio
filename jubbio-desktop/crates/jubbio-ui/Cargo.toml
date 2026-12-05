@@ -14,3 +14,9 @@ windows-sys = { version = "0.61", features = ["Win32_Graphics_Dwm", "Win32_Graph
 
 [dev-dependencies]
 gpui = { path = "../../vendor/gpui", features = ["test-support"] }
+livekit = { version = "0.10.1", features = ["rustls-tls-native-roots"] }
+tokio = { version = "1", features = ["macros", "rt", "sync", "time"] }
+webrtc-sys = { path = "../../vendor/webrtc-sys" }
+
+[target.'cfg(windows)'.dev-dependencies]
+windows = { version = "0.54", features = ["Win32_Media_Audio", "Win32_System_Com"] }

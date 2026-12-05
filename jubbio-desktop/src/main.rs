@@ -194,6 +194,8 @@ fn main() {
         os::notifications::register_process_identity();
         os::protocol::register();
     }
+    // Select the desktop microphone front end before any WebRTC factory exists.
+    webrtc_sys::audio_track::ffi::configure_native_microphone(100, true);
     let app = Application::new().with_assets(EmbeddedAssets);
     app.on_open_urls(|urls| {
         for url in urls {

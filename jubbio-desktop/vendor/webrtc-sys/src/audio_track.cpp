@@ -90,53 +90,6 @@ AudioTrack::AudioTrack(std::shared_ptr<RtcRuntime> rtc_runtime,
       rtc_runtime_});
 }
 
-namespace {
-webrtc::Mutex& capture_apm_mutex() {
-  static webrtc::Mutex mutex;
-  return mutex;
-}
-webrtc::scoped_refptr<webrtc::AudioProcessing>& capture_apm() {
-  static webrtc::scoped_refptr<webrtc::AudioProcessing> apm;
-  return apm;
-}
-}  // namespace
-
-void remember_capture_apm(webrtc::scoped_refptr<webrtc::AudioProcessing> apm) {
-  webrtc::MutexLock lock(&capture_apm_mutex());
-  capture_apm() = std::move(apm);
-}
-
-bool set_capture_processing(double gain,
-                            bool echo_cancellation,
-                            bool noise_suppression,
-                            bool auto_gain_control) {
-  webrtc::scoped_refptr<webrtc::AudioProcessing> apm;
-  {
-    webrtc::MutexLock lock(&capture_apm_mutex());
-    apm = capture_apm();
-  }
-  if (!apm) {
-    return false;
-  }
-  webrtc::AudioProcessing::Config config = apm->GetConfig();
-  // Use full-band processing when the microphone provides 48 kHz audio.
-  config.pipeline.maximum_internal_processing_rate = 48000;
-  config.echo_canceller.enabled = echo_cancellation;
-  config.noise_suppression.enabled = noise_suppression;
-  // Stronger suppression can erase quiet consonants along with background noise.
-  config.noise_suppression.level = webrtc::AudioProcessing::Config::NoiseSuppression::Level::kLow;
-  // The analog controllers move the system microphone level; only the digital one is wanted.
-  config.gain_controller1.enabled = false;
-  config.gain_controller2.enabled = auto_gain_control;
-  config.gain_controller2.adaptive_digital.enabled = auto_gain_control;
-  config.gain_controller2.input_volume_controller.enabled = false;
-  const float factor = static_cast<float>(std::min(4.0, std::max(0.0, gain)));
-  config.capture_level_adjustment.enabled = factor != 1.0f;
-  config.capture_level_adjustment.pre_gain_factor = factor;
-  apm->ApplyConfig(config);
-  return true;
-}
-
 bool set_audio_track_volume(rust::String track_id, double volume) {
   const std::string id(track_id);
   std::vector<VolumeEntry> matches;

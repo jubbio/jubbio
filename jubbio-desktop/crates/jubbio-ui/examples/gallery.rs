@@ -1,5 +1,5 @@
 //! The component gallery: every component of the kit in its variants, sizes and states, in the three
-//! themes. It touches no session, keyring or network.
+//! themes. The microphone test uses two local WebRTC peers without an account or server.
 //!
 //! ```text
 //! cargo run -p jubbio-ui --example gallery
@@ -8,7 +8,7 @@
 //! `JUBBIO_UI_THEME=dark|dark_v2|light` picks the starting theme and `JUBBIO_UI_SCROLL=<px>` the
 //! starting scroll position (for screenshots).
 use gpui::{
-    point, size, Application, Bounds, ClickEvent, Div, FocusHandle, ScrollHandle, TitlebarOptions, WindowBounds, WindowOptions,
+    point, size, Application, Bounds, ClickEvent, Div, FocusHandle, ScrollHandle, Task, TitlebarOptions, WindowBounds, WindowOptions,
 };
 use jubbio_ui::dialog::{dialog_body, dialog_description, dialog_footer, dialog_header, dialog_title};
 use jubbio_ui::prelude::*;
@@ -18,6 +18,13 @@ use jubbio_ui::sheet::{
 };
 use jubbio_ui::table::{table_caption, table_footer};
 use jubbio_ui::{anchor, assets::Assets, FailedMessageNotice, ReleaseItem, ReleaseKind, ReleaseLabels, ReleaseList, ReleaseRow, ReleaseTimeline, SegmentedProgress};
+use tokio::sync::{oneshot, watch};
+
+#[path = "support/mic_loopback.rs"]
+mod mic_loopback;
+
+#[derive(PartialEq, Eq)]
+enum MicState { Idle, Starting, Playing, Stopping }
 
 struct Gallery {
     theme: SharedString,
@@ -53,6 +60,17 @@ struct Gallery {
     release_dont_show: bool,
     release_selected: i64,
     failed_message: FailedMessageDemo,
+    mic_devices: Option<mic_loopback::Devices>,
+    mic_devices_loading: bool,
+    mic_input: Option<SharedString>,
+    mic_output: Option<SharedString>,
+    mic_stop: Option<oneshot::Sender<()>>,
+    mic_settings: mic_loopback::Settings,
+    mic_changes: Option<watch::Sender<mic_loopback::Settings>>,
+    mic_state: MicState,
+    mic_error: Option<SharedString>,
+    mic_noise_status: Option<SharedString>,
+    mic_meter_task: Option<Task<()>>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -103,7 +121,205 @@ impl Gallery {
             release_dont_show: false,
             release_selected: RELEASES[0].0,
             failed_message: FailedMessageDemo::Failed,
+            mic_devices: None,
+            mic_devices_loading: false,
+            mic_input: None,
+            mic_output: None,
+            mic_stop: None,
+            mic_settings: mic_loopback::Settings::default(),
+            mic_changes: None,
+            mic_state: MicState::Idle,
+            mic_error: None,
+            mic_noise_status: None,
+            mic_meter_task: None,
         }
+    }
+
+    fn load_microphone_devices(&mut self, cx: &mut Context<Self>) {
+        self.mic_devices_loading = true;
+        self.mic_error = None;
+        cx.spawn(async move |view, cx| {
+            let result = cx.background_executor().spawn(async { mic_loopback::devices() }).await;
+            let _ = view.update(cx, |this: &mut Self, cx| {
+                this.mic_devices_loading = false;
+                match result {
+                    Ok(devices) => this.mic_devices = Some(devices),
+                    Err(error) => this.mic_error = Some(error.to_string().into()),
+                }
+                cx.notify();
+            });
+        }).detach();
+        cx.notify();
+    }
+
+    fn toggle_microphone_test(&mut self, cx: &mut Context<Self>) {
+        if let Some(stop) = self.mic_stop.take() {
+            self.mic_state = MicState::Stopping;
+            let _ = stop.send(());
+            cx.notify();
+            return;
+        }
+        if self.mic_state != MicState::Idle || self.mic_devices_loading {
+            return;
+        }
+        let (stop_tx, stop_rx) = oneshot::channel();
+        let (ready_tx, ready_rx) = oneshot::channel();
+        let (settings_tx, settings_rx) = watch::channel(self.mic_settings);
+        self.mic_stop = Some(stop_tx);
+        self.mic_changes = Some(settings_tx);
+        self.mic_state = MicState::Starting;
+        self.mic_error = None;
+        let input = self.mic_input.as_ref().map(ToString::to_string);
+        let output = self.mic_output.as_ref().map(ToString::to_string);
+        let executor = cx.background_executor().clone();
+        let timer = executor.clone();
+        let test = executor.spawn(mic_loopback::run(timer, input, output, stop_rx, ready_tx, settings_rx));
+        cx.spawn(async move |view, cx| {
+            if ready_rx.await.is_ok() {
+                let _ = view.update(cx, |this, cx| {
+                    if this.mic_state == MicState::Starting {
+                        this.mic_state = MicState::Playing;
+                        this.start_microphone_meter(cx);
+                        cx.notify();
+                    }
+                });
+            }
+            let result = test.await;
+            let _ = view.update(cx, |this, cx| {
+                this.mic_stop = None;
+                this.mic_changes = None;
+                this.mic_state = MicState::Idle;
+                this.mic_error = result.err().map(|error| error.to_string().into());
+                this.mic_meter_task = None;
+                this.mic_noise_status = None;
+                cx.notify();
+            });
+        }).detach();
+        cx.notify();
+    }
+
+    fn start_microphone_meter(&mut self, cx: &mut Context<Self>) {
+        use webrtc_sys::audio_track::microphone_noise_stats;
+
+        self.mic_meter_task = Some(cx.spawn(async move |view, cx| {
+            let mut previous = microphone_noise_stats();
+            loop {
+                cx.background_executor().timer(std::time::Duration::from_millis(400)).await;
+                let current = microphone_noise_stats();
+                let frames = current.processed - previous.processed;
+                let skipped = current.unsupported - previous.unsupported;
+                let input = current.input_energy - previous.input_energy;
+                let output = current.output_energy - previous.output_energy;
+                previous = current;
+                if view.update(cx, |this, cx| {
+                    let status: SharedString = if !this.mic_settings.rnnoise {
+                        "RNNoise kapalı".into()
+                    } else if frames == 0 && skipped > 0 {
+                        "RNNoise bu mikrofon biçimini işleyemedi".into()
+                    } else if frames == 0 {
+                        "RNNoise ses karesi bekliyor".into()
+                    } else if input <= frames * 480 * 16 {
+                        "RNNoise çalışıyor · Mikrofon girişi sessiz".into()
+                    } else {
+                        let reduction = (10.0 * (input as f64 / output.max(1) as f64).log10()).clamp(0.0, 60.0);
+                        format!("RNNoise çalışıyor · Ölçülen bastırma {reduction:.0} dB").into()
+                    };
+                    if this.mic_noise_status.as_ref() != Some(&status) {
+                        this.mic_noise_status = Some(status);
+                        cx.notify();
+                    }
+                }).is_err() { break; }
+            }
+        }));
+    }
+
+    fn microphone_test(&self, cx: &mut Context<Self>) -> Div {
+        let mut block = section("Mikrofon testi", "Yankı engelleme ve otomatik kazanç kapalı. Kendi sesini dinlerken kulaklık kullan.");
+        let busy = self.mic_state != MicState::Idle;
+        if let Some(devices) = &self.mic_devices {
+            let select_device = |id, selected: &Option<SharedString>, devices: &[(String, String)]| {
+                devices.iter().fold(
+                    Select::new(id, Some(selected.clone().unwrap_or_else(|| "".into())))
+                        .full_width().disabled(busy).option("", "Sistem varsayılanı"),
+                    |select, (id, name)| select.option(SharedString::from(id.clone()), SharedString::from(name.clone())),
+                )
+            };
+            let input = select_device("loopback-input", &self.mic_input, &devices.inputs)
+                .on_change(cx.listener(|this, value: &SharedString, _, cx| {
+                    this.mic_input = (!value.is_empty()).then(|| value.clone());
+                    cx.notify();
+                }));
+            let output = select_device("loopback-output", &self.mic_output, &devices.outputs)
+                .on_change(cx.listener(|this, value: &SharedString, _, cx| {
+                    this.mic_output = (!value.is_empty()).then(|| value.clone());
+                    cx.notify();
+                }));
+            block = block
+                .child(v_flex().gap(px(6.0)).child("Mikrofon").child(input))
+                .child(v_flex().gap(px(6.0)).child("Ses çıkışı").child(output));
+        }
+        let label = match self.mic_state {
+            MicState::Idle => "Testi başlat",
+            MicState::Starting => "Bağlantı kuruluyor · İptal et",
+            MicState::Playing => "Testi durdur",
+            MicState::Stopping => "Durduruluyor…",
+        };
+        block.child(h_flex().gap(px(12.0)).items_center().flex_wrap()
+            .child(Button::new("loopback-toggle", label)
+                .disabled(self.mic_state == MicState::Stopping || self.mic_devices_loading)
+                .on_click(cx.listener(|this, _, _, cx| this.toggle_microphone_test(cx))))
+            .when(self.mic_devices.is_none(), |row| row.child(
+                Button::new("loopback-devices", if self.mic_devices_loading { "Cihazlar aranıyor…" } else { "Cihaz seç" })
+                    .variant(ButtonVariant::Secondary).disabled(busy || self.mic_devices_loading)
+                    .on_click(cx.listener(|this, _, _, cx| this.load_microphone_devices(cx)))))
+            .when(self.mic_state == MicState::Playing, |row| row.child("Konuştuğunda sesin geri gelecek.")))
+            .child(self.microphone_settings(cx))
+            .children(self.mic_noise_status.clone().map(|status| div().text_color(Theme::text_secondary()).child(status)))
+            .children(self.mic_error.clone().map(|error| div().text_color(Theme::text_secondary()).child(error)))
+    }
+
+    fn change_microphone_settings(&mut self, change: impl FnOnce(&mut mic_loopback::Settings), cx: &mut Context<Self>) {
+        change(&mut self.mic_settings);
+        if let Some(changes) = &self.mic_changes {
+            changes.send_replace(self.mic_settings);
+        }
+        cx.notify();
+    }
+
+    fn microphone_settings(&self, cx: &mut Context<Self>) -> Div {
+        use mic_loopback::Settings;
+
+        let toggle = |id: &'static str, label: &'static str, checked: bool, flip: fn(&mut Settings)| {
+            h_flex().gap(px(12.0)).items_center().justify_between().child(label).child(
+                Switch::new(id, checked).size(SwitchSize::Sm)
+                    .on_toggle(cx.listener(move |this, _, _, cx| this.change_microphone_settings(flip, cx))),
+            )
+        };
+        let level = |id: &'static str, label: &'static str, value: f32, max: f32, set: fn(&mut Settings, f32)| {
+            v_flex().gap(px(6.0))
+                .child(h_flex().justify_between().child(label).child(format!("%{value:.0}")))
+                .child(Slider::new(id, value).range(0.0, max).step(1.0)
+                    .on_change(cx.listener(move |this, value: &f32, _, cx| {
+                        this.change_microphone_settings(|settings| set(settings, *value), cx);
+                    })))
+        };
+        let settings = self.mic_settings;
+        let bitrate = [16, 24, 32, 48, 64, 96, 128].into_iter().fold(
+            Select::new("loopback-bitrate", Some(SharedString::from(settings.bitrate_kbps.to_string()))).full_width(),
+            |select, rate| select.option(SharedString::from(rate.to_string()), SharedString::from(format!("{rate} kbps"))),
+        ).on_change(cx.listener(|this, value: &SharedString, _, cx| {
+            if let Ok(rate) = value.parse() {
+                this.change_microphone_settings(|settings| settings.bitrate_kbps = rate, cx);
+            }
+        }));
+
+        v_flex().gap(px(12.0)).pt(px(12.0)).border_t_1().border_color(Theme::border_default())
+            .child(h_flex().child(Button::new("loopback-desktop-defaults", "Masaüstü varsayılanı").variant(ButtonVariant::Secondary).size(ButtonSize::Sm)
+                .on_click(cx.listener(|this, _, _, cx| this.change_microphone_settings(|settings| *settings = Settings::default(), cx)))))
+            .child(toggle("loopback-ns", "Yerel gürültü bastırma (RNNoise)", settings.rnnoise, |s| s.rnnoise = !s.rnnoise))
+            .child(level("loopback-input-level", "Mikrofon seviyesi", settings.input_volume, 200.0, |s, value| s.input_volume = value))
+            .child(level("loopback-output-level", "Dinleme seviyesi", settings.output_volume, 100.0, |s, value| s.output_volume = value))
+            .child(v_flex().gap(px(6.0)).child("Opus bit hızı sınırı").child(bitrate))
     }
 
     fn close_dialog(&mut self, _: &ClickEvent, _: &mut Window, cx: &mut Context<Self>) {
@@ -1823,6 +2039,7 @@ impl Render for Gallery {
             .gap(px(24.0))
             .p(px(32.0))
             .child(self.header(cx))
+            .child(self.microphone_test(cx))
             .child(self.failed_message_notices(cx))
             .child(self.tour_example(tour_target.as_ref(), cx))
             .child(update_cards())
@@ -1874,6 +2091,8 @@ impl Render for Gallery {
 }
 
 fn main() {
+    mic_loopback::Settings::default().apply_capture();
+    webrtc_sys::audio_track::enable_microphone_noise_measurement();
     Application::new().with_assets(Assets).run(|cx: &mut App| {
         jubbio_ui::init(cx);
         let bounds = Bounds::centered(None, size(px(1180.0), px(860.0)), cx);
