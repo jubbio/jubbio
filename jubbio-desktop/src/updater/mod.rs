@@ -65,6 +65,21 @@ impl Default for Updater {
 
 /// `!isDev`: a development build leaves the updater alone unless a feed is named.
 fn enabled() -> bool {
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::{
+            Foundation::ERROR_INSUFFICIENT_BUFFER,
+            Storage::Packaging::Appx::GetCurrentPackageFullName,
+        };
+        let mut length = 0;
+        // The size query reports a package identity without needing to allocate the name.
+        // MSIX installations receive updates through their package manager.
+        if unsafe { GetCurrentPackageFullName(&mut length, std::ptr::null_mut()) }
+            == ERROR_INSUFFICIENT_BUFFER
+        {
+            return false;
+        }
+    }
     !cfg!(debug_assertions) || std::env::var_os("JUBBIO_UPDATE_URL").is_some()
 }
 
