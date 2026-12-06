@@ -1871,7 +1871,14 @@ impl HomeView {
                 )
             })
             .unwrap_or_default();
-        let presence = self.status as i32;
+        // `self.status` is the API value (1 online, 2 dnd, 3 idle, 4 invisible); the badge expects
+        // 1 online, 2 idle, 3 dnd, 0 no dot.
+        let presence = match self.status {
+            1 => 1,
+            2 => 3,
+            3 => 2,
+            _ => 0,
+        };
         let muted = self.voice.self_mute || self.voice.self_deaf;
         let deafened = self.voice.self_deaf;
         let face = self.avatar_shaped(avatar.as_deref(), &name, 40.0, 16.0, Some(6.0), cx);
