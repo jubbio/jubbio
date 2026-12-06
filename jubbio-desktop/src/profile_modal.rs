@@ -223,7 +223,7 @@ impl HomeView {
             is_bot,
             friends_tab: !is_bot,
             bio_expanded: false,
-            connections_loading: want_data,
+            connections_loading: !blocked,
             connections: Vec::new(),
             guilds_loading: want_data,
             guilds: Vec::new(),
@@ -247,10 +247,10 @@ impl HomeView {
         });
         let mut sections = Vec::new();
         if !blocked {
-            sections.push(crate::profile_store::Section::Badges);
+            sections.extend([crate::profile_store::Section::Badges, crate::profile_store::Section::Connections]);
         }
         if want_data {
-            sections.extend([crate::profile_store::Section::Guilds, crate::profile_store::Section::Connections]);
+            sections.push(crate::profile_store::Section::Guilds);
             if !is_bot { sections.push(crate::profile_store::Section::Friends); }
             if want_note { sections.push(crate::profile_store::Section::Note); }
         }

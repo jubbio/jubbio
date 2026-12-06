@@ -107,7 +107,8 @@ impl HomeView {
         let badges_allowed = !self.profile_blocked(user);
         for section in sections {
             let permitted = match &section {
-                Section::Badges => badges_allowed,
+                // React loads the own profile's badges and connections too: only a block hides them.
+                Section::Badges | Section::Connections => badges_allowed,
                 Section::MemberDetails(_) => true,
                 _ => allowed,
             };
@@ -161,7 +162,7 @@ impl HomeView {
         let badges_loading = badges_allowed && cache.badges.is_none() && loading(Section::Badges);
         let mutual_loading = allowed && cache.friends.is_none() && loading(Section::Friends);
         let guilds_loading = allowed && cache.guilds.is_none() && loading(Section::Guilds);
-        let connections_loading = allowed && cache.connections.is_none() && loading(Section::Connections);
+        let connections_loading = badges_allowed && cache.connections.is_none() && loading(Section::Connections);
         let note_loading = loading(Section::Note);
         if let Some(state) = self.profile_modal.as_mut().filter(|state| state.user_id == user) {
             state.badges_loading = badges_loading;
@@ -184,14 +185,17 @@ impl HomeView {
                     state.guilds = rows.clone();
                     state.guilds_count = *count;
                 }
-                if let Some(rows) = &cache.connections {
-                    state.connections = rows.clone();
-                }
             } else {
                 state.mutual.clear();
                 state.mutual_count = 0;
                 state.guilds.clear();
                 state.guilds_count = 0;
+            }
+            if badges_allowed {
+                if let Some(rows) = &cache.connections {
+                    state.connections = rows.clone();
+                }
+            } else {
                 state.connections.clear();
             }
             if !note_allowed {
