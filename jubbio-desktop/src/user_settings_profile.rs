@@ -69,6 +69,27 @@ pub(crate) fn fill_box(stops: &[Rgba]) -> gpui::Div {
 
 
 
+/// A round swatch of a banner fill. The overflow mask is a rectangle, so the corners come from the
+/// quads themselves: a three-stop preset is a full circle plus a second full circle clipped to the right
+/// half by a rectangle (a straight edge), never two half boxes.
+fn swatch(stops: &[Rgba], side: f32) -> gpui::Div {
+    use gpui::{linear_color_stop, linear_gradient};
+    let gradient = |from: Rgba, to: Rgba| linear_gradient(135.0, linear_color_stop(from, 0.0), linear_color_stop(to, 1.0));
+    match stops {
+        [] => div().size_full().rounded_full(),
+        [one] => div().size_full().rounded_full().bg(*one),
+        [from, to] => div().size_full().rounded_full().bg(gradient(*from, *to)),
+        [from, mid, to] => div().relative().size_full()
+            .child(div().absolute().inset_0().rounded_full().bg(gradient(*from, *mid)))
+            .child(
+                div().absolute().top_0().right_0().w(px(side / 2.0)).h(px(side)).overflow_hidden().child(
+                    div().absolute().top_0().left(px(-side / 2.0)).w(px(side)).h(px(side)).rounded_full().bg(gradient(*mid, *to)),
+                ),
+            ),
+        [from, .., to] => div().size_full().rounded_full().bg(gradient(*from, *to)),
+    }
+}
+
 /// `<Separator className="bg-surface-overlay/70" />`
 fn separator() -> AnyElement {
     crate::ui::Separator::horizontal().color(alpha(Theme::surface_overlay(), 0.7)).into_any_element()
@@ -263,19 +284,20 @@ impl HomeView {
             let fill = banner_fill(&banner);
             let me_banner = self.data().and_then(|d| d.me.banner_url.clone()).filter(|_| !banner_removed);
             let preview_banner: AnyElement = if let Some(preview) = banner_pick.clone() {
-                img(preview).absolute().inset_0().size_full().rounded_t(px(16.0)).object_fit(gpui::ObjectFit::Cover).into_any_element()
+                img(crate::media::cover_crop(&preview, 20.0 / 6.0)).absolute().inset_0().size_full().rounded_t(px(15.0)).object_fit(gpui::ObjectFit::Fill).into_any_element()
             } else if let Some(stops) = &fill {
-                fill_box(stops).absolute().inset_0().rounded_t(px(16.0)).into_any_element()
+                fill_box(stops).absolute().inset_0().rounded_t(px(15.0)).into_any_element()
             } else if let Some(url) = me_banner.as_deref().filter(|u| u.starts_with("http")) {
-                match self.images.get_fit_animated(url, 760, cx) {
-                    Some(image) => img(image).absolute().inset_0().size_full().rounded_t(px(16.0)).object_fit(gpui::ObjectFit::Cover).into_any_element(),
+                // the picture is cropped to the box ratio so that Fill rounds the visible corners
+                match self.images.get_cover_playing(url, 760, 228, true, cx) {
+                    Some(image) => crate::media::picture(image, "profile-cover").absolute().inset_0().size_full().rounded_t(px(15.0)).object_fit(gpui::ObjectFit::Fill).into_any_element(),
                     None => div().into_any_element(),
                 }
             } else {
                 div()
                     .absolute()
                     .inset_0()
-                    .rounded_t(px(16.0))
+                    .rounded_t(px(15.0))
                     .flex()
                     .items_center()
                     .justify_center()
@@ -304,7 +326,7 @@ impl HomeView {
                         .cursor_pointer()
                         .when(selected, |d| d.border_2().border_color(Theme::accent_primary()))
                         .when(!selected, |d| d.hover(|s| s.border_2().border_color(Theme::border_strong())))
-                        .child(fill_box(&paint).size_full().rounded_full().overflow_hidden())
+                        .child(swatch(&paint, 24.0))
                         .on_click(cx.listener(move |this, _, _, cx| this.profile_pick_banner_preset(preset_id, cx))),
                 );
             }
@@ -320,9 +342,9 @@ impl HomeView {
                     .when(custom_selected, |d| d.border_2().border_color(Theme::accent_primary()))
                     .when(!custom_selected, |d| d.hover(|s| s.border_2().border_color(Theme::border_strong())))
                     .child(if let Some(color) = banner_fill(&banner).and_then(|c| c.first().copied()).filter(|_| custom_selected) {
-                        div().size_full().bg(color)
+                        div().size_full().rounded_full().bg(color)
                     } else {
-                        div().size_full().bg(gpui::linear_gradient(
+                        div().size_full().rounded_full().bg(gpui::linear_gradient(
                             90.0,
                             gpui::linear_color_stop(gpui::rgb(0xff0000), 0.0),
                             gpui::linear_color_stop(gpui::rgb(0xff00ff), 1.0),
@@ -337,9 +359,9 @@ impl HomeView {
                 .relative()
                 .w_full()
                 .flex_none()
-                // the banner is clipped to its own box, with the top corners following the card (16px - 1px border)
+                // the card has a real 1px border, so the banner's own top corners use the inner radius (16px - 1px)
                 .overflow_hidden()
-                .rounded_t(px(16.0));
+                .rounded_t(px(15.0));
             banner_box.style().aspect_ratio = Some(20.0 / 6.0);
             let cover = div().w_full().min_w_0()
                 .child(crate::ui::SectionHeader::new(t("profile.coverImage")).icon("icons/solar-gallery-bold-duotone.svg").description_opt(None::<&str>).mb(12.0).element())
@@ -347,6 +369,8 @@ impl HomeView {
                     div().w_full().min_w_0()
                         .relative()
                         .rounded(px(16.0))
+                        .border_1()
+                        .border_color(Theme::border_default())
                         .bg(alpha(Theme::surface_overlay(), 0.3))
                         .overflow_hidden()
                         .child(
@@ -417,9 +441,7 @@ impl HomeView {
                                         .child(SharedString::from(crate::i18n::tr("profile.bannerColorDesc").to_owned())),
                                 )
                                 .child(presets),
-                        )
-                        // the frame line is its own layer above the cover, so it follows the same 16px curve
-                        .child(div().absolute().inset_0().rounded(px(16.0)).border_1().border_color(Theme::border_default())),
+                        ),
                 );
 
             // ---- account info ----

@@ -751,3 +751,44 @@ mod icon_probe {
         sheet.save(std::env::var("ICON_SHEET").unwrap_or_else(|_| "icons.png".into())).unwrap();
     }
 }
+
+/// The central `ratio` (width / height) part of a still picture as a picture of its own. `img` with
+/// `ObjectFit::Cover` rounds the corners of the oversized fitted rectangle, which lies outside the box,
+/// so a cover picture in a rounded box shows square corners; a picture that already has the box's ratio
+/// and is drawn with `ObjectFit::Fill` rounds the corners that are really visible.
+pub fn cover_crop(image: &Arc<RenderImage>, ratio: f32) -> Arc<RenderImage> {
+    use std::sync::Mutex;
+    static CACHE: Mutex<Vec<(usize, u32, Arc<RenderImage>)>> = Mutex::new(Vec::new());
+    let key = (image.id.0, ratio.to_bits());
+    if let Some(hit) = CACHE.lock().unwrap().iter().find(|(id, bits, _)| (*id, *bits) == key) {
+        return hit.2.clone();
+    }
+    let size = image.size(0);
+    let (width, height) = (size.width.0.max(1) as u32, size.height.0.max(1) as u32);
+    let Some(bytes) = image.as_bytes(0) else { return image.clone() };
+    if bytes.len() < (width * height * 4) as usize || image.frame_count() != 1 {
+        return image.clone();
+    }
+    let (crop_w, crop_h) = if width as f32 / height as f32 > ratio {
+        (((height as f32 * ratio).round() as u32).clamp(1, width), height)
+    } else {
+        (width, ((width as f32 / ratio).round() as u32).clamp(1, height))
+    };
+    if (crop_w, crop_h) == (width, height) {
+        return image.clone();
+    }
+    let (x0, y0) = ((width - crop_w) / 2, (height - crop_h) / 2);
+    let mut out = Vec::with_capacity((crop_w * crop_h * 4) as usize);
+    for row in y0..y0 + crop_h {
+        let start = ((row * width + x0) * 4) as usize;
+        out.extend_from_slice(&bytes[start..start + (crop_w * 4) as usize]);
+    }
+    let Some(buffer) = image::RgbaImage::from_raw(crop_w, crop_h, out) else { return image.clone() };
+    let cropped = Arc::new(RenderImage::new(vec![image::Frame::new(buffer)]));
+    let mut cache = CACHE.lock().unwrap();
+    if cache.len() >= 8 {
+        cache.remove(0);
+    }
+    cache.push((key.0, key.1, cropped.clone()));
+    cropped
+}

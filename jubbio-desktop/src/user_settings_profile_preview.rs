@@ -82,13 +82,13 @@ impl HomeView {
         let cover_corner = px(14.0);
         let fill = super::user_settings_profile::banner_fill(&banner);
         let cover_inner: AnyElement = if let Some(image) = banner_pick {
-            img(image).absolute().inset_0().size_full().rounded_t(cover_corner).object_fit(gpui::ObjectFit::Cover).into_any_element()
+            img(crate::media::cover_crop(&image, 16.0 / 6.0)).absolute().inset_0().size_full().rounded_t(cover_corner).object_fit(gpui::ObjectFit::Fill).into_any_element()
         } else if let Some(stops) = &fill {
             // the fill box paints multi-stop presets as in-flow halves: clip them here
             div().absolute().inset_0().rounded_t(cover_corner).overflow_hidden().child(super::user_settings_profile::fill_box(stops)).into_any_element()
         } else if let Some(url) = banner_url.as_deref().filter(|u| !banner_removed && u.starts_with("http") && banner == *u) {
-            match self.images.get_fit_animated(url, 548, cx) {
-                Some(image) => img(image).absolute().inset_0().size_full().rounded_t(cover_corner).object_fit(gpui::ObjectFit::Cover).into_any_element(),
+            match self.images.get_cover_playing(url, 548, 206, true, cx) {
+                Some(image) => crate::media::picture(image, "profile-preview-cover").absolute().inset_0().size_full().rounded_t(cover_corner).object_fit(gpui::ObjectFit::Fill).into_any_element(),
                 None => div().into_any_element(),
             }
         } else {
