@@ -263,19 +263,19 @@ impl HomeView {
             let fill = banner_fill(&banner);
             let me_banner = self.data().and_then(|d| d.me.banner_url.clone()).filter(|_| !banner_removed);
             let preview_banner: AnyElement = if let Some(preview) = banner_pick.clone() {
-                img(preview).absolute().inset_0().size_full().rounded_t(px(15.0)).object_fit(gpui::ObjectFit::Cover).into_any_element()
+                img(preview).absolute().inset_0().size_full().rounded_t(px(16.0)).object_fit(gpui::ObjectFit::Cover).into_any_element()
             } else if let Some(stops) = &fill {
-                fill_box(stops).absolute().inset_0().rounded_t(px(15.0)).into_any_element()
+                fill_box(stops).absolute().inset_0().rounded_t(px(16.0)).into_any_element()
             } else if let Some(url) = me_banner.as_deref().filter(|u| u.starts_with("http")) {
                 match self.images.get_fit_animated(url, 760, cx) {
-                    Some(image) => img(image).absolute().inset_0().size_full().rounded_t(px(15.0)).object_fit(gpui::ObjectFit::Cover).into_any_element(),
+                    Some(image) => img(image).absolute().inset_0().size_full().rounded_t(px(16.0)).object_fit(gpui::ObjectFit::Cover).into_any_element(),
                     None => div().into_any_element(),
                 }
             } else {
                 div()
                     .absolute()
                     .inset_0()
-                    .rounded_t(px(15.0))
+                    .rounded_t(px(16.0))
                     .flex()
                     .items_center()
                     .justify_center()
@@ -335,15 +335,18 @@ impl HomeView {
                 .id("profile-banner-preview")
                 .group("profile-banner")
                 .relative()
-                .w_full();
+                .w_full()
+                .flex_none()
+                // the banner is clipped to its own box, with the top corners following the card (16px - 1px border)
+                .overflow_hidden()
+                .rounded_t(px(16.0));
             banner_box.style().aspect_ratio = Some(20.0 / 6.0);
             let cover = div().w_full().min_w_0()
                 .child(crate::ui::SectionHeader::new(t("profile.coverImage")).icon("icons/solar-gallery-bold-duotone.svg").description_opt(None::<&str>).mb(12.0).element())
                 .child(
                     div().w_full().min_w_0()
+                        .relative()
                         .rounded(px(16.0))
-                        .border_1()
-                        .border_color(Theme::border_default())
                         .bg(alpha(Theme::surface_overlay(), 0.3))
                         .overflow_hidden()
                         .child(
@@ -414,7 +417,9 @@ impl HomeView {
                                         .child(SharedString::from(crate::i18n::tr("profile.bannerColorDesc").to_owned())),
                                 )
                                 .child(presets),
-                        ),
+                        )
+                        // the frame line is its own layer above the cover, so it follows the same 16px curve
+                        .child(div().absolute().inset_0().rounded(px(16.0)).border_1().border_color(Theme::border_default())),
                 );
 
             // ---- account info ----

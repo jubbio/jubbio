@@ -163,7 +163,7 @@ impl HomeView {
                     .line_height(px(19.25))
                     .font(crate::theme::inter(FontWeight::SEMIBOLD))
                     .text_color(palette.ink)
-                    .child(SharedString::from(display)),
+                    .child(crate::name_style::name(user_id, SharedString::from(display))),
             )
             .child(
                 div()

@@ -1796,6 +1796,26 @@ impl HomeView {
         self.composer
             .update(cx, |input, cx| input.set_placeholder(placeholder, cx));
         let body = self.chat_body(items, meta, error, list_state, cx);
+        // Full page: same floating card as a text channel (m-3 rounded-lg border bg-surface-raised).
+        // The side panel already sits inside its own card, so it keeps the bare body.
+        let body = if expanded {
+            div()
+                .flex_1()
+                .min_w_0()
+                .min_h_0()
+                .m(px(12.0))
+                .flex()
+                .flex_col()
+                .overflow_hidden()
+                .rounded(px(8.0))
+                .border_1()
+                .border_color(Theme::border_subtle())
+                .bg(Theme::surface_raised())
+                .child(body)
+                .into_any_element()
+        } else {
+            body
+        };
         let search = self.search_visible().then(|| self.search_panel(cx));
         // (the member list is added around the whole page by `forum_with_members`)
 
