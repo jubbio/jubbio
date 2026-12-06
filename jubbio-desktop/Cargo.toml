@@ -1,6 +1,6 @@
 [package]
 name = "jubbio-gpui"
-version = "4.0.9"
+version = "4.1.0"
 description = "Jubbio desktop client on GPUI (successor of jubbio-native, which is Slint)"
 edition = "2021"
 publish = false
@@ -12,6 +12,7 @@ members = [".", "crates/jubbio-ui"]
 exclude = ["vendor"]
 
 [dependencies]
+async-channel = "2.5"
 gpui = "0.2.2"
 jubbio-ui = { path = "crates/jubbio-ui" }
 wry = "0.57.1"
@@ -98,6 +99,7 @@ x11rb = { version = "0.13", features = ["shape"] }
 # GPUI 0.2.2 with local window/input fixes and layout-preserving uniform subtree scaling.
 # Remove this section to use the crates.io release again (which lacks uniform_scale).
 [patch.crates-io]
+livekit = { path = "vendor/livekit" }
 # The macro re-exports proc_macro for downstream expansions. Make that
 # re-export legal on newer rustc until the registry release includes the fix.
 proc-macro-error2 = { path = "vendor/proc-macro-error2" }
