@@ -296,6 +296,22 @@ impl HomeView {
                 );
             }
         }
+        // a watched stream that ended is no longer watched: the split leave key goes back to one key
+        if !self.voice.watch.is_empty() {
+            let live: std::collections::BTreeSet<String> = self
+                .voice
+                .watch
+                .iter()
+                .filter(|id| people.iter().any(|person| person.streaming && person.user_id == **id))
+                .cloned()
+                .collect();
+            if live.len() != self.voice.watch.len() {
+                self.voice.watch = live;
+                if let Some(engine) = &self.voice.engine {
+                    engine.send(engine::Command::Watch(self.voice.watch.iter().cloned().collect()));
+                }
+            }
+        }
         let mirrored = self.voice_mirrored_preview(me_id.as_deref());
         let frame = |user: &str, screen: bool| {
             if !screen && me_id.as_deref() == Some(user) && self.voice.panel.view.mirror_camera {
@@ -1116,14 +1132,6 @@ impl HomeView {
         if loading && !tile.screen {
             root = root.child(Self::voice_tile_loading(tile, size));
         }
-        // top left: the camera chip (the mute state lives in the info bar below)
-        let mut badges = div().absolute().top(px(8.0)).left(px(8.0)).flex().items_center().gap(px(4.0));
-        if tile.camera_on {
-            badges = badges.child(
-                div().rounded(px(4.0)).bg(alpha(tw::black(), 0.55)).p(px(4.0)).child(icon("icons/solar-videocamera-record-bold.svg", 14.0, tw::white())),
-            );
-        }
-        root = root.child(badges);
         // who watches this stream (`!hideViewersBadge`, only for our own stream or one we receive)
         if !fill && tile.screen && (tile.mine || tile.frame.is_some()) {
             if let Some(badge) = self.voice_viewers_badge(&tile.user_id, "tile", 32.0, cx) {
