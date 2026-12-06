@@ -540,7 +540,7 @@ impl HomeView {
                     if self.overlay_chat_message(&created.raw) {
                         changed = true;
                     }
-                    let Some(message) = parse_realtime_message(&created.raw) else {
+                    let Some(mut message) = parse_realtime_message(&created.raw) else {
                         continue;
                     };
                     let channel = created.channel_id.clone();
@@ -610,6 +610,7 @@ impl HomeView {
                     if let Some(rows) = self.open_messages(&channel) {
                         // The reload after a send may already have brought it in.
                         if !rows.iter().any(|row| row.id == message.id) {
+                            fill_reply_from_rows(&mut message, rows);
                             let rows = rows.edit();
                             use crate::chat::message_policy::message_order_key;
                             let order = message_order_key(&message);
@@ -1527,6 +1528,7 @@ pub(crate) fn parse_realtime_message(raw: &serde_json::Value) -> Option<Message>
     if let Some(mentions) = crate::chat::message_policy::message_mentions(raw, &message.mentions) {
         message.mentions = mentions;
     }
+    fill_author_from_flat_fields(&mut message, raw);
     // Gateway events carry flat reply fields, while the history API and the
     // message renderer use a nested reply_to object.
     let mut reply = message.reply_to.take().and_then(|value| match value {
@@ -1553,6 +1555,74 @@ pub(crate) fn parse_realtime_message(raw: &serde_json::Value) -> Option<Message>
         message.reply_to = Some(serde_json::Value::Object(reply));
     }
     Some(message)
+}
+
+/// The message-service sends the sender as flat fields (`user_id`, `username`, `display_name`, `avatar_url`,
+/// `color`) with no `author` object. Without this the live row had no role colour (the name was drawn white)
+/// until the channel was reloaded from REST.
+fn fill_author_from_flat_fields(message: &mut Message, raw: &serde_json::Value) {
+    let text = |key: &str| raw[key].as_str().filter(|value| !value.is_empty()).map(str::to_owned);
+    let flat_color = raw["color"].as_i64().or_else(|| raw["color"].as_f64().filter(|c| c.fract() == 0.0).map(|c| c as i64));
+    let flat_id = crate::wire::id(&raw["user_id"]).and_then(|id| id.parse::<i64>().ok()).filter(|id| *id > 0);
+    if message.author_id.is_empty() {
+        if let Some(id) = flat_id {
+            message.author_id = id.to_string();
+        }
+    }
+    match message.author.as_mut() {
+        Some(author) => {
+            if author.color.is_none() {
+                author.color = flat_color;
+            }
+            if author.id <= 0 {
+                author.id = flat_id.unwrap_or(author.id);
+            }
+        }
+        None => {
+            let username = text("username");
+            let display_name = text("display_name");
+            if flat_id.is_none() && username.is_none() && display_name.is_none() {
+                return;
+            }
+            message.author = Some(crate::app_api::UserMeta {
+                id: flat_id.unwrap_or_default(),
+                username: username.unwrap_or_default(),
+                display_name,
+                avatar_url: text("avatar_url"),
+                color: flat_color,
+                ..Default::default()
+            });
+        }
+    }
+}
+
+/// A reply whose event carried only `reply_to_id` (the service had not loaded the quoted row): the quote is
+/// taken from the rows already in the channel, so the reply line does not wait for a reload.
+pub(crate) fn fill_reply_from_rows(message: &mut Message, rows: &[Message]) {
+    let Some(reply) = message.reply_to.as_mut().and_then(serde_json::Value::as_object_mut) else { return };
+    let Some(id) = reply.get("id").and_then(crate::wire::id) else { return };
+    let has_content = reply.get("content").and_then(serde_json::Value::as_str).is_some_and(|text| !text.is_empty());
+    let has_author = reply.get("author").is_some_and(|author| author.is_object());
+    if has_content && has_author {
+        return;
+    }
+    let Some(quoted) = rows.iter().find(|row| row.id == id) else { return };
+    if !has_content {
+        reply.insert("content".into(), serde_json::Value::String(quoted.content.chars().take(80).collect()));
+        if !quoted.mentions.is_null() {
+            reply.entry("mentions").or_insert_with(|| quoted.mentions.clone());
+        }
+    }
+    if !has_author {
+        if let Some(author) = quoted.author.as_ref() {
+            reply.insert("author".into(), serde_json::json!({
+                "id": author.id,
+                "username": author.username,
+                "display_name": author.display_name,
+                "avatar_url": author.avatar_url,
+            }));
+        }
+    }
 }
 
 fn patch_realtime_message(message: &mut Message, raw: &serde_json::Value) {

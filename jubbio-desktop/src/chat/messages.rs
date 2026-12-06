@@ -4333,8 +4333,7 @@ impl HomeView {
                 let message_list = list(list_state, move |ix, _window, cx| {
                     this.update(cx, |view, cx| view.render_chat_item(&items.items[ix], &items.messages, &meta, cx))
                 })
-                .flex_1()
-                .pb(px(12.0));
+                .flex_1();
                 // Thin overlay scrollbar (Slint chat scrollbar reference).
                 div()
                     .relative()
