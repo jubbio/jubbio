@@ -64,7 +64,7 @@ impl Drop for DesktopAudio {
 
 impl DesktopAudio {
     /// Starts the capture; `None` when this Windows has no process loopback (before Windows 10 2004) or it fails.
-    pub fn start(chunks: tokio::sync::mpsc::UnboundedSender<Vec<i16>>) -> Option<Self> {
+    pub fn start(chunks: super::Chunks) -> Option<Self> {
         let stop = Arc::new(AtomicBool::new(false));
         let (ready_tx, ready_rx) = std::sync::mpsc::channel::<bool>();
         let thread_stop = stop.clone();
@@ -91,7 +91,7 @@ impl DesktopAudio {
 
 unsafe fn capture(
     stop: &AtomicBool,
-    chunks: &tokio::sync::mpsc::UnboundedSender<Vec<i16>>,
+    chunks: &super::Chunks,
     ready: &std::sync::mpsc::Sender<bool>,
 ) -> WinResult<()> {
     let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
@@ -190,12 +190,12 @@ mod tests {
     #[test]
     #[ignore]
     fn captures_desktop_sound() {
-        let (chunks, mut received) = tokio::sync::mpsc::unbounded_channel::<Vec<i16>>();
+        let (chunks, received) = super::super::channel();
         let capture = super::DesktopAudio::start(chunks);
         println!("DESKTOP started={}", capture.is_some());
         std::thread::sleep(std::time::Duration::from_secs(2));
         let (mut count, mut peak) = (0usize, 0i16);
-        while let Ok(chunk) = received.try_recv() {
+        while let Ok((_, chunk)) = received.try_recv() {
             count += 1;
             peak = peak.max(chunk.iter().map(|s| s.saturating_abs()).max().unwrap_or(0));
         }

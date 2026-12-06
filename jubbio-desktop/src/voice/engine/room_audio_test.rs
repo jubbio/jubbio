@@ -66,7 +66,7 @@ async fn room_audio_sender() {
         use livekit::rtc_engine::lk_runtime::LkRuntime;
         use livekit::webrtc::peer_connection_factory::native::PeerConnectionFactoryExt;
         assert!(!LkRuntime::instance().pc_factory().builtin_aec_is_available());
-        start_capture(audio).unwrap();
+        start_capture(audio).await.unwrap();
     }
     mic.enable();
     mic.unmute();

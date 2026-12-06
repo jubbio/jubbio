@@ -1,7 +1,7 @@
 //! Linux: the sound of every application except this one, through PulseAudio's tools (they exist on PipeWire systems too,
 //! through `pipewire-pulse`). `pactl` lists the playing streams; for each one that is not ours a `parec --monitor-stream`
 //! records just that stream, and the recordings are mixed in 10 ms steps.
-use super::{Chunks, CHANNELS, CHUNK};
+use super::{Chunks, CHANNELS, CHUNK, CHUNK_LIMIT};
 use std::collections::{HashMap, VecDeque};
 use std::io::Read;
 use std::process::{Child, Command, Stdio};
@@ -128,9 +128,8 @@ impl DesktopAudio {
                                 return;
                             }
                             let now = Instant::now();
-                            if next > now {
-                                std::thread::sleep(next - now);
-                            }
+                            if next <= now { next = now + step; }
+                            std::thread::sleep(next - now);
                             next += step;
                         }
                     })
@@ -175,17 +174,13 @@ impl DesktopAudio {
                                 let Some(mut out) = child.stdout.take() else { continue };
                                 let (queues, stop, index) = (queues.clone(), stop.clone(), input.index);
                                 let _ = std::thread::Builder::new().name("jubbio-desktop-read".into()).spawn(move || {
-                                    let mut buffer = [0u8; 3840];
+                                    let mut buffer = [0u8; CHUNK * CHANNELS as usize * 2];
                                     while !stop.load(Ordering::Acquire) {
-                                        let Ok(read) = out.read(&mut buffer) else { break };
-                                        if read == 0 {
-                                            break;
-                                        }
+                                        if out.read_exact(&mut buffer).is_err() { break; }
                                         let mut queues = queues.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
                                         let queue = queues.entry(index).or_default();
-                                        queue.extend(buffer[..read - read % 2].chunks_exact(2).map(|pair| i16::from_le_bytes([pair[0], pair[1]])));
-                                        // a recording that ran ahead of the mixer keeps only the last 200 ms
-                                        let keep = CHUNK * CHANNELS as usize * 20;
+                                        queue.extend(buffer.chunks_exact(2).map(|pair| i16::from_le_bytes([pair[0], pair[1]])));
+                                        let keep = CHUNK * CHANNELS as usize * CHUNK_LIMIT;
                                         while queue.len() > keep {
                                             queue.pop_front();
                                         }

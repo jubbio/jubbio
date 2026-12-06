@@ -349,13 +349,13 @@ impl Drop for ScreenAudio {
 async fn publish_desktop_audio(room: &Room) -> Option<ScreenAudio> {
     use livekit::webrtc::audio_frame::AudioFrame;
     use livekit::webrtc::audio_source::{native::NativeAudioSource, AudioSourceOptions, RtcAudioSource};
-    let (chunks, mut received) = mpsc::unbounded_channel::<Vec<i16>>();
+    let (chunks, received) = super::desktop_audio::channel();
     let capture = tokio::task::spawn_blocking(move || super::desktop_audio::DesktopAudio::start(chunks)).await.ok()??;
     let source = NativeAudioSource::new(
         AudioSourceOptions { echo_cancellation: false, noise_suppression: false, auto_gain_control: false },
         super::desktop_audio::SAMPLE_RATE,
         super::desktop_audio::CHANNELS,
-        500,
+        10, // One pacing block for devices that deliver several 10 ms chunks at once.
     );
     let track = LocalAudioTrack::create_audio_track("screen-audio", RtcAudioSource::Native(source.clone()));
     let publication = room
@@ -373,7 +373,8 @@ async fn publish_desktop_audio(room: &Room) -> Option<ScreenAudio> {
         .await
         .ok()?;
     let pump = tokio::spawn(async move {
-        while let Some(chunk) = received.recv().await {
+        while let Ok((captured, chunk)) = received.recv().await {
+            if captured.elapsed() >= super::desktop_audio::MAX_AGE { continue; }
             let frame = AudioFrame {
                 data: std::borrow::Cow::Owned(chunk),
                 sample_rate: super::desktop_audio::SAMPLE_RATE,
@@ -859,7 +860,7 @@ async fn session(
             s.muted = true;
         });
     }
-    apply_audio(&audio, &mic, config, state);
+    apply_audio(&audio, &mic, config, state).await;
     // publishing makes the engine apply its own processing defaults again
     apply_capture_processing(config);
     let mut watched: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
@@ -946,7 +947,7 @@ async fn session(
                                 state.send_modify(|s| s.error = Some("voice.micTestFailed"));
                             }
                         }
-                        apply_audio(&audio, &mic, config, state);
+                        apply_audio(&audio, &mic, config, state).await;
                         for participant in room.remote_participants().values() {
                             for publication in participant.track_publications().values() {
                                 if let Some(RemoteTrack::Audio(track)) = publication.track() {
@@ -960,12 +961,12 @@ async fn session(
                         if config.speak && !mic_published {
                             mic_published = publish_microphone(&room, &mic).await;
                         }
-                        apply_audio(&audio, &mic, config, state);
+                        apply_audio(&audio, &mic, config, state).await;
                     }
                     Command::InputMode { push_to_talk } => {
                         config.push_to_talk = push_to_talk;
                         config.ptt_active = false;
-                        apply_audio(&audio, &mic, config, state);
+                        apply_audio(&audio, &mic, config, state).await;
                     }
                     Command::Devices { input, output } => {
                         config.input_device = input.clone();
@@ -976,7 +977,7 @@ async fn session(
                             state.send_modify(|s| s.error = Some("voice.deviceApplyFailed"));
                         }
                         // SDK hot-swap can restart an initialized microphone.
-                        apply_audio(&audio, &mic, config, state);
+                        apply_audio(&audio, &mic, config, state).await;
                     }
                     Command::Processing { noise_suppression, input_volume } => {
                         config.noise_suppression = noise_suppression;
@@ -992,8 +993,17 @@ async fn session(
                     Command::Quality { screen: is_screen, limits } => {
                         if is_screen { config.screen = Some(limits); } else { config.camera = Some(limits); }
                         let slot = if is_screen { &mut screen } else { &mut camera };
-                        if let Some(selection) = slot.as_ref().filter(|p| p.limits != limits).map(|p| p.selection.clone()) {
-                            start_video(&room, slot, selection, None, true, config, state).await;
+                        if let Some(active) = slot.as_mut() {
+                            let (limits, _) = policy(config, is_screen).await;
+                            if active.limits != limits {
+                                match active.capture.set_limits(&active.track, limits) {
+                                    Ok(()) => active.limits = limits,
+                                    Err(error) => {
+                                        eprintln!("voice: live quality change failed: {error}");
+                                        state.send_modify(|s| s.error = Some(capture::StartError::Publish.message(is_screen)));
+                                    }
+                                }
+                            }
                         }
                     }
                     Command::Volume { identity, stream, volume } => {
@@ -1019,7 +1029,7 @@ async fn session(
                         config.speak = speak; config.video = video; config.stream = stream;
                         state.send_modify(|s| { s.can_speak = speak; s.can_video = video; s.can_stream = stream; });
                         if speak && !mic_published { mic_published = publish_microphone(&room, &mic).await; }
-                        apply_audio(&audio, &mic, config, state);
+                        apply_audio(&audio, &mic, config, state).await;
                         if !video { stop_video(&room, &mut camera, false, config, state).await; }
                         if !stream { stop_video(&room, &mut screen, true, config, state).await; }
                     }
@@ -1050,7 +1060,7 @@ async fn session(
                             stop_camera_preview(&mut cam_preview, state).await;
                         }
                         let slot = if is_screen { &mut screen } else { &mut camera };
-                        start_video(&room, slot, source, share_audio, false, config, state).await;
+                        start_video(&room, slot, source, share_audio, config, state).await;
                     }
                 }
             }
@@ -1165,7 +1175,7 @@ async fn session(
                             config.stream = permission.can_publish && (permission.can_publish_sources.is_empty() || permission.can_publish_sources.contains(&3));
                             state.send_modify(|s| { s.can_speak = config.speak; s.can_video = config.video; s.can_stream = config.stream; });
                             if config.speak && !mic_published { mic_published = publish_microphone(&room, &mic).await; }
-                            apply_audio(&audio, &mic, config, state);
+                            apply_audio(&audio, &mic, config, state).await;
                             if !config.video { stop_video(&room, &mut camera, false, config, state).await; }
                             if !config.stream { stop_video(&room, &mut screen, true, config, state).await; }
                         }
@@ -1456,7 +1466,7 @@ async fn read_video(
 
 /// Publishing can initialize the endpoint before samples start flowing.
 /// Starting an already running ADM is idempotent on its worker thread.
-fn start_capture(audio: &PlatformAudio) -> Result<(), String> {
+async fn start_capture(audio: &PlatformAudio) -> Result<(), String> {
     let mut last = String::new();
     for attempt in 0..5u64 {
         match audio.start_recording() {
@@ -1464,13 +1474,13 @@ fn start_capture(audio: &PlatformAudio) -> Result<(), String> {
             Err(error) => last = error.to_string(),
         }
         if attempt < 4 {
-            std::thread::sleep(Duration::from_millis(150 * (attempt + 1)));
+            tokio::time::sleep(Duration::from_millis(150 * (attempt + 1))).await;
         }
     }
     Err(format!("capture start: {last}"))
 }
 
-fn apply_audio(audio: &PlatformAudio, mic: &LocalAudioTrack, config: &Config, state: &watch::Sender<Snapshot>) {
+async fn apply_audio(audio: &PlatformAudio, mic: &LocalAudioTrack, config: &Config, state: &watch::Sender<Snapshot>) {
     // PTT is a local gate on the same track, not a mute: the gateway state and the web stay unchanged.
     let muted = config.muted || config.deaf || !config.speak || (config.push_to_talk && !config.ptt_active);
     let mut capture_failed = false;
@@ -1478,7 +1488,7 @@ fn apply_audio(audio: &PlatformAudio, mic: &LocalAudioTrack, config: &Config, st
         mic.mute();
         let _ = audio.stop_recording();
     } else {
-        match start_capture(audio) {
+        match start_capture(audio).await {
             Ok(()) => {
                 // A fast UI gate may have disabled the RTC track without changing publication state.
                 mic.enable();
@@ -1615,19 +1625,17 @@ async fn start_video(
     slot: &mut Option<Published>,
     selection: Source,
     share_audio: Option<bool>,
-    reconfigure: bool,
+
     config: &Config,
     state: &watch::Sender<Snapshot>,
 ) {
     let is_screen = selection.screen();
-    let wants_audio = is_screen && if reconfigure { slot.as_ref().is_some_and(|p| p.audio.is_some()) } else { share_audio.unwrap_or_else(super::quality_prefs::desktop_audio) };
-    let limits = policy(config, is_screen).await;
+    let wants_audio = is_screen && share_audio.unwrap_or_else(super::quality_prefs::desktop_audio);
+    let (limits, ceiling) = policy(config, is_screen).await;
     if slot.as_ref().is_some_and(|p| p.selection == selection && p.limits == limits && p.audio.is_some() == wants_audio && !p.capture.finished()) { return; }
-    // A quality change replaces video only. Keep the running desktop audio track and its clock.
-    let retained_audio = if reconfigure { slot.as_mut().and_then(|p| p.audio.take()) } else { None };
     stop_video(room, slot, is_screen, config, state).await;
     let result = async {
-        let capture = capture::start(selection.clone(), limits).await?;
+        let capture = capture::start_with_limits(selection.clone(), ceiling, limits).await?;
         let resolution = capture.resolution();
         let encoding_limits = VideoLimits { width: resolution.width, height: resolution.height, ..limits };
         let track = LocalVideoTrack::create_video_track(if is_screen { "screen" } else { "camera" }, capture.source());
@@ -1650,7 +1658,7 @@ async fn start_video(
     match result {
         Ok((capture, track, publication)) => {
             let preview = (is_screen && config.preview).then(|| super::preview::Preview::start(track.rtc_track(), config.session.clone(), config.guild.clone(), config.channel.clone(), publication.sid().to_string()));
-            let audio = if retained_audio.is_some() { retained_audio } else if wants_audio { publish_desktop_audio(room).await } else { None };
+            let audio = if wants_audio { publish_desktop_audio(room).await } else { None };
             let audio_failed = wants_audio && audio.is_none();
             apply_capture_processing(config);
             *slot = Some(Published { selection, limits, capture, sid: publication.sid(), track, preview, audio });
@@ -1658,7 +1666,6 @@ async fn start_video(
             notify(config, is_screen, true).await;
         }
         Err(error) => {
-            if let Some(audio) = retained_audio { let _ = room.local_participant().unpublish_track(&audio.sid).await; }
             state.send_modify(|s| s.error = Some(error.message(is_screen)));
         }
     }
@@ -1704,7 +1711,7 @@ async fn notify(config: &Config, screen: bool, enabled: bool) {
     })
     .await;
 }
-async fn policy(config: &Config, screen: bool) -> VideoLimits {
+async fn policy(config: &Config, screen: bool) -> (VideoLimits, VideoLimits) {
     let requested = if screen { config.screen } else { config.camera };
     let (session, guild) = (config.session.clone(), config.guild.clone());
     let result = tokio::task::spawn_blocking(move || {
@@ -1737,7 +1744,7 @@ async fn policy(config: &Config, screen: bool) -> VideoLimits {
         // policy refresh must not silently turn 1080p60 into the 720p30 default.
         requested.unwrap_or_default()
     };
-    match requested {
+    let limits = match requested {
         Some(want) => VideoLimits::new(
             i64::from(want.width.min(policy.width)),
             i64::from(want.height.min(policy.height)),
@@ -1745,7 +1752,8 @@ async fn policy(config: &Config, screen: bool) -> VideoLimits {
             i64::from(want.bitrate.min(policy.bitrate)),
         ),
         None => policy,
-    }
+    };
+    (limits, policy)
 }
 
 #[cfg(test)]

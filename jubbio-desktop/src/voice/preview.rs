@@ -45,31 +45,6 @@ impl Preview {
                     continue;
                 }
                 last = Some(std::time::Instant::now());
-                let mut buffer = frame.buffer.to_i420();
-                use livekit::webrtc::video_frame::VideoBuffer;
-                let (w, h) = (buffer.width(), buffer.height());
-                if w == 0 || h == 0 {
-                    continue;
-                }
-                let fit = super::capture::VideoLimits::new(320, 180, 1, 100);
-                let (w, h) = fit.fit(w, h);
-                let buffer = buffer.scale(w as i32, h as i32);
-                let mut rgba = vec![0; (w * h * 4) as usize];
-                buffer.to_argb(VideoFormatType::ABGR, &mut rgba, w * 4, w as i32, h as i32);
-                let Some(image) = image::RgbaImage::from_raw(w, h, rgba) else {
-                    continue;
-                };
-                let rgb = image::DynamicImage::ImageRgba8(image).to_rgb8();
-                let mut thumbnail = image::RgbImage::new(320, 180);
-                image::imageops::overlay(&mut thumbnail, &rgb, ((320 - w) / 2) as i64, ((180 - h) / 2) as i64);
-                let mut jpeg = Vec::new();
-                if image::codecs::jpeg::JpegEncoder::new_with_quality(&mut jpeg, 60)
-                    .encode_image(&thumbnail)
-                    .is_err()
-                    || jpeg.len() > 48 * 1024
-                {
-                    continue;
-                }
                 let (session, guild, channel, sid, stopped) = (
                     request_session.clone(),
                     request_guild.clone(),
@@ -81,6 +56,32 @@ impl Preview {
                     if stopped.load(Ordering::Acquire) {
                         return;
                     }
+                    let mut buffer = frame.buffer.to_i420();
+                    use livekit::webrtc::video_frame::VideoBuffer;
+                    let (w, h) = (buffer.width(), buffer.height());
+                    if w == 0 || h == 0 {
+                        return;
+                    }
+                    let fit = super::capture::VideoLimits::new(320, 180, 1, 100);
+                    let (w, h) = fit.fit(w, h);
+                    let buffer = buffer.scale(w as i32, h as i32);
+                    let mut rgba = vec![0; (w * h * 4) as usize];
+                    buffer.to_argb(VideoFormatType::ABGR, &mut rgba, w * 4, w as i32, h as i32);
+                    let Some(image) = image::RgbaImage::from_raw(w, h, rgba) else {
+                        return;
+                    };
+                    let rgb = image::DynamicImage::ImageRgba8(image).to_rgb8();
+                    let mut thumbnail = image::RgbImage::new(320, 180);
+                    image::imageops::overlay(&mut thumbnail, &rgb, ((320 - w) / 2) as i64, ((180 - h) / 2) as i64);
+                    let mut jpeg = Vec::new();
+                    if image::codecs::jpeg::JpegEncoder::new_with_quality(&mut jpeg, 60)
+                        .encode_image(&thumbnail)
+                        .is_err()
+                        || jpeg.len() > 48 * 1024
+                    {
+                        return;
+                    }
+                    if stopped.load(Ordering::Acquire) { return; }
                     let Ok(api) = crate::app_api::AppApi::for_session(session, 0) else {
                         return;
                     };

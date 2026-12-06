@@ -33,6 +33,13 @@ impl FramePacer {
         if self.next < now { self.next = now; }
         std::thread::park_timeout(self.next.saturating_duration_since(now));
     }
+    #[cfg(any(not(target_os = "macos"), test))]
+    fn accept_captured(&mut self, now: Instant) -> bool {
+        if now < self.next { return false; }
+        self.next += self.period;
+        if self.next <= now { self.next = now + self.period; }
+        true
+    }
 }
 
 #[cfg(any(not(target_os = "macos"), test))]
@@ -60,47 +67,9 @@ impl Source {
         }
     }
 }
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct VideoLimits {
-    pub width: u32,
-    pub height: u32,
-    pub fps: u32,
-    pub bitrate: u32,
-}
-impl Default for VideoLimits {
-    fn default() -> Self {
-        Self {
-            width: 1280,
-            height: 720,
-            fps: 30,
-            bitrate: 2500,
-        }
-    }
-}
-impl VideoLimits {
-    pub fn new(w: i64, h: i64, fps: i64, bitrate: i64) -> Self {
-        let d = Self::default();
-        Self {
-            width: if w > 0 { w.clamp(2, 3840) as u32 } else { d.width },
-            height: if h > 0 { h.clamp(2, 2160) as u32 } else { d.height },
-            fps: if fps > 0 { fps.clamp(1, 60) as u32 } else { d.fps },
-            bitrate: if bitrate > 0 {
-                bitrate.clamp(64, 20000) as u32
-            } else {
-                d.bitrate
-            },
-        }
-    }
-    pub fn fit(&self, w: u32, h: u32) -> (u32, u32) {
-        let scale = (self.width as f64 / w.max(1) as f64)
-            .min(self.height as f64 / h.max(1) as f64)
-            .min(1.0);
-        (
-            ((w as f64 * scale) as u32 / 2 * 2).max(2),
-            ((h as f64 * scale) as u32 / 2 * 2).max(2),
-        )
-    }
-}
+mod quality;
+pub use quality::VideoLimits;
+use quality::OutputQuality;
 pub fn sources() -> Vec<Source> {
     #[cfg(target_os = "macos")]
     let mut out = macos::cameras();
@@ -221,6 +190,7 @@ pub fn thumbnails(mut deliver: impl FnMut(String, Thumb)) {
 
 /// The size and rate of the frames a capture really delivers (after the policy scaling), read once a second.
 pub struct Live {
+    output: OutputQuality,
     height: std::sync::atomic::AtomicU32,
     fps: std::sync::atomic::AtomicU32,
     frames: std::sync::atomic::AtomicU32,
@@ -228,8 +198,8 @@ pub struct Live {
 }
 
 impl Live {
-    fn new() -> Arc<Self> {
-        Arc::new(Self { height: Default::default(), fps: Default::default(), frames: Default::default(), window: std::sync::Mutex::new(Instant::now()) })
+    fn new(limits: VideoLimits) -> Arc<Self> {
+        Arc::new(Self { output: OutputQuality::new(limits), height: Default::default(), fps: Default::default(), frames: Default::default(), window: std::sync::Mutex::new(Instant::now()) })
     }
     fn record(&self, height: u32) {
         self.height.store(height, Ordering::Relaxed);
@@ -253,6 +223,7 @@ pub struct Capture {
     camera_cancel: nokhwa_bindings_windows::wmf::ReadCancellation,
 }
 impl Capture {
+    pub fn set_limits(&self, track: &livekit::prelude::LocalVideoTrack, limits: VideoLimits) -> Result<(), String> { self.live.output.change(track, limits) }
     pub fn source(&self) -> RtcVideoSource {
         RtcVideoSource::Native(self.source.clone())
     }
@@ -307,6 +278,10 @@ impl StartError {
 }
 
 pub async fn start(selection: Source, limits: VideoLimits) -> Result<Capture, StartError> {
+    start_with_limits(selection, limits, limits).await
+}
+
+pub async fn start_with_limits(selection: Source, limits: VideoLimits, output: VideoLimits) -> Result<Capture, StartError> {
     #[cfg(target_os = "macos")]
     {
         let granted = if selection.screen() {
@@ -318,15 +293,15 @@ pub async fn start(selection: Source, limits: VideoLimits) -> Result<Capture, St
     }
     let source = NativeVideoSource::new(
         VideoResolution {
-            width: limits.width,
-            height: limits.height,
+            width: output.width,
+            height: output.height,
         },
         selection.screen(),
     );
     let stop = Arc::new(AtomicBool::new(false));
     let (ready, started) = tokio::sync::oneshot::channel();
     let (source_worker, stop_worker) = (source.clone(), stop.clone());
-    let live = Live::new();
+    let live = Live::new(output);
     let live_worker = live.clone();
     #[cfg(windows)]
     let camera_cancel = nokhwa_bindings_windows::wmf::ReadCancellation::new();
@@ -346,7 +321,7 @@ pub async fn start(selection: Source, limits: VideoLimits) -> Result<Capture, St
                 let running = stop_worker.clone();
                 let frame = Box::new(move |pixels: &[u8], width, height, stride| {
                     if !running.load(Ordering::Acquire)
-                        && submit_frame(&source_worker, &live_worker, pixels, width, height, stride, PixelFormat::Bgra, limits, origin)
+                        && submit_frame(&source_worker, &live_worker, pixels, width, height, stride, PixelFormat::Bgra, limits.fps, origin)
                     {
                         if let Some(ready) = ready.take() { let _ = ready.send(()); }
                     }
@@ -365,7 +340,7 @@ pub async fn start(selection: Source, limits: VideoLimits) -> Result<Capture, St
                 #[cfg(not(target_os = "macos"))]
                 Source::Camera { id, name: _name } => {
                     let mut frame = |pixels: &[u8], width, height, stride, format| {
-                        let captured = submit_frame(&source_worker, &live_worker, pixels, width, height, stride, format, limits, origin);
+                        let captured = submit_frame(&source_worker, &live_worker, pixels, width, height, stride, format, limits.fps, origin);
                         if captured {
                             if let Some(ready) = ready.take() { let _ = ready.send(()); }
                         }
@@ -408,6 +383,7 @@ pub async fn start(selection: Source, limits: VideoLimits) -> Result<Capture, St
                     };
                     let failed = Arc::new(AtomicBool::new(false));
                     let capture_failed = failed.clone();
+                    let cadence = live_worker.clone();
                     capturer.start_capture(Some(selected), move |frame| match frame {
                         Ok(frame) => {
                             if frame.width() <= 0 || frame.height() <= 0 {
@@ -419,7 +395,7 @@ pub async fn start(selection: Source, limits: VideoLimits) -> Result<Capture, St
                                 frame.height() as u32,
                                 frame.stride(),
                                 PixelFormat::Bgra,
-                                limits,
+                                0, // The polling loop already paces this source.
                                 origin,
                             ) {
                                 if let Some(ready) = ready.take() {
@@ -433,6 +409,7 @@ pub async fn start(selection: Source, limits: VideoLimits) -> Result<Capture, St
                         _ => {}
                     });
                     while !stop_worker.load(Ordering::Acquire) && !failed.load(Ordering::Acquire) {
+                        pacer.period = Duration::from_secs_f64(1.0 / f64::from(cadence.output.fps()));
                         capturer.capture_frame();
                         pacer.wait();
                     }
@@ -510,6 +487,7 @@ fn run_nokhwa_camera(
     if !opened { return false; }
 
     eprintln!("voice: camera negotiated {} (requested {}x{} @ {} fps)", camera.camera_format(), limits.width, limits.height, limits.fps);
+    let device_fps = camera.camera_format().frame_rate();
     let mut pacer = FramePacer::new(limits.fps);
     let first_frame_deadline = Instant::now() + Duration::from_secs(3);
     let mut delivered = false;
@@ -518,6 +496,10 @@ fn run_nokhwa_camera(
             Ok(sample) => sample,
             Err(error) => { eprintln!("voice: native camera read: {error}"); break; }
         };
+        // Reading is already paced by the device. Drain faster cameras before decoding.
+        if (device_fps == 0 || device_fps > limits.fps) && !pacer.accept_captured(Instant::now()) {
+            continue;
+        }
         let res = sample.resolution();
         let direct = match sample.source_frame_format() {
             FrameFormat::NV12 => Some((PixelFormat::Nv12, res.width())),
@@ -532,7 +514,6 @@ fn run_nokhwa_camera(
             let (w, h) = rgb.dimensions();
             delivered |= frame(rgb.as_raw(), w, h, w * 3, PixelFormat::Rgb24);
         }
-        pacer.wait();
     }
     let _ = camera.stop_stream();
     delivered
@@ -549,10 +530,11 @@ fn submit_frame(
     h: u32,
     stride: u32,
     format: PixelFormat,
-    limits: VideoLimits,
+    input_fps: u32,
     origin: CaptureClock,
 ) -> bool {
     let timestamp_us = origin.timestamp_us();
+    let Some(limits) = live.output.next_frame(input_fps) else { return false };
     let Some(mut buffer) = convert_pixels(pixels, w, h, stride, format) else { return false };
     let (target_w, target_h) = limits.fit(w, h);
     if (w, h) != (target_w, target_h) {
@@ -602,6 +584,20 @@ mod tests {
     use super::*;
 
     #[test]
+    fn faster_camera_drops_surplus_frames_without_catching_up_after_a_stall() {
+        let mut pacer = FramePacer::new(25);
+        let start = pacer.next;
+        let accepted: Vec<_> = (0..100).step_by(10)
+            .filter(|ms| pacer.accept_captured(start + Duration::from_millis(*ms)))
+            .collect();
+        assert_eq!(accepted, [0, 40, 80]);
+        let resumed = start + Duration::from_secs(3);
+        assert!(pacer.accept_captured(resumed));
+        assert!(!pacer.accept_captured(resumed + Duration::from_millis(10)));
+        assert!(pacer.accept_captured(resumed + Duration::from_millis(40)));
+    }
+
+    #[test]
     fn valid_camera_pixels_start_capture_without_a_webrtc_sink() {
         let runtime = tokio::runtime::Builder::new_current_thread().build().unwrap();
         let _runtime = runtime.enter();
@@ -609,12 +605,12 @@ mod tests {
             VideoResolution { width: 4, height: 4 },
             false,
         );
-        let live = Live::new();
+        let live = Live::new(VideoLimits::default());
         let limits = VideoLimits::default();
         let origin = CaptureClock::new();
         let pixels = [128; 6];
-        assert!(!submit_frame(&source, &live, &pixels[..5], 2, 2, 2, PixelFormat::Nv12, limits, origin));
-        assert!(submit_frame(&source, &live, &pixels, 2, 2, 2, PixelFormat::Nv12, limits, origin));
+        assert!(!submit_frame(&source, &live, &pixels[..5], 2, 2, 2, PixelFormat::Nv12, limits.fps, origin));
+        assert!(submit_frame(&source, &live, &pixels, 2, 2, 2, PixelFormat::Nv12, limits.fps, origin));
         assert_eq!(source.video_resolution().width, 2);
         assert_eq!(live.height.load(Ordering::Relaxed), 0, "there is no sink yet");
     }

@@ -100,6 +100,7 @@ class MfEncoder final : public VideoEncoder {
   explicit MfEncoder(bool unavailable_for_test = false) : unavailable_for_test_(unavailable_for_test) {}
   ~MfEncoder() override { Release(); }
   int InitEncode(const VideoCodec* codec, const Settings&) override {
+    fprintf(stderr, "MFSTAMP init %llu\n", GetTickCount64());
     Release();
     if (unavailable_for_test_ || !codec || codec->width == 0 || codec->height == 0 || codec->width % 2 || codec->height % 2) return WEBRTC_VIDEO_CODEC_FALLBACK_SOFTWARE;
     codec_ = *codec;
@@ -116,7 +117,9 @@ class MfEncoder final : public VideoEncoder {
   }
   int32_t Release() override {
     stop_.store(true); wake_.notify_all();
+    fprintf(stderr, "MFSTAMP release %llu\n", GetTickCount64());
     if (worker_.joinable()) worker_.join();
+    fprintf(stderr, "MFSTAMP released %llu\n", GetTickCount64());
     std::lock_guard<std::mutex> lock(mutex_); pending_.reset();
     return WEBRTC_VIDEO_CODEC_OK;
   }
@@ -221,6 +224,7 @@ class MfEncoder final : public VideoEncoder {
     image._frameType = keyframe ? VideoFrameType::kVideoFrameKey : VideoFrameType::kVideoFrameDelta;
     image.SetSimulcastIndex(0); image.timing_.flags = VideoSendTiming::kInvalid;
     CodecSpecificInfo codec_info{}; codec_info.codecType = kVideoCodecH264;
+    codec_info.codecSpecific.H264.idr_frame = keyframe;
     codec_info.codecSpecific.H264.packetization_mode = H264PacketizationMode::NonInterleaved;
     in_flight.erase(meta);
     std::lock_guard<std::mutex> lock(callback_mutex_);
@@ -240,6 +244,7 @@ class MfEncoder final : public VideoEncoder {
         events.Reset(); transform.Reset(); candidates.items[i]->ShutdownObject();
       }
     }
+    fprintf(stderr, "MFSTAMP ready %llu\n", GetTickCount64());
     ready.set_value(bool(activation));
     if (!activation) return;
     RTC_LOG(LS_INFO) << "Jubbio: Media Foundation hardware encoder started " << codec_.width << "x" << codec_.height << " @ " << codec_.maxFramerate;
@@ -271,7 +276,10 @@ class MfEncoder final : public VideoEncoder {
         if (!yuv || yuv->width() != codec_.width || yuv->height() != codec_.height) { good = false; break; }
         unsigned bps = bitrate_.load();
         if (bps != last_bitrate) { SetCodecUInt(api.Get(), CODECAPI_AVEncCommonMeanBitRate, bps); last_bitrate = bps; }
-        if (key_.exchange(false)) SetCodecUInt(api.Get(), CODECAPI_AVEncVideoForceKeyFrame, 1);
+        // A subscriber can miss the initial IDR while switching resolution.
+        // Provide a second independent frame shortly after each encoder initialization.
+        if (key_.exchange(false) || sequence == 2)
+          SetCodecUInt(api.Get(), CODECAPI_AVEncVideoForceKeyFrame, 1);
         ComPtr<IMFSample> sample; ComPtr<IMFMediaBuffer> buffer;
         DWORD size = DWORD(codec_.width) * codec_.height * 3 / 2;
         if (FAILED(MFCreateSample(&sample)) || FAILED(MFCreateMemoryBuffer(size, &buffer))) { good = false; break; }
@@ -293,6 +301,7 @@ class MfEncoder final : public VideoEncoder {
       if (stop_.load()) break;
       wake_.wait_for(lock, std::chrono::milliseconds(in_flight.empty() && !pending_ ? 100 : 2));
     }
+    fprintf(stderr, "MFSTAMP stop %llu\n", GetTickCount64());
     failed_.store(!good);
     transform->ProcessMessage(MFT_MESSAGE_NOTIFY_END_OF_STREAM, 0);
     transform->ProcessMessage(MFT_MESSAGE_COMMAND_FLUSH, 0);
