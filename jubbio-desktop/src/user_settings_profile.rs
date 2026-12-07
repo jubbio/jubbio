@@ -1030,12 +1030,9 @@ pub(crate) enum ColorTarget {
         cx.spawn(async move |this, cx| {
             let ok = work.await.is_ok();
             let _ = this.update(cx, |this, cx| {
-                let (kind, title) = if ok {
-                    (crate::auth::ToastKind::Success, crate::i18n::tr("profile.verificationSent"))
-                } else {
-                    (crate::auth::ToastKind::Error, crate::i18n::tr("profile.emailSendFailed"))
-                };
-                this.toast(kind, title, "", cx);
+                if ok {
+                    this.toast(crate::auth::ToastKind::Success, crate::i18n::tr("profile.verificationSent"), "", cx);
+                }
             });
         })
         .detach();
@@ -1153,8 +1150,7 @@ pub(crate) enum ColorTarget {
                         }
                         state.dirty = false;
                     }
-                } else if let Err(error) = result {
-                    this.toast(crate::auth::ToastKind::Error, crate::i18n::tr("settings.saveError"), &error.message, cx);
+                } else if let Err(_) = result {
                 }
                 cx.notify();
             });

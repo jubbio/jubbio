@@ -277,9 +277,9 @@ impl HomeView {
                 ps.submitting = false;
                 match result {
                     Ok(_) => ps.done = true,
-                    Err(error) => {
+                    Err(_) => {
                         ps.step = 2;
-                        this.toast(crate::auth::ToastKind::Error, &error.message, "", cx);
+                        this.toast(crate::auth::ToastKind::Error, crate::i18n::tr("partnership.settings.error"), "", cx);
                     }
                 }
                 cx.notify();

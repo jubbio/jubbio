@@ -1156,7 +1156,6 @@ impl HomeView {
             return;
         }
         gate.sending = true;
-        let delete = gate.delete;
         let Some(session) = self.data().map(|data| data.session.clone()) else { return };
         cx.notify();
         let work = cx.background_spawn(async move {
@@ -1189,9 +1188,7 @@ impl HomeView {
                         }));
                     }
                 }
-                if let Err(error) = result {
-                    let ns = if delete { "privacy.deleteAccountModal" } else { "privacy.twoFADisable" };
-                    this.toast(crate::auth::ToastKind::Error, crate::i18n::tr_dynamic(&format!("{ns}.codeCouldNotBeSent")), &error.message, cx);
+                if let Err(_) = result {
                 }
                 cx.notify();
             });
@@ -1254,13 +1251,12 @@ impl HomeView {
                     this.close_modal(cx);
                     this.toast(crate::auth::ToastKind::Success, crate::i18n::tr("privacy.twoFactorDisabled"), "", cx);
                 }
-                Err(error) => {
+                Err(_) => {
                     if let Some(gate) = this.gate_mut() {
                         gate.busy = false;
                         gate.code.update(cx, |input, cx| input.clear(cx));
                         gate.backup.update(cx, |input, cx| input.clear(cx));
                     }
-                    this.toast(crate::auth::ToastKind::Error, &error.message, "", cx);
                 }
             });
         })
@@ -1297,7 +1293,6 @@ impl HomeView {
         cx.spawn(async move |this, cx| {
             let result = work.await;
             let _ = this.update(cx, |this, cx| {
-                let mut failure = None;
                 if let Some(SettingsModal::TwoFaEnable(s)) = this.modal_mut() {
                     s.loading_method = None;
                     match result {
@@ -1310,11 +1305,8 @@ impl HomeView {
                             s.backup_codes = resp.backup_codes.unwrap_or_default();
                             s.expires_in = resp.expires_in.unwrap_or(0);
                         }
-                        Err(error) => failure = Some(error.message),
+                        Err(_) => {}
                     }
-                }
-                if let Some(message) = failure {
-                    this.toast(crate::auth::ToastKind::Error, &message, "", cx);
                 }
                 cx.notify();
             });
@@ -1338,16 +1330,12 @@ impl HomeView {
         cx.spawn(async move |this, cx| {
             let result = work.await;
             let _ = this.update(cx, |this, cx| {
-                let mut failure = None;
                 if let Some(SettingsModal::TwoFaEnable(s)) = this.modal_mut() {
                     s.busy = false;
                     match result {
                         Ok(resp) => s.expires_in = resp.expires_in,
-                        Err(error) => failure = Some(error.message),
+                        Err(_) => {}
                     }
-                }
-                if let Some(message) = failure {
-                    this.toast(crate::auth::ToastKind::Error, &message, "", cx);
                 }
                 cx.notify();
             });
@@ -1385,7 +1373,6 @@ impl HomeView {
         cx.spawn(async move |this, cx| {
             let result = work.await;
             let _ = this.update(cx, |this, cx| {
-                let mut failure = None;
                 let mut activated = false;
                 if let Some(SettingsModal::TwoFaEnable(s)) = this.modal_mut() {
                     s.busy = false;
@@ -1394,8 +1381,8 @@ impl HomeView {
                             s.activated = true;
                             activated = true;
                         }
-                        Ok(resp) => failure = Some(resp.message),
-                        Err(error) => failure = Some(error.message),
+                        Ok(_) => {}
+                        Err(_) => {}
                     }
                 }
                 if activated {
@@ -1408,9 +1395,6 @@ impl HomeView {
                             crate::rest::user::PrivacyDashboardResponsePrivacySettingsTwoFactorType::Email
                         });
                     }
-                }
-                if let Some(message) = failure {
-                    this.toast(crate::auth::ToastKind::Error, &message, "", cx);
                 }
                 cx.notify();
             });

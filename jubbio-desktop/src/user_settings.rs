@@ -617,7 +617,7 @@ impl HomeView {
                             if let Some(clock) = clock { settings["appearance"]["clockFormat"] = clock.into(); }
                         }
                     }
-                    Err(error) => this.toast(crate::auth::ToastKind::Error, tr("languageTime.saveFailed").as_ref(), &error.message, cx),
+                    Err(_) => this.toast(crate::auth::ToastKind::Error, tr("languageTime.saveFailed").as_ref(), "", cx),
                 }
                 cx.notify();
             });
@@ -651,7 +651,7 @@ impl HomeView {
         });
         cx.spawn(async move |this, cx| {
             let result = work.await;
-            let (ok, save_error) = (result.is_ok(), result.err().map(|e| e.message).unwrap_or_default());
+            let ok = result.is_ok();
             let _ = this.update(cx, |this, cx| {
                 if this.realtime.generation != generation { return; }
                 if let Some(state) = this.settings.as_mut() {
@@ -665,7 +665,7 @@ impl HomeView {
                     this.settings_sync_stored_settings(submitted);
                 } else {
                     // React: toast.error(t('appearance.saveFailed'))
-                    this.toast(crate::auth::ToastKind::Error, crate::i18n::tr("appearance.saveFailed"), &save_error, cx);
+                    this.toast(crate::auth::ToastKind::Error, crate::i18n::tr("appearance.saveFailed"), "", cx);
                 }
                 cx.notify();
             });
@@ -742,12 +742,7 @@ impl HomeView {
                             }
                         }
                     }
-                    Err(error) => this.toast(
-                        crate::auth::ToastKind::Error,
-                        tr("settings.saveError").as_ref(),
-                        &error.message,
-                        cx,
-                    ),
+                    Err(_) => {}
                 }
                 cx.notify();
             });

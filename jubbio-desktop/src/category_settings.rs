@@ -213,7 +213,7 @@ impl HomeView {
                         state.base_name = committed.clone();
                         state.category_name = committed;
                     }
-                    Err(error) => this.toast(crate::auth::ToastKind::Error, &error.message, "", cx),
+                    Err(_) => {}
                 }
                 cx.notify();
             })

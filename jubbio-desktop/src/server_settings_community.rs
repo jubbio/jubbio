@@ -230,7 +230,6 @@ impl HomeView {
                     }
                     Err(error) => {
                         cs.error = Some(error.message.clone());
-                        this.toast(crate::auth::ToastKind::Error, &error.message, "", cx);
                     }
                 }
                 cx.notify();

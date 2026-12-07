@@ -297,9 +297,8 @@ impl HomeView {
         flow.resend_until = Some(std::time::Instant::now() + std::time::Duration::from_secs(90));
         self.run_in_background(
             move |api| crate::rest::two_fa::send_email_two_fa_code(&api).map(|_| ()),
-            move |this, result, cx| {
-                if let Err(error) = result {
-                    this.toast(crate::auth::ToastKind::Error, &error.message, "", cx);
+            move |_, result, cx| {
+                if let Err(_) = result {
                 }
                 cx.notify();
             },

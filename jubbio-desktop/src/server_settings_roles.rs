@@ -390,7 +390,7 @@ impl HomeView {
                         }
                         this.ss_load_roles(guild_id, cx);
                     }
-                    Err(error) => this.toast(crate::auth::ToastKind::Error, &error.message, "", cx),
+                    Err(_) => {}
                 }
                 cx.notify();
             },
@@ -452,7 +452,7 @@ impl HomeView {
                         }
                         this.ss_load_roles(guild, cx);
                     }
-                    Err(error) => this.toast(crate::auth::ToastKind::Error, &error.message, "", cx),
+                    Err(_) => {}
                 }
                 cx.notify();
             },
@@ -610,9 +610,8 @@ impl HomeView {
                             rs.roles = Some(roles);
                         }
                     }
-                    Err(error) => {
+                    Err(_) => {
                         rs.reordering = None;
-                        this.toast(crate::auth::ToastKind::Error, &error.message, "", cx);
                     }
                 }
                 cx.notify();

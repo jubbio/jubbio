@@ -606,9 +606,8 @@ impl HomeView {
                 let Some(forum) = this.server.as_mut().and_then(|state| state.forum.as_mut())
                     .filter(|forum| forum.search == instance) else { return };
                 forum.pending_votes.remove(&id);
-                if let Err(error) = result {
+                if let Err(_) = result {
                     this.forum_mutate_post(&id, |post| Self::apply_vote(post, before.user_vote.unwrap_or(0)));
-                    this.toast(crate::auth::ToastKind::Error, &error.message, "", cx);
                 }
                 cx.notify();
             },
@@ -2141,11 +2140,10 @@ impl HomeView {
                             this.forum_refetch(cx);
                         }
                     }
-                    Err(error) => {
+                    Err(_) => {
                         if let Some(state) = this.forum_create.as_mut() {
                             state.submitting = false;
                         }
-                        this.toast(crate::auth::ToastKind::Error, &error.message, "", cx);
                         cx.notify();
                     }
                 }
@@ -3201,9 +3199,8 @@ impl HomeView {
                         }
                         this.forum_live_event("forum_post_deleted", &serde_json::json!({"channel_id": event_channel, "post_id": id}), cx);
                     }
-                    Err(error) => {
+                    Err(_) => {
                         forum.deleting = Some((id, false));
-                        this.toast(crate::auth::ToastKind::Error, &error.message, "", cx);
                     }
                 }
                 cx.notify();
@@ -3325,10 +3322,9 @@ impl HomeView {
                             cx.notify();
                         }
                     }
-                    Err(error) => {
+                    Err(_) => {
                         if let Some(state) = this.forum_edit.as_mut().filter(|state| state.title == draft) {
                             state.submitting = false;
-                            this.toast(crate::auth::ToastKind::Error, &error.message, "", cx);
                             cx.notify();
                         }
                     }

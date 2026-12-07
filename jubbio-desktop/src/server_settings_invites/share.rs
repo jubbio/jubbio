@@ -84,7 +84,7 @@ impl HomeView {
                         share.max_uses = invite.max_uses.filter(|max| *max > 0);
                         share.invite = Some(invite);
                     }
-                    Err(error) => this.toast(crate::auth::ToastKind::Error, &error.message, "", cx),
+                    Err(_) => {}
                 }
                 cx.notify();
             },
@@ -190,8 +190,7 @@ impl HomeView {
                 {
                     share.updating = false;
                 }
-                if let Err(error) = result {
-                    this.toast(crate::auth::ToastKind::Error, &error.message, "", cx);
+                if let Err(_) = result {
                 }
                 cx.notify();
             },

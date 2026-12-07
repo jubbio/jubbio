@@ -576,7 +576,7 @@ impl OverlayView {
             let home = self.home.read(cx);
             (
                 home.voice.self_mute || home.voice.self_deaf,
-                home.voice.prefs.push_to_talk,
+                home.voice.ptt_mode(),
                 home.voice.ptt_active,
             )
         };

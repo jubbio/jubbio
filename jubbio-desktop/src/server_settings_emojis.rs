@@ -271,7 +271,7 @@ impl HomeView {
                         es.upload = None;
                         es.rename = None;
                     }
-                    Err(error) => this.toast(crate::auth::ToastKind::Error, &error.message, "", cx),
+                    Err(_) => {}
                 }
                 cx.notify();
             },
@@ -321,7 +321,7 @@ impl HomeView {
                         }
                         es.confirm_delete = None;
                     }
-                    Err(error) => this.toast(crate::auth::ToastKind::Error, &error.message, "", cx),
+                    Err(_) => {}
                 }
                 cx.notify();
             },

@@ -142,8 +142,7 @@ impl HomeView {
             |api| crate::rest::auth::send_email_verification(&api).map(|_| ()),
             |this, result, cx| {
                 this.email_verification_sending = false;
-                if let Err(error) = result {
-                    this.toast(crate::auth::ToastKind::Error, &error.message, "", cx);
+                if let Err(_) = result {
                 }
                 cx.notify();
             },

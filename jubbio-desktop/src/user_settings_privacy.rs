@@ -223,7 +223,7 @@ impl HomeView {
                             );
                         }
                     }
-                    Some(message) => this.toast(crate::auth::ToastKind::Error, tr("privacy.saveError"), &message, cx),
+                    Some(_) => {}
                 }
                 cx.notify();
             });
@@ -404,7 +404,7 @@ impl HomeView {
                             form.password_open = false;
                         }
                     }
-                    Err(error) => this.toast(crate::auth::ToastKind::Error, tr("privacy.passwordChangeError"), &error.message, cx),
+                    Err(_) => {}
                 }
                 cx.notify();
             });
@@ -437,7 +437,7 @@ impl HomeView {
                         }
                         this.toast(crate::auth::ToastKind::Success, tr("privacy.googleUnlinked"), "", cx);
                     }
-                    Err(error) => this.toast(crate::auth::ToastKind::Error, tr("privacy.googleUnlinkError"), &error.message, cx),
+                    Err(_) => {}
                 }
                 cx.notify();
             });

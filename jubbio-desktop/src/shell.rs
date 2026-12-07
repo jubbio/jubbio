@@ -327,7 +327,7 @@ impl HomeView {
         let connecting = matches!(status, VoiceStatus::Joining | VoiceStatus::Reconnecting);
         let muted = self.voice.self_mute || self.voice.self_deaf;
         let deafened = self.voice.self_deaf;
-        let ptt = self.voice.prefs.push_to_talk && joined;
+        let ptt = self.voice.ptt_mode() && joined;
         let ptt_active = ptt && self.voice.ptt_active;
 
         // control-base / control-border of the user panel buttons

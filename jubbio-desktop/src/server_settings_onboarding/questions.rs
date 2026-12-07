@@ -152,7 +152,7 @@ impl HomeView {
                             os.question_editor = None;
                         }
                     }
-                    Err(error) => this.toast(crate::auth::ToastKind::Error, &error.message, "", cx),
+                    Err(_) => {}
                 }
                 cx.notify();
             },
@@ -203,7 +203,7 @@ impl HomeView {
                             os.question_editor = None;
                         }
                     }
-                    Err(error) => this.toast(crate::auth::ToastKind::Error, &error.message, "", cx),
+                    Err(_) => {}
                 }
                 cx.notify();
             },

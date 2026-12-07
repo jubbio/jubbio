@@ -86,7 +86,6 @@ impl HomeView {
                     }
                     this.overlay_prefs_changed(cx);
                 } else {
-                    this.toast(crate::auth::ToastKind::Error, &tr("common.error"), "", cx);
                 }
                 cx.notify();
             });

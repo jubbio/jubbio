@@ -7,7 +7,7 @@ use std::{
     pin::Pin,
     sync::Mutex,
     task::{Context, Poll, Waker},
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 #[derive(Clone, Copy, Default)]
@@ -33,13 +33,25 @@ struct Bridge {
     session: Option<usize>,
     queue: VecDeque<Notice>,
     waker: Option<Waker>,
+    /// What this layer has just told the user, so a view does not say it a second time.
+    shown: VecDeque<(String, Instant)>,
 }
 static BRIDGE: Mutex<Bridge> = Mutex::new(Bridge {
     epoch: 1,
     session: None,
     queue: VecDeque::new(),
     waker: None,
+    shown: VecDeque::new(),
 });
+const SHOWN_FOR: Duration = Duration::from_secs(3);
+
+/// True when the shared handler has just surfaced this text (it records on the request's own thread,
+/// so it is known before the view gets the error back).
+pub fn already_shown(text: &str) -> bool {
+    !text.is_empty()
+        && BRIDGE.lock().unwrap_or_else(|p| p.into_inner()).shown.iter()
+            .any(|(shown, at)| shown == text && at.elapsed() < SHOWN_FOR)
+}
 
 pub fn epoch() -> u64 {
     BRIDGE.lock().unwrap_or_else(|p| p.into_inner()).epoch
@@ -63,6 +75,7 @@ pub fn set_session(session: Option<usize>) {
     if bridge.session.is_some() {
         bridge.epoch += 1;
         bridge.queue.clear();
+        bridge.shown.clear();
     }
     bridge.session = session;
 }
@@ -161,6 +174,18 @@ pub fn response(owner: Owner, method: &str, path: &str, status: u16, body: &[u8]
         let mut bridge = BRIDGE.lock().unwrap_or_else(|p| p.into_inner());
         if !belongs(owner, &bridge) {
             return;
+        }
+        bridge.shown.retain(|(_, at)| at.elapsed() < SHOWN_FOR);
+        let toast = match &kind {
+            NoticeKind::Toast { error: true, message, .. } => Some(message.as_str()),
+            NoticeKind::Toast { .. } => None,
+            NoticeKind::ModerationDenied { .. } => Some(""),
+        };
+        if let Some(toast) = toast {
+            // a rate limit is shown in the client's words; the view would repeat the server's
+            for text in [Some(toast), body["message"].as_str()].into_iter().flatten() {
+                bridge.shown.push_back((text.to_owned(), Instant::now()));
+            }
         }
         bridge.queue.push_back(Notice { owner, kind });
         bridge.waker.take()
@@ -303,6 +328,15 @@ mod tests {
             }
         )
         .is_none());
+    }
+    #[test]
+    fn a_view_does_not_repeat_what_was_just_shown() {
+        let scope = Owner::Scope(epoch());
+        response(scope, "POST", "/api/v1/friends", 403, br#"{"message":"tekrar etme"}"#, Options::default());
+        response(scope, "POST", "/api/v1/friends", 200, br#"{"message":"oldu"}"#, Options::default());
+        response(scope, "POST", "/api/v1/friends", 403, br#"{"message":"sessiz"}"#, Options { skip_toast: true, skip_rate_limit: false });
+        assert!(already_shown("tekrar etme"));
+        assert!(!already_shown("oldu") && !already_shown("sessiz") && !already_shown(""));
     }
     #[test]
     fn queued_feedback_is_invalidated_when_the_account_changes() {

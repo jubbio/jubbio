@@ -161,7 +161,7 @@ impl HomeView {
                         ms.selected.clear();
                         this.ss_load_members_and_roles(guild, cx);
                     }
-                    Err(error) => this.toast(crate::auth::ToastKind::Error, &error.message, "", cx),
+                    Err(_) => {}
                 }
                 cx.notify();
             },

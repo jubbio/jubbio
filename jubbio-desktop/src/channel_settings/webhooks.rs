@@ -164,8 +164,6 @@ impl HomeView {
                 }
                 if ok {
                     this.toast(crate::auth::ToastKind::Success, t("updated"), "", cx);
-                } else {
-                    this.toast(crate::auth::ToastKind::Error, t("updateError"), "", cx);
                 }
                 cx.notify();
             });

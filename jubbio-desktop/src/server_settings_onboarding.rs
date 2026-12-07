@@ -204,7 +204,7 @@ impl HomeView {
                 os.saving = false;
                 match result {
                     Ok(_) => os.base_method = method,
-                    Err(error) => this.toast(crate::auth::ToastKind::Error, &error.message, "", cx),
+                    Err(_) => {}
                 }
                 cx.notify();
             },

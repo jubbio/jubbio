@@ -296,12 +296,10 @@ impl HomeView {
                             }
                         }
                     }
-                    Err(error) => {
+                    Err(_) => {
                         if let Some(state) = this.fuel_state() {
                             state.placing = false;
                         }
-                        let message = if error.message.is_empty() { tr("fuel.errors.generic").to_owned() } else { error.message };
-                        this.toast(crate::auth::ToastKind::Error, &message, "", cx);
                     }
                 }
                 cx.notify();

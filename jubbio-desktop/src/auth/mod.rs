@@ -564,6 +564,12 @@ impl HomeView {
     }
 
     pub(crate) fn toast(&mut self, kind: ToastKind, title: &str, description: &str, cx: &mut Context<Self>) {
+        // React views leave API errors to the shared handler (`api_feedback`): never show one twice
+        let mut description = description;
+        if matches!(kind, ToastKind::Error | ToastKind::Warning) {
+            if crate::api_feedback::already_shown(title) { return; }
+            if crate::api_feedback::already_shown(description) { description = ""; }
+        }
         self.toast_for(kind, title, description, Duration::from_secs(4), cx);
     }
 

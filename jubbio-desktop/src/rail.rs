@@ -1214,7 +1214,7 @@ impl HomeView {
                 if !this.guild_actions.leaving.remove(&removed) { return; }
                 match result {
                     Ok(()) => this.remove_guild_membership(&removed, cx),
-                    Err(_) => this.toast(crate::auth::ToastKind::Error, crate::i18n::tr("server.leaveServerError"), "", cx),
+                    Err(_) => {}
                 }
             },
             cx,

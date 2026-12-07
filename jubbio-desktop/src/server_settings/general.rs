@@ -260,7 +260,6 @@ impl HomeView {
                             this.server_settings.as_mut().unwrap().tier_error = Some(error.message.clone());
                         }
                         this.server_settings.as_mut().unwrap().general.error = Some(error.message.clone());
-                        this.toast(crate::auth::ToastKind::Error, &error.message, "", cx);
                     }
                 }
                 cx.notify();

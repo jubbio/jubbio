@@ -1652,8 +1652,7 @@ impl HomeView {
             move |api| crate::rest::guilds::assign_role_to_members(&api, &target, &role, &[user]).map(|_| ()),
             move |this, result, cx| {
                 let ok = result.is_ok();
-                if let Err(error) = result {
-                    this.toast(crate::auth::ToastKind::Error, &error.message, "", cx);
+                if let Err(_) = result {
                 }
                 let mut reload = None;
                 if let Some(form) = this
@@ -1839,8 +1838,7 @@ impl HomeView {
             move |api| crate::rest::guilds::remove_role_from_members(&api, &target, &role, &users),
             move |this, result, cx| {
                 let ok = result.is_ok();
-                if let Err(error) = result {
-                    this.toast(crate::auth::ToastKind::Error, &error.message, "", cx);
+                if let Err(_) = result {
                 }
                 let mut reload = None;
                 if let Some(form) = this

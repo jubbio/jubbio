@@ -254,7 +254,7 @@ impl HomeView {
                         bs.unban = None;
                         this.ss_bans_load(cx);
                     }
-                    Err(error) => this.toast(crate::auth::ToastKind::Error, &error.message, "", cx),
+                    Err(_) => {}
                 }
                 cx.notify();
             },

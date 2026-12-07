@@ -254,7 +254,6 @@ impl HomeView {
                     }
                 }
                 if failed {
-                    this.toast(crate::auth::ToastKind::Error, crate::i18n::tr("settings.saveError"), "", cx);
                 }
                 cx.notify();
             });

@@ -272,7 +272,6 @@ impl HomeView {
                     }
                     Err(error) => {
                         i.vanity_error = Some(error.message.clone());
-                        this.toast(crate::auth::ToastKind::Error, &error.message, "", cx);
                     }
                 }
                 cx.notify();
@@ -441,7 +440,7 @@ impl HomeView {
                         i.create = false;
                         i.edit = None;
                     }
-                    Err(error) => this.toast(crate::auth::ToastKind::Error, &error.message, "", cx),
+                    Err(_) => {}
                 }
                 cx.notify();
             },
@@ -492,7 +491,7 @@ impl HomeView {
                             cx,
                         );
                     }
-                    Err(error) => this.toast(crate::auth::ToastKind::Error, &error.message, "", cx),
+                    Err(_) => {}
                 }
                 cx.notify();
             },

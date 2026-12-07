@@ -124,11 +124,10 @@ impl HomeView {
                             cx,
                         );
                     }
-                    Err(error) => {
+                    Err(_) => {
                         if let Some(state) = current {
                             state.clearing = false;
                         }
-                        this.toast(crate::auth::ToastKind::Error, &error.message, "", cx);
                     }
                 }
                 cx.notify();
@@ -222,8 +221,7 @@ impl HomeView {
                         }
                     }
                 }
-                if let Err(error) = result {
-                    this.toast(crate::auth::ToastKind::Error, &error.message, "", cx);
+                if let Err(_) = result {
                 }
                 cx.notify();
             },

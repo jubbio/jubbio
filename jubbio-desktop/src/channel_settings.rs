@@ -417,7 +417,7 @@ impl HomeView {
                 state.webhooks.loaded = true;
                 match result {
                     Ok(items) => state.webhooks.items = items,
-                    Err(error) => this.toast(crate::auth::ToastKind::Error, &error.message, "", cx),
+                    Err(_) => {}
                 }
                 cx.notify();
             })
@@ -547,8 +547,7 @@ impl HomeView {
                     state.general.base_name = committed_name.clone();
                     state.general.base_topic = committed_topic;
                     state.channel_name = committed_name;
-                } else if let Err(error) = result {
-                    this.toast(crate::auth::ToastKind::Error, &error.message, "", cx);
+                } else if let Err(_) = result {
                 }
                 cx.notify();
             })
@@ -591,7 +590,7 @@ impl HomeView {
                             this.cs_forum_fill_inputs(&settings, cx);
                         }
                     }
-                    Err(error) => this.toast(crate::auth::ToastKind::Error, &error.message, "", cx),
+                    Err(_) => {}
                 }
                 cx.notify();
             })
@@ -636,7 +635,7 @@ impl HomeView {
                 state.webhooks.busy = false;
                 match result {
                     Ok(created) => state.webhooks.items.push(created),
-                    Err(error) => this.toast(crate::auth::ToastKind::Error, &error.message, "", cx),
+                    Err(_) => {}
                 }
                 cx.notify();
             })
@@ -665,7 +664,7 @@ impl HomeView {
                 state.webhooks.busy = false;
                 match result {
                     Ok(_) => state.webhooks.items.retain(|w| w.id != webhook_id),
-                    Err(error) => this.toast(crate::auth::ToastKind::Error, &error.message, "", cx),
+                    Err(_) => {}
                 }
                 cx.notify();
             })
