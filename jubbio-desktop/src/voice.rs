@@ -254,6 +254,8 @@ pub struct VoiceUi {
     pub can_speak: bool,
     pub can_video: bool,
     pub can_stream: bool,
+    /// The channel denies USE_VAD: the microphone works with push-to-talk only.
+    vad_denied: bool,
     media_open: bool,
     picker: Option<bool>,
     /// The tab of the source picker and the source chosen in it (`ui::source_key`).
@@ -349,6 +351,10 @@ fn voice_state_path() -> Option<std::path::PathBuf> {
 }
 
 impl VoiceUi {
+    /// The input mode in effect (React `isPTTMode`): the saved choice, or forced without USE_VAD.
+    pub(crate) fn ptt_mode(&self) -> bool {
+        self.prefs.push_to_talk || self.vad_denied
+    }
     /// A fresh voice state that starts muted/deafened the way the user last left it (`getInitialVoiceState`).
     pub(crate) fn restored() -> Self {
         let mut ui = Self::default();
@@ -486,6 +492,7 @@ impl HomeView {
         self.voice.sound_seen = 0;
         self.voice.sound_sent = None;
         self.voice.sound_pending = None;
+        self.voice.vad_denied = false;
     }
     /// The 35-second give-up of a join that never connects.
     pub(crate) fn voice_join_timeout(&mut self, cx: &mut Context<Self>) {
@@ -644,7 +651,7 @@ impl HomeView {
             }
         }
         // Push-to-talk owns the microphone while connected (React disables the mute button then).
-        if self.voice.prefs.push_to_talk && self.voice.status == VoiceStatus::Joined {
+        if self.voice.ptt_mode() && self.voice.status == VoiceStatus::Joined {
             return;
         }
         if self.voice.self_deaf {
@@ -727,7 +734,7 @@ impl HomeView {
             output_device: self.voice.prefs.output_device.clone(),
             noise_suppression: self.voice.prefs.noise_suppression,
             input_volume: self.voice.prefs.input_volume,
-            push_to_talk: self.voice.prefs.push_to_talk,
+            push_to_talk: self.voice.ptt_mode(),
             ptt_active: false,
         });
         let mut updates = engine.updates.clone();
@@ -817,6 +824,8 @@ impl HomeView {
                                     this.voice.pre_server_mute = this.voice.self_mute;
                                     this.voice.self_mute = true;
                                     this.send_voice_state(cx);
+                                    this.voice.ptt_release = None;
+                                    this.deactivate_ptt(cx);
                                 } else if !this.voice.snapshot.server_muted && this.voice.server_muted_seen {
                                     this.voice.server_muted_seen = false;
                                     this.voice.self_mute = this.voice.pre_server_mute;
@@ -947,6 +956,14 @@ impl HomeView {
             self.voice.can_speak = permissions["can_speak"].as_bool().unwrap_or(self.voice.can_speak);
             self.voice.can_video = permissions["can_video"].as_bool().unwrap_or(self.voice.can_video);
             self.voice.can_stream = permissions["can_stream"].as_bool().unwrap_or(self.voice.can_stream);
+            let vad_changed = permissions["can_use_vad"].as_bool().is_some_and(|allowed| {
+                std::mem::replace(&mut self.voice.vad_denied, !allowed) == allowed
+            });
+            if vad_changed && self.voice.engine.is_some() {
+                self.voice.ptt_release = None;
+                self.deactivate_ptt(cx);
+                self.apply_voice_prefs(cx);
+            }
             if let Some(engine) = &self.voice.engine {
                 if permissions.is_object() {
                     engine.send(engine::Command::Permissions {
@@ -994,7 +1011,9 @@ impl HomeView {
                 .unwrap_or_default();
             self.voice.move_wait = None;
             self.voice.drop_engine();
+            let vad_denied = self.voice.vad_denied;
             self.voice_prepare_join(guild, target, name);
+            self.voice.vad_denied = data["permissions"]["can_use_vad"].as_bool().map_or(vad_denied, |allowed| !allowed);
             self.start_voice_engine(endpoint, token.to_owned(), session, data["e2ee_enabled"].as_bool() == Some(true), cx);
             self.voice_join_timeout(cx);
         } else if kind == "voice_state_update"
@@ -1030,6 +1049,9 @@ impl HomeView {
             } else if data["mute"].as_bool() == Some(true) || data["deaf"].as_bool() == Some(true) {
                 self.voice.self_mute = true;
                 self.send_voice_state(cx);
+                // a held push-to-talk key must not keep a moderator-muted microphone open
+                self.voice.ptt_release = None;
+                self.deactivate_ptt(cx);
             }
         }
     }
@@ -1275,7 +1297,7 @@ impl HomeView {
         let devices_changed = devices != self.voice.applied_devices;
         if let Some(engine) = &self.voice.engine {
             engine.send(engine::Command::InputMode {
-                push_to_talk: self.voice.prefs.push_to_talk,
+                push_to_talk: self.voice.ptt_mode(),
             });
             engine.send(engine::Command::Processing {
                 noise_suppression: self.voice.prefs.noise_suppression,
@@ -1305,7 +1327,7 @@ impl HomeView {
         let overlay = self.overlay_shortcut_combo();
         let filters = if joined {
             crate::os::global_hook::Filters {
-                ptt: (self.voice.prefs.push_to_talk && self.voice.can_speak)
+                ptt: (self.voice.ptt_mode() && self.voice.can_speak)
                     .then(|| self.voice.prefs.ptt_key.clone())
                     .flatten(),
                 mute: self.voice.prefs.mute_key.clone(),
@@ -1341,7 +1363,7 @@ impl HomeView {
             Event::Ptt(false) => self.release_ptt(cx),
             // React disables the mute toggle while PTT owns the microphone (`isPTTMode && inChannel`).
             Event::Mute => {
-                if !(self.voice.prefs.push_to_talk && self.voice.status == VoiceStatus::Joined) {
+                if !(self.voice.ptt_mode() && self.voice.status == VoiceStatus::Joined) {
                     self.toggle_self_mute(cx);
                 }
             }
@@ -1354,12 +1376,16 @@ impl HomeView {
         let guild = self.voice.guild_id.clone();
         if !self.voice_moderation_allowed("voice.speak", guild.as_deref()) { return; }
         if self.voice.status != VoiceStatus::Joined
-            || !self.voice.prefs.push_to_talk
-            || self.voice.ptt_active
+            || !self.voice.ptt_mode()
+            || self.voice.snapshot.server_muted
         {
             return;
         }
-        self.voice.ptt_release = None; // a new press cancels a pending release
+        // A new press cancels a pending release; the microphone is still open then.
+        self.voice.ptt_release = None;
+        if self.voice.ptt_active {
+            return;
+        }
         self.voice.ptt_active = true;
         if let Some(engine) = &self.voice.engine {
             engine.send(engine::Command::PushToTalk(true));

@@ -1516,7 +1516,7 @@ impl HomeView {
         let muted = self.voice.self_mute || self.voice.self_deaf;
         let camera = self.voice.camera_active();
         let screen = self.voice.screen_active();
-        let ptt = self.voice.prefs.push_to_talk;
+        let ptt = self.voice.ptt_mode();
         let ptt_active = self.voice.ptt_active;
         let collapsed = self.voice.panel.collapsed;
         let view_menu = self.open_menu.as_ref().is_some_and(|menu| matches!(menu.owner, crate::menus::Owner::VoiceView));

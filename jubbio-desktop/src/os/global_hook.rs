@@ -8,6 +8,24 @@ use crate::voice::prefs::{parse_combo, Combo};
 use std::sync::{Arc, Mutex, OnceLock};
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender};
 
+/// `KeyboardEvent.code` of the typing block by Windows scan code. Like the web, the physical key counts:
+/// virtual-key codes move with the layout (Turkish-Q `ş`, `ğ`, `i`…).
+#[cfg(windows)]
+pub(crate) fn typing_code(scan: u32) -> Option<&'static str> {
+    const DIGITS: [&str; 12] = ["Digit1", "Digit2", "Digit3", "Digit4", "Digit5", "Digit6", "Digit7", "Digit8", "Digit9", "Digit0", "Minus", "Equal"];
+    const TOP: [&str; 12] = ["KeyQ", "KeyW", "KeyE", "KeyR", "KeyT", "KeyY", "KeyU", "KeyI", "KeyO", "KeyP", "BracketLeft", "BracketRight"];
+    const HOME: [&str; 12] = ["KeyA", "KeyS", "KeyD", "KeyF", "KeyG", "KeyH", "KeyJ", "KeyK", "KeyL", "Semicolon", "Quote", "Backquote"];
+    const BOTTOM: [&str; 11] = ["Backslash", "KeyZ", "KeyX", "KeyC", "KeyV", "KeyB", "KeyN", "KeyM", "Comma", "Period", "Slash"];
+    Some(match scan {
+        0x02..=0x0D => DIGITS[scan as usize - 0x02],
+        0x10..=0x1B => TOP[scan as usize - 0x10],
+        0x1E..=0x29 => HOME[scan as usize - 0x1E],
+        0x2B..=0x35 => BOTTOM[scan as usize - 0x2B],
+        0x56 => "IntlBackslash",
+        _ => return None,
+    })
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Event {
     Ptt(bool),
@@ -76,11 +94,15 @@ pub struct Hook {
 
 impl Hook {
     pub fn set_filters(&self, filters: Filters) {
+        // The view re-applies the filters on every voice engine update, including the one our own
+        // unmute causes: only a different binding may release a held key.
+        let mut rebound = false;
         if let Ok(mut current) = self.inner.filters.lock() {
+            rebound = current.ptt != filters.ptt;
             *current = filters;
         }
         // A binding change while the key is held would otherwise leave the microphone open.
-        if self.inner.ptt_active.swap(false, std::sync::atomic::Ordering::SeqCst) {
+        if rebound && self.inner.ptt_active.swap(false, std::sync::atomic::Ordering::SeqCst) {
             self.inner.send(Event::Ptt(false));
         }
     }
@@ -159,7 +181,9 @@ mod platform {
         let message = wparam as u32;
         track_modifier(vk, down(message), inner);
         let filters = inner.filters();
-        if let Some(key) = vk_code(vk) {
+        // extended keys (numpad divide) share scan codes with the typing block
+        let physical = (event.flags & 0x01 == 0).then(|| typing_code(event.scanCode)).flatten();
+        if let Some(key) = physical.or_else(|| vk_code(vk)) {
             if down(message) {
                 if let Some(combo) = filters.ptt_combo() {
                     if combo_matches(&combo, key, inner)
@@ -575,6 +599,37 @@ mod tests {
         assert_eq!(events.try_recv().ok(), Some(Event::Ptt(true)));
         assert_eq!(events.try_recv().ok(), Some(Event::Ptt(false)));
         assert_eq!(events.try_recv().ok(), Some(Event::Mute));
+    }
+
+    #[test]
+    fn only_a_changed_binding_releases_a_held_push_to_talk() {
+        let bound = Filters { ptt: Some("KeyV".into()), ..Default::default() };
+        let (tx, mut events) = tokio::sync::mpsc::unbounded_channel();
+        let hook = Hook {
+            inner: Arc::new(Inner {
+                filters: Mutex::new(bound.clone()),
+                tx: Mutex::new(Some(tx)),
+                ctrl: Default::default(),
+                meta: Default::default(),
+                shift: Default::default(),
+                alt: Default::default(),
+                ptt_active: true.into(),
+            }),
+        };
+        hook.set_filters(bound);
+        assert_eq!(events.try_recv().ok(), None);
+        hook.set_filters(Filters::default());
+        assert_eq!(events.try_recv().ok(), Some(Event::Ptt(false)));
+    }
+
+    #[test]
+    #[cfg(windows)]
+    fn scan_codes_name_the_physical_key_like_the_web() {
+        assert_eq!(typing_code(0x27), Some("Semicolon"));
+        assert_eq!(typing_code(0x28), Some("Quote"));
+        assert_eq!(typing_code(0x17), Some("KeyI"));
+        assert_eq!(typing_code(0x2F), Some("KeyV"));
+        assert_eq!(typing_code(0x39), None);
     }
 
     #[test]

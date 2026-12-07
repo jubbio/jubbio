@@ -1482,7 +1482,9 @@ async fn start_capture(audio: &PlatformAudio) -> Result<(), String> {
 
 async fn apply_audio(audio: &PlatformAudio, mic: &LocalAudioTrack, config: &Config, state: &watch::Sender<Snapshot>) {
     // PTT is a local gate on the same track, not a mute: the gateway state and the web stay unchanged.
-    let muted = config.muted || config.deaf || !config.speak || (config.push_to_talk && !config.ptt_active);
+    // With push-to-talk the held key decides, not the self-mute choice (React `setMicrophoneEnabledPTT`).
+    let gated = if config.push_to_talk { !config.ptt_active } else { config.muted };
+    let muted = gated || config.deaf || !config.speak;
     let mut capture_failed = false;
     if muted {
         mic.mute();

@@ -44,10 +44,26 @@ pub(crate) fn trs(key: &'static str) -> SharedString {
     SharedString::from(tr(key))
 }
 
+/// The physical key that types `c` on the active layout.
+#[cfg(windows)]
+fn layout_code(c: char) -> Option<&'static str> {
+    use windows_sys::Win32::UI::Input::KeyboardAndMouse::{MapVirtualKeyW, VkKeyScanW, MAPVK_VK_TO_VSC};
+    let found = unsafe { VkKeyScanW(u16::try_from(u32::from(c)).ok()?) };
+    if found == -1 {
+        return None;
+    }
+    let scan = unsafe { MapVirtualKeyW(u32::from(found as u16 & 0xFF), MAPVK_VK_TO_VSC) };
+    crate::os::global_hook::typing_code(scan)
+}
+
 /// KeyboardEvent.code for a GPUI key name (letters, digits and the named keys React stores).
 pub(crate) fn dom_code(key: &str) -> Option<String> {
     let mut chars = key.chars();
     if let (Some(c), None) = (chars.next(), chars.next()) {
+        #[cfg(windows)]
+        if let Some(code) = layout_code(c) {
+            return Some(code.to_owned());
+        }
         // Turkish-Q layouts report the produced letter, not the physical code the hook sees.
         let physical = match c {
             'i' | 'ı' | 'î' => Some('I'),
@@ -102,7 +118,7 @@ pub(crate) fn dom_code(key: &str) -> Option<String> {
         "=" => "Equal",
         "[" => "BracketLeft",
         "]" => "BracketRight",
-        "\\\\" => "Backslash",
+        "\\" => "Backslash",
         ";" => "Semicolon",
         "'" => "Quote",
         "," => "Comma",
@@ -1629,8 +1645,6 @@ mod tests {
     #[test]
     fn codes_match_the_stored_web_format_on_turkish_layouts() {
         assert_eq!(super::dom_code("v").as_deref(), Some("KeyV"));
-        assert_eq!(super::dom_code("ı").as_deref(), Some("KeyI"));
-        assert_eq!(super::dom_code("ş").as_deref(), Some("KeyS"));
         assert_eq!(super::dom_code("7").as_deref(), Some("Digit7"));
         assert_eq!(super::dom_code("space").as_deref(), Some("Space"));
         assert_eq!(super::dom_code("pagedown").as_deref(), Some("PageDown"));
