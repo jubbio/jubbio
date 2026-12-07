@@ -33,9 +33,32 @@ pub struct AppApi {
     token: String,
     session: Option<(crate::C, u64)>,
     feedback_epoch: u64,
+    upload_progress: Option<UploadProgress>,
+}
+
+pub(crate) type UploadProgress = std::sync::Arc<dyn Fn(u8) + Send + Sync>;
+
+/// Hands a request body to the transport in pieces, reporting how much of it has gone (like axios' `onUploadProgress`).
+struct CountedBody {
+    body: std::io::Cursor<Vec<u8>>,
+    progress: UploadProgress,
+}
+
+impl std::io::Read for CountedBody {
+    fn read(&mut self, buffer: &mut [u8]) -> std::io::Result<usize> {
+        let read = std::io::Read::read(&mut self.body, buffer)?;
+        let total = self.body.get_ref().len().max(1) as u64;
+        (self.progress)((self.body.position() * 100 / total).min(100) as u8);
+        Ok(read)
+    }
 }
 
 impl AppApi {
+    /// A client whose request bodies report their upload progress.
+    pub(crate) fn with_upload_progress(&self, progress: UploadProgress) -> Self {
+        Self { upload_progress: Some(progress), ..self.clone() }
+    }
+
     pub(crate) fn session_user(&self) -> Result<crate::api::Me, ApiError> {
         let me: crate::api::Me = self.get("/api/v1/auth/me", vec![])?;
         if me.id <= 0 || me.username.trim().is_empty() {
@@ -61,6 +84,7 @@ impl AppApi {
             token: access_token.into(),
             session: None,
             feedback_epoch: crate::api_feedback::epoch(),
+            upload_progress: None,
         })
     }
 
@@ -120,14 +144,25 @@ impl AppApi {
     }
 
     fn send_raw(&self, request: RequestBuilder, use_session: bool) -> Result<react::Response, ApiError> {
-        fn send_once(request: RequestBuilder) -> Result<react::Response, ApiError> {
-            let response = request.send().map_err(|error| network(error.without_url()))?;
+        let progress = self.upload_progress.clone();
+        // the body is wrapped per attempt, after the retry copy is taken (a stream cannot be cloned)
+        let send_once = |request: RequestBuilder| -> Result<react::Response, ApiError> {
+            let (client, built) = request.build_split();
+            let mut built = built.map_err(|error| network(error.without_url()))?;
+            if let Some(progress) = progress.clone() {
+                if let Some(bytes) = built.body().and_then(|body| body.as_bytes()).map(<[u8]>::to_vec) {
+                    let length = bytes.len() as u64;
+                    let counted = CountedBody { body: std::io::Cursor::new(bytes), progress };
+                    *built.body_mut() = Some(reqwest::blocking::Body::sized(counted, length));
+                }
+            }
+            let response = client.execute(built).map_err(|error| network(error.without_url()))?;
             Ok(react::Response {
                 status: response.status(),
                 headers: response.headers().clone(),
                 body: response.bytes().map_err(|error| network(error.without_url()))?.to_vec(),
             })
-        }
+        };
 
         let Some((c, generation)) = self.session.as_ref().filter(|_| use_session) else {
             return send_once(request);

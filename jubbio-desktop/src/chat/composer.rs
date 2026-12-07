@@ -288,6 +288,21 @@ impl HomeView {
 
     /// Removes the submitted files from the active composer. A failed draft retains its own files.
     pub(crate) fn finish_preview_send(&mut self, channel: &str, sent: &[std::path::PathBuf], cx: &mut Context<Self>) {
+        // React: nothing left to show, so the overlay fades out over 200 ms before it unmounts
+        let empties = self.composer_attachments.get(channel).is_some_and(|paths| paths.iter().all(|path| sent.contains(path)));
+        if empties && self.preview_open_for(channel) && self.message_ui.attachment_preview_closing.is_none() {
+            self.message_ui.attachment_preview_closing = Some(std::time::Instant::now());
+            let (channel, sent) = (channel.to_owned(), sent.to_vec());
+            cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(std::time::Duration::from_millis(200)).await;
+                let _ = this.update(cx, |this, cx| {
+                    this.finish_preview_send(&channel, &sent, cx);
+                    cx.notify();
+                });
+            }).detach();
+            cx.notify();
+            return;
+        }
         let remaining = self.composer_attachments.get_mut(channel).map_or(0, |paths| {
             paths.retain(|path| !sent.contains(path));
             paths.len()
@@ -1052,15 +1067,33 @@ impl HomeView {
                 return;
             }
         }
-        let Some(item) = cx.read_from_clipboard() else { return };
-        let Some(image) = item.entries().iter().find_map(|entry| match entry {
+        let item = cx.read_from_clipboard();
+        let image = item.as_ref().and_then(|item| item.entries().iter().find_map(|entry| match entry {
             gpui::ClipboardEntry::Image(image) => Some(image.clone()),
             _ => None,
-        }) else { return };
+        }));
+        // GPUI only reads the registered "PNG"/"GIF"/"JFIF" formats on Windows; screenshots often
+        // carry nothing but the standard bitmap. Text on the clipboard still pastes as text.
+        #[cfg(windows)]
+        let image = image.or_else(|| {
+            if item.as_ref().and_then(|item| item.text()).is_some_and(|text| !text.is_empty()) { return None; }
+            windows_clipboard_bitmap().map(|bytes| gpui::Image::from_bytes(gpui::ImageFormat::Bmp, bytes))
+        });
+        let Some(image) = image else { return };
         cx.stop_propagation();
         let generation = self.realtime.generation;
         let work = cx.background_spawn(async move {
             use gpui::ImageFormat;
+            // a bitmap is uploaded as PNG: much smaller, and every client previews it
+            let image = match image.format {
+                ImageFormat::Bmp => {
+                    let decoded = image::load_from_memory_with_format(&image.bytes, image::ImageFormat::Bmp).ok()?;
+                    let mut png = std::io::Cursor::new(Vec::new());
+                    decoded.write_to(&mut png, image::ImageFormat::Png).ok()?;
+                    gpui::Image::from_bytes(ImageFormat::Png, png.into_inner())
+                }
+                _ => image,
+            };
             let extension = match image.format {
                 ImageFormat::Png => "png", ImageFormat::Jpeg => "jpg", ImageFormat::Webp => "webp",
                 ImageFormat::Gif => "gif", ImageFormat::Svg => "svg", ImageFormat::Bmp => "bmp", ImageFormat::Tiff => "tiff",
@@ -1361,6 +1394,49 @@ fn crop_image(
     Ok(output)
 }
 
+/// The clipboard's `CF_DIB` (Windows synthesizes it from `CF_BITMAP`/`CF_DIBV5`) as a BMP file.
+#[cfg(windows)]
+fn windows_clipboard_bitmap() -> Option<Vec<u8>> {
+    use windows_sys::Win32::System::{
+        DataExchange::{CloseClipboard, GetClipboardData, IsClipboardFormatAvailable, OpenClipboard},
+        Memory::{GlobalLock, GlobalSize, GlobalUnlock},
+        Ole::CF_DIB,
+    };
+    let dib = unsafe {
+        if IsClipboardFormatAvailable(CF_DIB as u32) == 0 || OpenClipboard(std::ptr::null_mut()) == 0 {
+            return None;
+        }
+        let handle = GetClipboardData(CF_DIB as u32);
+        let data = if handle.is_null() { std::ptr::null_mut() } else { GlobalLock(handle as _) };
+        let dib = (!data.is_null()).then(|| std::slice::from_raw_parts(data as *const u8, GlobalSize(handle as _)).to_vec());
+        if !data.is_null() { GlobalUnlock(handle as _); }
+        CloseClipboard();
+        dib?
+    };
+    bmp_from_dib(&dib)
+}
+
+/// Prepends the 14-byte file header a DIB lacks.
+#[cfg(windows)]
+fn bmp_from_dib(dib: &[u8]) -> Option<Vec<u8>> {
+    let u32_at = |at: usize| dib.get(at..at + 4).map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]));
+    let header = u32_at(0)? as usize;
+    if header < 40 { return None; }
+    let bits = u16::from_le_bytes([*dib.get(14)?, *dib.get(15)?]);
+    // BI_BITFIELDS keeps its three masks after a plain BITMAPINFOHEADER
+    let masks = if header == 40 && u32_at(16)? == 3 { 12 } else { 0 };
+    let colors = match u32_at(32)? { 0 if bits <= 8 => 1usize << bits, used => used as usize };
+    let offset = u32::try_from(14 + header + masks + colors.checked_mul(4)?).ok()?;
+    let size = u32::try_from(14 + dib.len()).ok()?;
+    let mut bmp = Vec::with_capacity(size as usize);
+    bmp.extend_from_slice(b"BM");
+    bmp.extend_from_slice(&size.to_le_bytes());
+    bmp.extend_from_slice(&[0; 4]);
+    bmp.extend_from_slice(&offset.to_le_bytes());
+    bmp.extend_from_slice(dib);
+    Some(bmp)
+}
+
 #[cfg(windows)]
 fn windows_clipboard_paths() -> Vec<std::path::PathBuf> {    use std::{ffi::OsString, os::windows::ffi::OsStringExt};
     use windows_sys::Win32::{
@@ -1454,6 +1530,9 @@ pub(crate) fn send_files(
     if files.is_none() && batch.is_none() {
         files = direct_state.get().map(|state| state.files.iter().map(|file| file.upload().clone()).collect());
     }
+    // the files travel inside the message request itself: follow that body for the ring
+    let counted = files.is_some().then(|| api.with_upload_progress(progress.clone()));
+    let api = counted.as_ref().unwrap_or(api);
     let response = match guild {
         Some(guild) => crate::rest::message::send_channel_message_with_uploads(
             api,

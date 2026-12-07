@@ -846,7 +846,8 @@ impl HomeView {
         let editing = self.editing.take();
         if editing.is_some() {
             self.restore_composer_draft(cx);
-        } else {
+        } else if !from_preview {
+            // React: the preview's caption stays in the box until the request settles
             self.clear_message_draft(&channel, cx);
         }
         self.last_typing_sent = None;
@@ -992,15 +993,22 @@ impl HomeView {
                     this.message_ui.composer_sending.remove(&sent_channel);
                 }
                 let from_preview = blocks_composer && this.message_ui.preview_sends.remove(&sent_channel);
-                if from_preview {
-                    this.finish_preview_send(&sent_channel, &draft.files, cx);
-                    if this.open_scope().as_ref() == Some(&(sent_guild.clone(), sent_channel.clone()))
-                        && this.composer_expiry() == sent_expiry {
-                        this.clear_composer_expiry();
-                    }
-                }
                 let acknowledged = this.message_ui.pending_receipts
                     .remove(&(sent_channel.clone(), draft.nonce.clone())).unwrap_or(false);
+                if from_preview {
+                    // React `handleSendFromPreview`: sent or failed, the files and the caption go and
+                    // the preview closes; a failure stays in the list as a red message
+                    this.finish_preview_send(&sent_channel, &draft.files, cx);
+                    let open = this.open_scope().as_ref() == Some(&(sent_guild.clone(), sent_channel.clone()));
+                    if open {
+                        this.clear_message_draft(&sent_channel, cx);
+                        if (result.is_ok() || acknowledged) && this.composer_expiry() == sent_expiry {
+                            this.clear_composer_expiry();
+                        }
+                    } else {
+                        this.set_message_draft(&sent_channel, "", cx);
+                    }
+                }
                 this.remove_pending_message(&sent_channel, &draft.nonce);
                 this.message_ui.retrying_failed_sends.remove(&draft.id);
                 let mut response = match result {
@@ -1013,6 +1021,7 @@ impl HomeView {
                         if let Some(delay) = error.retry_after {
                             this.start_composer_retry(sent_channel.clone(), delay, cx);
                         }
+                        let new_message = draft.editing.is_none();
                         if !retrying && draft.editing.is_some() && this.open_scope().is_some_and(|(_, channel)| channel == sent_channel)
                             && this.composer.read(cx).text().is_empty() {
                             this.composer.update(cx, |input, cx| input.set_text(&draft.text, cx));
@@ -1025,8 +1034,10 @@ impl HomeView {
                         } else if !retrying {
                             this.message_ui.failed_sends.entry(sent_channel.clone()).or_default().push(draft);
                         }
-                        if error.retry_after.is_none() {
-                            this.toast(crate::auth::ToastKind::Error, crate::i18n::tr("chat.message.sendFailed"), "", cx);
+                        // React: a failed send only turns red in the list; a rate limit also warns with
+                        // the server's own message (a retry stays silent). Edits are left to the shared handler.
+                        if new_message && !retrying && error.status == Some(429) {
+                            this.toast(crate::auth::ToastKind::Warning, &error.message, "", cx);
                         }
                         cx.notify();
                         eprintln!("send failed: {}", error.message);
