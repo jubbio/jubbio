@@ -112,6 +112,9 @@ impl HomeView {
         if let Some(dialog) = self.profile_dialog_layer(window, cx) {
             panel = panel.overlay(dialog);
         }
+        if let Some(layer) = self.voice_capture_layer(cx) {
+            panel = panel.overlay(layer);
+        }
         Some(panel.render(cx))
     }
 
@@ -268,7 +271,10 @@ impl HomeView {
             }
             return false;
         }
-        if self.message_ui.emoji_picker.is_some() {
+        // Escape on a waiting shortcut editor only cancels it
+        if crate::user_settings_voice::capture_active(Some(state)) {
+            self.voice_cancel_capture(cx);
+        } else if self.message_ui.emoji_picker.is_some() {
             self.message_ui.emoji_picker = None;
             cx.notify();
         } else if state.profile_dialog.is_some() {

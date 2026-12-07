@@ -1189,6 +1189,7 @@ async fn session(
                     },
                     RoomEvent::Disconnected { reason } => {
                         use livekit::DisconnectReason;
+                        crate::diagnostics::record(&format!("voice: room disconnected: {reason:?}"));
                         let kind = match reason {
                             DisconnectReason::ParticipantRemoved | DisconnectReason::RoomDeleted | DisconnectReason::ServerShutdown => Disconnect::Removed,
                             DisconnectReason::DuplicateIdentity => Disconnect::Takeover,

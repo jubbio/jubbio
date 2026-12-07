@@ -274,7 +274,7 @@ impl HomeView {
         let (guild, amount) = (state.guild.clone(), state.amount);
         let serial = self.guild_actions.serial;
         self.run_in_background(
-            move |api| crate::rest::fuel::place_fuel(&api, &guild, &PlaceFuelPayload { amount: amount as f64, source: None }),
+            move |api| crate::rest::fuel::place_fuel(&api, &guild, &PlaceFuelPayload { amount, source: None }),
             move |this, result, cx| {
                 if this.guild_actions.serial != serial {
                     return;

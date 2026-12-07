@@ -207,8 +207,8 @@ pub struct GuildBooster {
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct PlaceFuelPayload {
-    #[serde(deserialize_with = "crate::rest::lenient::float")]
-    pub amount: f64,
+    #[serde(deserialize_with = "crate::rest::lenient::int")]
+    pub amount: i64,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub source: Option<ItemFuelSource>,
 }

@@ -250,6 +250,10 @@ pub struct VoiceUi {
     updates: Option<gpui::Task<()>>,
     timeout: Option<gpui::Task<()>>,
     join_request: Option<gpui::Task<()>>,
+    /// The LiveKit address of the running session and whether it is encrypted, for a rejoin.
+    link: Option<(String, bool)>,
+    /// Fetches a fresh token after an unexpected disconnect.
+    rejoin: Option<gpui::Task<()>>,
     snapshot: engine::Snapshot,
     pub can_speak: bool,
     pub can_video: bool,
@@ -493,6 +497,7 @@ impl HomeView {
         self.voice.sound_sent = None;
         self.voice.sound_pending = None;
         self.voice.vad_denied = false;
+        self.voice.rejoin = None;
     }
     /// The 35-second give-up of a join that never connects.
     pub(crate) fn voice_join_timeout(&mut self, cx: &mut Context<Self>) {
@@ -573,6 +578,7 @@ impl HomeView {
         self.voice.updates = None;
         self.voice.timeout = None;
         self.voice.join_request = None;
+        self.voice.rejoin = None;
         self.voice.status = VoiceStatus::Idle;
         self.voice.guild_id = None;
         self.voice.channel_id = None;
@@ -715,6 +721,7 @@ impl HomeView {
             self.voice.prefs.input_device.clone(),
             self.voice.prefs.output_device.clone(),
         );
+        self.voice.link = Some((endpoint.clone(), encrypted));
         let engine = engine::Engine::start(engine::Config {
             url: endpoint,
             token,
@@ -859,6 +866,11 @@ impl HomeView {
                                         return;
                                     }
                                     _ => {}
+                                }
+                                // React `handleDisconnected`: a session that was up and dropped on its own is
+                                // rejoined with a fresh token; the dialog is for when that fails
+                                if this.voice.status != VoiceStatus::Idle && this.rejoin_voice(cx) {
+                                    return;
                                 }
                                 if this.voice.status != VoiceStatus::Idle {
                                     // React `VoiceReconnectModal`: keep the channel and offer
@@ -1248,6 +1260,53 @@ impl HomeView {
         cx.notify();
     }
     /// Rejoins after a transport failure (React `VoiceReconnectModal` "Reconnect").
+    /// Starts over with a new token after an unexpected disconnect of a guild channel, retrying after
+    /// 1, 2 and 4 seconds (React `useTokenRefresh`). False when this session cannot be rejoined: it never
+    /// connected, or it is a call.
+    fn rejoin_voice(&mut self, cx: &mut Context<Self>) -> bool {
+        let guild = self.voice.guild_id.clone().filter(|guild| !guild.starts_with("dm-call-"));
+        let session = self.data().map(|data| data.session.clone());
+        let (Some(guild), Some(channel), Some((endpoint, encrypted)), Some(session)) =
+            (guild, self.voice.channel_id.clone(), self.voice.link.clone(), session)
+        else {
+            return false;
+        };
+        // cleared until the new session connects, so one that never does ends in the dialog
+        if self.voice.connected_at.take().is_none() {
+            return false;
+        }
+        self.voice.status = VoiceStatus::Reconnecting;
+        self.voice.ptt_active = false;
+        self.voice.ptt_release = None;
+        self.voice.rejoin = Some(cx.spawn(async move |this, cx| {
+            for delay in [0, 1, 2, 4] {
+                cx.background_executor().timer(Duration::from_secs(delay)).await;
+                let (api_session, guild, channel) = (session.clone(), guild.clone(), channel.clone());
+                let answer = cx
+                    .background_spawn(async move {
+                        crate::app_api::AppApi::for_session(api_session, 0)
+                            .and_then(|api| crate::rest::voice::generate_livekit_token(&api, &guild, &channel))
+                    })
+                    .await;
+                let Some(token) = answer.ok().map(|answer| answer.token).filter(|token| !token.is_empty()) else {
+                    crate::diagnostics::record("voice: rejoin token request failed");
+                    continue;
+                };
+                let _ = this.update(cx, |this, cx| {
+                    this.voice.sound_seen = 0;
+                    this.voice.watch.clear();
+                    this.start_voice_engine(endpoint, token, session, encrypted, cx);
+                });
+                return;
+            }
+            let _ = this.update(cx, |this, cx| {
+                this.voice.reconnect = true;
+                cx.notify();
+            });
+        }));
+        cx.notify();
+        true
+    }
     pub(crate) fn reconnect_voice(&mut self, cx: &mut Context<Self>) {
         let (Some(guild), Some(channel), name) = (
             self.voice.guild_id.clone(),

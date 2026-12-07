@@ -108,8 +108,21 @@ impl Hook {
     }
 }
 
-pub fn start() -> (Hook, UnboundedReceiver<Event>) {
-    let inner = STATE.get_or_init(|| {
+/// The held modifiers are the ones the binding asks for. A binding that is a modifier key itself
+/// (push-to-talk on Ctrl alone) does not count its own modifier.
+fn modifiers_held_match(combo: &Combo, inner: &Inner) -> bool {
+    use std::sync::atomic::Ordering::SeqCst;
+    let is = |family: &str| combo.key.starts_with(family);
+    // AltGr arrives with a Ctrl of its own
+    (is("Control") || combo.key == "AltRight" || combo.ctrl == inner.ctrl.load(SeqCst))
+        && (is("Shift") || combo.shift == inner.shift.load(SeqCst))
+        && (is("Alt") || combo.alt == inner.alt.load(SeqCst))
+        && (is("Meta") || combo.meta == inner.meta.load(SeqCst))
+}
+
+/// Installs the OS hook once per process.
+fn installed() -> &'static Arc<Inner> {
+    STATE.get_or_init(|| {
         let inner = Arc::new(Inner {
             filters: Mutex::new(Filters::default()),
             tx: Mutex::new(None),
@@ -121,7 +134,11 @@ pub fn start() -> (Hook, UnboundedReceiver<Event>) {
         });
         install(inner.clone());
         inner
-    });
+    })
+}
+
+pub fn start() -> (Hook, UnboundedReceiver<Event>) {
+    let inner = installed();
     let (tx, events) = tokio::sync::mpsc::unbounded_channel();
     if let Ok(mut current) = inner.tx.lock() {
         *current = Some(tx);
@@ -153,10 +170,7 @@ mod platform {
     fn combo_matches(combo: &Combo, code: &str, inner: &Inner) -> bool {
         !combo.mouse
             && combo.key == code
-            && combo.ctrl == inner.ctrl.load(Ordering::SeqCst)
-            && combo.meta == inner.meta.load(Ordering::SeqCst)
-            && combo.shift == inner.shift.load(Ordering::SeqCst)
-            && combo.alt == inner.alt.load(Ordering::SeqCst)
+            && modifiers_held_match(combo, inner)
     }
 
     fn track_modifier(vk: u32, pressed: bool, inner: &Inner) {
@@ -491,15 +505,10 @@ mod rdev_hook {
         }
     }
 
-    fn modifiers_match(combo: &Combo, inner: &Inner) -> bool {
-        combo.ctrl == inner.ctrl.load(Ordering::SeqCst) && combo.shift == inner.shift.load(Ordering::SeqCst)
-            && combo.alt == inner.alt.load(Ordering::SeqCst) && combo.meta == inner.meta.load(Ordering::SeqCst)
-    }
-
     /// A key or mouse button went down (`code`, `mouse`) or up: the push-to-talk, mute and deafen bindings fire.
     pub(super) fn press(inner: &Inner, code: &str, mouse: bool, pressed: bool, key: Option<Key>) {
         let filters = inner.filters();
-        let matches = |combo: &Combo| combo.mouse == mouse && combo.key == code && modifiers_match(combo, inner);
+        let matches = |combo: &Combo| combo.mouse == mouse && combo.key == code && modifiers_held_match(combo, inner);
         if pressed {
             if let Some(combo) = filters.ptt_combo() {
                 if matches(&combo) && !inner.ptt_active.swap(true, Ordering::SeqCst) {
@@ -630,6 +639,22 @@ mod tests {
         assert_eq!(typing_code(0x17), Some("KeyI"));
         assert_eq!(typing_code(0x2F), Some("KeyV"));
         assert_eq!(typing_code(0x39), None);
+    }
+
+    #[test]
+    fn a_lone_modifier_binding_matches_while_it_is_held() {
+        let inner = Inner {
+            filters: Default::default(),
+            tx: Mutex::new(None),
+            ctrl: true.into(),
+            meta: Default::default(),
+            shift: Default::default(),
+            alt: Default::default(),
+            ptt_active: Default::default(),
+        };
+        assert!(modifiers_held_match(&parse_combo(Some("ControlLeft")).unwrap(), &inner));
+        assert!(!modifiers_held_match(&parse_combo(Some("KeyV")).unwrap(), &inner));
+        assert!(!modifiers_held_match(&parse_combo(Some("ShiftLeft")).unwrap(), &inner));
     }
 
     #[test]

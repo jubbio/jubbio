@@ -2664,6 +2664,9 @@ impl Render for HomeView {
         if in_app {
             home_window_root()
                 .track_focus(&self.focus_handle)
+                .on_modifiers_changed(cx.listener(|this, event: &gpui::ModifiersChangedEvent, _, cx| {
+                    this.voice_capture_modifiers(event.modifiers, cx);
+                }))
                 .capture_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, window, cx| {
                     if this.app_tour.is_active() { return; }
                     // The Voice page's shortcut editor owns every key while it waits for a binding.

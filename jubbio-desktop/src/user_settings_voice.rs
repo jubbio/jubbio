@@ -34,6 +34,9 @@ pub enum ShortcutKind {
 #[derive(Default)]
 pub struct ShortcutState {
     pub capture: Option<ShortcutKind>,
+    /// A modifier pressed on its own while waiting; releasing it binds it (push-to-talk only).
+    /// `Some(None)` after a second key: that press is part of a combo.
+    lone: Option<Option<&'static str>>,
     pub conflict: Option<ShortcutKind>,
     /// Keeps the 1.5 s conflict-flash timer alive.
     #[allow(dead_code)]
@@ -42,6 +45,25 @@ pub struct ShortcutState {
 
 pub(crate) fn trs(key: &'static str) -> SharedString {
     SharedString::from(tr(key))
+}
+
+/// The code of the one modifier now held; Windows can tell the left key from the right one.
+fn lone_modifier(modifiers: gpui::Modifiers) -> Option<&'static str> {
+    let (left, right, _vk) = if modifiers.control {
+        ("ControlLeft", "ControlRight", 0xA3)
+    } else if modifiers.shift {
+        ("ShiftLeft", "ShiftRight", 0xA1)
+    } else if modifiers.alt {
+        ("AltLeft", "AltRight", 0xA5)
+    } else {
+        return None;
+    };
+    #[cfg(windows)]
+    if unsafe { windows_sys::Win32::UI::Input::KeyboardAndMouse::GetKeyState(_vk) } < 0 {
+        return Some(right);
+    }
+    let _ = right;
+    Some(left)
 }
 
 /// The physical key that types `c` on the active layout.
@@ -409,20 +431,62 @@ impl HomeView {
     // Shortcut capture
     // -----------------------------------------------------------------------
 
-    fn voice_begin_capture(&mut self, kind: ShortcutKind, cx: &mut Context<Self>) {
+    fn voice_begin_capture(&mut self, kind: ShortcutKind, window: &mut gpui::Window, cx: &mut Context<Self>) {
+        // key presses reach `voice_capture_key` only while the window root holds the focus
+        window.focus(&self.focus_handle);
         if let Some(state) = self.settings.as_mut() {
             state.voice_shortcut.capture = Some(kind);
+            state.voice_shortcut.lone = None;
         }
         cx.notify();
     }
 
-    fn voice_cancel_capture(&mut self, cx: &mut Context<Self>) -> bool {
+    pub(crate) fn voice_cancel_capture(&mut self, cx: &mut Context<Self>) -> bool {
         let Some(state) = self.settings.as_mut() else { return false };
         if state.voice_shortcut.capture.take().is_some() {
             cx.notify();
             return true;
         }
         false
+    }
+
+    /// While a binding is awaited: takes the mouse buttons above the settings panel, which blocks every
+    /// click from reaching the window root behind it.
+    pub(crate) fn voice_capture_layer(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        capture_active(self.settings.as_ref()).then(|| {
+            div()
+                .id("voice-capture-layer")
+                .absolute()
+                .inset_0()
+                .occlude()
+                .on_any_mouse_down(cx.listener(|this, event: &gpui::MouseDownEvent, _, cx| {
+                    cx.stop_propagation();
+                    this.voice_capture_mouse(event.button, event.modifiers, cx);
+                }))
+                .into_any_element()
+        })
+    }
+
+    /// Ctrl, Shift or Alt alone as the push-to-talk key (some mouse buttons send just that). The web
+    /// editor has no such binding.
+    pub(crate) fn voice_capture_modifiers(&mut self, modifiers: gpui::Modifiers, cx: &mut Context<Self>) {
+        let Some(state) = self.settings.as_mut() else { return };
+        if state.voice_shortcut.capture != Some(ShortcutKind::Ptt) {
+            return;
+        }
+        let held = [modifiers.control, modifiers.shift, modifiers.alt, modifiers.platform];
+        match held.iter().filter(|down| **down).count() {
+            0 => {
+                if let Some(Some(key)) = state.voice_shortcut.lone.take() {
+                    let combo = Combo { mouse: false, key: key.to_owned(), ctrl: false, meta: false, shift: false, alt: false };
+                    self.voice_assign_combo(ShortcutKind::Ptt, combo, cx);
+                }
+            }
+            1 => {
+                state.voice_shortcut.lone.get_or_insert_with(|| lone_modifier(modifiers));
+            }
+            _ => state.voice_shortcut.lone = Some(None),
+        }
     }
 
     /// Feeds a window key press into the shortcut editor. Returns true when it consumed the event.
@@ -446,6 +510,7 @@ impl HomeView {
         }
         let Some(key) = dom_code(&event.keystroke.key) else { return true };
         let modifiers = event.keystroke.modifiers;
+        self.voice_forget_lone_modifier();
         self.voice_assign_combo(
             kind,
             Combo {
@@ -470,6 +535,7 @@ impl HomeView {
             return false;
         };
         let Some(key) = mouse_code(button) else { return true };
+        self.voice_forget_lone_modifier();
         self.voice_assign_combo(
             kind,
             Combo {
@@ -483,6 +549,12 @@ impl HomeView {
             cx,
         );
         true
+    }
+
+    fn voice_forget_lone_modifier(&mut self) {
+        if let Some(state) = self.settings.as_mut() {
+            state.voice_shortcut.lone = None;
+        }
     }
 
     fn voice_assign_combo(&mut self, kind: ShortcutKind, combo: Combo, cx: &mut Context<Self>) {
@@ -602,9 +674,9 @@ impl HomeView {
                     ),
             );
         } else if let Some(combo) = parsed {
-            let begin = cx.listener(move |this: &mut Self, _: &gpui::ClickEvent, _: &mut gpui::Window, cx: &mut Context<Self>| {
+            let begin = cx.listener(move |this: &mut Self, _: &gpui::ClickEvent, window: &mut gpui::Window, cx: &mut Context<Self>| {
                 if !disabled {
-                    this.voice_begin_capture(kind, cx);
+                    this.voice_begin_capture(kind, window, cx);
                 }
             });
             let mut caps = div()
@@ -656,9 +728,9 @@ impl HomeView {
                     .text_color(Theme::text_muted())
                     .cursor_pointer()
                     .child(trs("voice.assignKey"))
-                    .on_click(cx.listener(move |this, _, _, cx| {
+                    .on_click(cx.listener(move |this, _, window, cx| {
                         if !disabled {
-                            this.voice_begin_capture(kind, cx);
+                            this.voice_begin_capture(kind, window, cx);
                         }
                     })),
             );
