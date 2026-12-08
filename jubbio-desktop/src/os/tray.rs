@@ -16,7 +16,7 @@ mod imp {
         AppendMenuW, CreateIconFromResourceEx, CreatePopupMenu, CreateWindowExW, DefWindowProcW,
         DestroyMenu, DispatchMessageW, FindWindowW, GetCursorPos, GetMessageW, LoadIconW, RegisterClassW,
         SetForegroundWindow, ShowWindow, TrackPopupMenu, TranslateMessage, IDI_APPLICATION, MF_CHECKED,
-        MF_STRING, MSG, SW_HIDE, SW_RESTORE, TPM_RETURNCMD, TPM_RIGHTBUTTON, WM_APP, WM_CLOSE,
+        MF_GRAYED, MF_SEPARATOR, MF_STRING, MSG, SW_HIDE, SW_RESTORE, TPM_RETURNCMD, TPM_RIGHTBUTTON, WM_APP, WM_CLOSE,
         WM_LBUTTONUP, WM_RBUTTONUP, WNDCLASSW,
     };
 
@@ -56,6 +56,13 @@ mod imp {
         if !hwnd.is_null() {
             unsafe { ShowWindow(hwnd, SW_HIDE) };
         }
+    }
+
+    /// Minimised, or hidden into the tray.
+    pub fn main_window_hidden() -> bool {
+        use windows_sys::Win32::UI::WindowsAndMessaging::{IsIconic, IsWindowVisible};
+        let hwnd = main_window();
+        !hwnd.is_null() && unsafe { IsIconic(hwnd) != 0 || IsWindowVisible(hwnd) == 0 }
     }
 
     pub fn restore_main_window() {
@@ -136,6 +143,14 @@ mod imp {
         unsafe {
             let menu = CreatePopupMenu();
             AppendMenuW(menu, MF_STRING, 1, show.as_ptr());
+            if let Some(voice) = crate::os::taskbar::current() {
+                let disabled = if voice.push_to_talk { MF_GRAYED } else { 0 };
+                AppendMenuW(menu, MF_SEPARATOR, 0, std::ptr::null());
+                AppendMenuW(menu, MF_STRING | disabled, 5, wide(voice.mic_label()).as_ptr());
+                AppendMenuW(menu, MF_STRING, 6, wide(voice.deaf_label()).as_ptr());
+                AppendMenuW(menu, MF_STRING, 7, wide(voice.leave_label()).as_ptr());
+                AppendMenuW(menu, MF_SEPARATOR, 0, std::ptr::null());
+            }
             AppendMenuW(menu, MF_STRING | checked, 2, auto.as_ptr());
             AppendMenuW(menu, MF_STRING, 3, updates.as_ptr());
             AppendMenuW(menu, MF_STRING, 4, quit.as_ptr());
@@ -155,7 +170,10 @@ mod imp {
             match command {
                 1 => restore_main_window(),
                 2 => autostart::set_enabled(!autostart::enabled()),
-                3 => crate::platform::open_url("https://jubbio.com"),
+                3 => {
+                    restore_main_window();
+                    super::push(super::Command::CheckUpdates);
+                }
                 4 => {
                     window_state::request_quit();
                     let main = main_window();
@@ -168,6 +186,9 @@ mod imp {
                         );
                     }
                 }
+                5 => super::push(super::Command::ToggleMic),
+                6 => super::push(super::Command::ToggleDeafen),
+                7 => super::push(super::Command::LeaveVoice),
                 _ => {}
             }
         }
@@ -268,27 +289,34 @@ mod imp {
 
 /// What the tray asked for that needs the main window.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[cfg(not(windows))]
 pub enum Command {
     /// Bring the window back (menu entry or a click on the icon).
+    #[cfg(not(windows))]
     Show,
     /// Quit for real: the close button only minimises while a tray exists.
+    #[cfg(not(windows))]
     Quit,
+    /// "Güncellemeleri denetle".
+    CheckUpdates,
+    /// The voice buttons of the taskbar preview and of the tray menu.
+    #[cfg(windows)]
+    ToggleMic,
+    #[cfg(windows)]
+    ToggleDeafen,
+    #[cfg(windows)]
+    LeaveVoice,
 }
 
-#[cfg(not(windows))]
 static COMMANDS: std::sync::Mutex<Vec<Command>> = std::sync::Mutex::new(Vec::new());
 #[cfg(not(windows))]
 static INSTALLED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 /// The commands queued since the last call (main thread).
-#[cfg(not(windows))]
 pub fn take_commands() -> Vec<Command> {
     std::mem::take(&mut *COMMANDS.lock().unwrap_or_else(|poisoned| poisoned.into_inner()))
 }
 
-#[cfg(not(windows))]
-fn push(command: Command) {
+pub(super) fn push(command: Command) {
     COMMANDS.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).push(command);
 }
 
@@ -358,7 +386,8 @@ mod imp {
             } else if event.id == "auto" {
                 autostart::set_enabled(!autostart::enabled());
             } else if event.id == "updates" {
-                crate::platform::open_url("https://jubbio.com");
+                push(Command::Show);
+                push(Command::CheckUpdates);
             } else if event.id == "quit" {
                 push(Command::Quit);
             }
@@ -430,7 +459,10 @@ mod imp {
                 .into(),
                 StandardItem {
                     label: updates,
-                    activate: Box::new(|_| crate::platform::open_url("https://jubbio.com")),
+                    activate: Box::new(|_| {
+                        push(Command::Show);
+                        push(Command::CheckUpdates);
+                    }),
                     ..Default::default()
                 }
                 .into(),
@@ -489,6 +521,11 @@ pub fn install() {
 #[cfg(windows)]
 pub fn hide_main_window() {
     imp::hide_main_window();
+}
+
+#[cfg(windows)]
+pub fn main_window_hidden() -> bool {
+    imp::main_window_hidden()
 }
 
 /// Brings the main window back (from the tray or behind a game).

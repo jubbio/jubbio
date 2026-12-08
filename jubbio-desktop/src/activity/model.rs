@@ -20,8 +20,10 @@ impl Activity {
             .filter(named)
             .find(|row| row["type"] == "playing" || row["type"] == 0 || row["type"] == "0")
             .or_else(|| rows.iter().find(named))?;
+        // the gateway's numbers arrive as floats (`1796690658000.0`)
         let start = row["timestamps"]["start"]
             .as_i64()
+            .or_else(|| row["timestamps"]["start"].as_f64().map(|start| start as i64))
             .or_else(|| row["timestamps"]["start"].as_str()?.parse().ok())
             .filter(|start| *start > 0);
         Some(Self {
@@ -60,6 +62,11 @@ mod tests {
         assert_eq!(activity.name, "Game");
         assert_eq!(activity.start, Some(1800000000800));
         assert_eq!(activity.image.as_deref(), Some("https://cdn.example/cover.png"));
+    }
+    #[test]
+    fn a_float_start_still_starts_the_timer() {
+        let live = json!({"status":"online","activities":[{"type":0.0,"name":"Game","timestamps":{"start":1800000000800.0}}]});
+        assert_eq!(Activity::from_presence(&live).unwrap().start, Some(1800000000800));
     }
     #[test]
     fn invisible_presence_never_exposes_an_activity() {

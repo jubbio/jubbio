@@ -48,7 +48,8 @@ pub struct DetectedGame {
     #[serde(deserialize_with = "crate::rest::lenient::or_default")]
     pub platforms: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub verification_rules: Option<crate::rest::services::game_activity::types::GameVerificationRules>,
+    /// Kept as sent: a rule set with anything unexpected in it must be refused, not trimmed.
+    pub verification_rules: Option<serde_json::Value>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]

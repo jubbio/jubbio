@@ -237,6 +237,19 @@ impl HomeView {
             self.invalidate_channels(gid);
             return;
         }
+        // React `handlePermissionUpdated`: the event carries what we may now do in this channel
+        if kind == "permission_updated" && data["scope"] == "channel" {
+            let mask = crate::permissions::mask(&data["effective_permissions"]);
+            if let (Some(cid), Some(mask)) = (id(&data["target_id"]), mask) {
+                self.channel_sync.set_permissions(gid, &cid, mask);
+                let rows = self.guild_rows.get_mut(gid).and_then(|guild| guild["channels"].as_array_mut());
+                if let Some(row) = rows.into_iter().flatten().find(|row| id(&row["id"]).as_ref() == Some(&cid)) {
+                    row["effective_permissions"] = serde_json::json!(mask);
+                }
+                self.message_ui.permission_cache = None;
+            }
+            return;
+        }
         let is_category = kind.starts_with("category_");
         let (list, key, nested) = if is_category {
             ("categories", "category_id", "category")

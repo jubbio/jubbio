@@ -35,10 +35,15 @@ fn bounds(saved: Saved) -> Bounds<Pixels> {
     }
 }
 
+pub const MIN_WIDTH: f32 = 800.0;
+pub const MIN_HEIGHT: f32 = 600.0;
+
 pub fn initial_bounds(cx: &mut App) -> WindowBounds {
-    let Some(saved) = load() else {
+    let Some(mut saved) = load() else {
         return WindowBounds::Windowed(Bounds::centered(None, size(px(1280.0), px(800.0)), cx));
     };
+    saved.w = saved.w.max(MIN_WIDTH);
+    saved.h = saved.h.max(MIN_HEIGHT);
     // Never reopen into fullscreen: the window has no title bar there, so a window that was closed while fullscreen
     // (the voice room's fullscreen, for one) would come back with nothing to click. It opens maximized instead.
     if saved.fullscreen || saved.maximized {

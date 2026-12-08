@@ -59,7 +59,6 @@ pub enum Tab {
     Appearance,
     LanguageTime,
     Connections,
-    #[cfg(debug_assertions)]
     GameActivity,
     Overlay,
     Developer,
@@ -88,7 +87,6 @@ impl Tab {
             Tab::Appearance => "appearance",
             Tab::LanguageTime => "language-time",
             Tab::Connections => "connections",
-            #[cfg(debug_assertions)]
             Tab::GameActivity => "game-activity",
             Tab::Overlay => "overlay",
             Tab::Developer => "developer",
@@ -116,7 +114,6 @@ impl Tab {
             Tab::Appearance => ("icons/solar-palette-bold-duotone.svg", 16.0),
             Tab::LanguageTime => ("icons/solar-global-bold-duotone.svg", 16.0),
             Tab::Connections => ("icons/solar-link-bold-duotone.svg", 16.0),
-            #[cfg(debug_assertions)]
             Tab::GameActivity => ("icons/solar-gamepad-bold-duotone.svg", 16.0),
             Tab::Overlay => ("icons/solar-layers-bold-duotone.svg", 16.0),
             Tab::Developer => ("icons/solar-code-bold-duotone.svg", 16.0),
@@ -139,7 +136,6 @@ impl Tab {
             Tab::Appearance => ("settings.appearance", "settings.appSettingsGroup"),
             Tab::LanguageTime => ("settings.languageTime", "settings.appSettingsGroup"),
             Tab::Connections => ("settings.connections", "settings.integrationsGroup"),
-            #[cfg(debug_assertions)]
             Tab::GameActivity => ("settings.gameActivity", "settings.integrationsGroup"),
             Tab::Overlay => ("settings.overlayLabel", "settings.advancedGroup"),
             Tab::Developer => ("settings.advanced", "settings.advancedGroup"),
@@ -171,7 +167,6 @@ pub(crate) const TABS: &[Tab] = &[
     Tab::Appearance,
     Tab::LanguageTime,
     Tab::Connections,
-    #[cfg(debug_assertions)]
     Tab::GameActivity,
     Tab::Overlay,
     Tab::Developer,
@@ -206,11 +201,10 @@ pub struct SettingsState {
     pub connections_ui: connections_page::ConnectionsUi,
     pub connections: Option<crate::home::Fetch<Vec<crate::rest::connections::UserConnection>>>,
     /// Game activity page: fetched settings (master toggle + per-game list).
-    #[cfg(debug_assertions)]
     pub game_activity: Option<crate::home::Fetch<crate::rest::game_activity::GameSettingsResponse>>,
     /// A game-activity toggle write is in flight (blocks concurrent toggles).
-    #[cfg(debug_assertions)]
     pub game_busy: bool,
+    pub game_search: Option<crate::activity::settings::GameSearch>,
     /// Profile page working copy (display name + bio inputs, originals for dirty tracking).
     pub profile: Option<ProfileDraft>,
     /// Server profiles page working copy.
@@ -308,10 +302,9 @@ impl SettingsState {
             badge_saving: None,
             connections: None,
             connections_ui: Default::default(),
-            #[cfg(debug_assertions)]
             game_activity: None,
-            #[cfg(debug_assertions)]
             game_busy: false,
+            game_search: None,
             profile: None,
             server_profile: None,
             unblocking: None,
@@ -1540,12 +1533,10 @@ impl HomeView {
 
 // ---------------------------------------------------------------------------
 // Game activity page (React GameActivitySettings).
-// Master toggle + per-game visibility list, each toggle saving immediately. The game SEARCH and the
-// desktop process scanner are not ported (shortcut: search needs a live results popover and the
-// scanner is Electron-only; revisit when a native process scanner exists).
+// Master toggle + per-game visibility list, each toggle saving immediately. The scanner is in
+// `activity`, as are the card of the game being played, the search and the note.
 // ---------------------------------------------------------------------------
 
-#[cfg(debug_assertions)]
 impl HomeView {
     fn settings_game_activity_page(&mut self, cx: &mut Context<Self>) -> AnyElement {
         let (show_activity, games, failed, loaded): (bool, Vec<crate::rest::game_activity::GameSetting>, bool, bool) =
@@ -1578,6 +1569,23 @@ impl HomeView {
             move |this, cx| this.settings_toggle_game_activity(!show_activity, cx),
             cx,
         )]);
+
+        let scanner = show_activity.then(|| {
+            let scanning = self.realtime.games.scanning;
+            div()
+                .mt(px(12.0))
+                .flex()
+                .items_center()
+                .gap(px(8.0))
+                .text_size(px(12.0))
+                .text_color(Theme::text_muted())
+                .child(if scanning {
+                    crate::ui::spinner("ga-scanning", 12.0, Theme::text_muted()).into_any_element()
+                } else {
+                    div().size(px(8.0)).rounded_full().bg(crate::theme::alpha(crate::theme::tw::emerald_400(), 0.6)).into_any_element()
+                })
+                .child(tr(if scanning { "settings.scanningProcesses" } else { "settings.scannerActive" }))
+        });
 
         // Per-game list.
         let games_section: AnyElement = if games.is_empty() {
@@ -1653,7 +1661,9 @@ impl HomeView {
                     .flex()
                     .flex_col()
                     .child(crate::ui::SectionHeader::new(tr("settings.showGameActivity")).icon("icons/solar-gamepad-bold.svg").description(tr("settings.gameActivityDesc")).mb(16.0).element())
-                    .child(master),
+                    .child(master)
+                    .children(self.game_playing_card(cx))
+                    .children(scanner),
             )
             .child(
                 div()
@@ -1662,6 +1672,8 @@ impl HomeView {
                     .child(crate::ui::SectionHeader::new(tr("settings.gameVisibility")).icon("icons/solar-eye-closed-bold-duotone.svg").description(tr("settings.gameVisibilityDesc")).mb(16.0).element())
                     .child(games_section),
             )
+            .children(self.game_search_section(cx))
+            .child(self.game_activity_note())
             .into_any_element()
     }
 
@@ -1675,16 +1687,26 @@ impl HomeView {
         }
         state.game_busy = true;
         let Some(session) = self.data().map(|data| data.session.clone()) else { return };
+        self.set_show_activity(show, cx);
         cx.notify();
         let work = cx.background_spawn(async move {
             let api = crate::app_api::AppApi::for_session(session, 0)?;
             crate::rest::game_activity::toggle_activity(&api, show)
         });
         cx.spawn(async move |this, cx| {
-            let _ = work.await;
+            let result = work.await;
             let _ = this.update(cx, |this, cx| {
                 if let Some(state) = this.settings.as_mut() {
                     state.game_busy = false;
+                    if result.is_err() {
+                        if let Some(crate::home::Fetch::Ready(resp)) = state.game_activity.as_mut() {
+                            resp.show_activity = !show;
+                        }
+                    }
+                }
+                match result {
+                    Ok(()) => this.show_activity_saved(show),
+                    Err(_) => this.set_show_activity(!show, cx),
                 }
                 cx.notify();
             });
@@ -1704,16 +1726,28 @@ impl HomeView {
         }
         state.game_busy = true;
         let Some(session) = self.data().map(|data| data.session.clone()) else { return };
+        self.set_game_visibility(game_id, show);
         cx.notify();
         let work = cx.background_spawn(async move {
             let api = crate::app_api::AppApi::for_session(session, 0)?;
             crate::rest::game_activity::toggle_game_visibility(&api, game_id, show)
         });
         cx.spawn(async move |this, cx| {
-            let _ = work.await;
+            let result = work.await;
             let _ = this.update(cx, |this, cx| {
                 if let Some(state) = this.settings.as_mut() {
                     state.game_busy = false;
+                    if result.is_err() {
+                        if let Some(crate::home::Fetch::Ready(resp)) = state.game_activity.as_mut() {
+                            if let Some(game) = resp.game_settings.iter_mut().find(|game| game.game_id == game_id) {
+                                game.show_in_status = !show;
+                            }
+                        }
+                    }
+                }
+                match result {
+                    Ok(()) => this.game_visibility_saved(game_id, show),
+                    Err(_) => this.set_game_visibility(game_id, !show),
                 }
                 cx.notify();
             });

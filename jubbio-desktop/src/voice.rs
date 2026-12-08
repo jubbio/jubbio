@@ -511,6 +511,15 @@ impl HomeView {
             });
         }));
     }
+    /// The gateway turns a join down with a bare error frame (op 9), not with a `voice_state_update`.
+    pub(crate) fn voice_join_refused(&mut self, reason: &str, cx: &mut Context<Self>) -> bool {
+        if reason != "Missing channel permission" || self.voice.status != VoiceStatus::Joining {
+            return false;
+        }
+        self.voice.permission = Some(PermissionKind::Connect);
+        self.leave_voice_with(false, cx);
+        true
+    }
     fn start_voice_join(&mut self, guild: String, channel: String, name: String, cx: &mut Context<Self>) {
         if !self.guard_voice_moderation("voice.join", Some(&guild), cx) || !self.guard_guild_timeout(Some(&guild), cx) {
             return;
@@ -671,6 +680,15 @@ impl HomeView {
         }
         self.voice.persist();
         self.send_voice_state(cx);
+    }
+    /// The voice buttons outside the window (`updateThumbar`): only while in a room.
+    #[cfg(windows)]
+    pub(crate) fn voice_buttons(&self) -> Option<crate::os::taskbar::VoiceButtons> {
+        matches!(self.voice.status, VoiceStatus::Joined | VoiceStatus::Reconnecting).then(|| crate::os::taskbar::VoiceButtons {
+            muted: self.voice.self_mute,
+            deafened: self.voice.self_deaf,
+            push_to_talk: self.voice.ptt_mode(),
+        })
     }
     pub(crate) fn toggle_self_deaf(&mut self, cx: &mut Context<Self>) {
         self.voice.self_deaf = !self.voice.self_deaf;

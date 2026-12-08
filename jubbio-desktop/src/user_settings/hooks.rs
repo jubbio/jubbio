@@ -187,8 +187,8 @@ impl HomeView {
                     if let Some(state) = self.settings.as_mut() { state.referral_refresh = Some(task); }
                 }
             }
-            #[cfg(debug_assertions)]
             Tab::GameActivity => {
+                self.game_search_new(cx);
                 if let Some(state) = self.settings.as_mut() {
                     state.game_activity = Some(crate::home::Fetch::Loading);
                 }
@@ -199,6 +199,9 @@ impl HomeView {
                 cx.spawn(async move |this, cx| {
                     let result = work.await;
                     let _ = this.update(cx, |this, cx| {
+                        if let Ok(resp) = &result {
+                            this.game_settings_loaded(resp.show_activity, resp.game_settings.clone(), cx);
+                        }
                         if let Some(state) = this.settings.as_mut() {
                             if state.fetch_epoch != epoch {
                                 return;
@@ -390,7 +393,6 @@ impl HomeView {
             Tab::Appearance => self.settings_appearance_page(_window, cx),
             Tab::LanguageTime => self.settings_language_time_page(_window, cx),
             Tab::Connections => self.settings_connections_page(cx),
-            #[cfg(debug_assertions)]
             Tab::GameActivity => self.settings_game_activity_page(cx),
             // The web `ProfileSettings` renders the name style and badge visibility sections inside
             // the page (lines 1185 / 1188), and `PrivacySettings` the device list as its last

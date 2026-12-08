@@ -180,6 +180,8 @@ pub struct CurrentUser {
     pub subscription: Option<Value>,
     pub presence_status: Value,
     pub custom_status: Option<Value>,
+    /// What the server still lists as being played.
+    pub activities: Value,
     /// `email_verified` / `google_linked` / `created_at` of `GET /auth/me` (profile settings).
     pub email_verified: Option<bool>,
     pub google_linked: bool,

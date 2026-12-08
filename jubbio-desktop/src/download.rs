@@ -1,6 +1,6 @@
-//! Saves an attachment straight to disk, like the web's `downloadFileDirect`: the file goes to the
-//! user's Downloads folder without a dialog, under its own name (a number is added when the name
-//! is taken), and the file manager opens with the saved file selected once it is there.
+//! Saving files. Attachments and media ask where to save, as the web's `downloadFileDirect` did in the desktop app,
+//! and the file manager opens with the saved file selected once it is there. The account exports (`save_bytes`) go
+//! straight to the Downloads folder.
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, atomic::{AtomicU8, Ordering}};
 use std::time::Duration;
@@ -52,33 +52,17 @@ fn free_path(dir: &Path, name: &str) -> PathBuf {
     (1..1000).map(|n| dir.join(format!("{stem} ({n}){ext}"))).find(|p| !p.exists()).unwrap_or(first)
 }
 
-/// Downloads `url` in the background. `filename` is the attachment's own name when it is known.
+static REQUESTS: std::sync::Mutex<Vec<(String, String)>> = std::sync::Mutex::new(Vec::new());
+
+/// Asks for `url` to be saved; `filename` is the attachment's own name when it is known. The main window picks the
+/// request up and shows the save dialog.
 pub fn start(url: &str, filename: Option<&str>) {
-    let url = url.to_owned();
-    let name = filename.filter(|n| !n.trim().is_empty()).map(clean_name).unwrap_or_else(|| name_of_url(&url));
-    std::thread::spawn(move || {
-        let result = (|| -> Result<PathBuf, String> {
-            let response = reqwest::blocking::Client::new()
-                .get(&url)
-                .send()
-                .and_then(|r| r.error_for_status())
-                .map_err(|e| e.to_string())?;
-            if response.content_length().is_some_and(|size| size > MAX_SAVED_BYTES) {
-                return Err("the file is too large".to_owned());
-            }
-            let bytes = response.bytes().map_err(|e| e.to_string())?;
-            if bytes.len() as u64 > MAX_SAVED_BYTES {
-                return Err("the file is too large".to_owned());
-            }
-            let path = free_path(&downloads_dir(), &name);
-            std::io::Write::write_all(&mut create_new(&path).map_err(|e| e.to_string())?, &bytes).map_err(|e| e.to_string())?;
-            Ok(path)
-        })();
-        match result {
-            Ok(path) => crate::platform::reveal(&path),
-            Err(error) => crate::diagnostics::record(&format!("Download failed: {error}")),
-        }
-    });
+    let request = (url.to_owned(), filename.unwrap_or_default().to_owned());
+    REQUESTS.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).push(request);
+}
+
+pub(crate) fn take_requests() -> Vec<(String, String)> {
+    std::mem::take(&mut *REQUESTS.lock().unwrap_or_else(|poisoned| poisoned.into_inner()))
 }
 
 /// Writes `bytes` into the Downloads folder under `name` (a number is added when it is taken).

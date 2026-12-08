@@ -20,8 +20,10 @@ pub enum DeepLink {
     Server(String),
     Notification { account: i64, guild: Option<String>, channel: String, message: String },
     NotificationFriends(i64),
-    /// `jubbio://app` or `jubbio://focus`: only bring the window forward / open the home page.
+    /// `jubbio://app`: the home page.
     App,
+    /// `jubbio://focus`: only bring the window forward; the open page stays.
+    Focus,
     OAuth(OAuthLink),
 }
 
@@ -146,7 +148,7 @@ pub fn parse(url: &str) -> Option<DeepLink> {
         return parse_oauth(rest).map(DeepLink::OAuth);
     }
     if matches!(kind.to_ascii_lowercase().as_str(), "app" | "focus") && parts.next().is_none() {
-        return Some(DeepLink::App);
+        return Some(if kind.eq_ignore_ascii_case("focus") { DeepLink::Focus } else { DeepLink::App });
     }
     let code = parts
         .next()
@@ -192,6 +194,7 @@ pub fn apply(home: &mut HomeView, url: &str, cx: &mut gpui::Context<HomeView>) {
             }
         }
         Some(DeepLink::App) => home.open_home(cx),
+        Some(DeepLink::Focus) => crate::os::tray::restore_main_window(),
         Some(DeepLink::Notification { account, guild, channel, message }) => {
             if home.data().is_some_and(|data| data.me.id == account) {
                 home.open_message_destination(guild, channel, Some(message), cx);
@@ -261,7 +264,7 @@ mod tests {
         assert_eq!(parse("jubbio://checkout/other"), None);
         assert_eq!(parse("jubbio://server/55"), Some(DeepLink::Server("55".into())));
         assert_eq!(parse("jubbio://app"), Some(DeepLink::App));
-        assert_eq!(parse("jubbio://focus"), Some(DeepLink::App));
+        assert_eq!(parse("jubbio://focus"), Some(DeepLink::Focus));
         assert_eq!(parse("https://example.com/invite/abc"), None);
     }
 

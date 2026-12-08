@@ -89,7 +89,6 @@ pub struct ServerState {
     pub(crate) channel_sidebar_dialog: Option<crate::server::sidebar::SidebarDialog>,
     pub(crate) channel_topic_open_for: Option<String>,
     pub(crate) sidebar_show_all_channels: bool,
-    pub(crate) sidebar_notice: Option<(&'static str, String)>,
     pub(crate) orientation: Option<crate::server::sidebar::OrientationPanel>,
     pub members_list: ListState,
     pub members_keys: Vec<String>,
@@ -797,7 +796,6 @@ impl HomeView {
                 channel_sidebar_dialog: None,
                 channel_topic_open_for: None,
                 sidebar_show_all_channels: false,
-                sidebar_notice: None,
                 orientation: None,
                 members_list: crate::members_sidebar::list_state(),
                 members_keys: Vec::new(),
@@ -2838,6 +2836,7 @@ impl HomeView {
                 if window.is_window_active() {
                     this.check_session_expiry(cx);
                     this.moderation_refresh_on_focus(cx);
+                    this.app_notifications_sync(cx);
                     if let Some(gateway) = &this.gateway {
                         gateway.probe();
                     }

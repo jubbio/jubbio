@@ -7,5 +7,7 @@ pub mod notifications;
 pub mod permissions;
 pub mod protocol;
 pub mod singleton;
+#[cfg(windows)]
+pub mod taskbar;
 pub mod tray;
 pub mod window_state;

@@ -249,20 +249,21 @@ impl HomeView {
     }
 
     pub(crate) fn sidebar_join_voice(&mut self, guild: String, id: String, name: String, cx: &mut Context<Self>) {
-        if self.resolved_guild_access(&guild).has(crate::permissions::CONNECT) {
+        // the channel's own overrides decide; the server-wide permissions only where they are not known
+        let mask = self
+            .known_channels(&guild)
+            .and_then(|groups| groups.into_iter().flat_map(|group| group.channels).find(|channel| channel.id == id))
+            .and_then(|channel| channel.effective_permissions);
+        let allowed = match mask {
+            Some(mask) => {
+                crate::chat::message_policy::channel_has_permission(Some(mask), crate::permissions::CONNECT)
+            }
+            None => self.resolved_guild_access(&guild).has(crate::permissions::CONNECT),
+        };
+        if allowed {
             self.join_voice(guild, id, name, cx);
         } else {
-            self.sidebar_show_notice(
-                "voicePermission.connectTitle",
-                tr("voicePermission.connectDesc").to_owned(),
-                cx,
-            );
-        }
-    }
-
-    fn sidebar_show_notice(&mut self, title: &'static str, text: String, cx: &mut Context<Self>) {
-        if let Some(state) = self.server.as_mut() {
-            state.sidebar_notice = Some((title, text));
+            self.voice.permission = Some(crate::voice::PermissionKind::Connect);
             cx.notify();
         }
     }
@@ -347,43 +348,6 @@ impl HomeView {
                                 .text_size(px(11.0))
                                 .text_color(Theme::text_muted())
                                 .child(detail),
-                        ),
-                )
-                .into_any_element(),
-        )
-    }
-
-    pub(crate) fn channel_sidebar_notice(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let (title, text) = self.server.as_ref()?.sidebar_notice.as_ref()?;
-        let weak = cx.entity().downgrade();
-        let close = |this: &mut Self, cx: &mut Context<Self>| {
-            if let Some(state) = this.server.as_mut() {
-                state.sidebar_notice = None;
-                cx.notify();
-            }
-        };
-        Some(
-            crate::ui::dialog::Dialog::new("channel-sidebar-notice")
-                .max_width(400.0)
-                .on_dismiss(move |_, cx| {
-                    let _ = weak.update(cx, close);
-                })
-                .foreground(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .child(
-                            crate::ui::dialog::dialog_header()
-                                .gap(px(8.0))
-                                .child(crate::ui::dialog::dialog_title(tr(title), 18.0))
-                                .child(crate::ui::dialog::dialog_description(text.clone(), 14.0)),
-                        )
-                        .child(
-                            crate::ui::dialog::dialog_footer().child(
-                                crate::ui::dialog::DialogButton::new("close", tr("common.close"))
-                                    .primary()
-                                    .on_click(cx.listener(move |this, _, _, cx| close(this, cx))),
-                            ),
                         ),
                 )
                 .into_any_element(),

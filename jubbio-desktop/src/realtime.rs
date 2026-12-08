@@ -26,6 +26,8 @@ pub(crate) struct RealtimeState {
     auth_task: Option<gpui::Task<()>>,
     typing_task: Option<gpui::Task<()>>,
     pub activation: Option<gpui::Subscription>,
+    pub games: crate::activity::games::GameActivityState,
+    pub app_notifications: crate::app_notifications::AppNotifications,
     pub status: crate::gateway::ConnectionStatus,
     pub snapshot_ready: bool,
     pub error: Option<String>,
@@ -45,6 +47,8 @@ impl Default for RealtimeState {
             auth_task: None,
             typing_task: None,
             activation: None,
+            games: Default::default(),
+            app_notifications: Default::default(),
             status: crate::gateway::ConnectionStatus::Disconnected,
             snapshot_ready: false,
             error: None,
@@ -114,6 +118,7 @@ impl HomeView {
         let token_events = self.data().and_then(|data| data.session.watch_tokens());
         self.gateway = Some(gateway);
         self.start_token_maintenance(cx);
+        self.start_game_activity(cx);
         self.realtime.status = crate::gateway::ConnectionStatus::Connecting;
         let generation = self.realtime.generation;
         self.sync_gateway_subscriptions();
@@ -179,6 +184,7 @@ impl HomeView {
         self.store_oauth = None;
         self.realtime.generation = self.realtime.generation.wrapping_add(1);
         self.realtime.task = None;
+        self.realtime.games.stop();
         self.realtime.typing_task = None;
         self.typing.clear();
         self.realtime.auth_task = None;
@@ -662,6 +668,7 @@ impl HomeView {
                     if !self.stores.set_presence(&update.user_id, &update.raw) {
                         continue;
                     }
+                    self.check_stale_activity(&update.user_id, &update.raw, cx);
                     changed |= self.set_presence(&update.user_id, &update.state);
                     self.rebuild_group_members(cx);
                     // the member list of the open server follows the event as it is (the web ignores one without this server's id)
@@ -744,6 +751,7 @@ impl HomeView {
                     if !self.account_snapshot(&core, &parts, cx) {
                         continue;
                     }
+                    self.app_notifications_sync(cx);
                     let me = self.data().map(|data| data.me.id.to_string());
                     self.stores.snapshot(&core);
                     self.unread.seed(&core);
@@ -1044,6 +1052,9 @@ impl HomeView {
                     self.sidebar_socket_event(&kind, &data);
                     if kind.starts_with("friend") || kind.contains("block") { self.refresh_profile_relations(cx); }
                     if kind.starts_with("friend_request_") { self.inbox_sync_friends(); }
+                    if kind == "app_notification" {
+                        self.app_notification(&data, cx);
+                    }
                     if matches!(kind.as_str(), "app_notification" | "community_invite_received" | "invite_deleted" | "inbox_state_updated") {
                         self.inbox_invalidate(cx);
                     }
@@ -1093,7 +1104,10 @@ impl HomeView {
                     }
                     changed = true;
                 }
-                GatewayEvent::Diagnostic(text) => eprintln!("gateway: {text}"),
+                GatewayEvent::Diagnostic(text) => {
+                    eprintln!("gateway: {text}");
+                    changed |= self.voice_join_refused(&text, cx);
+                }
                 GatewayEvent::Error(text) => {
                     self.realtime.error = Some(text);
                     // the gateway stops for good on 1008 "account restricted": read the status

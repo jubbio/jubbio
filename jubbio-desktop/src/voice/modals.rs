@@ -8,7 +8,7 @@ use crate::home::HomeView;
 use crate::i18n::tr;
 use crate::theme::{alpha, tw, Theme};
 use crate::ui::dialog::{dialog_body, dialog_description, dialog_footer, dialog_header, dialog_title, DialogButton};
-use crate::ui::{Dialog};
+use crate::ui::{Button, ButtonVariant, Dialog};
 use gpui::{div, prelude::*, px, AnyElement, Context, SharedString};
 
 /// React `VARIANT_COLORS` + the per-type icon.
@@ -18,8 +18,10 @@ fn permission_style(kind: PermissionKind) -> (&'static str, gpui::Rgba, gpui::Rg
     let warning = (alpha(tw::amber_500(), 0.2), tw::amber_400(), "warning");
     let default = (alpha(Theme::accent_primary(), 0.2), Theme::accent_primary(), "default");
     let icon = match kind {
-        PermissionKind::Speak | PermissionKind::ServerMuted => "icons/solar-microphone-bold-duotone.svg",
-        PermissionKind::MicError | PermissionKind::NoDevice => "icons/jubbio-microphone-bold-muted-24.svg",
+        PermissionKind::Speak
+        | PermissionKind::ServerMuted
+        | PermissionKind::MicError
+        | PermissionKind::NoDevice => "icons/solar-microphone-bold-duotone.svg",
         PermissionKind::Stream | PermissionKind::ServerStreamDisabled | PermissionKind::ScreenError => {
             "icons/solar-monitor-bold-duotone.svg"
         }
@@ -80,39 +82,92 @@ impl HomeView {
         let weak = cx.entity().downgrade();
         let close = weak.clone();
         let dismiss = weak.clone();
+        // React `accountRestricted`: the account's own restriction explains the refusal
+        let action = match kind {
+            PermissionKind::Connect | PermissionKind::ChannelFull => "voice.join",
+            PermissionKind::Video
+            | PermissionKind::ServerVideoDisabled
+            | PermissionKind::CameraNoDevice
+            | PermissionKind::CameraPermissionDenied
+            | PermissionKind::CameraError => "voice.camera",
+            PermissionKind::Stream
+            | PermissionKind::ServerStreamDisabled
+            | PermissionKind::ScreenPermissionDenied
+            | PermissionKind::ScreenError => "voice.stream",
+            _ => "voice.speak",
+        };
+        // a refused join concerns the server on screen, not the one of a running session
+        let viewed = self
+            .server
+            .as_ref()
+            .and_then(|state| self.data().and_then(|data| data.guilds.get(state.guild)))
+            .map(|guild| guild.id.clone());
+        let scope = match kind {
+            PermissionKind::Connect => viewed,
+            _ => self.voice.guild_id.clone(),
+        };
+        let restricted = !self.voice_moderation_allowed(action, scope.as_deref());
         let retry = kind.retry();
-        let body = dialog_body()
-            .child(div().text_size(px(13.0)).line_height(px(20.0)).text_color(Theme::text_tertiary()).child(description));
-        let mut footer = dialog_footer().flex().gap(px(12.0));
-        if retry {
-            footer = footer
-                .child(
-                    DialogButton::new("voice-permission-listener", tr("voicePermission.continueAsListener"))
-                        .outline()
+        // `px-5 pb-4`, `text-[13px] leading-relaxed`
+        let mut body = div()
+            .px(px(20.0))
+            .pb(px(16.0))
+            .child(div().text_size(px(13.0)).line_height(px(21.0)).text_color(Theme::text_tertiary()).child(description));
+        if restricted {
+            body = body.child(
+                div()
+                    .mt(px(12.0))
+                    .rounded(px(6.0))
+                    .bg(alpha(Theme::status_warning(), 0.1))
+                    .p(px(12.0))
+                    .child(div().text_size(px(13.0)).line_height(px(21.0)).text_color(Theme::text_secondary()).child(tr("moderation.voicePermissionRestriction")))
+                    .child(
+                        div()
+                            .id("voice-permission-details")
+                            .mt(px(6.0))
+                            .text_size(px(13.0))
+                            .font(crate::theme::inter(gpui::FontWeight::MEDIUM))
+                            .text_color(tw::orange_400())
+                            .cursor_pointer()
+                            .child(tr("moderation.viewDetails"))
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.voice.permission = None;
+                                this.open_moderation_dialog(cx);
+                            })),
+                    ),
+            );
+        }
+        let footer = dialog_footer().px(px(20.0));
+        let footer = if retry {
+            footer
+                .child(div().flex_1().child(
+                    Button::new("voice-permission-listener", tr("voicePermission.continueAsListener"))
+                        .variant(ButtonVariant::Ghost)
+                        .full_width()
                         .on_click(move |_, _, cx| {
                             let _ = close.update(cx, |this, cx| {
                                 this.voice.permission = None;
                                 cx.notify();
                             });
                         }),
-                )
-                .child(
-                    DialogButton::new("voice-permission-retry", tr("voicePermission.retry"))
-                        .primary()
+                ))
+                .child(div().flex_1().child(
+                    Button::new("voice-permission-retry", tr("voicePermission.retry"))
+                        .full_width()
                         .on_click(cx.listener(|this, _, _, cx| this.retry_voice_permission(cx))),
-                );
+                ))
         } else {
-            footer = footer.child(
-                DialogButton::new("voice-permission-ok", tr("voicePermission.ok"))
-                    .primary()
+            footer.child(div().flex_1().child(
+                Button::new("voice-permission-ok", tr("voicePermission.ok"))
+                    .full_width()
                     .on_click(move |_, _, cx| {
                         let _ = weak.update(cx, |this, cx| {
                             this.voice.permission = None;
                             cx.notify();
                         });
                     }),
-            );
-        }
+            ))
+        };
         Some(
             Dialog::new("voice-permission")
                 .plain()
@@ -124,7 +179,8 @@ impl HomeView {
                     });
                 })
                 .child(
-                    dialog_header().child(
+                    // `px-5 pt-5 pb-4`
+                    div().px(px(20.0)).pt(px(20.0)).pb(px(16.0)).child(
                         div()
                             .flex()
                             .items_start()
@@ -138,14 +194,18 @@ impl HomeView {
                                     .flex()
                                     .items_center()
                                     .justify_center()
-                                    .child(crate::ui::icon(icon, 20.0, fg)),
+                                    .child(crate::ui::icon(
+                                        icon,
+                                        20.0,
+                                        if matches!(kind, PermissionKind::ServerMuted | PermissionKind::NoDevice) { alpha(fg, 0.5) } else { fg },
+                                    )),
                             )
                             .child(
                                 div()
                                     .flex_1()
                                     .min_w_0()
                                     .child(dialog_title(title, 16.0))
-                                    .child(dialog_description(subtitle, 14.0)),
+                                    .child(dialog_description(subtitle, 14.0).mt(px(2.0))),
                             ),
                     ),
                 )

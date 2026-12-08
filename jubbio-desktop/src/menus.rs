@@ -252,11 +252,10 @@ impl HomeView {
         let member_edit = self.member_edit_dialog(cx);
         let sidebar_dialog = if self.server_settings.is_none() { self.channel_sidebar_dialog(cx) } else { None };
         let install_dialog = if self.server_settings.is_none() { self.app_install_dialog(cx) } else { None };
-        let sidebar_notice = self.channel_sidebar_notice(cx);
-        if self.open_menu.is_none() && actions.is_none() && transfer.is_none() && member_edit.is_none() && sidebar_dialog.is_none() && install_dialog.is_none() && sidebar_notice.is_none() { return None; }
+        if self.open_menu.is_none() && actions.is_none() && transfer.is_none() && member_edit.is_none() && sidebar_dialog.is_none() && install_dialog.is_none() { return None; }
         // absolute + inset_0: the dialogs inside are deferred absolute overlays sized against their
         // parent, so a plain (0-width) wrapper would collapse them to nothing.
-        Some(gpui::div().absolute().inset_0().children(actions).children(transfer).children(member_edit).children(sidebar_dialog).children(install_dialog).children(sidebar_notice).children(self.open_menu.as_ref().map(|open| open.menu.clone())).into_any_element())
+        Some(gpui::div().absolute().inset_0().children(actions).children(transfer).children(member_edit).children(sidebar_dialog).children(install_dialog).children(self.open_menu.as_ref().map(|open| open.menu.clone())).into_any_element())
     }
 
     pub(crate) fn dm_card_menu_open(&self, channel: &str) -> bool {

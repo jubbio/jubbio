@@ -71,6 +71,7 @@ mod scroll_cull {
     pub use jubbio_ui::scroll_cull::{cull, page};
 }
 mod input;
+mod app_notifications;
 mod legacy_session;
 mod link_warning;
 mod media;
@@ -190,6 +191,8 @@ fn main() {
         if !os::singleton::acquire() {
             return;
         }
+        // before anything writes the files that tell a new installation apart
+        os::autostart::enable_on_first_run();
         #[cfg(windows)]
         os::notifications::register_process_identity();
         os::protocol::register();
@@ -213,6 +216,7 @@ fn main() {
             .open_window(
                 WindowOptions {
                     window_bounds: Some(bounds),
+                    window_min_size: Some(gpui::size(gpui::px(os::window_state::MIN_WIDTH), gpui::px(os::window_state::MIN_HEIGHT))),
                     titlebar: Some(gpui::TitlebarOptions {
                         title: Some("Jubbio".into()),
                         appears_transparent: true,
@@ -255,22 +259,40 @@ fn main() {
         let poll = cx.spawn(async move |cx| loop {
             Timer::after(Duration::from_millis(300)).await;
             let quit = os::window_state::quitting();
-            let _ = window.update(cx, |home, window, cx| {
+            let _voice = window.update(cx, |home, window, cx| {
                 if quit {
                     os::window_state::save(window);
                 }
                 os::deep_link::drain_and_apply(home, cx);
-                #[cfg(not(windows))]
+                for (url, name) in download::take_requests() {
+                    home.download_chat_attachment(url, name, cx);
+                }
                 for command in os::tray::take_commands() {
                     match command {
+                        #[cfg(not(windows))]
                         os::tray::Command::Show => window.activate_window(),
+                        #[cfg(not(windows))]
                         os::tray::Command::Quit => os::window_state::request_quit(),
+                        os::tray::Command::CheckUpdates => home.updater_check_by_user(cx),
+                        #[cfg(windows)]
+                        os::tray::Command::ToggleMic => home.toggle_self_mute(cx),
+                        #[cfg(windows)]
+                        os::tray::Command::ToggleDeafen => home.toggle_self_deaf(cx),
+                        #[cfg(windows)]
+                        os::tray::Command::LeaveVoice => home.leave_voice(cx),
                     }
                 }
                 if let Some((guild, channel)) = os::notifications::take_click() {
                     open_notification(home, guild.as_deref(), &channel, cx);
                 }
+                #[cfg(windows)]
+                return home.voice_buttons();
             });
+            // outside the update: the shell's calls can pump messages back into the window
+            #[cfg(windows)]
+            if let Ok(voice) = _voice {
+                os::taskbar::sync(voice);
+            }
             if quit {
                 let _ = cx.update(|cx| cx.quit());
                 break;
@@ -311,6 +333,7 @@ fn install_shell(window: &gpui::WindowHandle<home::HomeView>, cx: &mut App) {
             if let Ok(handle) = HasWindowHandle::window_handle(window) {
                 if let RawWindowHandle::Win32(win) = handle.as_raw() {
                     os::tray::set_main_window(win.hwnd.get());
+                    os::taskbar::install(win.hwnd.get());
                 }
             }
         }

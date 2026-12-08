@@ -1,6 +1,11 @@
 //! Shared ActivityCard: the same content, typography and natural height as React's card.
 //! Each elapsed label schedules its own repaint while it is visible.
+pub(crate) mod games;
 mod model;
+mod policy;
+mod processes;
+mod scanner;
+pub(crate) mod settings;
 use crate::home::HomeView;
 use crate::theme::{alpha, tw, Theme, ThemeKind};
 use crate::ui::icon;
@@ -66,7 +71,10 @@ impl HomeView {
     }
 
     pub(crate) fn activity_card(&mut self, surface: &'static str, activity: &Activity, cx: &mut Context<Self>) -> AnyElement {
-        let cover = activity.image.as_deref().and_then(|url| self.images.get(url, 64, cx));
+        // The picture is cut to the slot's own shape: only then do its rounded corners show (`ObjectFit::Cover`
+        // rounds the enlarged picture, whose corners are clipped away). The heights are those of the text column.
+        let height = if activity.start.is_some() { 68 } else { 48 };
+        let cover = activity.image.as_deref().and_then(|url| self.images.get_cover(url, 64, height, cx));
 
         // A percentage-height normal-flow image cannot resolve against an auto-height row.
         // Stretch the cover slot with the text and pin the image to its four edges instead.
@@ -76,16 +84,16 @@ impl HomeView {
                 .inset_0()
                 .size_full()
                 .object_fit(ObjectFit::Cover)
-                .rounded_tl(px(8.0))
-                .rounded_tr(px(8.0))
-                .rounded_bl(px(8.0))
-                .rounded_br(px(8.0))
+                // React clips the picture with the card: only the card's own corners are round (inside the border)
+                .rounded_tl(px(7.0))
+                .rounded_bl(px(7.0))
                 .into_any_element(),
             None => div()
                 .absolute()
                 .inset_0()
                 .size_full()
-                .rounded(px(8.0))
+                .rounded_tl(px(7.0))
+                .rounded_bl(px(7.0))
                 .flex()
                 .items_center()
                 .justify_center()
@@ -117,7 +125,6 @@ impl HomeView {
                     .relative()
                     .w(px(64.0))
                     .flex_none()
-                    .rounded(px(8.0))
                     .overflow_hidden()
                     .child(cover_content),
             )

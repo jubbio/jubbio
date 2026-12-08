@@ -164,6 +164,13 @@ impl GuildChannels {
     }
 
     /// Cosmetic `channel_updated`: the server list follows without a request.
+    pub fn set_permissions(&mut self, guild: &str, channel: &str, mask: u64) {
+        let rows = self.lists.get_mut(guild).into_iter().flatten().flat_map(|group| &mut group.channels);
+        for row in rows.filter(|row| row.id == channel) {
+            row.effective_permissions = Some(mask);
+        }
+    }
+
     pub fn apply_update(&mut self, guild: &str, channel: &str, patch: &Value) {
         let rows = self.lists.get_mut(guild).into_iter().flatten().flat_map(|group| &mut group.channels);
         for row in rows.filter(|row| row.id == channel) {

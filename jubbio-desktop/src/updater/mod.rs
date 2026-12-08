@@ -53,13 +53,15 @@ pub struct Updater {
     pub gate: bool,
     started: bool,
     last_check: Option<Instant>,
+    /// The tray asked for this check: say what came of it.
+    by_user: bool,
     task: Option<gpui::Task<()>>,
     ticker: Option<gpui::Task<()>>,
 }
 
 impl Default for Updater {
     fn default() -> Self {
-        Self { status: Status::Idle, release: None, progress: Arc::default(), downloaded: None, gate: false, started: false, last_check: None, task: None, ticker: None }
+        Self { status: Status::Idle, release: None, progress: Arc::default(), downloaded: None, gate: false, started: false, last_check: None, by_user: false, task: None, ticker: None }
     }
 }
 
@@ -356,8 +358,12 @@ impl HomeView {
                     Ok(None) => {
                         this.updater.status = Status::NotAvailable;
                         this.updater.gate = false;
+                        if std::mem::take(&mut this.updater.by_user) {
+                            this.toast(crate::auth::ToastKind::Info, crate::i18n::tr("updater.upToDate"), "", cx);
+                        }
                     }
                     Ok(Some(release)) => {
+                        this.updater.by_user = false;
                         this.updater.release = Some(release);
                         this.updater.status = Status::Available;
                         if self_updating() {
@@ -369,6 +375,9 @@ impl HomeView {
                     }
                     Err(message) => {
                         eprintln!("updater: the check failed: {message}");
+                        if std::mem::take(&mut this.updater.by_user) {
+                            this.toast(crate::auth::ToastKind::Error, crate::i18n::tr("updater.error"), "", cx);
+                        }
                         this.updater.status = Status::Error(message);
                         // an unreachable feed does not hold the app back: it opens after two seconds
                         if this.updater.gate {
@@ -388,6 +397,19 @@ impl HomeView {
             });
         }));
         cx.notify();
+    }
+
+    /// The tray's "check for updates": the check, with a word about what it found (an update itself shows in the header).
+    /// An installation the updater leaves alone (MSIX, a development build) is sent to the website.
+    pub(crate) fn updater_check_by_user(&mut self, cx: &mut Context<Self>) {
+        if !enabled() {
+            crate::platform::open_url("https://jubbio.com");
+            return;
+        }
+        if matches!(self.updater.status, Status::Idle | Status::NotAvailable | Status::Error(_)) {
+            self.updater.by_user = true;
+            self.updater_check(cx);
+        }
     }
 
     /// `download-update` (the real one starts by itself after a check, like `autoDownload: true`).
