@@ -99,6 +99,9 @@ x11rb = { version = "0.13", features = ["shape"] }
 # GPUI 0.2.2 with local window/input fixes and layout-preserving uniform subtree scaling.
 # Remove this section to use the crates.io release again (which lacks uniform_scale).
 [patch.crates-io]
+# xattr 0.2 (via gpui_http_client -> zed-async-tar) still uses the
+# removed Linux/Android libc::ENOATTR alias. Preserve its API using ENODATA.
+xattr = { path = "vendor/xattr" }
 livekit = { path = "vendor/livekit" }
 # The macro re-exports proc_macro for downstream expansions. Make that
 # re-export legal on newer rustc until the registry release includes the fix.
