@@ -1298,7 +1298,11 @@ impl HomeView {
             &att.url
         };
         let side = w.max(h) as u32;
-        let picture = if kind == MediaKind::Gif && !crate::media::is_gif(still_url) {
+        let picture = if grid_cell {
+            // Crop before painting: GPUI rounds the image's painted bounds, not
+            // the rectangular overflow clip around an oversized Cover image.
+            self.images.get_cover_playing(still_url, w.max(1.0) as u32, h.max(1.0) as u32, !is_video, cx)
+        } else if kind == MediaKind::Gif && !crate::media::is_gif(still_url) {
             self.images.get_fit_animated(still_url, side, cx)
         } else {
             self.images.get_fit_playing(still_url, side, !is_video, cx)
@@ -1327,9 +1331,9 @@ impl HomeView {
                 crate::media::picture(picture, format!("attachment-{}-{index}", att.url))
                     .size_full()
                     .rounded(px(7.0))
-                    .object_fit(if grid_cell { ObjectFit::Cover } else { ObjectFit::Contain }),
+                    .object_fit(ObjectFit::Contain),
             ),
-            None => frame.child(div().absolute().inset_0().bg(alpha(Theme::surface_inset(), 0.3))),
+            None => frame.child(div().absolute().inset_0().rounded(px(7.0)).bg(alpha(Theme::surface_inset(), 0.3))),
         };
 
         // GIF corner badge (React `GifBadge`, shown on hover).
@@ -1674,7 +1678,9 @@ impl HomeView {
         let grid_h = (self.viewport_w * 0.30).min(420.0);
 
         let mut block = div()
+            .debug_selector({ let id = message.id.clone(); move || format!("message-attachments-{id}") })
             .mt(px(4.0))
+            .flex_none()
             .min_w_0()
             .max_w_full()
             .when(items.len() > 1, |block| block.w(px(grid_w)))
@@ -1689,10 +1695,25 @@ impl HomeView {
             }
             2 => {
                 let cell = (grid_w - 4.0) / 2.0;
-                let mut row = div().grid().grid_cols(2).gap(px(4.0)).w(px(grid_w)).max_w_full();
+                let mut row = div()
+                    .debug_selector({ let id = message.id.clone(); move || format!("message-attachments-grid-2-{id}") })
+                    .flex()
+                    .flex_none()
+                    .items_start()
+                    .gap(px(4.0))
+                    .w(px(grid_w))
+                    .h(px(cell))
+                    .max_w_full();
                 for (index, att) in &visuals {
-                    let mut tile = div().relative().w_full().min_w_0();
-                    tile.style().aspect_ratio = Some(1.0);
+                    let tile = div()
+                        .debug_selector({ let id = message.id.clone(); move || format!("message-attachment-tile-{id}-{index}") })
+                        .relative()
+                        .flex_1()
+                        .min_w_0()
+                        .min_h_0()
+                        .h(px(cell))
+                        .rounded(px(8.0))
+                        .overflow_hidden();
                     row = row.child(tile.child(self.media_frame(att, cell, cell, true, &items, *index, cx)));
                 }
                 block = block.child(row);
@@ -1730,7 +1751,7 @@ impl HomeView {
                         ));
                     col = col.child(cell);
                 }
-                block = block.child(div().flex().gap(px(4.0)).w(px(grid_w)).max_w_full().h(px(grid_h)).overflow_hidden().rounded(px(8.0)).child(big).child(col));
+                block = block.child(div().flex().flex_none().gap(px(4.0)).w(px(grid_w)).max_w_full().h(px(grid_h)).overflow_hidden().rounded(px(8.0)).child(big).child(col));
             }
         }
 
@@ -2370,14 +2391,9 @@ impl HomeView {
     /// Everything under the author line: the text, attachments, embeds, poll, components, expiry notice and the
     /// reactions. The chat rows and the inbox previews (React `MessageItemLite` `contentOnly`) share it.
     pub(crate) fn message_body(&mut self, message: &Message, cx: &mut Context<Self>) -> gpui::Div {
-        // Rich blocks need their natural height. Plain messages still fill the available width
-        // in the grouped layout so selection and text wrapping use the full message column.
-        let rich = message.embeds.as_array().is_some_and(|embeds| !embeds.is_empty())
-            || message.forwarded_from.as_ref().is_some_and(|forward| forward["embeds"].as_array().is_some_and(|embeds| !embeds.is_empty()))
-            || message.components.as_ref().is_some_and(|nodes| !nodes.is_empty());
-        let mut body = div().flex().flex_col().min_w(px(0.0))
-            .when(rich, |body| body.flex_none())
-            .when(!rich, |body| body.flex_1())
+        // Keep natural vertical height inside column layouts; grouped/compact rows apply `flex_1`
+        // only when laying out horizontally.
+        let mut body = div().flex().flex_col().min_w(px(0.0)).flex_none()
             .debug_selector({ let id = message.id.clone(); move || format!("message-body-{id}") });
         // Forwarded-from header (React forwarded-message label), above the content.
         if message.forwarded_from.as_ref().is_some_and(|f| !f.is_null()) {
@@ -2838,7 +2854,7 @@ impl HomeView {
                         .group_hover("", |style| style.visible())
                         .child(SharedString::from(short_time(&message.created_at))),
                 )
-                .child(body)
+                .child(div().flex_1().min_w(px(0.0)).flex().flex_col().child(body))
                 // Hover actions toolbar: last child, so it paints above the body.
                 .child(
                     hover_toolbar,
