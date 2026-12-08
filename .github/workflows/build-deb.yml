@@ -77,7 +77,7 @@ jobs:
           echo "CUDA_HOME=$RUNNER_TEMP/cuda" >> "$GITHUB_ENV"
 
       - name: Run the tests of the changed areas
-        run: cargo test --locked --bin Jubbio -- activity:: nylmod:: friends::status
+        run: "cargo test --locked --bin Jubbio -- activity:: nylmod:: friends::status"
 
       - name: Build the app
         run: cargo build --locked --release
