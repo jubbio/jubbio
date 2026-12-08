@@ -1,6 +1,6 @@
 [package]
 name = "jubbio-gpui"
-version = "4.1.6"
+version = "4.1.7"
 description = "Jubbio desktop client on GPUI (successor of jubbio-native, which is Slint)"
 edition = "2021"
 publish = false
@@ -104,8 +104,6 @@ livekit = { path = "vendor/livekit" }
 # re-export legal on newer rustc until the registry release includes the fix.
 proc-macro-error2 = { path = "vendor/proc-macro-error2" }
 gpui = { path = "vendor/gpui" }
-# libc 0.2.190+ dropped ENOATTR on Linux, which xattr 0.2.3 (via zed-async-tar) still uses.
-xattr = { path = "vendor/xattr" }
 webrtc-sys = { path = "vendor/webrtc-sys" }
 nokhwa-bindings-windows = { path = "vendor/nokhwa-bindings-windows" }
 
@@ -115,12 +113,12 @@ screencapturekit = "12.0.0"
 # The tray icon of macOS (the status item lives on GPUI main thread).
 tray-icon = { version = "0.21", default-features = false }
 # The overlay window: level, Spaces and click-through.
+block2 = "0.6"
 objc2 = "0.6"
 objc2-foundation = { version = "0.3", default-features = false, features = ["NSGeometry"] }
 objc2-core-foundation = { version = "0.3", default-features = false, features = ["CFMachPort", "CFRunLoop"] }
 objc2-core-graphics = { version = "0.3", default-features = false, features = ["CGEvent", "CGEventTypes", "CGPath"] }
 objc2-quartz-core = { version = "0.3", default-features = false, features = ["CALayer", "CAShapeLayer", "CATransaction", "objc2-core-foundation", "objc2-core-graphics"] }
-block2 = "0.6"
 objc2-app-kit = { version = "0.3", default-features = false, features = ["NSEvent", "NSWindow", "NSResponder", "NSView", "block2", "objc2-quartz-core"] }
 
 # Linux uses rdev's listener. macOS uses its own event tap and shares rdev's key types.
