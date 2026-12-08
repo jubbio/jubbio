@@ -94,9 +94,13 @@ impl Scanner {
         let processes = self.inspector.snapshot()?;
         #[cfg(windows)]
         let raw: Vec<&str> = processes.iter().map(|process| process.name.as_str()).collect();
-        #[cfg(not(windows))]
+        #[cfg(all(unix, not(target_os = "macos")))]
+        let processes = super::processes::snapshot()?;
+        #[cfg(all(unix, not(target_os = "macos")))]
+        let raw: Vec<&str> = processes.iter().map(|process| process.name.as_str()).collect();
+        #[cfg(target_os = "macos")]
         let processes = super::processes::names()?;
-        #[cfg(not(windows))]
+        #[cfg(target_os = "macos")]
         let raw: Vec<&str> = processes.iter().map(String::as_str).collect();
 
         let names: BTreeSet<String> = raw
@@ -144,8 +148,19 @@ impl Scanner {
                     None => continue,
                 }
             };
-            // executable verification is Windows only
-            #[cfg(not(windows))]
+            // Linux checks the program's path and name (`policy::approved_on_linux`) and keeps the game to one run of it
+            #[cfg(all(unix, not(target_os = "macos")))]
+            let instance = {
+                let rules = game.verification_rules.as_ref();
+                let running = processes.iter().filter(|process| &process.name == name).find(|process| {
+                    policy::approved_on_linux(&process.name, process.path.as_deref(), process.windows, rules)
+                });
+                match running {
+                    Some(process) => format!("{PLATFORM}:{}", process.pid),
+                    None => continue,
+                }
+            };
+            #[cfg(target_os = "macos")]
             let instance = format!("{PLATFORM}:{name}");
             approved.push(Approved {
                 key: format!("{name}:{}:{instance}", game.id),

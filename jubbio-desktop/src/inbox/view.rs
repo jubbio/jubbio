@@ -1,8 +1,32 @@
 use super::*;
 use crate::{
-    theme::{alpha, Theme},
-    ui::{icon, MenuEntry},
+    theme::{alpha, tw, Theme},
+    ui::{icon, MenuEntry, Side, SimpleTooltip},
 };
+
+/// Icon and colour of a notification kind: the badge on the avatar and the filter chip.
+fn kind_style(kind: &str) -> (&'static str, gpui::Rgba) {
+    match kind {
+        "mention" => ("icons/lucide-at-sign.svg", tw::blue_400()),
+        "friend" => ("icons/solar-user-plus-bold-duotone.svg", tw::emerald_400()),
+        "invite" => ("icons/solar-letter-bold-duotone.svg", tw::violet_400()),
+        "app" => ("icons/solar-bot-bold-duotone.svg", tw::amber_400()),
+        "bookmark" => ("icons/solar-bookmark-bold-duotone.svg", tw::amber_400()),
+        _ => ("icons/solar-chat-round-dots-bold.svg", Theme::accent_primary()),
+    }
+}
+
+/// The popover's own strings that the shared catalogs do not have.
+fn local(key: &str) -> &'static str {
+    let turkish = crate::i18n::language() == "tr";
+    match key {
+        "emptyHint" if turkish => "Yeni bir bahsetme, istek ya da davet geldiğinde burada görünecek.",
+        "emptyHint" => "New mentions, requests and invites will show up here.",
+        "new" if turkish => "yeni",
+        "new" => "new",
+        _ => "",
+    }
+}
 use gpui::{div, px, AnyElement, FontWeight, SharedString, Window};
 impl HomeView {
     pub(crate) fn inbox_badge(&self) -> Option<AnyElement> {
@@ -94,23 +118,63 @@ impl HomeView {
                 })),
             );
         }
-        header = header.child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .text_size(px(16.0))
-                .font_weight(FontWeight::SEMIBOLD)
-                .text_color(Theme::text_primary())
-                .child(crate::i18n::tr(if bookmarks {
-                    "inbox.bookmarks"
-                } else {
-                    "inbox.notifications"
-                })),
-        );
+        let unread = self.inbox.rows.iter().filter(|row| !row.read).count();
+        header = header
+            .child(
+                div()
+                    .size(px(32.0))
+                    .flex_none()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .rounded(px(10.0))
+                    .bg(alpha(Theme::accent_primary(), 0.14))
+                    .child(icon(
+                        if bookmarks { "icons/solar-bookmark-bold-duotone.svg" } else { "icons/solar-bell-bing-bold-duotone.svg" },
+                        18.0,
+                        Theme::accent_primary(),
+                    )),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .items_center()
+                    .gap(px(8.0))
+                    .child(
+                        div()
+                            .text_size(px(16.0))
+                            .font_weight(FontWeight::BOLD)
+                            .text_color(Theme::text_primary())
+                            .child(crate::i18n::tr(if bookmarks { "inbox.bookmarks" } else { "inbox.notifications" })),
+                    )
+                    .when(!bookmarks && unread > 0, |title| {
+                        title.child(
+                            div()
+                                .px(px(7.0))
+                                .py(px(1.0))
+                                .rounded_full()
+                                .bg(Theme::accent_primary())
+                                .text_size(px(11.0))
+                                .font_weight(FontWeight::BOLD)
+                                .text_color(Theme::on_accent_button())
+                                .child(SharedString::from(format!("{} {}", unread.min(99), local("new")))),
+                        )
+                    }),
+            );
         if !bookmarks {
             header = header
                 .child(
+                    header_button("inbox-read-all", "icons/lucide-check-check.svg")
+                        .simple_tooltip_at("inbox-read-all", [crate::i18n::tr("inbox.markAllRead")], Side::Bottom)
+                        .when(unread > 0 && !self.inbox.updating, |button| {
+                            button.on_click(cx.listener(|this, _, _, cx| this.inbox_menu_picked("view_all", cx)))
+                        }),
+                )
+                .child(
                     header_button("inbox-bookmarks", "icons/solar-bookmark-bold-duotone.svg")
+                        .simple_tooltip_at("inbox-bookmarks", [crate::i18n::tr("inbox.bookmarks")], Side::Bottom)
                         .on_click(cx.listener(|this, _, _, cx| this.inbox_bookmarks(false, cx))),
                 )
                 .child(
@@ -130,30 +194,76 @@ impl HomeView {
                     )),
                 );
         }
-        // the kit's Select: its list opens right under the field
+        // filter chips: icon, label and how many unread notifications each kind has
         let filter = (!bookmarks).then(|| {
-            let view = cx.entity();
+            let chips: Vec<AnyElement> = [
+                ("all", "inbox.all"),
+                ("mention", "inbox.mentions"),
+                ("friend", "inbox.friendRequests"),
+                ("invite", "inbox.communityInvites"),
+                ("app", "inbox.appsBots"),
+            ]
+            .into_iter()
+            .map(|(value, label)| {
+                let selected = self.inbox.filter == value;
+                let (path, color) = if value == "all" { ("icons/solar-inbox-bold-duotone.svg", Theme::accent_primary()) } else { kind_style(value) };
+                let count = self.inbox.rows.iter().filter(|row| !row.read && (value == "all" || row.kind == value)).count();
+                div()
+                    .id(SharedString::from(format!("inbox-filter-{value}")))
+                    .flex()
+                    .items_center()
+                    .gap(px(5.0))
+                    .h(px(28.0))
+                    .px(px(10.0))
+                    .rounded_full()
+                    .border_1()
+                    .cursor_pointer()
+                    .text_size(px(12.0))
+                    .font_weight(FontWeight::MEDIUM)
+                    .map(|chip| {
+                        if selected {
+                            chip.bg(alpha(color, 0.16)).border_color(alpha(color, 0.45)).text_color(Theme::text_primary())
+                        } else {
+                            chip.bg(alpha(Theme::surface_overlay(), 0.5))
+                                .border_color(Theme::border_default())
+                                .text_color(Theme::text_secondary())
+                                .hover(|style| style.bg(Theme::interactive_hover()))
+                        }
+                    })
+                    .child(icon(path, 13.0, if selected { color } else { Theme::text_muted() }))
+                    .child(crate::i18n::tr(label))
+                    .when(count > 0, |chip| {
+                        chip.child(
+                            div()
+                                .min_w(px(16.0))
+                                .h(px(16.0))
+                                .px(px(4.0))
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .rounded_full()
+                                .bg(if selected { color } else { alpha(Theme::text_muted(), 0.25) })
+                                .text_size(px(10.0))
+                                .font_weight(FontWeight::BOLD)
+                                .text_color(if selected { Theme::on_accent_button() } else { Theme::text_secondary() })
+                                .child(SharedString::from(count.min(99).to_string())),
+                        )
+                    })
+                    .on_click(cx.listener(move |this, _, _, cx| this.inbox_menu_picked(&format!("filter:{value}"), cx)))
+                    .into_any_element()
+            })
+            .collect();
             div()
                 .w_full()
+                .flex()
+                .flex_wrap()
+                .gap(px(6.0))
                 .px(px(16.0))
-                .pt(px(8.0))
+                .pt(px(4.0))
                 .pb(px(12.0))
                 .border_b_1()
                 .border_color(Theme::border_default())
-                .child(
-                    crate::ui::Select::new("inbox-filter", Some(SharedString::from(self.inbox.filter)))
-                        .full_width()
-                        .height(48.0)
-                        .option("all", crate::i18n::tr("inbox.all"))
-                        .option("mention", crate::i18n::tr("inbox.mentions"))
-                        .option("friend", crate::i18n::tr("inbox.friendRequests"))
-                        .option("invite", crate::i18n::tr("inbox.communityInvites"))
-                        .option("app", crate::i18n::tr("inbox.appsBots"))
-                        .on_change(move |value, _, cx| {
-                            let action = format!("filter:{value}");
-                            view.update(cx, |this, cx| this.inbox_menu_picked(&action, cx));
-                        }),
-                )
+                .children(chips)
         });
         let source = if bookmarks {
             &self.inbox.bookmarks_rows
@@ -191,8 +301,7 @@ impl HomeView {
                     div()
                         .id(SharedString::from(format!("inbox-list-item-{}", row.id)))
                         .w_full()
-                        .border_b_1()
-                        .border_color(Theme::border_default())
+                        .pb(px(6.0))
                         .child(this.inbox_row(row, cx))
                         .into_any_element()
                 })
@@ -218,30 +327,46 @@ impl HomeView {
             body = body.child(
                 div()
                     .w_full()
-                    .py(px(40.0))
+                    .px(px(24.0))
+                    .py(px(36.0))
                     .flex()
                     .flex_col()
                     .items_center()
-                    .gap(px(8.0))
-                    .child(icon(
-                        if bookmarks {
-                            "icons/solar-bookmark-bold-duotone.svg"
-                        } else {
-                            "icons/solar-inbox-bold-duotone.svg"
-                        },
-                        32.0,
-                        Theme::text_muted(),
-                    ))
+                    .gap(px(10.0))
                     .child(
                         div()
-                            .text_size(px(12.0))
-                            .text_color(Theme::text_tertiary())
-                            .child(crate::i18n::tr(if bookmarks {
-                                "inbox.noBookmarks"
-                            } else {
-                                "inbox.allCaughtUp"
-                            })),
-                    ),
+                            .size(px(64.0))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .rounded_full()
+                            .bg(alpha(Theme::accent_primary(), 0.12))
+                            .border_1()
+                            .border_color(alpha(Theme::accent_primary(), 0.25))
+                            .child(icon(
+                                if bookmarks { "icons/solar-bookmark-bold-duotone.svg" } else { "icons/solar-check-circle-bold-duotone.svg" },
+                                30.0,
+                                Theme::accent_primary(),
+                            )),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(14.0))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(Theme::text_primary())
+                            .child(crate::i18n::tr(if bookmarks { "inbox.noBookmarks" } else { "inbox.allCaughtUp" })),
+                    )
+                    .when(!bookmarks, |state| {
+                        state.child(
+                            div()
+                                .max_w(px(260.0))
+                                .text_center()
+                                .text_size(px(12.0))
+                                .line_height(px(17.0))
+                                .text_color(Theme::text_tertiary())
+                                .child(local("emptyHint")),
+                        )
+                    }),
             );
         }
         if loading {
@@ -311,11 +436,11 @@ impl HomeView {
                 .child(
                     div()
                         .w_full()
-                        .rounded(px(12.0))
+                        .rounded(px(16.0))
                         .border_1()
                         .border_color(Theme::border_default())
                         .bg(Theme::surface_raised())
-                        .shadow_xl()
+                        .shadow_2xl()
                         .overflow_hidden()
                         .flex()
                         .flex_col()
@@ -414,7 +539,26 @@ impl HomeView {
         let id = item.id.clone();
         let menu_id = id.clone();
         let jump = item.clone();
-        let face = self.avatar_shaped(item.avatar.as_deref(), &item.title, 32.0, 14.0, Some(8.0), cx);
+        let (kind_icon, kind_color) = kind_style(item.kind);
+        let face = div()
+            .relative()
+            .flex_none()
+            .child(self.avatar_shaped(item.avatar.as_deref(), &item.title, 38.0, 15.0, Some(10.0), cx))
+            .child(
+                div()
+                    .absolute()
+                    .bottom(px(-3.0))
+                    .right(px(-3.0))
+                    .size(px(18.0))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .rounded_full()
+                    .bg(kind_color)
+                    .border_2()
+                    .border_color(Theme::surface_raised())
+                    .child(icon(kind_icon, 10.0, tw::white())),
+            );
         let when = crate::inbox::model::relative_time(item.created);
         let guild = item.raw["guild_name"].as_str().map(str::to_owned).or_else(|| {
             self.data().and_then(|d| {
@@ -480,20 +624,26 @@ impl HomeView {
                         d.child(div().text_color(Theme::text_secondary()).child(crate::i18n::tr(action)))
                     }),
             )
-            .when(!context.is_empty(), |d| {
-                d.child(
-                    div()
-                        .text_color(Theme::text_primary())
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .child(context),
-                )
-            })
             .child(
                 div()
-                    .mt(px(4.0))
+                    .mt(px(2.0))
+                    .flex()
+                    .items_center()
+                    .gap(px(6.0))
                     .text_size(px(11.0))
                     .text_color(Theme::text_muted())
-                    .child(when),
+                    .when(!context.is_empty(), |d| {
+                        d.child(
+                            div()
+                                .min_w_0()
+                                .truncate()
+                                .font_weight(FontWeight::MEDIUM)
+                                .text_color(Theme::text_secondary())
+                                .child(context),
+                        )
+                        .child(div().size(px(3.0)).flex_none().rounded_full().bg(Theme::text_muted()))
+                    })
+                    .child(div().flex_none().child(when)),
             );
         copy = copy.on_click(cx.listener(move |this, _, _, cx| {
             cx.stop_propagation();
@@ -503,15 +653,38 @@ impl HomeView {
             this.inbox_jump(jump.clone(), cx);
         }));
         let read = item.read;
+        let unread = !read && !bookmark;
         let mut row = div()
             .id(SharedString::from(format!("inbox-row-{id}")))
+            .relative()
             .w_full()
             .p(px(12.0))
+            .rounded(px(12.0))
+            .border_1()
+            .map(|row| {
+                if unread {
+                    row.bg(alpha(Theme::accent_primary(), 0.07)).border_color(alpha(Theme::accent_primary(), 0.22))
+                } else {
+                    row.border_color(gpui::rgba(0))
+                }
+            })
             .hover(|style| style.bg(Theme::interactive_hover()))
             .flex()
             .flex_col()
+            .when(unread, |row| {
+                row.child(
+                    div()
+                        .absolute()
+                        .top(px(12.0))
+                        .left(px(-1.0))
+                        .w(px(3.0))
+                        .h(px(22.0))
+                        .rounded_r(px(3.0))
+                        .bg(Theme::accent_primary()),
+                )
+            })
             .child(
-                div().flex().items_start().gap(px(10.0)).child(face).child(copy).child(
+                div().flex().items_start().gap(px(12.0)).child(face).child(copy).child(
                     div()
                         .id(SharedString::from(format!("inbox-item-actions-{id}")))
                         .relative()

@@ -462,6 +462,10 @@ impl HomeView {
                 }
             }
             if !replaying_history {
+                // NylMod: what arrives is remembered for a while, so a message deleted later can still be shown
+                if let GatewayEvent::MessageCreated(created) = &event {
+                    crate::nylmod::remember_created(&created.raw);
+                }
                 // The sidebar can update even while the open channel buffers history events.
                 if let GatewayEvent::MessageCreated(created) = &event {
                     let channel = &created.channel_id;
@@ -653,15 +657,26 @@ impl HomeView {
                 }
                 GatewayEvent::MessageDeleted(deleted) => {
                     changed |= self.inbox_delete_message(&deleted.message_id);
+                    let me = self.me_id();
+                    let mut kept = false;
                     if let Some(rows) = self.open_messages(&deleted.channel_id) {
-                        if rows.iter().any(|row| row.id == deleted.message_id) {
-                            rows.edit().retain(|row| row.id != deleted.message_id);
+                        if let Some(index) = rows.iter().position(|row| row.id == deleted.message_id) {
+                            // NylMod "show deleted messages": the row stays, marked as deleted
+                            let mut row = rows[index].clone();
+                            if crate::nylmod::keep_deleted(&mut row, me.as_deref()) {
+                                rows.edit()[index] = row;
+                                kept = true;
+                            } else {
+                                rows.edit().retain(|row| row.id != deleted.message_id);
+                            }
                             changed = true;
                         }
                         // replies to the deleted message keep their quote, marked as deleted (web useChatMessages)
-                        if rows.iter().any(|row| crate::chat::messages::quotes_message(row, &deleted.message_id)) {
+                        if !kept && rows.iter().any(|row| crate::chat::messages::quotes_message(row, &deleted.message_id)) {
                             changed |= crate::chat::messages::mark_quotes_deleted(rows.edit(), &deleted.message_id);
                         }
+                    } else {
+                        crate::nylmod::keep_remembered(&deleted.channel_id, &deleted.message_id, me.as_deref());
                     }
                 }
                 GatewayEvent::PresenceUpdate(update) => {
@@ -1217,6 +1232,11 @@ impl HomeView {
     }
     pub(crate) fn replay_pending_messages(&mut self, channel: &str, cx: &mut Context<Self>) {
         self.restore_local_interaction_messages(channel);
+        if crate::nylmod::has_deleted(channel) && self.open_scope().is_some_and(|(_, open)| open == channel) {
+            if let Some(rows) = self.open_rows_mut() {
+                crate::nylmod::restore_deleted(rows, channel);
+            }
+        }
         let pending = std::mem::take(&mut self.realtime.pending)
             .into_iter()
             .filter(|event| history_event_channel(event) == Some(channel))

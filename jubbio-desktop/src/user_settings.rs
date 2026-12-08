@@ -62,6 +62,7 @@ pub enum Tab {
     GameActivity,
     Overlay,
     Developer,
+    Mods,
     DeletedServers,
     WhatsNew,
 }
@@ -90,6 +91,7 @@ impl Tab {
             Tab::GameActivity => "game-activity",
             Tab::Overlay => "overlay",
             Tab::Developer => "developer",
+            Tab::Mods => "mods",
             Tab::DeletedServers => "deleted-servers",
             Tab::WhatsNew => "whats-new",
         }
@@ -117,6 +119,7 @@ impl Tab {
             Tab::GameActivity => ("icons/solar-gamepad-bold-duotone.svg", 16.0),
             Tab::Overlay => ("icons/solar-layers-bold-duotone.svg", 16.0),
             Tab::Developer => ("icons/solar-code-bold-duotone.svg", 16.0),
+            Tab::Mods => ("icons/solar-magic-stick-3-bold-duotone.svg", 16.0),
             Tab::DeletedServers => ("icons/solar-trash-bin-trash-bold-duotone.svg", 16.0),
             Tab::WhatsNew => ("icons/solar-stars-bold-duotone.svg", 16.0),
         }
@@ -139,12 +142,16 @@ impl Tab {
             Tab::GameActivity => ("settings.gameActivity", "settings.integrationsGroup"),
             Tab::Overlay => ("settings.overlayLabel", "settings.advancedGroup"),
             Tab::Developer => ("settings.advanced", "settings.advancedGroup"),
+            Tab::Mods => ("", "settings.advancedGroup"),
             Tab::DeletedServers => ("settings.deletedServers", "settings.dataManagementGroup"),
             Tab::WhatsNew => ("changelog.whatsNew", "settings.aboutGroup"),
         }
     }
 
     fn label(self) -> String {
+        if self == Tab::Mods {
+            return crate::nylmod::t("tab").to_owned();
+        }
         crate::i18n::tr(self.keys().0).to_owned()
     }
 
@@ -170,6 +177,7 @@ pub(crate) const TABS: &[Tab] = &[
     Tab::GameActivity,
     Tab::Overlay,
     Tab::Developer,
+    Tab::Mods,
     Tab::DeletedServers,
     Tab::WhatsNew,
 ];
@@ -1132,7 +1140,8 @@ impl HomeView {
 
 // ---------------------------------------------------------------------------
 // Appearance page (React AppearanceSettings) — theme / nav layout / font / density.
-// Custom accent color (Nexus) is out of scope here (Subscription worker owns Nexus gating).
+// The custom accent colour: synced to the account with Nexus, kept on this computer without it
+// (`theme::store_local_theme`).
 // ---------------------------------------------------------------------------
 
 impl HomeView {

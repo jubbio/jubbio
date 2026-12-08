@@ -134,6 +134,67 @@ fn library_folder(path: &str) -> Option<&str> {
     })
 }
 
+/// Linux: whether a running program may stand for the catalogued game. There is no version resource to read, so the
+/// names that many programs share (launchers, runtimes, crash handlers, Wine's own services) only count where the
+/// catalog's path rules find the game's folder, and a Wine program whose folder is known must sit where the rules say.
+#[cfg_attr(not(all(unix, not(target_os = "macos"))), allow(dead_code))]
+pub(super) fn approved_on_linux(name: &str, path: Option<&str>, windows: bool, verification: Option<&Value>) -> bool {
+    let lists = lists();
+    let name = name.to_lowercase();
+    let stem = name.strip_suffix(".exe").unwrap_or(&name);
+    let exe = format!("{stem}.exe");
+    if windows && (lists.blocked_names.contains(&name) || WINE_SERVICES.contains(&name.as_str())) {
+        return false;
+    }
+    let path = path.map(slashed).filter(|path| path.contains('/'));
+    let suffixes = verification
+        .filter(|value| !value.is_null())
+        .and_then(rules)
+        .and_then(|rules| rules.suffixes.map(|list| list.into_iter().map(slashed).collect::<Vec<_>>()));
+    let suffix_matches = match (&path, &suffixes) {
+        (Some(path), Some(list)) => list.iter().any(|suffix| path.ends_with(&format!("/{suffix}"))),
+        _ => false,
+    };
+    let ambiguous = lists.runtime_names.contains(&exe)
+        || lists.helper_names.contains(&exe)
+        || LINUX_RUNTIMES.contains(&stem)
+        || ["easyanticheat", "unitycrashhandler", "crashreportclient", "crashpad", "battleye"].iter().any(|helper| stem.contains(helper));
+    if ambiguous {
+        return suffix_matches;
+    }
+    // a Wine game keeps the Windows layout the rules were written for
+    if windows && path.is_some() && suffixes.is_some() {
+        return suffix_matches;
+    }
+    true
+}
+
+/// Programs Wine and Proton run for every game.
+const WINE_SERVICES: [&str; 16] = [
+    "winedevice.exe",
+    "plugplay.exe",
+    "rpcss.exe",
+    "start.exe",
+    "wineboot.exe",
+    "winemenubuilder.exe",
+    "rundll32.exe",
+    "iexplore.exe",
+    "mscorsvw.exe",
+    "steam.exe",
+    "steamwebhelper.exe",
+    "steamerrorreporter.exe",
+    "steamerrorreporter64.exe",
+    "wineconsole.exe",
+    "cmd.exe",
+    "regsvr32.exe",
+];
+
+/// Interpreters and toolkits that run many programs on Linux under one name.
+const LINUX_RUNTIMES: [&str; 18] = [
+    "java", "javaw", "python", "python2", "python3", "node", "electron", "dotnet", "mono", "mono-sgen", "bash", "sh",
+    "lua", "luajit", "ruby", "perl", "love", "jubbio",
+];
+
 pub(super) fn approved(facts: &Facts, process_name: &str, title: &str, verification: Option<&Value>) -> bool {
     if facts.path.is_empty() {
         return false;
@@ -193,6 +254,23 @@ mod tests {
         assert!(!approved(&facts(r"C:\Tools\hades.exe"), "hades.exe", "Hades", None));
         assert!(!approved(&facts(r"C:\Windows\System32\hades.exe"), "hades.exe", "Hades", None));
         assert!(!approved(&Facts::default(), "hades.exe", "Hades", None));
+    }
+
+    #[test]
+    fn linux_trusts_plain_names_but_not_shared_ones() {
+        assert!(approved_on_linux("factorio", Some("/home/me/Games/factorio/bin/x64/factorio"), false, None));
+        assert!(approved_on_linux("hades.exe", Some("Z:\\Games\\Hades\\hades.exe"), true, None));
+        assert!(!approved_on_linux("java", Some("/usr/bin/java"), false, None));
+        assert!(!approved_on_linux("launcher.exe", Some("C:\\Foo\\launcher.exe"), true, None));
+        assert!(!approved_on_linux("services.exe", Some("C:\\windows\\system32\\services.exe"), true, None));
+        assert!(!approved_on_linux("steam.exe", Some("C:\\Program Files (x86)\\Steam\\steam.exe"), true, None));
+        let rules = json!({"publishers": ["Foo"], "path_suffixes": ["Foo/launcher.exe"]});
+        assert!(approved_on_linux("launcher.exe", Some("C:\\Games\\Foo\\launcher.exe"), true, Some(&rules)));
+        assert!(!approved_on_linux("launcher.exe", Some("C:\\Games\\Bar\\launcher.exe"), true, Some(&rules)));
+        // the same rules cannot be checked against a native build's own layout
+        let rules = json!({"publishers": ["Foo"], "path_suffixes": ["Binaries/Win64/foo.exe"]});
+        assert!(approved_on_linux("foo", Some("/opt/foo/foo"), false, Some(&rules)));
+        assert!(!approved_on_linux("foo.exe", Some("C:\\Other\\foo.exe"), true, Some(&rules)));
     }
 
     #[test]

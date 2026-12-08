@@ -27,10 +27,63 @@ use std::sync::Mutex;
 
 static APPLIED: Mutex<Option<(String, Option<i32>, String, String, bool)>> = Mutex::new(None);
 
+/// The custom theme of an account without Nexus. The server refuses the custom colour fields for such accounts, so
+/// the theme is kept on this computer instead (`local-theme.json`, the same keys as `user.settings.appearance`).
+fn local_theme_path() -> Option<std::path::PathBuf> {
+    Some(crate::platform::prefs_dir()?.join("local-theme.json"))
+}
+
+static LOCAL_THEME: Mutex<Option<Option<serde_json::Value>>> = Mutex::new(None);
+
+/// The locally kept custom theme (`{"theme":"custom","accentColor":"210","colorMode":"dark","colorIntensity":"vivid"}`).
+pub fn local_theme() -> Option<serde_json::Value> {
+    let mut cached = LOCAL_THEME.lock().unwrap();
+    cached
+        .get_or_insert_with(|| {
+            local_theme_path()
+                .and_then(|path| std::fs::read(path).ok())
+                .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok())
+                .filter(|value| value["theme"].as_str() == Some("custom"))
+        })
+        .clone()
+}
+
+/// Keeps (or with `None` forgets) the custom theme on this computer.
+pub fn store_local_theme(accent: Option<&str>, mode: &str, intensity: &str, keep: bool) {
+    let value = keep.then(|| {
+        serde_json::json!({
+            "theme": "custom",
+            "accentColor": accent,
+            "colorMode": mode,
+            "colorIntensity": intensity,
+        })
+    });
+    if let Some(path) = local_theme_path() {
+        match &value {
+            Some(value) => {
+                if let Some(parent) = path.parent() {
+                    let _ = std::fs::create_dir_all(parent);
+                }
+                let _ = std::fs::write(&path, value.to_string());
+            }
+            None => {
+                let _ = std::fs::remove_file(&path);
+            }
+        }
+    }
+    *LOCAL_THEME.lock().unwrap() = Some(value);
+}
+
 /// Applies the appearance object the web keeps in `user.settings.appearance`.
 /// `is_light` is the OS appearance for `theme: "system"`.
+/// A theme of an enabled NylMod wins, then the custom theme kept on this computer, then the account's own.
 pub fn apply_settings(settings: &serde_json::Value, is_light: bool) {
-    let appearance = settings.pointer("/appearance");
+    if let Some(theme) = crate::nylmod::theme() {
+        apply(&theme.base, theme.hue, &theme.mode, &theme.intensity, is_light);
+        return;
+    }
+    let local = local_theme();
+    let appearance = local.as_ref().or_else(|| settings.pointer("/appearance"));
     let theme = appearance
         .and_then(|value| value.get("theme"))
         .and_then(serde_json::Value::as_str)

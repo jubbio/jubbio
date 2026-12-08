@@ -1,0 +1,101 @@
+name: Build the Debian / Linux Mint package
+
+# Builds Jubbio.deb without signing anything, for testing a change on Linux Mint, Ubuntu or Debian.
+# Built on Ubuntu 22.04, so it installs on Linux Mint 21.x and 22.x and on newer Ubuntu releases.
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - 'jubbio-desktop/**'
+      - '.github/workflows/build-deb.yml'
+
+concurrency:
+  group: build-deb-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  deb:
+    runs-on: ubuntu-22.04
+    defaults:
+      run:
+        working-directory: jubbio-desktop
+    env:
+      CC: clang-21
+      CXX: clang++-21
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@v2
+        with:
+          key: linux-deb
+          workspaces: jubbio-desktop
+
+      - name: Read the version
+        id: version
+        run: node tools/release-version.cjs
+
+      - name: Install the build libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential pkg-config cmake clang libclang-dev dpkg-dev imagemagick \
+            libssl-dev libdbus-1-dev libudev-dev \
+            libx11-dev libxcb1-dev libxcb-xkb-dev libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev \
+            libxext-dev libxrandr-dev libxdamage-dev libxfixes-dev libxcomposite-dev libxtst-dev libxt-dev libxdo-dev \
+            libgbm-dev libdrm-dev libvulkan-dev libfontconfig-dev libfreetype-dev \
+            libasound2-dev libpulse-dev libv4l-dev libva-dev \
+            libglib2.0-dev libgtk-3-dev libwebkit2gtk-4.1-dev
+
+      - name: Install clang 21 from apt.llvm.org
+        run: |
+          sudo install -d -m 0755 /etc/apt/keyrings
+          curl -fsSL https://apt.llvm.org/llvm-snapshot.gpg.key | sudo gpg --dearmor -o /etc/apt/keyrings/apt.llvm.org.gpg
+          echo "deb [signed-by=/etc/apt/keyrings/apt.llvm.org.gpg] https://apt.llvm.org/jammy/ llvm-toolchain-jammy-21 main" | sudo tee /etc/apt/sources.list.d/llvm-21.list
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends clang-21
+          clang++-21 --version
+
+      - name: Fetch cuda.h
+        run: |
+          mkdir -p "$RUNNER_TEMP/cuda"
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/cuda.tar.xz" https://developer.download.nvidia.com/compute/cuda/redist/cuda_cudart/linux-x86_64/cuda_cudart-linux-x86_64-12.6.77-archive.tar.xz
+          echo "f74689258a60fd9c5bdfa7679458527a55e22442691ba678dcfaeffbf4391ef9  $RUNNER_TEMP/cuda.tar.xz" | sha256sum -c -
+          tar -xJf "$RUNNER_TEMP/cuda.tar.xz" -C "$RUNNER_TEMP/cuda" --strip-components=1
+          echo "CUDA_HOME=$RUNNER_TEMP/cuda" >> "$GITHUB_ENV"
+
+      - name: Run the tests of the changed areas
+        run: cargo test --locked --bin Jubbio -- activity:: nylmod:: friends::status
+
+      - name: Build the app
+        run: cargo build --locked --release
+
+      - name: Build the .deb
+        run: bash tools/linux/build-deb.sh "${{ steps.version.outputs.version }}" release
+
+      - name: Check that the package installs
+        run: |
+          sudo apt-get install -y "./release/jubbio_${{ steps.version.outputs.version }}_amd64.deb"
+          test -x /usr/bin/Jubbio
+          dpkg -s jubbio | grep -E '^(Version|Depends):'
+          sudo apt-get remove -y jubbio
+
+      - name: Upload the package
+        uses: actions/upload-artifact@v4
+        with:
+          name: jubbio-deb
+          path: jubbio-desktop/release/jubbio_*.deb
+          if-no-files-found: error
+          retention-days: 14

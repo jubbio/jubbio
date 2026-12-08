@@ -21,39 +21,13 @@ if [[ -f LICENSE ]]; then
   install -Dm644 LICENSE "$payload/usr/share/doc/jubbio/LICENSE"
 fi
 
-mkdir -p "$work/debian"
-cat > "$work/debian/control" <<EOF
-Source: jubbio
-Section: net
-Priority: optional
-Maintainer: Jubbio <support@jubbio.com>
-
-Package: jubbio
-Architecture: any
-Description: Jubbio Desktop App
-EOF
-deb_deps="$(cd "$work" && dpkg-shlibdeps -O "$payload/usr/bin/Jubbio")"
-[[ "$deb_deps" == shlibs:Depends=?* ]] || { echo 'Missing Debian shared library dependencies' >&2; exit 1; }
-mkdir -p "$payload/DEBIAN"
-cat > "$payload/DEBIAN/control" <<EOF
-Package: jubbio
-Version: $version
-Architecture: amd64
-Section: net
-Priority: optional
-Maintainer: Jubbio <support@jubbio.com>
-Depends: ${deb_deps#shlibs:Depends=}
-Homepage: https://jubbio.com
-Description: Jubbio Desktop App
-EOF
-dpkg-deb --root-owner-group --build "$payload" "$out/Jubbio.deb"
+# The Debian/Ubuntu/Linux Mint package has its own script (also usable on its own after a local build).
+bash tools/linux/build-deb.sh "$version" "$out" target/release/Jubbio
+rm -f "$out/jubbio_${version}_amd64.deb"
 
 rpm_top="$work/rpm"
 rpmbuild -bb --target x86_64 --define "_topdir $rpm_top" \
   --define "jubbio_version $version" --define "jubbio_payload $payload" packaging/linux/jubbio.spec
 install -m644 "$rpm_top/RPMS/x86_64/jubbio-$version-1.x86_64.rpm" "$out/Jubbio.rpm"
 
-test "$(dpkg-deb -f "$out/Jubbio.deb" Package)" = jubbio
-test "$(dpkg-deb -f "$out/Jubbio.deb" Version)" = "$version"
-test "$(dpkg-deb -f "$out/Jubbio.deb" Architecture)" = amd64
 test "$(rpm -qp --qf '%{NAME} %{VERSION} %{ARCH}' "$out/Jubbio.rpm")" = "jubbio $version x86_64"

@@ -11,7 +11,7 @@ use crate::theme::{alpha, tw, Theme, ThemeKind};
 use crate::ui::icon;
 use gpui::{div, img, prelude::*, px, AnyElement, App, Context, FontWeight, ObjectFit, SharedString, Window};
 use model::elapsed_label;
-pub(crate) use model::Activity;
+pub(crate) use model::{is_playing, Activity};
 
 #[derive(IntoElement)]
 struct ElapsedActivity {

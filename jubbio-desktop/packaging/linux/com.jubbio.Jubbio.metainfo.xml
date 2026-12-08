@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>com.jubbio.Jubbio</id>
+  <name>Jubbio</name>
+  <summary>Talk with your communities and friends</summary>
+  <summary xml:lang="tr">Topluluklarınla ve arkadaşlarınla konuş</summary>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>AGPL-3.0-only</project_license>
+  <description>
+    <p>Servers, channels, direct messages, voice and video, screen sharing and watching together, in a native app drawn on the GPU.</p>
+    <p xml:lang="tr">Sunucular, kanallar, özel mesajlar, sesli ve görüntülü görüşme, ekran paylaşımı ve birlikte izleme; GPU ile çizilen yerel bir uygulamada.</p>
+  </description>
+  <launchable type="desktop-id">jubbio.desktop</launchable>
+  <url type="homepage">https://jubbio.com</url>
+  <categories>
+    <category>Network</category>
+    <category>InstantMessaging</category>
+    <category>Chat</category>
+  </categories>
+  <content_rating type="oars-1.1"/>
+</component>

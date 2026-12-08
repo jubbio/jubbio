@@ -15,11 +15,9 @@ impl Activity {
         }
         let rows = live["activities"].as_array()?;
         let named = |row: &&Value| row["name"].as_str().is_some_and(|name| !name.trim().is_empty());
-        let row = rows
-            .iter()
-            .filter(named)
-            .find(|row| row["type"] == "playing" || row["type"] == 0 || row["type"] == "0")
-            .or_else(|| rows.iter().find(named))?;
+        // Only a game is "playing": listening, watching, streaming and custom statuses used to be shown as one
+        // whenever no game was listed.
+        let row = rows.iter().filter(named).find(|row| is_playing(&row["type"]))?;
         // the gateway's numbers arrive as floats (`1796690658000.0`)
         let start = row["timestamps"]["start"]
             .as_i64()
@@ -34,6 +32,16 @@ impl Activity {
                 .map(str::to_owned),
             start,
         })
+    }
+}
+
+/// `type` of a game activity: 0 (also as `0.0` or "0") or "playing"; an activity without a type is a game too.
+pub(crate) fn is_playing(kind: &Value) -> bool {
+    match kind {
+        Value::Null => true,
+        Value::Number(number) => number.as_f64() == Some(0.0),
+        Value::String(text) => matches!(text.trim().to_ascii_lowercase().as_str(), "" | "0" | "playing" | "game"),
+        _ => false,
     }
 }
 
@@ -67,6 +75,15 @@ mod tests {
     fn a_float_start_still_starts_the_timer() {
         let live = json!({"status":"online","activities":[{"type":0.0,"name":"Game","timestamps":{"start":1800000000800.0}}]});
         assert_eq!(Activity::from_presence(&live).unwrap().start, Some(1800000000800));
+    }
+    #[test]
+    fn other_activities_are_not_shown_as_a_game() {
+        for kind in [json!("listening"), json!(2), json!(4), json!("custom"), json!("streaming")] {
+            let live = json!({"status":"online","activities":[{"type":kind,"name":"Spotify"}]});
+            assert!(Activity::from_presence(&live).is_none(), "{kind}");
+        }
+        let live = json!({"status":"online","activities":[{"name":"Game"}]});
+        assert_eq!(Activity::from_presence(&live).unwrap().name, "Game");
     }
     #[test]
     fn invisible_presence_never_exposes_an_activity() {

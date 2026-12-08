@@ -241,8 +241,16 @@ impl HomeView {
                 };
                 let color_mode = pointer("/appearance/colorMode").as_str().unwrap_or("dark").to_owned();
                 let color_intensity = pointer("/appearance/colorIntensity").as_str().unwrap_or("vivid").to_owned();
-                // React resets a custom theme when the Nexus subscription is gone.
-                let (theme, accent, color_mode, color_intensity) = if theme == "custom" && !self.has_nexus() {
+                // A custom theme kept on this computer (accounts without Nexus) is the one in use; React reset a
+                // custom theme of an account without Nexus to dark instead.
+                let (theme, accent, color_mode, color_intensity) = if let Some(local) = crate::theme::local_theme() {
+                    (
+                        "custom".to_owned(),
+                        local["accentColor"].as_str().filter(|hue| !hue.is_empty()).map(str::to_owned),
+                        local["colorMode"].as_str().unwrap_or("dark").to_owned(),
+                        local["colorIntensity"].as_str().unwrap_or("vivid").to_owned(),
+                    )
+                } else if theme == "custom" && !self.has_nexus() {
                     ("dark".to_owned(), None, "dark".to_owned(), "vivid".to_owned())
                 } else {
                     (theme, accent, color_mode, color_intensity)
@@ -331,19 +339,30 @@ impl HomeView {
                 if d.message_density != d.original.message_density {
                     patch.message_density = Some(d.message_density.clone());
                 }
-                if d.accent_color != d.original.accent_color {
-                    patch.accent_color = Patch::Set(d.accent_color.clone());
-                }
-                if d.color_mode != d.original.color_mode {
-                    patch.color_mode = Some(d.color_mode.clone());
-                }
-                if d.color_intensity != d.original.color_intensity {
-                    patch.color_intensity = Some(d.color_intensity.clone());
-                }
-                // React sends only the changed fields: the picker already reset accent / mode / intensity in the
-                // draft for a standard theme, and the server refuses those fields for accounts without Nexus.
-                if d.theme != d.original.theme {
-                    patch.theme = Some(d.theme.clone());
+                if !self.has_nexus() {
+                    // Without Nexus the server refuses the custom colour fields: the custom theme is kept on this
+                    // computer, and only a standard theme goes to the account.
+                    let custom = d.theme == "custom";
+                    crate::theme::store_local_theme(d.accent_color.as_deref(), &d.color_mode, &d.color_intensity, custom);
+                    if !custom && (d.theme != d.original.theme || d.original.theme == "custom") {
+                        patch.theme = Some(d.theme.clone());
+                    }
+                } else {
+                    crate::theme::store_local_theme(None, "dark", "vivid", false);
+                    if d.accent_color != d.original.accent_color {
+                        patch.accent_color = Patch::Set(d.accent_color.clone());
+                    }
+                    if d.color_mode != d.original.color_mode {
+                        patch.color_mode = Some(d.color_mode.clone());
+                    }
+                    if d.color_intensity != d.original.color_intensity {
+                        patch.color_intensity = Some(d.color_intensity.clone());
+                    }
+                    // React sends only the changed fields: the picker already reset accent / mode / intensity in the
+                    // draft for a standard theme.
+                    if d.theme != d.original.theme {
+                        patch.theme = Some(d.theme.clone());
+                    }
                 }
                 self.settings_persist_appearance(session, patch, cx);
             }
@@ -406,6 +425,7 @@ impl HomeView {
             Tab::Overlay => self.settings_overlay_page(cx),
             Tab::DeletedServers => self.settings_deleted_page(cx),
             Tab::WhatsNew => self.settings_whats_new_page(cx),
+            Tab::Mods => self.settings_mods_page(cx),
             Tab::Subscription => self.settings_subscription_page(_window, cx),
         }
     }

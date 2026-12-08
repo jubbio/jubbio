@@ -58,10 +58,9 @@ impl HomeView {
 
     pub(super) fn theme_group(&mut self, cx: &mut Context<Self>) -> AnyElement {
         let selected = self.settings.as_ref().unwrap().appearance.theme.clone();
-        let has_nexus = self.has_nexus();
         let dark_v2 = [rgb(0x0b1220), rgb(0x070c18), rgb(0xe2e8f0)];
         let light = [rgb(0xf8fafc), rgb(0xe2e8f0), rgb(0x0f172a)];
-        let mut choices = vec![
+        let choices = vec![
             Choice::new("dark", t("appearance.themeDark"), ChoiceArt::Swatch { base: rgb(0x1c1d21), panel: rgb(0x141518), ink: rgb(0xffffff) })
                 .desc(t("appearance.themeDarkDesc")),
             Choice::new("dark_v2", t("appearance.themeDarkV2"), ChoiceArt::Swatch { base: dark_v2[0], panel: dark_v2[1], ink: dark_v2[2] })
@@ -70,13 +69,10 @@ impl HomeView {
                 .desc(t("appearance.themeLightDesc")),
             Choice::new("system", t("appearance.themeSystem"), ChoiceArt::Split { left: dark_v2, right: light })
                 .desc(t("appearance.themeSystemDesc")),
+            // Without Nexus the custom theme is kept on this computer (`theme::store_local_theme`).
+            Choice::new("custom", t("appearance.customColor"), ChoiceArt::Swatch { base: rgb(0x111827), panel: Theme::accent_primary(), ink: rgb(0xffffff) })
+                .desc(t("appearance.customColorDesc")),
         ];
-        if has_nexus {
-            choices.push(
-                Choice::new("custom", t("appearance.customColor"), ChoiceArt::Swatch { base: rgb(0x111827), panel: Theme::accent_primary(), ink: rgb(0xffffff) })
-                    .desc(t("appearance.customColorDesc")),
-            );
-        }
         self.choice_group(
             "theme",
             choices,

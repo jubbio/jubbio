@@ -50,6 +50,11 @@ installing it.
 - **Notifications.** Native desktop notifications with real message previews.
 - **Localization.** The interface is translated into many languages and shares its strings with
   the web app.
+- **Mod Menu (NylMod).** Settings → Advanced → Mod Menu loads `.nmd` mod files that switch on client
+  features and themes. The built-in mod keeps messages others delete visible, marked as deleted.
+  The format is described in [`jubbio-desktop/assets/mods/README.md`](jubbio-desktop/assets/mods/README.md).
+- **Custom theme without Nexus.** The custom accent colour works for every account; without Nexus it
+  is kept on this computer.
 
 ## Repository layout
 
@@ -87,6 +92,20 @@ cargo run --release
 
 The first build compiles WebRTC and the GPU backends and takes a while. Later builds are
 incremental.
+
+### Linux Mint, Ubuntu and Debian (`.deb`)
+
+One script installs the build tools (clang 21 from apt.llvm.org when needed), builds the app and
+packages it as `release/jubbio_<version>_amd64.deb`; `--install` also installs it with apt:
+
+```sh
+cd jubbio-desktop
+bash tools/linux/mint-build.sh --install
+```
+
+With an existing `cargo build --release`, `bash tools/linux/build-deb.sh <version>` only packages it.
+The [`build-deb.yml`](.github/workflows/build-deb.yml) workflow builds the same package on Ubuntu
+22.04 (installs on Linux Mint 21.x and 22.x) and uploads it as the `jubbio-deb` artifact.
 
 To work on the interface without building the whole application, run the component gallery:
 

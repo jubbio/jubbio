@@ -1,0 +1,11 @@
+{
+  "nylmod": 1,
+  "id": "nyl.show-deleted-messages",
+  "name": "Silinen Mesajları Göster",
+  "version": "1.0.0",
+  "author": "NylMod",
+  "description": "Başkalarının sildiği mesajlar sohbetten kaybolmaz; kırmızı bir çizgi ve \"Silindi\" etiketiyle yerinde kalır. Yalnızca bu bilgisayarda, uygulama açıkken görülen mesajlar için geçerlidir.",
+  "features": {
+    "show_deleted_messages": true
+  }
+}

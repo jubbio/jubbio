@@ -4,7 +4,7 @@
 pub(super) use windows::Inspector;
 
 /// The names of the running processes.
-#[cfg(not(windows))]
+#[cfg(target_os = "macos")]
 pub(super) fn names() -> Result<Vec<String>, ()> {
     let mut command = std::process::Command::new("ps");
     command.args(["-eo", "comm"]);
@@ -18,10 +18,160 @@ pub(super) fn names() -> Result<Vec<String>, ()> {
         .map(|line| {
             let line = line.trim();
             // macOS prints the whole path
-            if cfg!(target_os = "macos") { line.rsplit('/').next().unwrap_or(line) } else { line }.to_owned()
+            line.rsplit('/').next().unwrap_or(line).to_owned()
         })
         .filter(|name| !name.is_empty())
         .collect())
+}
+
+#[cfg(all(unix, not(target_os = "macos")))]
+pub(super) use linux::snapshot;
+
+/// Linux reads `/proc` itself. `ps -eo comm` cut every name to 15 bytes (`rocketleague.exe` became
+/// `rocketleague.ex`), named Wine and Proton games after their loader and listed the processes of
+/// every account and the kernel's own threads, so the wrong games were matched and real ones missed.
+#[cfg(all(unix, not(target_os = "macos")))]
+mod linux {
+    use std::os::unix::fs::MetadataExt;
+    use std::path::Path;
+
+    #[derive(Clone, Debug, PartialEq)]
+    pub(in super::super) struct Process {
+        pub pid: u32,
+        /// Lower case file name of the program: `hades.exe` for a Wine game, `factorio` for a native one.
+        pub name: String,
+        /// The program's path as the process knows it (a Windows path for a Wine game), when readable.
+        pub path: Option<String>,
+        /// Started by Wine or Proton.
+        pub windows: bool,
+    }
+
+    /// Loaders and helpers of Wine and Proton: the program they run is in the command line.
+    const WINE_LOADERS: [&str; 6] = ["wine", "wine64", "wine-preloader", "wine64-preloader", "wineloader", "wine64-loader"];
+
+    pub(in super::super) fn snapshot() -> Result<Vec<Process>, ()> {
+        let me = std::fs::metadata("/proc/self").map_err(|_| ())?.uid();
+        let own_pid = std::process::id();
+        let mut processes = Vec::new();
+        for entry in std::fs::read_dir("/proc").map_err(|_| ())?.flatten() {
+            let Some(pid) = entry.file_name().to_str().and_then(|name| name.parse::<u32>().ok()) else { continue };
+            if pid == own_pid {
+                continue;
+            }
+            let dir = entry.path();
+            // only this account's programs are played by this account
+            if entry.metadata().map(|meta| meta.uid()).ok() != Some(me) {
+                continue;
+            }
+            if let Some(process) = read(pid, &dir) {
+                processes.push(process);
+            }
+        }
+        Ok(processes)
+    }
+
+    fn read(pid: u32, dir: &Path) -> Option<Process> {
+        let cmdline = std::fs::read(dir.join("cmdline")).ok()?;
+        // kernel threads and zombies have no command line
+        if cmdline.iter().all(|byte| *byte == 0) {
+            return None;
+        }
+        let args: Vec<String> = cmdline
+            .split(|byte| *byte == 0)
+            .filter(|part| !part.is_empty())
+            .map(|part| String::from_utf8_lossy(part).into_owned())
+            .collect();
+        let exe = std::fs::read_link(dir.join("exe")).ok().map(|path| {
+            // a program that was replaced while running reads as "/path (deleted)"
+            path.to_string_lossy().trim_end_matches(" (deleted)").to_owned()
+        });
+        let comm = std::fs::read_to_string(dir.join("comm")).ok().map(|text| text.trim().to_owned());
+        identify(pid, exe.as_deref(), &args, comm.as_deref())
+    }
+
+    /// What a process is, from its executable, its arguments and its (shortened) `comm` name.
+    pub(super) fn identify(pid: u32, exe: Option<&str>, args: &[String], comm: Option<&str>) -> Option<Process> {
+        let exe_name = exe.map(file_name).filter(|name| !name.is_empty());
+        let loader = exe_name.as_deref().is_some_and(|name| WINE_LOADERS.contains(&name));
+        let argv0 = args.first().map(String::as_str).unwrap_or_default();
+        let windows_program = |arg: &str| {
+            let lower = arg.to_lowercase();
+            lower.ends_with(".exe") || lower.contains(":\\")
+        };
+        // Wine: `argv[0]` is the Windows path of the program ("C:\Games\Foo\foo.exe"); a loader that
+        // still has its own name first carries the program in the next argument.
+        let windows_path = if windows_program(argv0) {
+            Some(argv0)
+        } else if loader {
+            args.iter().skip(1).map(String::as_str).find(|arg| windows_program(arg))
+        } else {
+            None
+        };
+        if let Some(path) = windows_path {
+            let name = file_name(path);
+            if name.is_empty() {
+                return None;
+            }
+            return Some(Process { pid, name, path: Some(path.to_owned()), windows: true });
+        }
+        if loader {
+            // wineserver and friends
+            return None;
+        }
+        let name = exe_name
+            .or_else(|| (!argv0.is_empty()).then(|| file_name(argv0)))
+            .or_else(|| comm.map(str::to_lowercase))
+            .filter(|name| !name.is_empty())?;
+        Some(Process { pid, name, path: exe.map(str::to_owned), windows: false })
+    }
+
+    /// Lower case last part of a Unix or Windows path.
+    fn file_name(path: &str) -> String {
+        path.rsplit(['/', '\\']).next().unwrap_or(path).trim().to_lowercase()
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        fn args(list: &[&str]) -> Vec<String> {
+            list.iter().map(|arg| arg.to_string()).collect()
+        }
+
+        #[test]
+        fn wine_and_proton_games_are_named_after_their_program_not_the_loader() {
+            let game = identify(
+                7,
+                Some("/home/me/.steam/steam/steamapps/common/Proton 9.0/files/bin/wine64-preloader"),
+                &args(&["Z:\\home\\me\\Games\\RocketLeague\\Binaries\\Win64\\RocketLeague.exe", "-nomovie"]),
+                Some("RocketLeague.ex"),
+            )
+            .unwrap();
+            assert_eq!(game.name, "rocketleague.exe");
+            assert!(game.windows);
+            assert!(game.path.unwrap().ends_with("RocketLeague.exe"));
+
+            let loaded = identify(8, Some("/usr/bin/wine64"), &args(&["wine64", "C:\\Foo\\foo.exe"]), None).unwrap();
+            assert_eq!(loaded.name, "foo.exe");
+            assert_eq!(identify(9, Some("/usr/bin/wineserver"), &args(&["/usr/bin/wineserver"]), None).unwrap().name, "wineserver");
+            assert!(identify(10, Some("/usr/bin/wine64-preloader"), &args(&["wine64-preloader"]), None).is_none());
+        }
+
+        #[test]
+        fn native_programs_keep_their_whole_name() {
+            let game = identify(
+                11,
+                Some("/home/me/Games/Factorio/bin/x64/factorio-headless-server"),
+                &args(&["./factorio-headless-server"]),
+                Some("factorio-headle"),
+            )
+            .unwrap();
+            assert_eq!(game.name, "factorio-headless-server");
+            assert!(!game.windows);
+            // without a readable executable the command line still has the whole name
+            assert_eq!(identify(12, None, &args(&["/opt/game/averylonggamename"]), Some("averylonggamena")).unwrap().name, "averylonggamename");
+        }
+    }
 }
 
 #[cfg(windows)]

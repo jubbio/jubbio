@@ -29,12 +29,10 @@ pub(crate) fn status_line(
                 && activity["type"] != 4
                 && activity["type"] != "custom"
         };
-        if let Some(activity) = activities.and_then(|rows| {
-            rows.iter()
-                .filter(usable)
-                .find(|row| row["type"] == 0 || row["type"] == "playing")
-                .or_else(|| rows.iter().find(usable))
-        }) {
+        // "Playing …" only for a game: other activities are not games
+        if let Some(activity) =
+            activities.and_then(|rows| rows.iter().filter(usable).find(|row| crate::activity::is_playing(&row["type"])))
+        {
             let name = activity["name"].as_str().unwrap();
             return StatusLine {
                 text: crate::i18n::format("member.playing", &[("name", &(name).to_string())]),

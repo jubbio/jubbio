@@ -78,6 +78,7 @@ mod media;
 mod menus;
 mod navigation;
 mod nexus;
+mod nylmod;
 mod os;
 mod panes;
 mod platform;
