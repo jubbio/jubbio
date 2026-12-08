@@ -219,7 +219,7 @@ dependencies = [
 
 [[package]]
 name = "jubbio-updater"
-version = "4.1.4"
+version = "4.1.5"
 dependencies = [
  "base64",
  "embed-resource",
