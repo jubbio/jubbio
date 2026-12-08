@@ -4394,7 +4394,7 @@ dependencies = [
 
 [[package]]
 name = "jubbio-gpui"
-version = "4.1.5"
+version = "4.1.6"
 dependencies = [
  "aes-gcm",
  "async-channel 2.5.0",
