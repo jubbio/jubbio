@@ -2817,6 +2817,7 @@ impl HomeView {
         let voice_layer = (!moderation_blocked).then(|| self.voice_layer(cx)).flatten();
         let call_layer = (!moderation_blocked).then(|| self.dm_call_layer(cx)).flatten();
         let oauth_layer = (!moderation_blocked).then(|| self.store_oauth_dialog(window, cx)).flatten();
+        let update_dialog = self.updater_dialog(cx);
         self.set_toasts_active(window.is_window_active(), cx);
         #[cfg(windows)]
         {
@@ -2851,7 +2852,8 @@ impl HomeView {
             .text_color(Theme::text_primary())
             .children(voice_layer)
             .children(call_layer)
-            .children(oauth_layer);
+            .children(oauth_layer)
+            .children(update_dialog);
         let message = |text: SharedString| {
             div()
                 .flex()

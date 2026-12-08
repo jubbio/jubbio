@@ -4,6 +4,10 @@
 (() => {
   'use strict'
   const config = window.__JB_CONFIG
+  // the per-session secret stays in this closure: native drops any call without it (the app frame cannot read it)
+  const secret = config.k
+  delete config.k
+  delete window.__JB_CONFIG
   const MAX_RPC_BYTES = 64 * 1024
   const APP_METHODS = [
     'context.get', 'rooms.list', 'rooms.create', 'rooms.join', 'rooms.leave', 'rooms.close', 'rooms.delete',
@@ -22,7 +26,7 @@
     'ROOM_EXPIRED', 'ROOM_FULL', 'ROOM_BUSY', 'STORAGE_LIMIT_EXCEEDED', 'TIMEOUT', 'DISPOSED',
   ]
   const trace = (...args) => post({ t: 'trace', text: args.join(' ') })
-  const post = (message) => window.ipc.postMessage(JSON.stringify(message))
+  const post = (message) => window.ipc.postMessage(JSON.stringify({ ...message, k: secret }))
 
   // ---- protocol.ts: isBridgeRequest -------------------------------------------------------------------------
   const isRecord = (value) =>

@@ -210,7 +210,7 @@ impl HomeView {
                             .line_height(px(16.0))
                             .text_color(palette.tertiary())
                             .child(crate::chat::text::pre_line(self, cx, "settings-profile-preview-bio", &crate::server_settings::decode_entities(&bio),
-                                crate::chat::text::Style { size: 12.0, color: palette.tertiary(), link_color: Some(palette.link), ..crate::chat::text::Style::body() }, 16.0)),
+                                crate::chat::text::Style { size: 12.0, color: palette.tertiary(), link_color: Some(palette.link), flat_headers: true, ..crate::chat::text::Style::body() }, 16.0)),
                     )
             }))
             .child(

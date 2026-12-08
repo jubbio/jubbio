@@ -553,7 +553,7 @@ impl HomeView {
             let bio_palette = palette.at(0.6);
             let long = bio.lines().count() > 3 || bio.chars().count() > 150;
             let shown_max = if bio_expanded { 176.0 } else { 60.0 };
-            let body = crate::chat::text::pre_line(self, cx, "user-popover-bio", bio, crate::chat::text::Style { size: 12.0, color: bio_palette.soft_body(), link_color: Some(bio_palette.link), link_hover: Some(bio_palette.link_hover), ..crate::chat::text::Style::body() }, 19.5);
+            let body = crate::chat::text::pre_line(self, cx, "user-popover-bio", bio, crate::chat::text::Style { size: 12.0, color: bio_palette.soft_body(), link_color: Some(bio_palette.link), link_hover: Some(bio_palette.link_hover), flat_headers: true, ..crate::chat::text::Style::body() }, 19.5);
             div()
                 .px(px(16.0))
                 .py(px(12.0))

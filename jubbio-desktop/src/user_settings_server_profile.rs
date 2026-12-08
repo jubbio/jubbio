@@ -949,7 +949,7 @@ impl HomeView {
                     cx,
                     "server-profile-preview-bio",
                     &crate::server_settings::decode_entities(&bio),
-                    crate::chat::text::Style { size: 12.0, color: Theme::text_tertiary(), ..crate::chat::text::Style::body() },
+                    crate::chat::text::Style { size: 12.0, color: Theme::text_tertiary(), flat_headers: true, ..crate::chat::text::Style::body() },
                     16.0,
                 )),
             )

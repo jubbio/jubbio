@@ -1,11 +1,11 @@
 //! The update screen of the start-up check (`splash.html` / `splash-renderer.js`) and the header's update key
 //! (`ElectronUpdateButton`).
-use super::Status;
+use super::{Asked, Status};
 use crate::home::HomeView;
 use crate::theme::{alpha, tw, Theme};
 use crate::ui::icon;
 use gpui::{div, point, prelude::*, px, AnyElement, BoxShadow, Context, FontWeight, SharedString};
-use jubbio_ui::SegmentedProgress;
+use jubbio_ui::{Dialog, DialogButton, SegmentedProgress};
 use std::sync::atomic::Ordering;
 
 /// "98/214 MB (%45,6)"
@@ -59,6 +59,128 @@ impl HomeView {
             })
             .child(label);
         Some(if busy { key.into_any_element() } else { key.cursor_pointer().hover(move |s| s.bg(alpha(fg, 0.3))).on_click(cx.listener(|this, _, _, cx| this.updater_click(cx))).into_any_element() })
+    }
+
+    /// The tray's "check for updates", in the middle of the window.
+    pub(crate) fn updater_dialog(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let tr = crate::i18n::tr;
+        let (status, version) = match self.updater.dialog.as_ref()? {
+            Asked::Live => (self.updater.status.clone(), self.updater.release.as_ref().map(|release| release.version.clone())),
+            Asked::Look(status, version) => (status.clone(), version.clone()),
+        };
+        let accent = Theme::accent_primary();
+        let (title, glyph, tone) = match &status {
+            Status::Idle | Status::Checking => (tr("updater.checking"), "icons/solar-refresh-bold-duotone.svg", accent),
+            Status::NotAvailable => (tr("updater.upToDate"), "icons/solar-check-circle-bold-duotone.svg", accent),
+            Status::Available => (tr("app.updateAvailable"), "icons/solar-download-bold-duotone.svg", accent),
+            Status::Downloading => (tr("updater.downloading"), "icons/solar-download-bold-duotone.svg", accent),
+            Status::Downloaded => (tr("updater.downloaded"), "icons/solar-check-circle-bold-duotone.svg", accent),
+            Status::Installing => (tr("updater.installing"), "icons/solar-refresh-bold-duotone.svg", accent),
+            Status::Error(_) => (tr("updater.error"), "icons/solar-danger-circle-bold-duotone.svg", tw::red_400()),
+        };
+        let installed = env!("CARGO_PKG_VERSION");
+        let detail = match &status {
+            Status::Error(message) => message.clone(),
+            Status::Available | Status::Downloading | Status::Downloaded | Status::Installing => match &version {
+                Some(version) => format!("{} {installed} → {version}", tr("apps.version")),
+                None => String::new(),
+            },
+            _ => format!("{} {installed}", tr("apps.version")),
+        };
+        let (done, total) = (self.updater.progress.transferred.load(Ordering::Relaxed), self.updater.progress.total.load(Ordering::Relaxed));
+        let progress = match &status {
+            Status::Checking => Some((None, None)),
+            Status::Downloading if total > 0 => Some((Some(done as f32 / total as f32), Some(progress_text(done, total)))),
+            Status::Downloading => Some((None, None)),
+            _ => None,
+        };
+
+        let home = cx.entity();
+        let close = move |cx: &mut gpui::App| {
+            home.update(cx, |this, cx| {
+                this.updater.dialog = None;
+                cx.notify();
+            })
+        };
+        let action = match &status {
+            Status::Downloaded => Some(tr("app.restart")),
+            Status::Error(_) => Some(tr("common.retry")),
+            _ => None,
+        };
+        let dismiss = close.clone();
+        let mut buttons = div().w_full().mt(px(24.0)).flex().gap(px(12.0)).child(
+            DialogButton::new("update-dialog-close", tr("common.close")).on_click(move |_, _, cx| dismiss(cx)),
+        );
+        if let Some(label) = action {
+            let home = cx.entity();
+            let failed = matches!(status, Status::Error(_));
+            buttons = buttons.child(DialogButton::new("update-dialog-action", label).primary().on_click(move |_, _, cx| {
+                home.update(cx, |this, cx| {
+                    if failed {
+                        this.updater_check_by_user(cx);
+                    } else {
+                        this.updater_click(cx);
+                    }
+                })
+            }));
+        }
+
+        let body = div()
+            .w_full()
+            .p(px(24.0))
+            .flex()
+            .flex_col()
+            .items_center()
+            .child(
+                div()
+                    .size(px(64.0))
+                    .rounded_full()
+                    .bg(alpha(tone, 0.14))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .child(icon(glyph, 32.0, tone)),
+            )
+            .child(
+                div()
+                    .mt(px(16.0))
+                    .w_full()
+                    .text_center()
+                    .text_size(px(18.0))
+                    .line_height(px(24.0))
+                    .font(crate::theme::inter(FontWeight::SEMIBOLD))
+                    .text_color(Theme::text_primary())
+                    // the title has no trailing ellipsis: the progress bar says it is working
+                    .child(title.trim_end_matches("...").trim_end_matches('…')),
+            )
+            .when(!detail.is_empty(), |body| {
+                body.child(
+                    div()
+                        .mt(px(6.0))
+                        .w_full()
+                        .text_center()
+                        .text_size(px(13.0))
+                        .line_height(px(19.0))
+                        .text_color(Theme::text_tertiary())
+                        .child(SharedString::from(detail)),
+                )
+            })
+            .when_some(progress, |body, (fraction, text)| {
+                body.child(div().mt(px(20.0)).w_full().flex().justify_center().child(SegmentedProgress::new(fraction)))
+                    .when_some(text, |body, text| {
+                        body.child(div().mt(px(8.0)).text_size(px(12.0)).text_color(Theme::text_muted()).child(SharedString::from(text)))
+                    })
+            })
+            .child(buttons);
+
+        Some(
+            Dialog::new("update-dialog")
+                .priority(240)
+                .max_width(380.0)
+                .on_dismiss(move |_, cx| close(cx))
+                .child(body)
+                .into_any_element(),
+        )
     }
 
     /// The start-up screen: what the check is doing, the progress, "Tekrar Dene" / "Atla" after an error.

@@ -177,6 +177,7 @@ impl HomeView {
                     color: palette.soft_body(),
                     link_color: Some(palette.link),
                     link_hover: Some(palette.link_hover),
+                    flat_headers: true,
                     ..crate::chat::text::Style::body()
                 },
                 20.0,

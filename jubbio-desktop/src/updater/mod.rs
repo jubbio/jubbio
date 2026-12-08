@@ -38,6 +38,13 @@ pub enum Status {
     Error(String),
 }
 
+/// What the update dialog follows: the updater itself, or a look at the feed that installs nothing
+/// (development, MSIX) with the answer it got.
+pub(crate) enum Asked {
+    Live,
+    Look(Status, Option<String>),
+}
+
 #[derive(Default)]
 pub struct Progress {
     transferred: AtomicU64,
@@ -53,15 +60,15 @@ pub struct Updater {
     pub gate: bool,
     started: bool,
     last_check: Option<Instant>,
-    /// The tray asked for this check: say what came of it.
-    by_user: bool,
+    /// The dialog the tray's "check for updates" opens.
+    pub(crate) dialog: Option<Asked>,
     task: Option<gpui::Task<()>>,
     ticker: Option<gpui::Task<()>>,
 }
 
 impl Default for Updater {
     fn default() -> Self {
-        Self { status: Status::Idle, release: None, progress: Arc::default(), downloaded: None, gate: false, started: false, last_check: None, by_user: false, task: None, ticker: None }
+        Self { status: Status::Idle, release: None, progress: Arc::default(), downloaded: None, gate: false, started: false, last_check: None, dialog: None, task: None, ticker: None }
     }
 }
 
@@ -358,12 +365,8 @@ impl HomeView {
                     Ok(None) => {
                         this.updater.status = Status::NotAvailable;
                         this.updater.gate = false;
-                        if std::mem::take(&mut this.updater.by_user) {
-                            this.toast(crate::auth::ToastKind::Info, crate::i18n::tr("updater.upToDate"), "", cx);
-                        }
                     }
                     Ok(Some(release)) => {
-                        this.updater.by_user = false;
                         this.updater.release = Some(release);
                         this.updater.status = Status::Available;
                         if self_updating() {
@@ -375,9 +378,6 @@ impl HomeView {
                     }
                     Err(message) => {
                         eprintln!("updater: the check failed: {message}");
-                        if std::mem::take(&mut this.updater.by_user) {
-                            this.toast(crate::auth::ToastKind::Error, crate::i18n::tr("updater.error"), "", cx);
-                        }
                         this.updater.status = Status::Error(message);
                         // an unreachable feed does not hold the app back: it opens after two seconds
                         if this.updater.gate {
@@ -399,17 +399,38 @@ impl HomeView {
         cx.notify();
     }
 
-    /// The tray's "check for updates": the check, with a word about what it found (an update itself shows in the header).
-    /// An installation the updater leaves alone (MSIX, a development build) is sent to the website.
+    /// The tray's "check for updates": a dialog that follows the check. A build that cannot replace
+    /// itself (development, MSIX) only looks the feed up and installs nothing.
     pub(crate) fn updater_check_by_user(&mut self, cx: &mut Context<Self>) {
-        if !enabled() {
-            crate::platform::open_url("https://jubbio.com");
-            return;
+        if enabled() {
+            self.updater.dialog = Some(Asked::Live);
+            if matches!(self.updater.status, Status::Idle | Status::NotAvailable | Status::Error(_)) {
+                self.updater_check(cx);
+            }
+        } else {
+            self.updater_check_only(cx);
         }
-        if matches!(self.updater.status, Status::Idle | Status::NotAvailable | Status::Error(_)) {
-            self.updater.by_user = true;
-            self.updater_check(cx);
-        }
+        cx.notify();
+    }
+
+    fn updater_check_only(&mut self, cx: &mut Context<Self>) {
+        self.updater.dialog = Some(Asked::Look(Status::Checking, None));
+        let (base, current) = (feed::base(), env!("CARGO_PKG_VERSION").to_owned());
+        let work = cx.background_spawn(async move { fetch_release(&base, &current) });
+        self.updater.task = Some(cx.spawn(async move |this, cx| {
+            let result = work.await;
+            let _ = this.update(cx, |this, cx| {
+                // closed meanwhile: the answer has nowhere to go
+                if this.updater.dialog.is_some() {
+                    this.updater.dialog = Some(match result {
+                        Ok(None) => Asked::Look(Status::NotAvailable, None),
+                        Ok(Some(release)) => Asked::Look(Status::Available, Some(release.version)),
+                        Err(message) => Asked::Look(Status::Error(message), None),
+                    });
+                    cx.notify();
+                }
+            });
+        }));
     }
 
     /// `download-update` (the real one starts by itself after a check, like `autoDownload: true`).

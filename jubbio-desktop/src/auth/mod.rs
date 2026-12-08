@@ -475,7 +475,10 @@ impl HomeView {
         cx: &mut Context<Self>,
     ) {
         let name = if display_name.is_empty() { &username } else { &display_name };
-        let content: String = message.content.replace(['\n', '\r'], " ").chars().take(140).collect();
+        let mut content: String = message.content.replace(['\n', '\r'], " ").chars().take(140).collect();
+        if content.trim().is_empty() || content.starts_with("https://tenor.com") {
+            content = crate::chat::messages::notification_labels(message);
+        }
         if let Some(data) = self.data() {
             let history_title = server_name.as_ref().map_or_else(|| name.clone(), |server| format!("{server} · {name}"));
             crate::os::notifications::message_history(data.me.id, &message.id, &target, &history_title, &content);
@@ -491,7 +494,7 @@ impl HomeView {
                 if home.realtime.generation != generation {
                     return gpui::div().into_any_element();
                 }
-                home.message_preview_body(&message, cx)
+                home.notification_preview_body(&message, cx)
             }).unwrap_or_else(|_| gpui::div().into_any_element())
         };
         let avatar = avatar_url.as_deref().and_then(|url| self.images.get(url, 36, cx));

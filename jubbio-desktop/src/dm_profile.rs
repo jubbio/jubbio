@@ -1176,7 +1176,7 @@ impl HomeView {
         let shown_max = if expanded { LINE_HEIGHT * 9.0 } else { LINE_HEIGHT * COLLAPSED_LINES };
         // The bio body: the markdown/link/emoji flow wrapped in a flex-wrap row, clipped to the
         // line-multiple height.
-        let body = crate::chat::text::pre_line(self, cx, "dm-profile-bio", bio, crate::chat::text::Style { size: 13.0, color: palette.soft_body(), link_color: Some(palette.link), link_hover: Some(palette.link_hover), ..crate::chat::text::Style::body() }, LINE_HEIGHT);
+        let body = crate::chat::text::pre_line(self, cx, "dm-profile-bio", bio, crate::chat::text::Style { size: 13.0, color: palette.soft_body(), link_color: Some(palette.link), link_hover: Some(palette.link_hover), flat_headers: true, ..crate::chat::text::Style::body() }, LINE_HEIGHT);
         let bio_box = div()
             .relative()
             .max_h(px(shown_max))

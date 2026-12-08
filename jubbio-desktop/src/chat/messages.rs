@@ -352,6 +352,43 @@ fn is_visual_media(content_type: &str) -> bool {
     content_type.starts_with("image/") || content_type.starts_with("video/")
 }
 
+/// "Görsel, Dosya": what a notification says in place of what the message carries.
+pub(crate) fn notification_labels(message: &Message) -> String {
+    use crate::i18n::tr;
+    let attachments: Vec<crate::app_api::Attachment> = if message.attachments.is_empty() {
+        message.forwarded_from.as_ref()
+            .and_then(|forward| forward.get("attachments"))
+            .and_then(|attachments| serde_json::from_value(attachments.clone()).ok())
+            .unwrap_or_default()
+    } else {
+        message.attachments.clone()
+    };
+    let mut labels: Vec<&str> = attachments.iter().map(|attachment| {
+        let kind = attachment.content_type.as_str();
+        if kind == "image/gif" { "GIF" }
+        else if kind.starts_with("image/") { tr("soundboard.image") }
+        else if kind.starts_with("video/") { "Video" }
+        else if kind.starts_with("audio/") { tr("socialRoom.audio") }
+        else { tr("chat.file") }
+    }).collect();
+    if is_tenor_gif_url(message.content.trim()) {
+        labels.push("GIF");
+    }
+    if message.poll.as_ref().is_some_and(|poll| !poll.is_null()) {
+        labels.push(tr("search.poll"));
+    }
+    labels.dedup();
+    if labels.is_empty() && message.content.trim().is_empty() {
+        // a bot's embed-only message: its title or description
+        let embed = message.embeds.as_array().and_then(|embeds| embeds.first());
+        return embed
+            .and_then(|embed| embed["title"].as_str().or_else(|| embed["description"].as_str()))
+            .unwrap_or_default()
+            .to_owned();
+    }
+    labels.join(", ")
+}
+
 /// React `MessageEmbed` accent color: `#rrggbb` from the embed `color` int, else indigo `#6366f1`.
 fn embed_accent(color: Option<i64>) -> gpui::Rgba {
     match color {
@@ -2310,6 +2347,24 @@ impl HomeView {
         } else {
             self.message_body(message, cx).into_any_element()
         }
+    }
+
+    /// The body of a notification card: the text with its markdown, and a word for each
+    /// attachment, GIF or poll instead of the thing itself.
+    pub(crate) fn notification_preview_body(&mut self, message: &Message, cx: &mut Context<Self>) -> AnyElement {
+        if super::message_policy::system_message(message) {
+            return self.system_message_row(message, false, cx);
+        }
+        let content = message.content.trim();
+        let mentions: Mentions = text::mentions_of(&message.mentions);
+        let labels = notification_labels(message);
+        let shown = if is_tenor_gif_url(content) { "" } else { content };
+        let base = text::Style { size: 13.0, flat_headers: true, ..text::Style::body() };
+        let words = text::render_with(self, cx, &format!("notification:{}", message.id), shown, &mentions, base);
+        div().flex().flex_col().min_w_0().w_full().text_size(px(13.0)).line_height(px(18.0))
+            .when(!words.is_empty(), |body| body.child(div().w_full().flex().flex_wrap().items_center().children(words)))
+            .when(!labels.is_empty(), |body| body.child(div().text_color(Theme::text_tertiary()).child(labels)))
+            .into_any_element()
     }
 
     /// Everything under the author line: the text, attachments, embeds, poll, components, expiry notice and the

@@ -1296,7 +1296,7 @@ impl HomeView {
         let expanded = self.profile_modal.as_ref().is_some_and(|s| s.bio_expanded);
         let lines = bio.lines().count() + bio.chars().count() / 50;
         let long = lines > 3 || bio.chars().count() > 150;
-        let body = crate::chat::text::pre_line(self, cx, "pm-bio", bio, crate::chat::text::Style { size: 13.0, color: palette.soft_body(), link_color: Some(palette.link), link_hover: Some(palette.link_hover), ..crate::chat::text::Style::body() }, LINE_HEIGHT);
+        let body = crate::chat::text::pre_line(self, cx, "pm-bio", bio, crate::chat::text::Style { size: 13.0, color: palette.soft_body(), link_color: Some(palette.link), link_hover: Some(palette.link_hover), flat_headers: true, ..crate::chat::text::Style::body() }, LINE_HEIGHT);
         // Expanded text flows naturally into the modal's outer scrollport.
         let bio_box = div()
             .w_full()

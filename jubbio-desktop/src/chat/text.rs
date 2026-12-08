@@ -32,6 +32,8 @@ pub struct Style {
     /// Per-surface link tones (profile themes); the chat defaults to blue-400/blue-300.
     pub link_color: Option<Rgba>,
     pub link_hover: Option<Rgba>,
+    /// `#` headings stay bold but keep the base size (bios, notifications).
+    pub flat_headers: bool,
 }
 
 impl Style {
@@ -49,6 +51,7 @@ impl Style {
             link: false,
             link_color: None,
             link_hover: None,
+            flat_headers: false,
         }
     }
 }
@@ -1032,7 +1035,11 @@ impl Flow<'_, '_> {
                         2 => (18.0, 700, 8.0, 4.0),
                         _ => (16.0, 600, 6.0, 2.0),
                     };
-                    self.block(content, Style { size, weight, ..style }, top, bottom);
+                    if style.flat_headers {
+                        self.block(content, Style { weight: 700, ..style }, 0.0, 0.0);
+                    } else {
+                        self.block(content, Style { size, weight, ..style }, top, bottom);
+                    }
                 }
                 Token::Subtext(content) => self.block(
                     content,

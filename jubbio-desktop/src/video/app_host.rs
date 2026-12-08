@@ -5,7 +5,7 @@
 //! Windows hosts the view in an owned popup next to the video player (same host thread, own slot); macOS embeds it in
 //! the window and Linux (X11) lays a GTK window over it. Wayland has no app host: the channel keeps its placeholder.
 use serde_json::{json, Value};
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::Mutex;
 
 /// What the host page reports.
@@ -26,7 +26,18 @@ pub(crate) enum Event {
 }
 
 static EVENTS: Mutex<VecDeque<Event>> = Mutex::new(VecDeque::new());
-static PAGES: Mutex<Option<HashMap<u64, String>>> = Mutex::new(None);
+/// What the host page of a session is served from.
+struct Page {
+    /// The inline config (JSON, already escaped for a script).
+    config: String,
+    /// Per-session secret the host page puts on every call: the app's own frame can reach `window.ipc` on some
+    /// platforms (WebKitGTK reports the top-level URL for it), so the sender URL alone cannot prove who called.
+    secret: String,
+}
+
+static PAGES: Mutex<Option<HashMap<u64, Page>>> = Mutex::new(None);
+/// Sessions whose first rejected call was already logged (no log flooding by a misbehaving frame).
+static REJECTED: Mutex<Option<HashSet<u64>>> = Mutex::new(None);
 
 pub(crate) fn trace_enabled() -> bool {
     std::env::var_os("JUBBIO_TRACE_APP").is_some()
@@ -52,26 +63,114 @@ pub(crate) fn drain() -> Vec<Event> {
     EVENTS.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).drain(..).collect()
 }
 
-/// Registers what the host page of `session` shows (the page is served from this registry).
+/// 256 random bits as hex (needs no escaping inside the page).
+fn new_secret() -> String {
+    use rand::RngCore;
+    let mut bytes = [0u8; 32];
+    rand::thread_rng().fill_bytes(&mut bytes);
+    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
+/// Registers what the host page of `session` shows (the page is served from this registry). Every registration gets a
+/// fresh secret.
 pub(crate) fn register(session: u64, entry_url: &str, title: &str, context: &Value) {
-    let config = json!({ "entryUrl": entry_url, "context": context, "title": title, "trace": trace_enabled() });
+    let secret = new_secret();
+    let config = json!({ "entryUrl": entry_url, "context": context, "title": title, "trace": trace_enabled(), "k": secret });
     // `<` never appears raw inside the inline script
     let json = config.to_string().replace('<', "\\u003c").replace('\u{2028}', "\\u2028").replace('\u{2029}', "\\u2029");
     PAGES
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
         .get_or_insert_with(HashMap::new)
-        .insert(session, json);
+        .insert(session, Page { config: json, secret });
+    if let Some(rejected) = REJECTED.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).as_mut() {
+        rejected.remove(&session);
+    }
 }
 
 pub(crate) fn unregister(session: u64) {
     if let Some(pages) = PAGES.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).as_mut() {
         pages.remove(&session);
     }
+    if let Some(rejected) = REJECTED.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).as_mut() {
+        rejected.remove(&session);
+    }
+}
+
+/// Equality without an early exit on the first differing byte.
+fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
+    if a.len() != b.len() {
+        return false;
+    }
+    a.iter().zip(b).fold(0u8, |diff, (x, y)| diff | (x ^ y)) == 0
+}
+
+/// Logs the first rejected call of a session only.
+fn reject(session: u64, why: &str) {
+    let first = REJECTED
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .get_or_insert_with(HashSet::new)
+        .insert(session);
+    if first {
+        note(format!("dropped a call to session {session}: {why} (further ones are not logged)"));
+    }
+}
+
+/// The bridge methods of the web's `APP_METHODS`.
+const METHODS: [&str; 16] = [
+    "context.get", "rooms.list", "rooms.create", "rooms.join", "rooms.leave", "rooms.close", "rooms.delete",
+    "rooms.command", "documents.get", "documents.update", "jobs.list", "jobs.create", "jobs.delete",
+    "notifications.send", "voice.join", "voice.leave",
+];
+
+/// A call id as the host page makes them: `r` and digits.
+fn valid_id(id: &str) -> bool {
+    id.len() > 1 && id.len() <= 24 && id.starts_with('r') && id[1..].bytes().all(|byte| byte.is_ascii_digit())
+}
+
+/// Turns the body of a call into an event: only a known shape from a sender that knows the session secret passes.
+fn parse_call(session: u64, secret: &str, body: &str) -> Result<Option<Event>, &'static str> {
+    let message: Value = serde_json::from_str(body).map_err(|_| "not JSON")?;
+    if !message["k"].as_str().is_some_and(|given| constant_time_eq(given.as_bytes(), secret.as_bytes())) {
+        return Err("wrong secret");
+    }
+    let id = || message["id"].as_str().filter(|id| valid_id(id)).map(str::to_owned).ok_or("bad id");
+    Ok(match message["t"].as_str().ok_or("no kind")? {
+        "rpc" => {
+            let method = message["method"].as_str().filter(|method| METHODS.contains(method)).ok_or("unknown method")?;
+            if !message["params"].is_object() {
+                return Err("params is not an object");
+            }
+            Some(Event::Rpc { session, id: id()?, method: method.to_owned(), params: message["params"].clone() })
+        }
+        "abort" => Some(Event::Abort { session, id: id()? }),
+        "loaded" => Some(Event::Loaded(session)),
+        "attached" => Some(Event::Attached(session)),
+        // diagnostics only: nothing the app can reach should fill the log
+        "trace" => trace_enabled().then(|| Event::Trace(message["text"].as_str().unwrap_or_default().chars().take(512).collect())),
+        _ => return Err("unknown kind"),
+    })
+}
+
+/// Handles a call that came from the host page URL: checks the secret and the shape, then queues the event.
+fn accept(session: u64, body: &str) {
+    let secret = PAGES
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .as_ref()
+        .and_then(|pages| pages.get(&session))
+        .map(|page| page.secret.clone());
+    let Some(secret) = secret else { return reject(session, "no such session") };
+    match parse_call(session, &secret, body) {
+        Ok(Some(event)) => emit(event),
+        Ok(None) => {}
+        Err(why) => reject(session, why),
+    }
 }
 
 fn page_html(session: u64) -> Option<String> {
-    let config = PAGES.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).as_ref()?.get(&session)?.clone();
+    let config = PAGES.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).as_ref()?.get(&session)?.config.clone();
     Some(format!(
         "<!doctype html><html><head><meta charset=\"utf-8\"><meta name=\"referrer\" content=\"no-referrer\">\
          <style>html,body{{margin:0;height:100%;background:transparent;overflow:hidden}}\
@@ -93,7 +192,7 @@ pub(crate) use imp::{close, eval, finish_frame, park, place, reply, reply_void};
 
 #[cfg(windows)]
 mod imp {
-    use super::{emit, note, page_html, trace, Event};
+    use super::{accept, note, page_html, trace};
     use crate::video::{
         bounds, create_popup, destroy_popup, move_popup, sync_popup, Cmd, Corners, Frame, Hwnd, CUTS,
     };
@@ -346,20 +445,7 @@ mod imp {
                     note(format!("ignored a call from {}", request.uri()));
                     return;
                 }
-                let Ok(message) = serde_json::from_str::<Value>(request.body()) else { return };
-                match message["t"].as_str() {
-                    Some("rpc") => emit(Event::Rpc {
-                        session,
-                        id: message["id"].as_str().unwrap_or_default().to_owned(),
-                        method: message["method"].as_str().unwrap_or_default().to_owned(),
-                        params: message["params"].clone(),
-                    }),
-                    Some("abort") => emit(Event::Abort { session, id: message["id"].as_str().unwrap_or_default().to_owned() }),
-                    Some("loaded") => emit(Event::Loaded(session)),
-                    Some("attached") => emit(Event::Attached(session)),
-                    Some("trace") => emit(Event::Trace(message["text"].as_str().unwrap_or_default().to_owned())),
-                    _ => {}
-                }
+                accept(session, request.body());
             })
             .with_url(&url(session))
             .build_as_child(&Hwnd(popup));
@@ -404,7 +490,7 @@ pub(crate) use other::AppCmd;
 
 #[cfg(not(windows))]
 mod other {
-    use super::{emit, note, page_html, trace, Event};
+    use super::{accept, note, page_html, trace};
     use crate::video::{bounds, Frame};
     use gpui::{Bounds, Pixels, Window};
     use serde_json::Value;
@@ -485,20 +571,7 @@ mod other {
                     note(format!("ignored a call from {}", request.uri()));
                     return;
                 }
-                let Ok(message) = serde_json::from_str::<Value>(request.body()) else { return };
-                match message["t"].as_str() {
-                    Some("rpc") => emit(Event::Rpc {
-                        session,
-                        id: message["id"].as_str().unwrap_or_default().to_owned(),
-                        method: message["method"].as_str().unwrap_or_default().to_owned(),
-                        params: message["params"].clone(),
-                    }),
-                    Some("abort") => emit(Event::Abort { session, id: message["id"].as_str().unwrap_or_default().to_owned() }),
-                    Some("loaded") => emit(Event::Loaded(session)),
-                    Some("attached") => emit(Event::Attached(session)),
-                    Some("trace") => emit(Event::Trace(message["text"].as_str().unwrap_or_default().to_owned())),
-                    _ => {}
-                }
+                accept(session, request.body());
             })
             .with_url(&url(session))
     }
@@ -776,5 +849,31 @@ pub(crate) mod linux {
                 note(format!("the view could not be built: {error}"));
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn compares_secrets() {
+        assert!(constant_time_eq(b"abc", b"abc"));
+        assert!(!constant_time_eq(b"abc", b"abd"));
+        assert!(!constant_time_eq(b"abc", b"ab"));
+    }
+
+    #[test]
+    fn validates_calls() {
+        let call = |body: &str| parse_call(1, "s3", body);
+        assert!(matches!(call(r#"{"k":"s3","t":"rpc","id":"r12","method":"rooms.list","params":{}}"#), Ok(Some(Event::Rpc { .. }))));
+        assert!(call(r#"{"t":"loaded"}"#).is_err());
+        assert!(call(r#"{"k":"x","t":"loaded"}"#).is_err());
+        assert!(matches!(call(r#"{"k":"s3","t":"loaded"}"#), Ok(Some(Event::Loaded(1)))));
+        assert!(call(r#"{"k":"s3","t":"rpc","id":"x1","method":"rooms.list","params":{}}"#).is_err());
+        assert!(call(r#"{"k":"s3","t":"rpc","id":"r1","method":"nope","params":{}}"#).is_err());
+        assert!(call(r#"{"k":"s3","t":"rpc","id":"r1","method":"rooms.list","params":[]}"#).is_err());
+        assert!(call(r#"{"k":"s3","t":"abort","id":"r1234567890123456789012345"}"#).is_err());
+        assert!(call(r#"{"k":"s3","t":"zzz"}"#).is_err());
     }
 }
