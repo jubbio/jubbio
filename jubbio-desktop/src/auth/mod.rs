@@ -463,7 +463,7 @@ impl HomeView {
         self.auth.toast_host.get_or_insert_with(|| cx.new(|_| jubbio_ui::ToastHost::new())).clone()
     }
 
-    /// Focused messages use the in-app banner. Background messages use the desktop notification window.
+    /// Messages use the same desktop notification window in foreground and background.
     pub(crate) fn message_banner(
         &mut self,
         message: &crate::app_api::Message,
@@ -498,51 +498,27 @@ impl HomeView {
             }).unwrap_or_else(|_| gpui::div().into_any_element())
         };
         let avatar = avatar_url.as_deref().and_then(|url| self.images.get(url, 36, cx));
-        if !self.auth.window_active {
-            let name = if display_name.is_empty() { username } else { display_name };
-            let channel_name = target.0.as_deref()
-                .and_then(|guild| self.known_channels(guild))
-                .and_then(|groups| groups.into_iter().flat_map(|group| group.channels)
-                    .find(|channel| channel.id == target.1))
-                .map(|channel| channel.name);
-            let context = match (channel_name, server_name) {
-                (Some(channel), Some(server)) => format!("#{channel} · {server}"),
-                (Some(channel), None) => format!("#{channel}"),
-                (None, Some(server)) => server,
-                (None, None) => crate::i18n::tr(if target.0.is_some() {
-                    "inbox.community"
-                } else {
-                    "inbox.directMessage"
-                }).to_owned(),
-            };
-            self.desktop_notification(
-                jubbio_ui::DesktopNotification::new(name, content, context).avatar_opt(avatar).preview(preview),
-                Some(target),
-                cx,
-            );
-            return;
-        }
-        let host = self.toast_host(cx);
-        host.update(cx, |host, cx| {
-            host.push_card(
-                move |cx| {
-                    let mut banner = jubbio_ui::MessageNotificationToast::new(display_name.clone(), username.clone(), content.clone())
-                        .avatar_opt(avatar.clone()).preview(preview(cx));
-                    if let Some(server) = &server_name {
-                        banner = banner.server_name(server.clone());
-                    }
-                    banner.into_any_element()
-                },
-                Some(std::rc::Rc::new(move |window: &mut gpui::Window, cx: &mut gpui::App| {
-                    let _ = window;
-                    let (guild, channel) = target.clone();
-                    crate::os::notifications::request_open((guild, channel));
-                    cx.refresh_windows();
-                })),
-                Some(Duration::from_secs(4)),
-                cx,
-            );
-        });
+        let name = if display_name.is_empty() { username } else { display_name };
+        let channel_name = target.0.as_deref()
+            .and_then(|guild| self.known_channels(guild))
+            .and_then(|groups| groups.into_iter().flat_map(|group| group.channels)
+                .find(|channel| channel.id == target.1))
+            .map(|channel| channel.name);
+        let context = match (channel_name, server_name) {
+            (Some(channel), Some(server)) => format!("#{channel} · {server}"),
+            (Some(channel), None) => format!("#{channel}"),
+            (None, Some(server)) => server,
+            (None, None) => crate::i18n::tr(if target.0.is_some() {
+                "inbox.community"
+            } else {
+                "inbox.directMessage"
+            }).to_owned(),
+        };
+        self.desktop_notification(
+            jubbio_ui::DesktopNotification::new(name, content, context).avatar_opt(avatar).preview(preview),
+            Some(target),
+            cx,
+        );
     }
 
     pub(crate) fn desktop_notification(

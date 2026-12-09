@@ -1385,7 +1385,21 @@ impl HomeView {
             );
 
             // --- Push-to-talk settings ----------------------------------------
-                gpui::IntoElement::into_any_element(noise)
+                let agc = self.settings_toggle_row(
+                    "voice-auto-gain",
+                    "icons/solar-soundwave-bold-duotone.svg",
+                    trs("voice.autoGainControl"),
+                    trs("voice.autoGainControlDesc"),
+                    prefs.auto_gain,
+                    false,
+                    |this, cx| {
+                        if let Some(state) = this.settings.as_mut() { state.voice.prefs.auto_gain = !state.voice.prefs.auto_gain; }
+                        this.settings_recompute_dirty();
+                        cx.notify();
+                    },
+                    cx,
+                );
+                gpui::IntoElement::into_any_element(div().flex().flex_col().gap(px(8.0)).child(agc).child(noise))
             });
             block.wrap(body)
         };

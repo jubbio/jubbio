@@ -12,6 +12,9 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+#[path = "voice_activity_gate.rs"]
+mod voice_activity_gate;
+
 use cxx::type_id;
 use cxx::ExternType;
 use std::any::Any;
@@ -94,6 +97,7 @@ pub mod ffi {
         fn new_microphone_denoiser() -> Box<MicrophoneDenoiser>;
         fn process_microphone_frame(self: &mut MicrophoneDenoiser, pcm: &mut [i16]);
         fn note_unsupported_microphone_frame();
+        fn process_microphone_activity(self: &mut MicrophoneDenoiser, pcm: &mut [i16]);
 
         fn on_data(
             self: &AudioSinkWrapper,
@@ -131,14 +135,27 @@ fn note_unsupported_microphone_frame() {
 }
 
 struct MicrophoneDenoiser {
+    gate: voice_activity_gate::VoiceActivityGate,
     state: Box<nnnoiseless::DenoiseState<'static>>,
 }
 
 fn new_microphone_denoiser() -> Box<MicrophoneDenoiser> {
-    Box::new(MicrophoneDenoiser { state: nnnoiseless::DenoiseState::new() })
+    Box::new(MicrophoneDenoiser {
+        gate: voice_activity_gate::VoiceActivityGate::new(),
+        state: nnnoiseless::DenoiseState::new(),
+    })
 }
 
+// One coherent settings snapshot for the capture thread; no locks or per-frame allocations.
+static MICROPHONE_ACTIVITY: AtomicU64 = AtomicU64::new(0);
+pub fn configure_microphone_activity(enabled: bool, threshold: f32) {
+    MICROPHONE_ACTIVITY.store(u64::from(threshold.to_bits()) | ((enabled as u64) << 32), Relaxed);
+}
 impl MicrophoneDenoiser {
+    fn process_microphone_activity(&mut self, pcm: &mut [i16]) {
+        let config = MICROPHONE_ACTIVITY.load(Relaxed);
+        self.gate.process(pcm, config >> 32 != 0, f32::from_bits(config as u32));
+    }
     fn process_microphone_frame(&mut self, pcm: &mut [i16]) {
         let Ok(pcm) = <&mut [i16; nnnoiseless::DenoiseState::FRAME_SIZE]>::try_from(pcm) else {
             return;

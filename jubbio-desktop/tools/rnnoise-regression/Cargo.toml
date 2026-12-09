@@ -1,0 +1,12 @@
+[package]
+name = "jubbio-rnnoise-regression"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+# Run the actual DSP without linking the desktop UI or the native WebRTC SDK.
+[workspace]
+
+[dev-dependencies]
+baseline = { package = "nnnoiseless", version = "=0.5.2", default-features = false }
+fixed = { package = "nnnoiseless", path = "../../vendor/nnnoiseless" }

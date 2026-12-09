@@ -102,6 +102,13 @@ pub enum RoomError {
     Request { reason: proto::request_response::Reason, message: String },
 }
 
+impl RoomError {
+    /// A classified HTTP authentication rejection, never an arbitrary error string.
+    pub fn is_authentication_error(&self) -> bool {
+        matches!(self, Self::Engine(error) if crate::rtc_engine::auth_failure_reason(error).is_some())
+    }
+}
+
 #[derive(Clone, Debug)]
 #[non_exhaustive]
 pub enum RoomEvent {

@@ -61,7 +61,7 @@ async fn room_audio_sender() {
     let (room, _events) = connect("JUBBIO_TEST_PUBLISH_TOKEN").await;
     let mic = LocalAudioTrack::create_audio_track("microphone", source);
     mic.mute();
-    assert!(publish_microphone(&room, &mic).await);
+    assert!(publish_microphone(&room, Some(&mic), 64_000).await);
     if let Some(audio) = &audio {
         use livekit::rtc_engine::lk_runtime::LkRuntime;
         use livekit::webrtc::peer_connection_factory::native::PeerConnectionFactoryExt;
@@ -118,7 +118,7 @@ async fn room_audio_receiver() {
     // A real conversation also creates an incoming audio channel on the publisher.
     let return_source = NativeAudioSource::new(AudioSourceOptions::default(), 48000, 1, 100);
     let return_track = LocalAudioTrack::create_audio_track("peer-microphone", RtcAudioSource::Native(return_source));
-    assert!(publish_microphone(&room, &return_track).await);
+    assert!(publish_microphone(&room, Some(&return_track), 64_000).await);
     tokio::time::timeout(Duration::from_secs(25), async {
         let track = loop {
             if let RoomEvent::TrackSubscribed {

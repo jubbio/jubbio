@@ -1296,8 +1296,8 @@ fn leave_disconnect_reason(err: &EngineError) -> Option<DisconnectReason> {
 /// masking a transient server error (e.g. a 503 from a saturated node), which IS
 /// retryable. A resume that hits a raw 401 simply escalates to a full reconnect,
 /// whose connect path runs `validate()` and surfaces the authoritative status.
-fn auth_failure_reason(err: &EngineError) -> Option<DisconnectReason> {
-    if let EngineError::Signal(SignalError::Client(status, _)) = err {
+pub(crate) fn auth_failure_reason(err: &EngineError) -> Option<DisconnectReason> {
+    if let EngineError::Signal(SignalError::Client(status, _) | SignalError::Handshake { status }) = err {
         if matches!(status.as_u16(), 401 | 403) {
             return Some(DisconnectReason::JoinFailure);
         }
@@ -1308,6 +1308,16 @@ fn auth_failure_reason(err: &EngineError) -> Option<DisconnectReason> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn authentication_handshake_rejections_are_not_transport_failures() {
+        for status in [401, 403] {
+            let error = EngineError::Signal(SignalError::Handshake { status: status.to_string().parse().unwrap() });
+            assert_eq!(auth_failure_reason(&error), Some(DisconnectReason::JoinFailure));
+        }
+        let error = EngineError::Signal(SignalError::Handshake { status: "503".parse().unwrap() });
+        assert_eq!(auth_failure_reason(&error), None);
+    }
 
     #[test]
     fn leave_disconnect_reason_returns_some_only_for_disconnect_action() {

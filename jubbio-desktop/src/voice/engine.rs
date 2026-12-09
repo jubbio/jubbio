@@ -17,6 +17,19 @@ use std::{
 };
 use tokio::sync::{mpsc, watch};
 
+mod connect_policy;
+mod device_selection;
+mod audio_policy;
+
+pub(super) fn connection_timeout() -> Duration {
+    let options = RoomOptions::default();
+    connect_policy::budget(options.connect_timeout, options.join_retries)
+}
+
+pub(super) fn retry_initial_auth(rejected: bool, already_retried: &mut bool) -> bool {
+    connect_policy::retry_initial_auth(rejected, already_retried)
+}
+
 #[cfg(test)]
 mod capture_start;
 #[cfg(test)]
@@ -183,6 +196,7 @@ pub struct Snapshot {
     pub error: Option<&'static str>,
     pub remote_disconnect: bool,
     pub disconnect: Disconnect,
+    pub authentication_failed: bool,
 }
 pub enum Command {
     Preview(bool),
@@ -193,7 +207,8 @@ pub enum Command {
     InputMode { push_to_talk: bool },
     Devices { input: String, output: String },
     /// `input_volume` is the 0–200 % slider: a gain applied to the microphone before any processing.
-    Processing { noise_suppression: bool, input_volume: f32 },
+    Processing { noise_suppression: bool, input_volume: f32, auto_gain: bool, input_sensitivity: f32 },
+    AudioBitrate(u64),
     Sources,
     /// A local camera capture that is shown but never published (`Some`), or stopped (`None`).
     PreviewCamera { source: Option<Source>, picker: bool },
@@ -230,9 +245,12 @@ pub struct Config {
     pub input_device: String,
     pub output_device: String,
     pub noise_suppression: bool,
+    pub auto_gain: bool,
+    pub input_sensitivity: f32,
     pub input_volume: f32,
     pub push_to_talk: bool,
     pub ptt_active: bool,
+    pub audio_bitrate: Option<u64>,
 }
 pub struct Engine {
     tx: Option<mpsc::UnboundedSender<Command>>,
@@ -352,7 +370,7 @@ async fn publish_desktop_audio(room: &Room) -> Option<ScreenAudio> {
     let (chunks, received) = super::desktop_audio::channel();
     let capture = tokio::task::spawn_blocking(move || super::desktop_audio::DesktopAudio::start(chunks)).await.ok()??;
     let source = NativeAudioSource::new(
-        AudioSourceOptions { echo_cancellation: false, noise_suppression: false, auto_gain_control: false },
+        AudioSourceOptions { echo_cancellation: true, noise_suppression: false, auto_gain_control: false },
         super::desktop_audio::SAMPLE_RATE,
         super::desktop_audio::CHANNELS,
         10, // One pacing block for devices that deliver several 10 ms chunks at once.
@@ -739,6 +757,43 @@ fn describe_candidate(candidate: &livekit::webrtc::stats::dictionaries::IceCandi
 }
 
 
+fn prepare_microphone(config: &mut Config, state: &watch::Sender<Snapshot>) -> Option<(PlatformAudio, LocalAudioTrack)> {
+    let audio = match PlatformAudio::new() {
+        Ok(audio) => audio,
+        Err(error) => {
+            crate::diagnostics::record(&format!("voice: audio unavailable; staying in room: {error}"));
+            config.muted = true;
+            state.send_modify(|s| { s.error = Some("voice.deviceApplyFailed"); s.forced_mute = true; });
+            return None;
+        }
+    };
+    let _ = audio.stop_recording();
+    if let Err(error) = apply_devices(&audio, &config.input_device, &config.output_device) {
+        crate::diagnostics::record(&format!("voice: device selection failed; staying in room muted: {error}"));
+        config.muted = true;
+        state.send_modify(|s| s.error = Some("voice.deviceApplyFailed"));
+    }
+    let mic = LocalAudioTrack::create_audio_track("microphone", audio.rtc_source());
+    mic.mute();
+    Some((audio, mic))
+}
+
+fn metadata_microphone_bitrate(room: &Room) -> Option<u64> {
+    let metadata: serde_json::Value = serde_json::from_str(&room.local_participant().metadata()).unwrap_or_default();
+    crate::wire::uint(&metadata["max_bitrate"]).filter(|value| *value > 0)
+}
+
+fn microphone_bitrate(room: &Room, config: &Config) -> u64 {
+    audio_policy::bitrate(config.audio_bitrate, metadata_microphone_bitrate(room))
+}
+
+fn apply_microphone_bitrate(mic: Option<&LocalAudioTrack>, bitrate: u64, published: bool) {
+    if !published { return; }
+    if let Some(Err(error)) = mic.map(|mic| mic.set_max_bitrate(bitrate)) {
+        crate::diagnostics::record(&format!("voice: microphone bitrate update failed: {error}"));
+    }
+}
+
 async fn session(
     config: &mut Config,
     commands: &mut mpsc::UnboundedReceiver<Command>,
@@ -747,26 +802,6 @@ async fn session(
     immediate_audio: &Arc<Mutex<ImmediateAudio>>,
 ) -> Result<(), ()> {
     install_rtc_log_sink();
-    let audio = PlatformAudio::new().map_err(|error| {
-        crate::diagnostics::record(&format!("voice: platform audio initialization failed: {error}"));
-    })?;
-    let selected_devices = (config.input_device.clone(), config.output_device.clone());
-    let devices = apply_devices(&audio, &selected_devices.0, &selected_devices.1);
-    // Creating the ADM can initialize capture. Keep it stopped until a track is deliberately published.
-    let _ = audio.stop_recording();
-    if let Err(error) = devices {
-        eprintln!("voice: device selection failed: {error}");
-        crate::diagnostics::record(&format!("voice: device selection failed: {error}"));
-        state.send_modify(|s| s.error = Some("voice.deviceApplyFailed"));
-        return Err(());
-    }
-    let _ = audio.configure_audio_processing(AudioProcessingOptions {
-        echo_cancellation: false,
-        noise_suppression: false,
-        auto_gain_control: false,
-        prefer_hardware_processing: false,
-    });
-    apply_capture_processing(config);
     let mut options = RoomOptions::default();
     options.auto_subscribe = false;
     options.dynacast = true;
@@ -784,22 +819,42 @@ async fn session(
     state.send_modify(|s| s.encrypted = config.encrypted);
     // Dropping the command sender cancels connection as well as an established room.
     let mut viewing = false;
+    let connect_url = config.url.clone();
+    let connect_token = config.token.clone();
     let connect = tokio::time::timeout(
-        Duration::from_secs(25),
-        Room::connect(&config.url, &config.token, options),
+        connection_timeout(),
+        Room::connect(&connect_url, &connect_token, options),
     );
     tokio::pin!(connect);
     let (room, mut events) = loop {
         tokio::select! {
-            result = &mut connect => break result.map_err(|_| ())?.map_err(|_| ())?,
+            result = &mut connect => match result {
+                Ok(Ok(connected)) => break connected,
+                failed => {
+                    let authentication_failed = matches!(&failed, Ok(Err(error)) if error.is_authentication_error());
+                    let reason = match failed {
+                        Ok(Err(error)) => format!("LiveKit connect failed: {error}"),
+                        Err(_) => format!("LiveKit connect exceeded {} seconds", connection_timeout().as_secs()),
+                        Ok(Ok(_)) => unreachable!(),
+                    };
+                    // A signalling error can contain its URL. Never persist the access token.
+                    let reason = if config.token.is_empty() { reason } else { reason.replace(&config.token, "[redacted]") };
+                    let report = format!("voice: {reason}; guild={} channel={}", config.guild, config.channel);
+                    eprintln!("{report}");
+                    crate::diagnostics::record(&report);
+                    state.send_modify(|s| { s.error = Some("chat.connectionFailed"); s.authentication_failed = authentication_failed; });
+                    return Err(());
+                }
+            },
             command = commands.recv() => match command {
                 None => return Ok(()),
                 Some(Command::Audio { muted, deaf }) => { config.muted = muted; config.deaf = deaf; }
                 Some(Command::Devices { input, output }) => { config.input_device = input; config.output_device = output; }
-                Some(Command::Processing { noise_suppression, input_volume }) => { config.noise_suppression = noise_suppression; config.input_volume = input_volume; }
+                Some(Command::Processing { noise_suppression, input_volume, auto_gain, input_sensitivity }) => { config.auto_gain = auto_gain; config.input_sensitivity = input_sensitivity; config.noise_suppression = noise_suppression; config.input_volume = input_volume; }
                 Some(Command::InputMode { push_to_talk }) => { config.push_to_talk = push_to_talk; config.ptt_active = false; }
                 Some(Command::PushToTalk(active)) => { config.ptt_active = active; }
                 Some(Command::View(visible)) => viewing = visible,
+                Some(Command::AudioBitrate(bitrate)) => config.audio_bitrate = Some(bitrate),
                 Some(Command::Quality { screen, limits }) => {
                     if screen { config.screen = Some(limits); } else { config.camera = Some(limits); }
                 }
@@ -809,15 +864,6 @@ async fn session(
     };
     let room = Arc::new(room);
     *cleanup = Some(room.clone());
-    // Preferences can arrive while the room is connecting. Publish from the
-    // endpoint the UI now shows, even if it changed since opening the ADM.
-    if selected_devices.0 != config.input_device || selected_devices.1 != config.output_device {
-        if let Err(error) = apply_devices(&audio, &config.input_device, &config.output_device) {
-            crate::diagnostics::record(&format!("voice: device selection failed: {error}"));
-            state.send_modify(|s| s.error = Some("voice.deviceApplyFailed"));
-            return Err(());
-        }
-    }
     if let Some(exchange) = &mut exchange {
         exchange.begin(&room);
     }
@@ -834,34 +880,23 @@ async fn session(
         s.can_video = config.video;
         s.can_stream = config.stream;
     });
-    let mic = LocalAudioTrack::create_audio_track("microphone", audio.rtc_source());
-    mic.mute();
-    immediate_audio.lock().unwrap_or_else(|p| p.into_inner()).mic = Some(mic.rtc_track());
-    let _audio_guard = AudioGuard(audio.clone(), mic.clone());
-    let published = if config.speak {
-        Some(
-            room.local_participant()
-                .publish_track(
-                    LocalTrack::Audio(mic.clone()),
-                    microphone_options(),
-                )
-                .await,
-        )
-    } else {
-        None
+    // A room connection does not depend on microphone availability.
+    state.send_modify(|s| s.phase = Phase::Connected);
+    let prepared = prepare_microphone(config, state);
+    let (mut audio, mut mic) = match prepared {
+        Some((audio, mic)) => (Some(audio), Some(mic)),
+        None => (None, None),
     };
-    let mut mic_published = published.as_ref().is_some_and(|r| r.is_ok());
-    if let Some(Err(error)) = &published {
-        eprintln!("voice: publishing the microphone failed: {error:?}");
-        crate::diagnostics::record(&format!("voice: microphone publication failed: {error}"));
+    immediate_audio.lock().unwrap_or_else(|p| p.into_inner()).mic = mic.as_ref().map(|mic| mic.rtc_track());
+    let mut _audio_guard = audio.as_ref().zip(mic.as_ref()).map(|(audio, mic)| AudioGuard(audio.clone(), mic.clone()));
+    let mut mic_bitrate = microphone_bitrate(&room, config);
+    let mut last_metadata_bitrate = metadata_microphone_bitrate(&room);
+    let mut mic_published = config.speak && publish_microphone(&room, mic.as_ref(), mic_bitrate).await;
+    if config.speak && !mic_published {
         config.muted = true;
-        state.send_modify(|s| {
-            s.error = Some("voice.micTestFailed");
-            s.muted = true;
-        });
+        state.send_modify(|s| { s.error = Some("voice.micTestFailed"); s.forced_mute = true; });
     }
-    apply_audio(&audio, &mic, config, state).await;
-    // publishing makes the engine apply its own processing defaults again
+    apply_audio(audio.as_ref(), mic.as_ref(), config, state).await;
     apply_capture_processing(config);
     let mut watched: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
     // per-participant volumes: what the user saved, and the received audio tracks they apply to (identity, stream) -> (track id, sid)
@@ -912,6 +947,14 @@ async fn session(
             }
             command = commands.recv() => {
                 let Some(command) = command else { break };
+                if audio.is_none() && matches!(&command, Command::Audio { muted: false, .. } | Command::PushToTalk(true)) {
+                    if let Some((new_audio, new_mic)) = prepare_microphone(config, state) {
+                        immediate_audio.lock().unwrap_or_else(|p| p.into_inner()).mic = Some(new_mic.rtc_track());
+                        _audio_guard = Some(AudioGuard(new_audio.clone(), new_mic.clone()));
+                        audio = Some(new_audio);
+                        mic = Some(new_mic);
+                    }
+                }
                 match command {
                     Command::Preview(enabled) => {
                         config.preview = enabled;
@@ -941,13 +984,13 @@ async fn session(
                         config.muted = muted; config.deaf = deaf;
                         state.send_modify(|s| s.error = None);
                         if config.speak && !mic_published {
-                            mic_published = publish_microphone(&room, &mic).await;
+                            mic_published = publish_microphone(&room, mic.as_ref(), mic_bitrate).await;
                             if !mic_published {
                                 config.muted = true;
                                 state.send_modify(|s| s.error = Some("voice.micTestFailed"));
                             }
                         }
-                        apply_audio(&audio, &mic, config, state).await;
+                        apply_audio(audio.as_ref(), mic.as_ref(), config, state).await;
                         for participant in room.remote_participants().values() {
                             for publication in participant.track_publications().values() {
                                 if let Some(RemoteTrack::Audio(track)) = publication.track() {
@@ -959,30 +1002,49 @@ async fn session(
                     Command::PushToTalk(active) => {
                         config.ptt_active = active;
                         if config.speak && !mic_published {
-                            mic_published = publish_microphone(&room, &mic).await;
+                            mic_published = publish_microphone(&room, mic.as_ref(), mic_bitrate).await;
                         }
-                        apply_audio(&audio, &mic, config, state).await;
+                        apply_audio(audio.as_ref(), mic.as_ref(), config, state).await;
                     }
                     Command::InputMode { push_to_talk } => {
                         config.push_to_talk = push_to_talk;
+                        apply_capture_processing(config);
                         config.ptt_active = false;
-                        apply_audio(&audio, &mic, config, state).await;
+                        apply_audio(audio.as_ref(), mic.as_ref(), config, state).await;
                     }
                     Command::Devices { input, output } => {
                         config.input_device = input.clone();
                         config.output_device = output.clone();
-                        if let Err(error) = apply_devices(&audio, &input, &output) {
+                        if audio.is_none() {
+                            if let Some((new_audio, new_mic)) = prepare_microphone(config, state) {
+                                immediate_audio.lock().unwrap_or_else(|p| p.into_inner()).mic = Some(new_mic.rtc_track());
+                                _audio_guard = Some(AudioGuard(new_audio.clone(), new_mic.clone()));
+                                audio = Some(new_audio);
+                                mic = Some(new_mic);
+                            }
+                        }
+                        if let Some(Err(error)) = audio.as_ref().map(|audio| apply_devices(audio, &input, &output)) {
                             eprintln!("voice: device selection failed: {error}");
                             crate::diagnostics::record(&format!("voice: device selection failed: {error}"));
                             state.send_modify(|s| s.error = Some("voice.deviceApplyFailed"));
+                            config.muted = true;
                         }
+                        if config.speak && !mic_published { mic_published = publish_microphone(&room, mic.as_ref(), mic_bitrate).await; }
                         // SDK hot-swap can restart an initialized microphone.
-                        apply_audio(&audio, &mic, config, state).await;
+                        apply_audio(audio.as_ref(), mic.as_ref(), config, state).await;
                     }
-                    Command::Processing { noise_suppression, input_volume } => {
-                        config.noise_suppression = noise_suppression;
+                    Command::Processing { noise_suppression, input_volume, auto_gain, input_sensitivity } => {
+                        config.auto_gain = auto_gain; config.input_sensitivity = input_sensitivity; config.noise_suppression = noise_suppression;
                         config.input_volume = input_volume;
                         apply_capture_processing(config);
+                        if let Some(audio) = audio.as_ref() { configure_audio_processing(audio, config); }
+                    }
+                    Command::AudioBitrate(bitrate) => {
+                        if bitrate > 0 {
+                            config.audio_bitrate = Some(bitrate);
+                            mic_bitrate = microphone_bitrate(&room, config);
+                            apply_microphone_bitrate(mic.as_ref(), mic_bitrate, mic_published);
+                        }
                     }
                     Command::Sources => {
                         match tokio::task::spawn_blocking(capture::sources).await {
@@ -1028,8 +1090,8 @@ async fn session(
                     Command::Permissions { speak, video, stream } => {
                         config.speak = speak; config.video = video; config.stream = stream;
                         state.send_modify(|s| { s.can_speak = speak; s.can_video = video; s.can_stream = stream; });
-                        if speak && !mic_published { mic_published = publish_microphone(&room, &mic).await; }
-                        apply_audio(&audio, &mic, config, state).await;
+                        if speak && !mic_published { mic_published = publish_microphone(&room, mic.as_ref(), mic_bitrate).await; }
+                        apply_audio(audio.as_ref(), mic.as_ref(), config, state).await;
                         if !video { stop_video(&room, &mut camera, false, config, state).await; }
                         if !stream { stop_video(&room, &mut screen, true, config, state).await; }
                     }
@@ -1143,6 +1205,13 @@ async fn session(
                     }
                     RoomEvent::ParticipantMetadataChanged { participant: Participant::Local(_), .. } => {
                         sync_restrictions(&room, state);
+                        let next = metadata_microphone_bitrate(&room);
+                        if next.is_some() && next != last_metadata_bitrate {
+                            config.audio_bitrate = next;
+                            last_metadata_bitrate = next;
+                        }
+                        mic_bitrate = microphone_bitrate(&room, config);
+                        apply_microphone_bitrate(mic.as_ref(), mic_bitrate, mic_published);
                     }
                     RoomEvent::Connected { participants_with_tracks } => {
                         for (participant, publications) in participants_with_tracks {
@@ -1174,14 +1243,15 @@ async fn session(
                             config.video = permission.can_publish && (permission.can_publish_sources.is_empty() || permission.can_publish_sources.contains(&1));
                             config.stream = permission.can_publish && (permission.can_publish_sources.is_empty() || permission.can_publish_sources.contains(&3));
                             state.send_modify(|s| { s.can_speak = config.speak; s.can_video = config.video; s.can_stream = config.stream; });
-                            if config.speak && !mic_published { mic_published = publish_microphone(&room, &mic).await; }
-                            apply_audio(&audio, &mic, config, state).await;
+                            if config.speak && !mic_published { mic_published = publish_microphone(&room, mic.as_ref(), mic_bitrate).await; }
+                            apply_audio(audio.as_ref(), mic.as_ref(), config, state).await;
                             if !config.video { stop_video(&room, &mut camera, false, config, state).await; }
                             if !config.stream { stop_video(&room, &mut screen, true, config, state).await; }
                         }
                     }
                     RoomEvent::Reconnecting => state.send_modify(|s| s.phase = Phase::Reconnecting),
                     RoomEvent::Reconnected => {
+                        apply_microphone_bitrate(mic.as_ref(), mic_bitrate, mic_published);
                         apply_subscriptions(&room, viewing, &watched);
                         if let Some(exchange) = &exchange { exchange.hello(&room, None).await; }
                         sync_participants(&room, state);
@@ -1246,15 +1316,25 @@ async fn session(
     }
     drop(camera);
     drop(screen);
-    mic.mute();
-    let _ = audio.stop_recording();
+    if let Some(mic) = &mic { mic.mute(); }
+    if let Some(audio) = &audio { let _ = audio.stop_recording(); }
     drop(readers);
     let _ = tokio::time::timeout(Duration::from_secs(5), room.close()).await;
     Ok(())
 }
 
+fn configure_audio_processing(audio: &PlatformAudio, config: &Config) {
+    let _ = audio.configure_audio_processing(AudioProcessingOptions {
+        echo_cancellation: true,
+        noise_suppression: false,
+        auto_gain_control: config.auto_gain,
+        prefer_hardware_processing: false,
+    });
+}
+
 /// Apply optional RNNoise and manual gain at the microphone device, before WebRTC.
 fn apply_capture_processing(config: &Config) {
+    webrtc_sys::audio_track::configure_microphone_activity(!config.push_to_talk, config.input_sensitivity);
     let gain_percent = config.input_volume.clamp(0.0, 200.0).round() as u32;
     webrtc_sys::audio_track::ffi::configure_native_microphone(gain_percent, config.noise_suppression);
     crate::diagnostics::record(&format!(
@@ -1481,7 +1561,13 @@ async fn start_capture(audio: &PlatformAudio) -> Result<(), String> {
     Err(format!("capture start: {last}"))
 }
 
-async fn apply_audio(audio: &PlatformAudio, mic: &LocalAudioTrack, config: &Config, state: &watch::Sender<Snapshot>) {
+async fn apply_audio(audio: Option<&PlatformAudio>, mic: Option<&LocalAudioTrack>, config: &Config, state: &watch::Sender<Snapshot>) {
+    let (Some(audio), Some(mic)) = (audio, mic) else {
+        state.send_modify(|s| { s.muted = true; s.forced_mute = true; s.error = Some("voice.micTestFailed"); });
+        return;
+    };
+    configure_audio_processing(audio, config);
+    // APM is configured separately so changing AGC does not restart capture.
     // PTT is a local gate on the same track, not a mute: the gateway state and the web stay unchanged.
     // With push-to-talk the held key decides, not the self-mute choice (React `setMicrophoneEnabledPTT`).
     let gated = if config.push_to_talk { !config.ptt_active } else { config.muted };
@@ -1497,7 +1583,7 @@ async fn apply_audio(audio: &PlatformAudio, mic: &LocalAudioTrack, config: &Conf
                 mic.enable();
                 mic.unmute();
                 state.send_modify(|s| {
-                    if s.error == Some("voice.micTestFailed") { s.error = None; }
+                    if matches!(s.error, Some("voice.micTestFailed" | "voice.deviceApplyFailed")) { s.error = None; }
                 });
             }
             Err(error) => {
@@ -1512,7 +1598,8 @@ async fn apply_audio(audio: &PlatformAudio, mic: &LocalAudioTrack, config: &Conf
     }
     state.send_modify(|s| {
         s.muted = config.muted || config.deaf || !config.speak || capture_failed;
-        s.forced_mute = !config.speak || capture_failed || s.error == Some("voice.micTestFailed");
+        s.forced_mute = !config.speak || capture_failed
+            || matches!(s.error, Some("voice.micTestFailed" | "voice.deviceApplyFailed"));
     });
 }
 
@@ -1521,17 +1608,26 @@ fn apply_devices(audio: &PlatformAudio, input: &str, output: &str) -> Result<(),
     use livekit::prelude::{PlayoutDeviceId, RecordingDeviceId};
     let mut errors = Vec::new();
     for (is_input, saved_id) in [(true, input), (false, output)] {
+        let available: Vec<String> = if is_input {
+            audio.recording_devices().map(|device| device.id.as_str().to_owned()).collect()
+        } else {
+            audio.playout_devices().map(|device| device.id.as_str().to_owned()).collect()
+        };
+        let selected = device_selection::available_or_default(saved_id, available.iter().map(String::as_str));
+        if selected != saved_id {
+            crate::diagnostics::record(&format!("voice: saved {} device is unavailable in native audio; using system default", if is_input { "input" } else { "output" }));
+        }
         let selection = (|| {
             #[cfg(windows)]
-            let resolved = if saved_id == super::prefs::DEFAULT {
+            let resolved = if selected == super::prefs::DEFAULT {
                 super::devices::system_default(is_input)?
             } else {
-                saved_id.to_owned()
+                selected.to_owned()
             };
             #[cfg(windows)]
             let id = resolved.as_str();
             #[cfg(not(windows))]
-            let id = saved_id;
+            let id = selected;
             if is_input {
                 // which endpoint the microphone is opened on, and what the ADM offers
                 eprintln!("voice: microphone endpoint {id:?}");
@@ -1565,10 +1661,10 @@ fn apply_devices(audio: &PlatformAudio, input: &str, output: &str) -> Result<(),
     }
 }
 // Keep quiet speech and word endings after capture processing by sending continuous audio.
-fn microphone_options() -> TrackPublishOptions {
+fn microphone_options(bitrate: u64) -> TrackPublishOptions {
     TrackPublishOptions {
         source: TrackSource::Microphone,
-        audio_encoding: Some(livekit::options::audio::MUSIC_HIGH_QUALITY.encoding),
+        audio_encoding: Some(livekit::options::AudioEncoding { max_bitrate: bitrate, ..livekit::options::audio::MUSIC.encoding }),
         red: true,
         dtx: false,
         ..Default::default()
@@ -1674,11 +1770,12 @@ async fn start_video(
     }
 }
 
-async fn publish_microphone(room: &Room, mic: &LocalAudioTrack) -> bool {
+async fn publish_microphone(room: &Room, mic: Option<&LocalAudioTrack>, bitrate: u64) -> bool {
+    let Some(mic) = mic else { return false };
     room.local_participant()
         .publish_track(
             LocalTrack::Audio(mic.clone()),
-            microphone_options(),
+            microphone_options(bitrate),
         )
         .await
         .is_ok()
@@ -1785,9 +1882,9 @@ mod runtime_tests {
 
     #[test]
     fn microphone_preserves_quiet_speech_and_keeps_packet_redundancy() {
-        let options = microphone_options();
+        let options = microphone_options(128_000);
         assert_eq!(options.source, TrackSource::Microphone);
-        assert_eq!(options.audio_encoding.unwrap().max_bitrate, 96_000);
+        assert_eq!(options.audio_encoding.unwrap().max_bitrate, 128_000);
         assert!(!options.dtx);
         assert!(options.red);
     }

@@ -110,6 +110,13 @@ impl Unread {
         }
     }
 
+    /// A later mention envelope upgrades an already-counted message without another unread.
+    pub(crate) fn add_message_mention(&mut self, channel: &str) {
+        let Some(read) = self.reads.get_mut(channel).filter(|read| read.unread > 0) else { return };
+        read.mentions = read.mentions.saturating_add(1);
+        self.sidebar_revision = self.sidebar_revision.wrapping_add(1);
+    }
+
     /// Returns true when something was unread.
     pub fn clear(&mut self, channel: &str) -> bool {
         self.read_revision = self.read_revision.wrapping_add(1);
@@ -220,6 +227,9 @@ impl Unread {
 
 /// Whether a message payload mentions the user (`mentions_user` of the Slint client's message store).
 pub fn mentions_me(raw: &Value, me: i64) -> bool {
+    if raw["has_mention"].as_bool() == Some(true) {
+        return true;
+    }
     let me = me.to_string();
     let mentions = &raw["mentions"];
     let flag = |key: &str| raw[key].as_bool().unwrap_or(false) || mentions[key].as_bool().unwrap_or(false);

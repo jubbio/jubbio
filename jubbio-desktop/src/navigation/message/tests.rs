@@ -270,6 +270,100 @@ fn desktop_notifications_render_the_chat_message_preview(cx: &mut TestAppContext
     notification_preview(cx, false);
 }
 
+#[gpui::test]
+fn message_notifications_are_suppressed_only_for_the_visible_focused_dm(cx: &mut TestAppContext) {
+    let server = MockServer::new();
+    let (view, cx) = dm_sidebar_fixture(cx, &server);
+    view.update(cx, |view, cx| {
+        view.set_toasts_active(true, cx);
+        assert!(!view.viewing_message_channel("42"));
+        view.open_dm_by_user(0, cx);
+        assert!(view.viewing_message_channel("42"));
+        assert!(!view.viewing_message_channel("other-dm"));
+        view.set_toasts_active(false, cx);
+        assert!(!view.viewing_message_channel("42"));
+    });
+}
+
+#[gpui::test]
+fn notification_envelopes_update_badges_and_share_one_popup_with_message_created(cx: &mut TestAppContext) {
+    let server = MockServer::new();
+    let (view, cx) = dm_sidebar_fixture(cx, &server);
+    view.update(cx, |view, cx| {
+        view.set_toasts_active(true, cx);
+        let mention = json!({
+            "guild_id":"548015323203248128", "guild_name":"Tests",
+            "channel_id":"569214684536778752", "channel_name":"message-notification",
+            "message_id":"653379935817187328", "has_mention":true,
+            "author":{"id":"9", "username":"sender", "display_name":"Sender"},
+            "message":{"id":"653379935817187328", "content":"@reader"}
+        });
+        view.apply(vec![crate::gateway::parse_event("notification:mention", mention.clone())], cx);
+        let read = view.unread.channel("569214684536778752");
+        assert_eq!((read.unread, read.mentions), (1, 1));
+        assert_eq!(view.unread.guild("548015323203248128").mentions, 1);
+        view.apply(vec![crate::gateway::parse_event("message_created", json!({
+            "guild_id":"548015323203248128", "channel_id":"569214684536778752",
+            "message_id":"653379935817187328", "content":"@reader", "user_id":"9"
+        })), crate::gateway::parse_event("notification:mention", mention)], cx);
+        let read = view.unread.channel("569214684536778752");
+        assert_eq!((read.unread, read.mentions), (1, 1));
+        // Normal notifications also arrive without a message_created subscription.
+        view.apply(vec![crate::gateway::parse_event("notification:message", json!({
+            "type":"dm", "channel_id":"42", "message_id":"901",
+            "author":{"id":"9", "username":"friend"}, "message":{"id":"901", "content":"hello"}
+        }))], cx);
+        assert_eq!(view.unread.channel("42").unread, 1);
+    });
+    let popup = cx.update(|_, cx| cx.windows().into_iter()
+        .find(|window| window.downcast::<jubbio_ui::DesktopNotificationPopup>().is_some())
+        .expect("notification envelopes open the desktop popup while focused"));
+    let mut popup = VisualTestContext::from_window(popup, cx);
+    popup.update(|window, cx| window.draw(cx).clear());
+    assert!(popup.debug_bounds("message-text-901-0").is_some());
+}
+
+#[gpui::test]
+fn late_mention_upgrades_an_unread_message_without_counting_it_twice(cx: &mut TestAppContext) {
+    let server = MockServer::new();
+    let (view, cx) = dm_sidebar_fixture(cx, &server);
+    view.update(cx, |view, cx| {
+        view.set_toasts_active(true, cx);
+        view.apply(vec![crate::gateway::parse_event("message_created", json!({
+            "channel_id":"42", "message_id":"902", "content":"hello", "user_id":"9"
+        }))], cx);
+        view.apply(vec![crate::gateway::parse_event("notification:mention", json!({
+            "channel_id":"42", "message_id":"902", "author":{"id":"9", "username":"friend"},
+            "message":{"id":"902", "content":"hello"}
+        }))], cx);
+        let read = view.unread.channel("42");
+        assert_eq!((read.unread, read.mentions), (1, 1));
+    });
+}
+
+#[gpui::test]
+fn live_dm_notifies_while_its_history_is_loading_in_the_background(cx: &mut TestAppContext) {
+    let server = MockServer::new();
+    let (view, cx) = dm_sidebar_fixture(cx, &server);
+    view.update(cx, |view, cx| {
+        view.data_mut().unwrap().me.id = 145;
+        view.open_dm_by_user(0, cx);
+        view.dm.as_mut().unwrap().messages = Fetch::Loading;
+        view.set_toasts_active(false, cx);
+        view.apply(vec![crate::gateway::parse_event("message_created", json!({
+            "content":"As", "created_at":1796774206.0, "flags":0.0, "guild_id":"",
+            "id":"653384511999983616", "nonce":"1796774206910421", "participants":["145","1"],
+            "author":{"display_name":"Sender", "id":"1", "username":"sender"},
+            "channel_id":"42", "expires_at":null, "type":"default", "user_id":1.0,
+            "activity_excluded":false
+        }))], cx);
+        assert_eq!(view.unread.channel("42").unread, 1);
+        assert!(matches!(&view.dm.as_ref().unwrap().messages, Fetch::Loading));
+    });
+    cx.update(|_, cx| assert!(cx.windows().into_iter()
+        .any(|window| window.downcast::<jubbio_ui::DesktopNotificationPopup>().is_some())));
+}
+
 fn notification_preview(cx: &mut TestAppContext, foreground: bool) {
     let server = MockServer::new();
     let (view, main) = dm_sidebar_fixture(cx, &server);
@@ -293,11 +387,7 @@ fn notification_preview(cx: &mut TestAppContext, foreground: bool) {
             "Sender".into(), "sender".into(), None, None, (None, "42".into()), cx,
         );
     });
-    if foreground {
-        main.update(|window, cx| window.draw(cx).clear());
-        assert!(main.debug_bounds("message-text-174-0").is_some());
-        assert!(main.debug_bounds("message-embed-174-0-image").is_some());
-    } else {
+    {
         let popup = main.update(|_, cx| cx.windows().into_iter()
             .find(|window| window.downcast::<jubbio_ui::DesktopNotificationPopup>().is_some())
             .expect("desktop notification window"));
@@ -458,6 +548,11 @@ fn voice_sidebar_hover_and_context_menu_open_the_channel_chat(cx: &mut TestAppCo
     view.update(cx, |view, cx| {
         assert!(view.voice.panel.chat_open);
         assert_eq!(view.voice.status, crate::voice::VoiceStatus::Idle);
+        view.voice.panel.chat_open = false;
+        view.set_toasts_active(true, cx);
+        assert!(!view.viewing_message_channel("qa-voice"));
+        view.voice.panel.chat_open = true;
+        assert!(view.viewing_message_channel("qa-voice"));
         view.voice.panel.chat_open = false;
         cx.notify();
     });

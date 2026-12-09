@@ -375,6 +375,9 @@ impl HomeView {
         }
         let weak = cx.entity().downgrade();
         let dismiss = weak.clone();
+        // Device/transport failures are not failures to renew a voice token.
+        let description = self.voice.snapshot.error.map(tr)
+            .unwrap_or_else(|| tr("voiceReconnect.description"));
         Some(
             Dialog::new("voice-reconnect")
                 .plain()
@@ -417,7 +420,7 @@ impl HomeView {
                             .text_size(px(13.0))
                             .line_height(px(20.0))
                             .text_color(Theme::text_tertiary())
-                            .child(tr("voiceReconnect.description")),
+                            .child(description),
                     ),
                 )
                 .child(

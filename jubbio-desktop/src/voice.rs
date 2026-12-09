@@ -254,6 +254,8 @@ pub struct VoiceUi {
     link: Option<(String, bool)>,
     /// Fetches a fresh token after an unexpected disconnect.
     rejoin: Option<gpui::Task<()>>,
+    initial_auth_retry: bool,
+    audio_bitrate: Option<u64>,
     snapshot: engine::Snapshot,
     pub can_speak: bool,
     pub can_video: bool,
@@ -470,6 +472,8 @@ impl HomeView {
     }
     /// The state a fresh join starts from (a guild channel or a DM call).
     pub(crate) fn voice_prepare_join(&mut self, guild: String, channel: String, name: String) {
+        self.voice.initial_auth_retry = false;
+        self.voice.audio_bitrate = None;
         self.voice.recent_guild_removal = None;
         self.voice.status = VoiceStatus::Joining;
         self.voice.guild_id = Some(guild);
@@ -499,10 +503,10 @@ impl HomeView {
         self.voice.vad_denied = false;
         self.voice.rejoin = None;
     }
-    /// The 35-second give-up of a join that never connects.
+    /// Bound the join while leaving time for the SDK's signal/ICE retries.
     pub(crate) fn voice_join_timeout(&mut self, cx: &mut Context<Self>) {
         self.voice.timeout = Some(cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(Duration::from_secs(35)).await;
+            cx.background_executor().timer(engine::connection_timeout() + Duration::from_secs(10)).await;
             let _ = this.update(cx, |this, cx| {
                 if this.voice.status == VoiceStatus::Joining {
                     this.leave_voice(cx);
@@ -758,9 +762,12 @@ impl HomeView {
             input_device: self.voice.prefs.input_device.clone(),
             output_device: self.voice.prefs.output_device.clone(),
             noise_suppression: self.voice.prefs.noise_suppression,
+            auto_gain: self.voice.prefs.auto_gain,
+            input_sensitivity: self.voice.prefs.input_sensitivity,
             input_volume: self.voice.prefs.input_volume,
             push_to_talk: self.voice.ptt_mode(),
             ptt_active: false,
+            audio_bitrate: self.voice.audio_bitrate,
         });
         let mut updates = engine.updates.clone();
         if self.voice.media_open {
@@ -942,6 +949,19 @@ impl HomeView {
         }));
     }
     pub(crate) fn on_voice_event(&mut self, kind: &str, data: &Value, cx: &mut Context<Self>) {
+        if matches!(kind, "voice_server_update" | "channel_updated" | "channel_update" | "channel_bitrate_updated") {
+            let row = data.get("channel").filter(|row| row.is_object()).unwrap_or(data);
+            let channel = crate::wire::id(&row["channel_id"]).or_else(|| crate::wire::id(&row["id"]));
+            let guild_matches = crate::wire::id(&row["guild_id"]).is_none_or(|guild| Some(guild) == self.voice.guild_id);
+            if guild_matches && channel.is_some() && channel == self.voice.channel_id {
+                if let Some(bitrate) = crate::wire::uint(&row["changes"]["bitrate"])
+                    .or_else(|| crate::wire::uint(&row["max_bitrate"]))
+                    .or_else(|| crate::wire::uint(&row["bitrate"])).filter(|value| *value > 0) {
+                    self.voice.audio_bitrate = Some(bitrate);
+                    if let Some(engine) = &self.voice.engine { engine.send(engine::Command::AudioBitrate(bitrate)); }
+                }
+            }
+        }
         if kind == "voice_session_replaced" {
             let recently_removed = self.voice.recent_guild_removal.take()
                 .is_some_and(|at| at.elapsed() < Duration::from_secs(15));
@@ -1291,7 +1311,11 @@ impl HomeView {
         };
         // cleared until the new session connects, so one that never does ends in the dialog
         if self.voice.connected_at.take().is_none() {
-            return false;
+            // A rejected initial token needs one fresh credential, not retries
+            // of the same invalid token. Never loop indefinitely on a denial.
+            if !engine::retry_initial_auth(self.voice.snapshot.authentication_failed, &mut self.voice.initial_auth_retry) {
+                return false;
+            }
         }
         self.voice.status = VoiceStatus::Reconnecting;
         self.voice.ptt_active = false;
@@ -1306,9 +1330,16 @@ impl HomeView {
                             .and_then(|api| crate::rest::voice::generate_livekit_token(&api, &guild, &channel))
                     })
                     .await;
-                let Some(token) = answer.ok().map(|answer| answer.token).filter(|token| !token.is_empty()) else {
-                    crate::diagnostics::record("voice: rejoin token request failed");
-                    continue;
+                let token = match answer {
+                    Ok(answer) if !answer.token.is_empty() => answer.token,
+                    Ok(_) => {
+                        crate::diagnostics::record("voice: rejoin token response was empty");
+                        continue;
+                    }
+                    Err(error) => {
+                        crate::diagnostics::record(&format!("voice: rejoin token request failed: status={:?} code={:?}", error.status, error.code));
+                        continue;
+                    }
                 };
                 let _ = this.update(cx, |this, cx| {
                     this.voice.sound_seen = 0;
@@ -1378,6 +1409,8 @@ impl HomeView {
             });
             engine.send(engine::Command::Processing {
                 noise_suppression: self.voice.prefs.noise_suppression,
+            auto_gain: self.voice.prefs.auto_gain,
+            input_sensitivity: self.voice.prefs.input_sensitivity,
                 input_volume: self.voice.prefs.input_volume,
             });
             if devices_changed {
@@ -2111,6 +2144,22 @@ pub struct VoiceParticipant {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[gpui::test]
+    fn audio_bitrate_follows_matching_channel_events_and_ignores_other_rooms(cx: &mut gpui::TestAppContext) {
+        let view = cx.new(|cx| HomeView::create(cx, false));
+        view.update(cx, |view, cx| {
+            view.voice_prepare_join("guild".into(), "channel".into(), "Voice".into());
+            view.on_voice_event("channel_updated", &json!({"guild_id":"guild", "channel_id":"channel", "changes":{"bitrate":128000}}), cx);
+            assert_eq!(view.voice.audio_bitrate, Some(128000));
+            view.on_voice_event("channel_updated", &json!({"guild_id":"other", "channel_id":"channel", "changes":{"bitrate":32000}}), cx);
+            assert_eq!(view.voice.audio_bitrate, Some(128000));
+            view.on_voice_event("channel_updated", &json!({"guild_id":"guild", "channel_id":"channel", "changes":{"bitrate":0}}), cx);
+            assert_eq!(view.voice.audio_bitrate, Some(128000));
+            view.voice_prepare_join("guild".into(), "other-channel".into(), "Other".into());
+            assert_eq!(view.voice.audio_bitrate, None);
+        });
+    }
 
     #[gpui::test]
     fn camera_picker_selects_after_devices_arrive_and_keeps_a_valid_selection(cx: &mut gpui::TestAppContext) {

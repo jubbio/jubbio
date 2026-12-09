@@ -129,6 +129,16 @@ impl LocalAudioTrack {
         self.source.clone()
     }
 
+    /// Change the published microphone's sender ceiling without replacing its track.
+    pub fn set_max_bitrate(&self, bitrate: u64) -> RoomResult<()> {
+        if bitrate == 0 { return Err(RoomError::Internal("invalid audio bitrate".into())); }
+        let sender = self.transceiver().ok_or_else(|| RoomError::Internal("no audio sender".into()))?.sender();
+        let mut params = sender.parameters();
+        if params.encodings.is_empty() { return Err(RoomError::Internal("no audio encodings".into())); }
+        for encoding in &mut params.encodings { encoding.max_bitrate = Some(bitrate); }
+        sender.set_parameters(params).map_err(|error| RoomError::Internal(format!("audio limits: {error}")))
+    }
+
     pub fn is_remote(&self) -> bool {
         false
     }

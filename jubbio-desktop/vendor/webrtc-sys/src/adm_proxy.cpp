@@ -99,7 +99,7 @@ class MicrophoneTransport final : public webrtc::AudioTransport {
     const bool denoise = (config & kDenoise) != 0;
     const int32_t gain = config & kGainMask;
     if (!denoise && denoiser_used_) denoiser_needs_reset_ = true;
-    if (!(config & kNativeMicrophone) || (!denoise && gain == 100) ||
+    if (!(config & kNativeMicrophone) ||
         !data || channels == 0 || channels > 8 ||
         bytes_per_frame != channels * sizeof(int16_t) || rate < 8000 ||
         frames != rate / 100 || frames > mono_.size()) {
@@ -131,6 +131,7 @@ class MicrophoneTransport final : public webrtc::AudioTransport {
         sample = static_cast<int16_t>(std::clamp(sample * gain / 100, -32768, 32767));
       }
     }
+    denoiser_->process_microphone_activity(rust::Slice<int16_t>(processed_.data(), processed_.size()));
     return delegate->RecordedDataIsAvailable(processed_.data(), processed_.size(),
         sizeof(int16_t), 1, 48000, delay, drift, level, key_pressed, new_level, capture_time_ns);
   }

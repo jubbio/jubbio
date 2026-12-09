@@ -1,9 +1,7 @@
-//! React `useAppNotifications`: what applications (bots) send us, as a toast with a sound, a desktop popup while the
-//! window is out of sight, and the acknowledgement that it was shown.
+//! Application notifications use the same desktop popup regardless of main-window focus.
 
 use crate::home::HomeView;
-use crate::theme::{inter, Theme};
-use gpui::{div, prelude::*, px, Context, FontWeight, SharedString};
+use gpui::Context;
 use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::time::{Duration, Instant};
@@ -15,8 +13,7 @@ pub(crate) struct AppNotifications {
     user: i64,
     seen: HashSet<String>,
     seen_order: VecDeque<String>,
-    /// Per `application:channel`: the toast on screen and when the last desktop popup went out.
-    toasts: HashMap<String, u64>,
+    /// Per `application:channel`: when the last desktop popup went out.
     popups: HashMap<String, Instant>,
     synced: Option<Instant>,
 }
@@ -95,57 +92,9 @@ impl HomeView {
 
         let group = format!("app:{}:{}", item.application, item.channel);
         let target = (Some(item.guild.clone()).filter(|guild| !guild.is_empty()), item.channel.clone());
-        let previous = self.realtime.app_notifications.toasts.remove(&group);
-        let host = self.toast_host(cx);
-        let (title, body) = (SharedString::from(item.title.clone()), SharedString::from(item.body.clone()));
-        let open = target.clone();
-        let toast = host.update(cx, |host, cx| {
-            if let Some(previous) = previous {
-                host.dismiss(previous, cx);
-            }
-            host.push_card(
-                move |_| {
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(px(12.0))
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_w_0()
-                                .flex()
-                                .flex_col()
-                                .text_size(px(13.0))
-                                .child(div().font(inter(FontWeight::MEDIUM)).text_color(Theme::text_primary()).child(title.clone()))
-                                .child(div().text_color(Theme::text_secondary()).child(body.clone())),
-                        )
-                        .child(
-                            div()
-                                .flex_none()
-                                .text_size(px(12.0))
-                                .font(inter(FontWeight::MEDIUM))
-                                .text_color(Theme::accent_primary())
-                                .child(crate::i18n::tr("linkDialog.open")),
-                        )
-                        .into_any_element()
-                },
-                Some(std::rc::Rc::new(move |_: &mut gpui::Window, cx: &mut gpui::App| {
-                    crate::os::notifications::request_open(open.clone());
-                    cx.refresh_windows();
-                })),
-                Some(Duration::from_secs(4)),
-                cx,
-            )
-        });
-        self.realtime.app_notifications.toasts.insert(group.clone(), toast);
-
-        // only a window that cannot be seen gets a desktop popup, once per five seconds and group
-        #[cfg(windows)]
-        let hidden = crate::os::tray::main_window_hidden();
-        #[cfg(not(windows))]
-        let hidden = !self.auth.window_active;
+        // Apply the same group cooldown in foreground and background.
         let popups = &mut self.realtime.app_notifications.popups;
-        if hidden && popups.get(&group).is_none_or(|last| last.elapsed() > Duration::from_secs(5)) {
+        if popups.get(&group).is_none_or(|last| last.elapsed() > Duration::from_secs(5)) {
             if popups.len() >= REMEMBERED {
                 popups.clear();
             }

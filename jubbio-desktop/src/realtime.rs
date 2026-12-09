@@ -9,6 +9,27 @@ use std::{collections::HashMap, time::{Duration, Instant}};
 
 const TYPING_TIMEOUT: Duration = Duration::from_secs(10);
 
+mod message_receipts;
+use message_receipts::MessageReceipts;
+
+/// Notification envelopes contain a partial message; never insert them into chat history.
+fn notification_message(data: &serde_json::Value, mention: bool) -> Option<serde_json::Value> {
+    let mut raw = data.get("message").filter(|message| message.is_object()).cloned()
+        .unwrap_or_else(|| serde_json::json!({"content": data["message"].as_str().unwrap_or("")}));
+    let channel = crate::wire::id(&data["channel_id"])?;
+    let id = crate::wire::id(&data["message_id"])
+        .or_else(|| crate::wire::id(&raw["id"]))?;
+    raw["id"] = id.into();
+    raw["channel_id"] = channel.into();
+    for key in ["guild_id", "guild_name", "channel_name", "author", "created_at"] {
+        if let Some(value) = data.get(key).filter(|value| !value.is_null()) {
+            raw[key] = value.clone();
+        }
+    }
+    raw["has_mention"] = (mention || data["has_mention"].as_bool().unwrap_or(false)).into();
+    Some(raw)
+}
+
 fn visible_typing_order(users: &HashMap<String, Instant>, now: Instant) -> Vec<String> {
     let mut users: Vec<_> = users.iter()
         .filter(|(_, at)| now.duration_since(**at) < TYPING_TIMEOUT)
@@ -28,6 +49,7 @@ pub(crate) struct RealtimeState {
     pub activation: Option<gpui::Subscription>,
     pub games: crate::activity::games::GameActivityState,
     pub app_notifications: crate::app_notifications::AppNotifications,
+    message_receipts: MessageReceipts,
     pub status: crate::gateway::ConnectionStatus,
     pub snapshot_ready: bool,
     pub error: Option<String>,
@@ -49,6 +71,7 @@ impl Default for RealtimeState {
             activation: None,
             games: Default::default(),
             app_notifications: Default::default(),
+            message_receipts: Default::default(),
             status: crate::gateway::ConnectionStatus::Disconnected,
             snapshot_ready: false,
             error: None,
@@ -183,6 +206,7 @@ impl HomeView {
         self.stores.profiles.cancel_pending();
         self.store_oauth = None;
         self.realtime.generation = self.realtime.generation.wrapping_add(1);
+        self.realtime.message_receipts.clear();
         self.realtime.task = None;
         self.realtime.games.stop();
         self.realtime.typing_task = None;
@@ -361,6 +385,89 @@ impl HomeView {
             .is_some_and(|dm| dm.channel_id == channel)
     }
 
+    /// A selected voice/app channel does not imply its floating chat is visible.
+    pub(crate) fn viewing_message_channel(&self, channel: &str) -> bool {
+        if !self.auth.window_active || !self.is_open(channel) {
+            return false;
+        }
+        if self.open_voice_scope().is_some() {
+            return self.voice.panel.chat_open;
+        }
+        if self.app_uses_floating_chat() {
+            return self.app_channel.as_ref().is_some_and(|app| app.chat_open);
+        }
+        true
+    }
+
+    fn receive_message_notice(&mut self, message: &Message, raw: &serde_json::Value,
+        notification_event: bool, replaying_history: bool, cx: &mut Context<Self>) {
+        let Some(me) = self.data().map(|data| data.me.id) else {
+            eprintln!("notification: message={} channel={} skipped=no_account", message.id, message.channel_id);
+            return;
+        };
+        if message.author.as_ref().is_some_and(|author| author.id == me)
+            || crate::wire::id(&raw["user_id"]).as_deref() == Some(me.to_string().as_str())
+            || message.author_id == me.to_string() {
+            eprintln!("notification: message={} channel={} skipped=own_message account={me}", message.id, message.channel_id);
+            return;
+        }
+        let channel = &message.channel_id;
+        let guild = crate::wire::id(&raw["guild_id"]).filter(|guild| !guild.is_empty() && guild != "0");
+        let mention = crate::unread::mentions_me(raw, me);
+        let viewing = self.viewing_message_channel(channel);
+        let guild_settings = guild.as_deref().and_then(|guild| self.stores.guild_notifications.get(guild));
+        let channel_settings = self.stores.channel_notifications.get(channel);
+        let default_level = guild.as_ref()
+            .and_then(|guild| self.data().and_then(|data| data.guilds.iter().find(|item| &item.id == guild)))
+            .and_then(|guild| guild.default_notification_level).unwrap_or(2);
+        // A notification envelope has already passed the server's delivery policy.
+        // Still honor explicit local overrides, mute and Do Not Disturb.
+        let override_level = channel_settings.and_then(|row| row["notification_level"].as_i64())
+            .filter(|level| *level >= 0)
+            .or_else(|| guild_settings.and_then(|row| row["notification_level"].as_i64()).filter(|level| *level >= 0));
+        let level = override_level.unwrap_or(default_level);
+        let allowed = self.status != 2
+            && !crate::server::mute_state(guild_settings).0
+            && !crate::server::mute_state(channel_settings).0
+            && (guild.is_none() || (notification_event && override_level.is_none())
+                || level == 0 || (level == 1 && mention));
+
+        let (add_unread, add_mention, notify) = self.realtime.message_receipts.observe(
+            channel, &message.id, mention, viewing, !replaying_history && allowed,
+        );
+        let decision = if notify { "show" }
+            else if viewing { "viewing_channel" }
+            else if self.status == 2 { "do_not_disturb" }
+            else if crate::server::mute_state(guild_settings).0 || crate::server::mute_state(channel_settings).0 { "muted" }
+            else if !allowed { "notification_level" }
+            else if replaying_history { "history_replay" }
+            else { "already_read_or_notified" };
+        eprintln!("notification: message={} channel={channel} decision={decision} account={me} focused={} current={:?} source={} unread={add_unread} mention_upgrade={add_mention}",
+            message.id, self.auth.window_active, self.open_scope(), if notification_event { "notification" } else { "message_created" });
+        if add_unread {
+            self.unread.message(channel, guild.as_deref(), mention);
+            self.inbox_receive_message(raw.clone(), mention);
+        } else if add_mention {
+            self.unread.add_message_mention(channel);
+            // Upgrade the inbox entry without incrementing its unread count again.
+            if let Some(row) = self.inbox.rows.iter_mut().find(|row| row.message.as_deref() == Some(message.id.as_str())) {
+                row.kind = "mention";
+            }
+        }
+        if notify {
+            let author = message.author.as_ref();
+            let username = author.map(|author| author.username.clone()).unwrap_or_default();
+            let display = author.and_then(|author| author.display_name.clone())
+                .unwrap_or_else(|| if username.is_empty() { "Jubbio".into() } else { username.clone() });
+            let avatar = author.and_then(|author| author.avatar_url.clone());
+            let server = guild.as_ref()
+                .and_then(|guild| self.data().and_then(|data| data.guilds.iter().find(|item| &item.id == guild)))
+                .map(|guild| guild.name.clone())
+                .or_else(|| raw["guild_name"].as_str().map(str::to_owned));
+            self.message_banner(message, display, username, server, avatar, (guild, channel.clone()), cx);
+        }
+    }
+
     fn typing_change_targets(&self, channel: &str) -> (bool, bool) {
         let server_sidebar = self.server.as_ref().is_some_and(|server| {
             matches!(&server.channels, Fetch::Ready(categories)
@@ -374,6 +481,7 @@ impl HomeView {
     pub fn acknowledge(&mut self, guild: Option<String>, channel: String, message: String, cx: &mut Context<Self>) {
         self.unread.clear(&channel);
         self.inbox_clear_channel(&channel);
+        self.realtime.message_receipts.mark_read(&channel);
         let Some(session) = self.data().map(|data| data.session.clone()) else {
             return;
         };
@@ -412,6 +520,16 @@ impl HomeView {
         for event in batch {
             if let GatewayEvent::Dispatch { event_type, data } = &event {
                 let kind = event_type.to_ascii_lowercase();
+                if matches!(kind.as_str(), "notification:message" | "notification:mention") {
+                    if let Some(raw) = notification_message(data, kind == "notification:mention") {
+                        if let Some(message) = parse_realtime_message(&raw) {
+                            self.receive_message_notice(&message, &raw, true, replaying_history, cx);
+                            dm_sidebar_changed |= message.guild_id.is_empty() || message.guild_id == "0";
+                            changed = true;
+                        }
+                    }
+                    continue;
+                }
                 if self.ss_role_event(&kind, data, cx) { changed = true; }
                 if self.ss_emoji_event(&kind, data, cx) { changed = true; }
                 if self.ss_invite_event(&kind, data, cx) { changed = true; }
@@ -497,6 +615,15 @@ impl HomeView {
             }
             let channel = history_event_channel(&event);
             if channel.is_some_and(|channel| self.is_open(channel) && self.open_messages_loading()) {
+                // History buffering must only delay the chat row, not live notifications.
+                if !replaying_history {
+                    if let GatewayEvent::MessageCreated(created) = &event {
+                        if let Some(message) = parse_realtime_message(&created.raw) {
+                            self.receive_message_notice(&message, &created.raw, false, false, cx);
+                            changed = true;
+                        }
+                    }
+                }
                 if self.realtime.pending.len() >= 1024 {
                     self.realtime.pending.clear();
                     // Recover a bounded history buffer through the normal channel load after a fresh snapshot.
@@ -561,57 +688,13 @@ impl HomeView {
                             self.remove_pending_message(&channel, nonce);
                         }
                     }
-                    if self.is_open(&channel) {
-                        // Reading it right away: tell the server.
+                    if self.viewing_message_channel(&channel) {
                         self.acknowledge(
-                            created.guild_id.clone().filter(|guild| !guild.is_empty()),
-                            channel.clone(),
-                            created.message_id.clone(),
-                            cx,
+                            created.guild_id.clone().filter(|guild| !guild.is_empty() && guild != "0"),
+                            channel.clone(), created.message_id.clone(), cx,
                         );
-                    } else if !own {
-                        let mention = me.is_some_and(|me| crate::unread::mentions_me(&created.raw, me));
-                        self.unread.message(&channel, created.guild_id.as_deref(), mention);
                     }
-                    if !own && !self.is_open(&channel) {
-                        let mention = me.is_some_and(|me| crate::unread::mentions_me(&created.raw, me));
-                        self.inbox_receive_message(created.raw.clone(), mention);
-                    }
-                    if !own && !replaying_history && (!self.is_open(&channel) || !self.auth.window_active) {
-                        let mention = me.is_some_and(|me| crate::unread::mentions_me(&created.raw, me));
-                        let guild = created.guild_id.clone().filter(|guild| !guild.is_empty() && guild != "0");
-                        let guild_settings = guild.as_deref().and_then(|guild| self.stores.guild_notifications.get(guild));
-                        let channel_settings = self.stores.channel_notifications.get(&channel);
-                        let default_level = guild
-                            .as_ref()
-                            .and_then(|guild| self.data().and_then(|data| data.guilds.iter().find(|item| &item.id == guild)))
-                            .and_then(|guild| guild.default_notification_level)
-                            .unwrap_or(2);
-                        let level = channel_settings.and_then(|row| row["notification_level"].as_i64())
-                            .filter(|level| *level >= 0)
-                            .or_else(|| guild_settings.and_then(|row| row["notification_level"].as_i64()))
-                            .unwrap_or(default_level);
-                        let allowed = self.status != 2
-                            && !crate::server::mute_state(guild_settings).0
-                            && !crate::server::mute_state(channel_settings).0
-                            && (guild.is_none() || level == 0 || (level == 1 && mention));
-                        if allowed {
-                            let author = message
-                                .author
-                                .as_ref()
-                                .and_then(|author| author.display_name.clone().or_else(|| Some(author.username.clone())))
-                                .unwrap_or_else(|| "Jubbio".into());
-                            let server = guild.as_ref().and_then(|guild| {
-                                self.data().and_then(|data| data.guilds.iter().find(|item| &item.id == guild)).map(|item| item.name.clone())
-                            });
-                            let (username, avatar) = message
-                                .author
-                                .as_ref()
-                                .map(|author| (author.username.clone(), author.avatar_url.clone()))
-                                .unwrap_or_default();
-                            self.message_banner(&message, author, username, server, avatar, (guild, channel.clone()), cx);
-                        }
-                    }
+                    self.receive_message_notice(&message, &created.raw, false, replaying_history, cx);
                     let mut appended = false;
                     if let Some(rows) = self.open_messages(&channel) {
                         // The reload after a send may already have brought it in.
