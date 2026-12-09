@@ -4394,7 +4394,7 @@ dependencies = [
 
 [[package]]
 name = "jubbio-gpui"
-version = "4.1.7"
+version = "4.1.8"
 dependencies = [
  "aes-gcm",
  "async-channel 2.5.0",
@@ -5364,11 +5364,10 @@ dependencies = [
 [[package]]
 name = "nnnoiseless"
 version = "0.5.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "805d5964d1e7a0006a7fdced7dae75084d66d18b35f1dfe81bd76929b1f8da0c"
 dependencies = [
  "easyfft",
  "once_cell",
+ "static_assertions",
 ]
 
 [[package]]

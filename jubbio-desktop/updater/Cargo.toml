@@ -1,6 +1,6 @@
 [package]
 name = "jubbio-updater"
-version = "4.1.7"
+version = "4.1.8"
 description = "Applies a downloaded Jubbio update: waits for the app to close, swaps the executable, starts it again, with its own progress window"
 edition = "2021"
 publish = false
