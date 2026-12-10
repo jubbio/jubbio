@@ -13,6 +13,24 @@ pub fn home() -> Option<PathBuf> {
         .filter(|path| !path.as_os_str().is_empty())
 }
 
+/// Whether this process runs inside a Flatpak sandbox (`FLATPAK_ID` is set by `flatpak run`; `/.flatpak-info` is
+/// the sandbox's own description). There updates come from the Flatpak remote, the home directory is the app's private
+/// `~/.var/app/<id>`, and `jubbio://`, auto start and the launcher entry are the exported files' job.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+pub fn flatpak() -> bool {
+    #[cfg(target_os = "linux")]
+    {
+        static INSIDE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        *INSIDE.get_or_init(|| {
+            std::env::var_os("FLATPAK_ID").is_some_and(|id| !id.is_empty()) || Path::new("/.flatpak-info").exists()
+        })
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        false
+    }
+}
+
 /// The path this program can be started from again, for what is registered with the system (auto start, `jubbio://`
 /// links): on Linux the AppImage file when running from one, because the executable is then inside a temporary mount
 /// that is gone once the program exits; otherwise the executable itself.

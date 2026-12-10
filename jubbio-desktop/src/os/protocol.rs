@@ -4,6 +4,11 @@
 use std::process::Command;
 
 pub fn register() {
+    // The Flatpak exports its own desktop file (MimeType=x-scheme-handler/jubbio); a copy written under the sandbox's
+    // private home would never be seen by the host and would name an executable that does not exist there.
+    if crate::platform::flatpak() {
+        return;
+    }
     #[cfg(windows)]
     windows();
     #[cfg(target_os = "linux")]

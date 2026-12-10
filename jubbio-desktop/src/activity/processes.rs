@@ -6,6 +6,11 @@ pub(super) use windows::Inspector;
 /// The names of the running processes.
 #[cfg(not(windows))]
 pub(super) fn names() -> Result<Vec<String>, ()> {
+    // A Flatpak sandbox has its own process-number space: `ps` there lists only the app's own processes, never the
+    // games, and Flathub allows no way out of it. Failing keeps the scanner from reporting "nothing is running".
+    if crate::platform::flatpak() {
+        return Err(());
+    }
     let mut command = std::process::Command::new("ps");
     command.args(["-eo", "comm"]);
     let output = command.output().map_err(|_| ())?;

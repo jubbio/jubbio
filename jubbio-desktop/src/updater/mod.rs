@@ -89,6 +89,10 @@ fn enabled() -> bool {
             return false;
         }
     }
+    // A Flatpak is updated by `flatpak update` / the software centre, never by the app itself.
+    if crate::platform::flatpak() {
+        return false;
+    }
     !cfg!(debug_assertions) || std::env::var_os("JUBBIO_UPDATE_URL").is_some()
 }
 

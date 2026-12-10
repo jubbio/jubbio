@@ -477,7 +477,7 @@ mod imp {
         }
         // D-Bus runs on its own thread; a desktop without a StatusNotifier host reports an error here and the
         // window then simply closes to quit.
-        let _ = std::thread::Builder::new().name("tray".into()).spawn(|| match Tray.spawn() {
+        let _ = std::thread::Builder::new().name("tray".into()).spawn(|| match Tray.disable_dbus_name(crate::platform::flatpak()).spawn() {
             Ok(_handle) => {
                 INSTALLED.store(true, Ordering::SeqCst);
                 loop {

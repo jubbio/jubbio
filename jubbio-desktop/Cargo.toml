@@ -55,6 +55,12 @@ cbc = "0.1"
 sha1 = "0.10"
 pbkdf2 = { version = "0.12", default-features = false, features = ["hmac"] }
 
+[features]
+# The Flatpak build: xdg-desktop-portal GlobalShortcuts (push-to-talk without X11) and the camera portal with PipeWire,
+# the only ways out of the sandbox Flathub accepts. Only the Flatpak manifest enables it; deb/rpm/AppImage builds
+# keep rdev and nokhwa and do not link libpipewire.
+flatpak = ["dep:ashpd", "dep:pipewire"]
+
 [build-dependencies]
 cc = "1"
 embed-resource = "3.0"
@@ -88,6 +94,10 @@ nokhwa-bindings-windows = "0.4.6"
 windows = { version = "0.54", features = ["Data_Xml_Dom", "UI_Notifications", "Win32_Media_Audio", "Win32_System_Com", "Win32_Media_DirectShow", "Win32_Media_MediaFoundation", "Win32_Graphics_Gdi", "Win32_System_Com_StructuredStorage", "Win32_System_Threading", "Win32_Foundation", "Win32_Storage_EnhancedStorage", "Win32_UI_Shell_PropertiesSystem", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging", "Win32_System_WinRT", "implement"] }
 windows-sys = { version = "0.61", features = ["Win32_Globalization", "Win32_NetworkManagement_IpHelper", "Win32_NetworkManagement_Ndis", "Win32_UI_WindowsAndMessaging", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_Shell", "Win32_Graphics_Gdi", "Win32_Foundation", "Win32_Storage_Packaging_Appx", "Win32_System_Com", "Win32_System_DataExchange", "Win32_System_Memory", "Win32_System_Ole", "Win32_System_LibraryLoader", "Win32_System_Threading", "Win32_UI_HiDpi", "Win32_System_Power", "Win32_System_SystemInformation", "Win32_Security_Cryptography", "Win32_System_Console", "Win32_System_Diagnostics_ToolHelp", "Win32_Storage_FileSystem"] }
 
+# Same version and runtime feature as GPUI's own ashpd, so there is a single copy in the tree.
+ashpd = { version = "0.11", default-features = false, features = ["async-std", "pipewire"], optional = true }
+# The version ashpd 0.11 itself names, so there is one libspa.
+pipewire = { version = "0.8", optional = true }
 # wry's `build_gtk` needs the GTK container type but wry does not re-export gtk.
 [target.'cfg(target_os = "linux")'.dependencies]
 gtk = "0.18"

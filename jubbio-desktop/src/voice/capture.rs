@@ -13,6 +13,18 @@ use std::time::{Duration, Instant};
 
 #[cfg(target_os = "macos")]
 mod macos;
+#[cfg(all(target_os = "linux", feature = "flatpak"))]
+mod portal;
+
+/// Inside a Flatpak the camera is reached through the camera portal, not `/dev/video*`.
+#[cfg(all(target_os = "linux", feature = "flatpak"))]
+fn portal_camera() -> bool {
+    crate::platform::flatpak()
+}
+#[cfg(not(all(target_os = "linux", feature = "flatpak")))]
+fn portal_camera() -> bool {
+    false
+}
 
 #[derive(Clone, Copy)]
 struct CaptureClock { origin: Instant, epoch_us: i64 }
@@ -75,8 +87,15 @@ pub fn sources() -> Vec<Source> {
     let mut out = macos::cameras();
     #[cfg(not(target_os = "macos"))]
     let mut out = Vec::new();
+    #[cfg(all(target_os = "linux", feature = "flatpak"))]
+    if portal_camera() && portal::present() {
+        let name = if crate::i18n::language() == "tr" { "Kamera" } else { "Camera" };
+        out.push(Source::Camera { id: "portal".to_owned(), name: name.to_owned() });
+    }
     #[cfg(not(target_os = "macos"))]
-    if let Ok(cameras) = nokhwa::query(nokhwa::utils::ApiBackend::Auto) {
+    if portal_camera() {
+        // listed above, through the portal
+    } else if let Ok(cameras) = nokhwa::query(nokhwa::utils::ApiBackend::Auto) {
         out.extend(cameras.into_iter().map(|c| Source::Camera {
             id: c.index().to_string(),
             name: c.human_name().to_string(),
@@ -366,7 +385,14 @@ pub async fn start_with_limits(selection: Source, limits: VideoLimits, output: V
                         }
                     }
                     #[cfg(not(windows))]
-                    run_nokhwa_camera(id, limits, &stop_worker, &mut frame);
+                    {
+                        #[cfg(all(target_os = "linux", feature = "flatpak"))]
+                        if portal_camera() {
+                            portal::run(limits, &stop_worker, &mut frame);
+                            return;
+                        }
+                        run_nokhwa_camera(id, limits, &stop_worker, &mut frame);
+                    }
                 }
                 Source::Screen { id, window, .. } => {
                     let mut options = DesktopCapturerOptions::new(if window {

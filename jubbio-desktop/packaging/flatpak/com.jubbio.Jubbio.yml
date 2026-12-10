@@ -1,0 +1,82 @@
+# Flathub manifest for the Jubbio native client (jubbio-gpui, binary `Jubbio`).
+#
+# Paths are relative to the root of the desktop repository (the export made by tools/export-desktop.cjs, where Cargo.toml
+# and shared/ sit at the top). Build from a checkout with `build.sh`. The Flathub submission uses the same file with the
+# `jubbio` source below pointing at a release tag (see FLATHUB.md).
+app-id: com.jubbio.Jubbio
+runtime: org.gnome.Platform
+# GNOME 49 = freedesktop 25.08. The runtime supplies WebKitGTK (wry's web view), GTK3 (wry/tray), PulseAudio client
+# libraries and ALSA (cpal), Mesa/Vulkan and the xdg-open -> portal shim.
+runtime-version: '49'
+sdk: org.gnome.Sdk
+sdk-extensions:
+  - org.freedesktop.Sdk.Extension.rust-stable
+  # libwebrtc is built with clang + its own libc++ (vendor/webrtc-sys/build.rs configure_hermetic_libcxx).
+  - org.freedesktop.Sdk.Extension.llvm20
+command: Jubbio
+
+finish-args:
+  # (Camera, global shortcuts, background/autostart and file dialogs go through portals, which need no finish-args.)
+  # window system: Wayland first, X11 only when there is no Wayland. (The overlay window's always-on-top and
+  # click-through need X11. Global push-to-talk uses the GlobalShortcuts portal on Wayland and the X11 listener otherwise.)
+  - --socket=wayland
+  - --socket=fallback-x11
+  - --share=ipc
+  # GPUI renders with wgpu/Vulkan (or GL).
+  - --device=dri
+  # voice chat, soundboard, screen-share audio (pactl / parec are called as subprocesses)
+  - --socket=pulseaudio
+  - --share=network
+  # login session in the Secret Service (keyring crate)
+  - --talk-name=org.freedesktop.secrets
+  # tray icon (ksni, StatusNotifierItem)
+  - --talk-name=org.kde.StatusNotifierWatcher
+
+build-options:
+  append-path: /usr/lib/sdk/rust-stable/bin:/usr/lib/sdk/llvm20/bin
+  # libspa-sys / pipewire-sys run bindgen, which needs libclang from the llvm extension
+  prepend-ld-library-path: /usr/lib/sdk/llvm20/lib
+  env:
+    CARGO_HOME: /run/build/jubbio/cargo
+    CARGO_NET_OFFLINE: 'true'
+    # webrtc-sys/build.rs downloads libwebrtc unless this points at an unpacked copy (declared below as a source).
+    LK_CUSTOM_WEBRTC: /run/build/jubbio/libwebrtc
+    LIBCLANG_PATH: /usr/lib/sdk/llvm20/lib
+    CC: clang
+    CXX: clang++
+  # keep the binary from the Rust toolchain build; strip happens through the cargo profile
+  strip: false
+  no-debuginfo: true
+
+modules:
+  - name: jubbio
+    buildsystem: simple
+    build-commands:
+      - cargo --offline fetch --manifest-path Cargo.toml --locked
+      - cargo --offline build --release --locked --manifest-path Cargo.toml --bin Jubbio --features flatpak
+      - install -Dm755 target/release/Jubbio /app/bin/Jubbio
+      - install -Dm644 packaging/flatpak/com.jubbio.Jubbio.desktop /app/share/applications/com.jubbio.Jubbio.desktop
+      - install -Dm644 packaging/flatpak/com.jubbio.Jubbio.metainfo.xml /app/share/metainfo/com.jubbio.Jubbio.metainfo.xml
+      - install -Dm644 packaging/flatpak/icons/com.jubbio.Jubbio-128.png /app/share/icons/hicolor/128x128/apps/com.jubbio.Jubbio.png
+      - install -Dm644 packaging/flatpak/icons/com.jubbio.Jubbio-256.png /app/share/icons/hicolor/256x256/apps/com.jubbio.Jubbio.png
+      - install -Dm644 packaging/flatpak/icons/com.jubbio.Jubbio-512.png /app/share/icons/hicolor/512x512/apps/com.jubbio.Jubbio.png
+      - install -Dm644 THIRD_PARTY_NOTICES.md /app/share/licenses/com.jubbio.Jubbio/THIRD_PARTY_NOTICES.md
+    sources:
+      # The application. `../src` (shared i18n + legal texts) is read by build.rs, so the whole repository is the source.
+      # BEGIN git-source
+      - type: git
+        url: https://github.com/jubbio/jubbio-client.git
+        tag: v4.1.8
+        # commit: <fill in with the commit the tag points at; Flathub requires it next to the tag>
+      # END git-source
+      # Every crates.io dependency of Cargo.lock (generated, see generate-cargo-sources.sh). The vendored
+      # path crates (vendor/gpui, livekit, webrtc-sys, ...) come with the git source above.
+      - cargo-sources.json
+      # Prebuilt libwebrtc that livekit's build would otherwise download from the network at compile time.
+      # Layout and hash to be confirmed with update-webrtc-source.sh.
+      - type: archive
+        url: https://github.com/livekit/rust-sdks/releases/download/webrtc-a545de4/webrtc-linux-x64-release.zip
+        sha256: 0000000000000000000000000000000000000000000000000000000000000000
+        dest: libwebrtc
+        strip-components: 1
+        only-arches: [x86_64]

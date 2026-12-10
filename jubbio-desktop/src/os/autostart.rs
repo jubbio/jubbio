@@ -3,6 +3,11 @@
 const RUN_KEY: &str = "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run";
 
 pub fn enabled() -> bool {
+    // A file in the sandbox's private `~/.config/autostart` is never read by the host session; the Background portal
+    // owns the entry and cannot be asked, so the last choice made through it is remembered in a marker file.
+    if crate::platform::flatpak() {
+        return flatpak_marker().is_some_and(|path| path.exists());
+    }
     #[cfg(windows)]
     {
         crate::platform::reg(&["query", RUN_KEY, "/v", "Jubbio"]).is_ok_and(|output| output.status.success())
@@ -24,7 +29,7 @@ pub fn enabled() -> bool {
 /// A new installation starts at login until the person turns it off (the old desktop app's default). An installation
 /// that was already in use, here or in the old app, keeps what it has.
 pub fn enable_on_first_run() {
-    if cfg!(debug_assertions) || packaged() {
+    if cfg!(debug_assertions) || packaged() || crate::platform::flatpak() {
         return;
     }
     let Some(marker) = crate::platform::prefs_dir().map(|dir| dir.join("auto-launch-initialized")) else { return };
@@ -43,6 +48,42 @@ pub fn enable_on_first_run() {
     let _ = std::fs::write(marker, "1");
 }
 
+/// Where the choice made through the Background portal is remembered.
+fn flatpak_marker() -> Option<std::path::PathBuf> {
+    crate::platform::prefs_dir().map(|dir| dir.join("flatpak-autostart"))
+}
+
+/// Login start inside a Flatpak is the Background portal's `RequestBackground` with `autostart`; the portal writes the
+/// host's autostart entry for this app id (and asks the person the first time). `gdbus` ships with the runtime's GLib, so
+/// no D-Bus client library is needed. The reply arrives later as a `Response` signal that is not waited for.
+fn flatpak_set_enabled(enabled: bool) {
+    let Some(marker) = flatpak_marker() else { return };
+    let options = format!(
+        "{{'autostart': <{enabled}>, 'commandline': <['Jubbio', '--autostart']>, 'dbus-activatable': <false>,          'reason': <'Start Jubbio when you log in'>}}"
+    );
+    let sent = std::process::Command::new("gdbus")
+        .args([
+            "call", "--session", "--dest", "org.freedesktop.portal.Desktop",
+            "--object-path", "/org/freedesktop/portal/desktop",
+            "--method", "org.freedesktop.portal.Background.RequestBackground", "", &options,
+        ])
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status()
+        .is_ok_and(|status| status.success());
+    if !sent {
+        return;
+    }
+    if enabled {
+        if let Some(parent) = marker.parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+        let _ = std::fs::write(marker, "1");
+    } else {
+        let _ = std::fs::remove_file(marker);
+    }
+}
+
 /// MSIX starts at login through its manifest, not the `Run` key.
 fn packaged() -> bool {
     #[cfg(windows)]
@@ -58,6 +99,10 @@ fn packaged() -> bool {
 }
 
 pub fn set_enabled(enabled: bool) {
+    if crate::platform::flatpak() {
+        flatpak_set_enabled(enabled);
+        return;
+    }
     #[cfg(windows)]
     {
         if enabled {

@@ -1,0 +1,66 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>com.jubbio.Jubbio</id>
+  <name>Jubbio</name>
+  <summary>Chat, voice and communities</summary>
+  <summary xml:lang="tr">Sohbet, sesli görüşme ve topluluklar</summary>
+  <developer id="com.jubbio">
+    <name>Jubbio</name>
+  </developer>
+  <metadata_license>CC0-1.0</metadata_license>
+  <!-- TODO(owner): confirm the SPDX id of the client's license (the RPM spec says AGPL-3.0). -->
+  <project_license>AGPL-3.0-only</project_license>
+  <description>
+    <p>Jubbio is a place to talk with friends and communities: text channels, forums, direct messages, voice and video calls, screen sharing and a soundboard.</p>
+    <p>This is the native desktop client. It signs in with your Jubbio account and keeps your session in the system keyring.</p>
+  </description>
+  <description xml:lang="tr">
+    <p>Jubbio; arkadaşlarınla ve topluluklarınla yazışabileceğin, konuşabileceğin bir yerdir: metin kanalları, forumlar, özel mesajlar, sesli ve görüntülü görüşmeler, ekran paylaşımı ve ses panosu.</p>
+    <p>Bu, yerel masaüstü istemcisidir. Jubbio hesabınla giriş yapar ve oturumunu sistem anahtarlığında saklar.</p>
+  </description>
+  <launchable type="desktop-id">com.jubbio.Jubbio.desktop</launchable>
+  <url type="homepage">https://jubbio.com</url>
+  <url type="bugtracker">https://github.com/jubbio/jubbio-client/issues</url>
+  <url type="help">https://jubbio.com</url>
+  <categories>
+    <category>Network</category>
+    <category>InstantMessaging</category>
+    <category>Chat</category>
+  </categories>
+  <provides>
+    <binary>Jubbio</binary>
+  </provides>
+  <supports>
+    <control>pointing</control>
+    <control>keyboard</control>
+  </supports>
+  <requires>
+    <display_length compare="ge">768</display_length>
+    <internet>always</internet>
+  </requires>
+  <content_rating type="oars-1.1">
+    <content_attribute id="social-chat">intense</content_attribute>
+    <content_attribute id="social-audio">intense</content_attribute>
+    <content_attribute id="social-info">moderate</content_attribute>
+    <content_attribute id="social-contacts">intense</content_attribute>
+    <content_attribute id="money-purchasing">mild</content_attribute>
+  </content_rating>
+  <!-- TODO(owner): replace with real, publicly reachable screenshots (16:9 PNG, no window decorations required). -->
+  <screenshots>
+    <screenshot type="default">
+      <image>https://jubbio.com/flatpak/screenshot-1.png</image>
+      <caption>Servers, channels and chat</caption>
+    </screenshot>
+    <screenshot>
+      <image>https://jubbio.com/flatpak/screenshot-2.png</image>
+      <caption>Voice channel with screen sharing</caption>
+    </screenshot>
+  </screenshots>
+  <releases>
+    <release version="4.1.8" date="2026-12-10">
+      <description>
+        <p>First Flatpak release of the native client.</p>
+      </description>
+    </release>
+  </releases>
+</component>

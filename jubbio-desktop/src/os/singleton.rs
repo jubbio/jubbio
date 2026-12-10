@@ -59,10 +59,43 @@ fn acquire_windows(args: &[String]) -> bool {
     false
 }
 
+/// Every `flatpak run` of an app that is already running gets a sandbox of its own with its own process-number space, so
+/// the pid in the lock file (checked with `kill -0`) means nothing there. The data folder is shared by all of them, so
+/// an advisory lock on a file in it tells whether another instance lives; the lock goes away with the process.
+#[cfg(unix)]
+fn acquire_flatpak(args: &[String]) -> bool {
+    use std::fs::TryLockError;
+    static HELD: std::sync::OnceLock<std::fs::File> = std::sync::OnceLock::new();
+
+    let Some(path) = crate::platform::prefs_dir().map(|dir| dir.join("single.flock")) else { return true };
+    if let Some(parent) = path.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    let Ok(file) = std::fs::OpenOptions::new().read(true).write(true).create(true).truncate(false).open(&path) else {
+        return true;
+    };
+    match file.try_lock() {
+        Ok(()) => {
+            let _ = HELD.set(file);
+            true
+        }
+        Err(TryLockError::WouldBlock) => {
+            for url in args {
+                deep_link::queue_for_running_instance(url);
+            }
+            false
+        }
+        Err(TryLockError::Error(_)) => true,
+    }
+}
+
 #[cfg(unix)]
 fn acquire_unix(args: &[String]) -> bool {
     use std::io::Write;
 
+    if crate::platform::flatpak() {
+        return acquire_flatpak(args);
+    }
     // the user's own folder, not the shared /tmp: another account could plant a link there (the file is
     // truncated and written below) or a pid that keeps this program from starting
     let Some(path) = crate::platform::prefs_dir().map(|dir| dir.join("single.lock")) else { return true };

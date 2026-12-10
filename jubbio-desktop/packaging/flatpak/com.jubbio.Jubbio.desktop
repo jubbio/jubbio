@@ -1,0 +1,13 @@
+[Desktop Entry]
+Type=Application
+Name=Jubbio
+Comment=Chat, voice and communities
+Comment[tr]=Sohbet, sesli görüşme ve topluluklar
+Exec=Jubbio %u
+Icon=com.jubbio.Jubbio
+Terminal=false
+Categories=Network;InstantMessaging;Chat;
+Keywords=chat;voice;community;messaging;sohbet;
+MimeType=x-scheme-handler/jubbio;
+StartupWMClass=Jubbio
+StartupNotify=true

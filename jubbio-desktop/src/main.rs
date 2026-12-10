@@ -185,6 +185,12 @@ fn main() {
     unsafe {
         windows_sys::Win32::System::Console::AttachConsole(windows_sys::Win32::System::Console::ATTACH_PARENT_PROCESS);
     }
+    // Inside a Flatpak the kernel keyring (keyutils) is blocked by the sandbox's seccomp filter; use the Secret Service
+    // (org.freedesktop.secrets) alone there.
+    #[cfg(target_os = "linux")]
+    if platform::flatpak() {
+        keyring::set_default_credential_builder(keyring::secret_service::default_credential_builder());
+    }
     diagnostics::install();
     let benchmark = bench::requested().is_some();
     if !benchmark {

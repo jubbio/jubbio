@@ -1,0 +1,6 @@
+.flatpak-builder-tools/
+.flatpak-builder/
+build-dir/
+repo/
+com.jubbio.Jubbio.local.yml
+cargo-sources.json
