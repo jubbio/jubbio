@@ -873,6 +873,8 @@ impl Scope<'_> {
             Node::Ident(name) => match name.as_str() {
                 // the desktop build of the web code
                 "IS_NATIVE_APP" => Some(Value::Bool(true)),
+                // the web's CLIENT_TYPE; its desktop value is "desktop" (as the x-client-type header)
+                "CLIENT_TYPE" => Some(Value::String("desktop".into())),
                 _ => match self.args.get(name) {
                     Some(value) => Some(value.clone()),
                     // the host objects the web code reads for the language and the theme
