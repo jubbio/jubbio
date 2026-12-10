@@ -3927,7 +3927,7 @@
       "post_id": "Mavzu ID",
       "forum_channel_id": "Forum kanali ID",
       "thread_channel_id": "Mavzu kanali ID",
-      "archive_trigger": "Amal sababi",
+      "archive_trigger": "Amal sababi",
       "cloned_from": "Klonlangan manba",
       "archived": "Arxivlangan",
       "pinned": "Mahkamlangan",
@@ -3998,7 +3998,7 @@
       "emoji_update": "Emoji yangilash",
       "emoji_delete": "Emoji o'chirish",
       "forum_post_archive": "Forum mavzusi arxivlandi",
-      "forum_post_unarchive": "Forum mavzusi arxivdan chiqarildi",
+      "forum_post_unarchive": "Forum mavzusi arxivdan chiqarildi",
       "forum_post_status": "Forum mavzusi holati o'zgartirildi",
       "forum_post_pin": "Forum mavzusi mahkamlandi",
       "forum_post_lock": "Forum mavzusi qulflandi",
@@ -4029,7 +4029,7 @@
       "webhook": "Webhook",
       "category": "Kategoriya",
       "emoji": "Emoji",
-      "forum_post": "Forum mavzusi",
+      "forum_post": "Forum mavzusi",
       "soundboard": "Soundboard ovozi",
       "forum_tag": "Forum tegi",
       "application_question": "Ariza savoli",
@@ -5807,8 +5807,7 @@
     "clearTimeoutConfirm": "{{name}} uchun cheklovni olib tashlamoqchimisiz?"
   },
   "linkDialog": {
-    "leavingSite": "Saytdan chiqish arafasidasiz",
-
+    "leavingSite": "Saytdan chiqish arafasidasiz",
     "leavingApp": "Ilovadan chiqmoqchisiz",
     "newTabHint": "Bu havola yangi oynada ochiladi",
     "confirmOpen": "Quyidagi havolani ochishni xohlaysizmi?",
@@ -6378,7 +6377,7 @@
     "botCategories": "Bot toifalari",
     "builtins": {
       "title": "Jubbio ilovalari",
-      "subtitle": "Serverlaringizda allaqachon mavjud o‘yinlar. O‘rnatish shart emas.",
+      "subtitle": "Serverlaringizda allaqachon mavjud ilovalar. O‘rnatish shart emas.",
       "ready": "Tayyor",
       "howToUse": "Serveringizda ilova kanalini yarating va ilovalar ro‘yxatidan {{name}} ni tanlang.",
       "chess": {
@@ -6389,7 +6388,8 @@
       },
       "okey101": {
         "description": "Do‘stlar bilan 101 Okey stolida yig‘iling, qo‘lingizni o‘ynang va hisobni kuzatib boring."
-      }
+      },
+      "openApp": "{{name}} ilovasini ko‘rish"
     },
     "communityApps": "Hamjamiyat ilovalari",
     "noCommunityApps": "Hozircha hamjamiyat ilovalari yo‘q",
@@ -6464,7 +6464,10 @@
       "noAppsDesc": "Boshlash uchun birinchi ilovangizni yarating va Jubbio ekotizimida o'rningizni egallang.",
       "createApp": "Ilova yaratish",
       "retry": "Qayta urinish",
-      "portalSubtitle": "Ilovalaringizni yarating, boshqaring va jamoangiz bilan ulashing."
+      "portalSubtitle": "Ilovalaringizni yarating, boshqaring va jamoangiz bilan ulashing.",
+      "search": "Ilova qidirish",
+      "noResults": "Qidiruvga mos ilova topilmadi.",
+      "adminTools": "Admin vositalari"
     },
     "header": {
       "apps": "Ilovalar",
@@ -6488,7 +6491,12 @@
       "nameRequired": "Ilova nomi talab qilinadi",
       "nameMaxLength": "Nom eng ko'pi bilan 32 belgi bo'lishi kerak",
       "createSuccess": "Ilova muvaffaqiyatli yaratildi",
-      "createError": "Ilova yaratilmadi"
+      "createError": "Ilova yaratilmadi",
+      "typeLabel": "Ilova turi",
+      "typeBot": "Bot ilovasi",
+      "typeBotDesc": "Bot akkaunti va token bilan serverlarda buyruq va hodisalarga javob beradi.",
+      "typeGui": "GUI ilovasi",
+      "typeGuiDesc": "Serverda ochiladigan interfeys ilovasi. Bot akkauntisiz boshlanadi, bot imkoniyatini keyin qo‘shishingiz mumkin."
     },
     "detail": {
       "notFound": "Ilova topilmadi",
@@ -6498,7 +6506,8 @@
       "apps": "Ilovalar",
       "loading": "Yuklanmoqda...",
       "dangerZone": "Xavfli hudud",
-      "deleteApp": "Ilovani o'chirish"
+      "deleteApp": "Ilovani o'chirish",
+      "deleteAppDesc": "Bu ilovani butunlay o‘chirasiz. Bot, buyruqlar va barcha sozlamalar qaytarib bo‘lmas tarzda o‘chiriladi."
     },
     "nav": {
       "general": "Umumiy",
@@ -6662,10 +6671,10 @@
       "urlGenerator": "OAuth2 URL yaratuvchi",
       "urlGeneratorDesc": "Ilovangiz uchun taklif yoki vakolat berish havolasini yarating. Avval nima qilmoqchi ekanligingizni tanlang.",
       "step1": "1-qadam — Nima qilmoqchisiz?",
-      "step2Bot": "2-qadam — Bot scope lari",
-      "step3Perms": "3-qadam — Bot server ruxsatlari",
+      "step2Bot": "Qadam — Bot scope lari",
+      "step3Perms": "Qadam — Bot server ruxsatlari",
       "step4Scopes": "4-qadam — OAuth2 scope lari",
-      "step2Scopes": "2-qadam — OAuth2 scope lari",
+      "step2Scopes": "Qadam — OAuth2 scope lari",
       "flowBot": "Bot taklif havolasi",
       "flowBotDesc": "Botni serverlarga qo'shish uchun taklif havolasi yarating.",
       "flowOAuth2": "OAuth2 vakolat berish",
@@ -6743,7 +6752,52 @@
       "commandUpdated": "Buyruq muvaffaqiyatli yangilandi.",
       "commandDeleted": "Buyruq muvaffaqiyatli o'chirildi.",
       "iconUrl": "Buyruq Ikoni",
-      "iconUrlHint": "Buyruq yonida ko'rsatiladigan ikon URL (ixtiyoriy)"
+      "iconUrlHint": "Buyruq yonida ko'rsatiladigan ikon URL (ixtiyoriy)",
+      "intro": "Slash buyruqlari foydalanuvchilar chatda / yozib ishlatadigan buyruqlardir. Foydalanuvchilar ilovangizga qiymat yubora olishi uchun parametr qo'shing.",
+      "descPlaceholder": "Bu buyruq nima qiladi",
+      "optionDescPlaceholder": "Bu parametr nima uchun",
+      "optionName": "Nomi",
+      "optionType": "Turi",
+      "required": "Majburiy",
+      "autocomplete": "Avto to'ldirish",
+      "minValue": "Eng kichik qiymat",
+      "maxValue": "Eng katta qiymat",
+      "noMin": "Minimum yo'q",
+      "noMax": "Maksimum yo'q",
+      "minLength": "Minimal uzunlik",
+      "maxLength": "Maksimal uzunlik",
+      "allowedChannels": "Ruxsat etilgan kanal turlari",
+      "choices": "Variantlar",
+      "add": "+ Qo'shish",
+      "subCommands": "Quyi buyruqlar",
+      "parameters": "Parametrlar",
+      "displayName": "Ko'rsatiladigan nom",
+      "value": "Qiymat",
+      "noDm": "DM yo'q",
+      "paramCount": "{{count}} parametr",
+      "iconFormats": "PNG, JPG, WebP • Maks. 2 MB",
+      "nsfwHint": "Faqat yosh cheklovli kanallarda ishlatiladi",
+      "optionTypes": {
+        "1": "Quyi buyruq",
+        "2": "Quyi buyruqlar guruhi",
+        "3": "Matn (string)",
+        "4": "Butun son",
+        "5": "Ha / Yo'q",
+        "6": "Foydalanuvchi",
+        "7": "Kanal",
+        "8": "Rol",
+        "9": "Foydalanuvchi yoki rol",
+        "10": "O'nli son",
+        "11": "Biriktirma"
+      },
+      "channelTypes": {
+        "0": "Matn",
+        "2": "Ovoz",
+        "4": "Kategoriya",
+        "5": "E'lon",
+        "13": "Sahna",
+        "15": "Forum"
+      }
     },
     "docsSearch": {
       "placeholder": "Hujjatlarda qidirish...",
@@ -6774,7 +6828,17 @@
         "webhookManagement": "Webhook boshqaruvi",
         "webhookExecute": "Xabar yuborish",
         "webhookCreate": "Webhook yaratish",
-        "webhookSend": "Xabar yuborish"
+        "webhookSend": "Xabar yuborish",
+        "appsOverview": "Jubbio Apps",
+        "appsQuickstart": "Apps tezkor boshlash",
+        "appsManifest": "Ilova manifesti",
+        "appsClient": "@jubbio/gui",
+        "appsReact": "@jubbio/gui/react",
+        "appsServer": "@jubbio/gui/server",
+        "appsCli": "Apps CLI",
+        "appsPublishing": "Ilovalarni nashr qilish va o'rnatish",
+        "appsSecurity": "Apps xavfsizligi va cheklovlari",
+        "appsExamples": "Apps misollari"
       },
       "categories": {
         "gettingStarted": "Boshlash",
@@ -6783,7 +6847,8 @@
         "jsApiVoice": "jubbio.js API va ovoz",
         "jsAdvanced": "jubbio.js ilg'or",
         "oauth2": "OAuth2",
-        "webhooks": "Webhooks"
+        "webhooks": "Webhooks",
+        "apps": "Jubbio Apps"
       }
     },
     "instances": {
@@ -6811,6 +6876,73 @@
       "deleted": "Server nusxasi o'chirildi",
       "deleteTitle": "Server nusxasini o'chirish",
       "deleteDesc": "{{name}} server nusxasini o'chirmoqchimisiz? Bu amalni bekor qilib bo'lmaydi."
+    },
+    "guiTab": {
+      "title": "GUI ilova",
+      "subtitle": "Build papkasini yuklab, e’lon qiling. E’lon qilingan versiyalarni o‘zgartirib bo‘lmaydi, yangilanishlar yangi versiya sifatida chiqadi.",
+      "docs": "Hujjatlar",
+      "versions": "Versiyalar",
+      "noVersions": "Hozircha versiya yo‘q. Birinchi versiyani quyida e’lon qiling.",
+      "status": {
+        "published": "Faol",
+        "draft": "Qoralama",
+        "revoked": "Qaytarib olingan"
+      },
+      "revoke": "Qaytarib olish",
+      "publishTitle": "Yangi versiya e’lon qilish",
+      "manifest": "Manifest",
+      "manifestAria": "Ilova manifesti",
+      "buildFolder": "Build papkasi",
+      "selectedFiles": "Tanlangan fayllar",
+      "selectFolder": "Papka tanlash",
+      "filesSummary": "{{folder}} · {{count}} ta fayl · {{size}} MB",
+      "change": "O‘zgartirish",
+      "browse": "Tanlash",
+      "limits": "Ko‘pi bilan 512 ta fayl, har bir fayl 16 MB, jami 100 MB.",
+      "validatePublish": "Tekshirish va e’lon qilish",
+      "installTitle": "Serverga o‘rnatish",
+      "installHint": "Versiya manifestidagi imkoniyatlarga ruxsat beradi. Serverni boshqarish huquqi kerak.",
+      "guildId": "Server ID",
+      "installVersionAria": "O‘rnatiladigan versiya",
+      "selectVersion": "Versiyani tanlang",
+      "install": "O‘rnatish",
+      "backendTitle": "Developer backend",
+      "backendHint": "Kalit faqat ilovangiz serverida ishlatiladi, GUI paketiga qo‘shilmaydi. 30 kun amal qiladi.",
+      "createKey": "Kalit yaratish",
+      "keyAria": "Backend kaliti",
+      "revokeKey": "Bekor qilish",
+      "msg": {
+        "versionsLoadFailed": "Versiyalarni yuklab bo‘lmadi.",
+        "filesLimit": "1–512 ta fayl tanlang, jami ko‘pi bilan 100 MB.",
+        "invalidFile": "Fayl yo‘li noto‘g‘ri yoki fayl 16 MB dan katta.",
+        "entryMissing": "Manifestdagi kirish fayli tanlangan papkada yo‘q.",
+        "versionImmutable": "Bu versiyani o‘zgartirib bo‘lmaydi. Manifest versiyasini oshiring.",
+        "uploading": "Fayllar yuklanmoqda: {{current}}/{{total}}",
+        "published": "{{version}} e’lon qilindi.",
+        "publishFailed": "E’lon qilib bo‘lmadi.",
+        "needGuildVersion": "Server ID kiriting va e’lon qilingan versiyani tanlang.",
+        "needPublished": "E’lon qilingan versiya kerak.",
+        "installed": "Ilova o‘rnatildi. Serverda ilova kanalini yaratishingiz mumkin.",
+        "revokeFailed": "Versiyani qaytarib olib bo‘lmadi.",
+        "keyCreateFailed": "Backend kalitini yaratib bo‘lmadi.",
+        "keyRevokeFailed": "Kalitni bekor qilib bo‘lmadi."
+      },
+      "manifestHelp": "Ilovangizni tavsiflaydi: nomi, versiyasi, kirish fayli va kerakli ruxsatlar. Yozganingizda tekshiriladi.",
+      "manifestValid": "Manifest to'g'ri",
+      "manifestInvalid": "Manifestda muammo bor",
+      "manifestReset": "Andozaga qaytarish",
+      "fieldsTitle": "Maydonlar nimani anglatadi?",
+      "fieldName": "Foydalanuvchilarga ko'rsatiladigan nom (80 belgigacha).",
+      "fieldVersion": "Ushbu relizning versiyasi, masalan 1.0.0. Nashr etilgan versiyani o'zgartirib bo'lmaydi.",
+      "fieldEntryPoint": "Birinchi ochiladigan fayl. U yuklagan papkangiz ichida bo'lishi kerak.",
+      "fieldCapabilities": "Ilova so'raydigan ruxsatlar: rooms, documents, notifications, jobs, voice.",
+      "fieldRoom": "Xona turi (workspace, turn_based, realtime), maksimal ishtirokchilar (1–128) va tomoshabinlarga ruxsat.",
+      "fieldBackend": "managed: Backendni Jubbio ishga tushiradi. external: o'zingizning wss:// manzilingiz.",
+      "fieldNetworkOrigins": "Ilova ulanishi mumkin bo'lgan tashqi manzillar. Bo'lmasa bo'sh qoldiring.",
+      "installGuildLabel": "Server ID",
+      "installGuildHint": "O'rnatiladigan server. Uni boshqarish huquqingiz bo'lishi kerak.",
+      "installVersionLabel": "Versiya",
+      "installNoPublished": "O'rnatish uchun avval versiyani nashr eting."
     }
   },
   "legal": {
@@ -8252,7 +8384,8 @@
         "replied": "Javob berilgan",
         "archived": "Arxivlangan"
       }
-    }
+    },
+    "viewProfile": "Profilni ko‘rish"
   },
   "discoverySettings": {
     "noPermission": "Kirish rad etildi",
@@ -10282,6 +10415,18 @@
         "info_requested": "Ma’lumot kutilmoqda",
         "approved": "Do‘konda",
         "rejected": "Rad etilgan"
+      },
+      "official": {
+        "menuMake": "Jubbio ilovasi qilish",
+        "menuRemove": "Jubbio ilovalaridan olib tashlash",
+        "makeDesc": "“{{name}}” do‘konda do‘kon tekshiruvini kutmasdan “Jubbio ilovalari” bo‘limida ko‘rsatiladi.",
+        "makeRequirement": "Ilova hammaga ochiq bo‘lishi va e’lon qilingan GUI versiyasiga ega bo‘lishi kerak, aks holda do‘konda ko‘rinmaydi.",
+        "removeDesc": "“{{name}}” “Jubbio ilovalari” bo‘limidan olib tashlanadi. Do‘kon tekshiruvidan o‘tmagan bo‘lsa, do‘konda umuman ko‘rinmaydi.",
+        "error": "Amal saqlanmadi. Qayta urinib ko‘ring.",
+        "cancel": "Bekor qilish",
+        "confirmMake": "Tasdiqlash",
+        "confirmRemove": "Olib tashlash",
+        "saving": "Saqlanmoqda…"
       }
     },
     "broadcast": {

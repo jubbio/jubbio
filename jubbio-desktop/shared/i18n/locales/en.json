@@ -6441,7 +6441,7 @@
     "botCategories": "Bot categories",
     "builtins": {
       "title": "Jubbio apps",
-      "subtitle": "Games already available in your servers. No installation needed.",
+      "subtitle": "Apps already available in your servers. No installation needed.",
       "ready": "Ready",
       "howToUse": "Create an application channel in your server and choose {{name}} from the app list.",
       "chess": {
@@ -6452,7 +6452,8 @@
       },
       "okey101": {
         "description": "Meet friends at a 101 Okey table, play your hand and keep track of the scores."
-      }
+      },
+      "openApp": "View {{name}}"
     },
     "communityApps": "Community apps",
     "noCommunityApps": "No community apps yet",
@@ -6525,7 +6526,10 @@
       "noAppsDesc": "Create your first application to get started and take your place in the Jubbio ecosystem.",
       "createApp": "Create Application",
       "retry": "Retry",
-      "portalSubtitle": "Create, manage, and share your apps with your community."
+      "portalSubtitle": "Create, manage, and share your apps with your community.",
+      "search": "Search applications",
+      "noResults": "No applications match your search.",
+      "adminTools": "Admin tools"
     },
     "header": {
       "apps": "Applications",
@@ -6575,7 +6579,12 @@
       "nameRequired": "Application name is required",
       "nameMaxLength": "Name must be at most 32 characters",
       "createSuccess": "Application created successfully",
-      "createError": "Failed to create application"
+      "createError": "Failed to create application",
+      "typeLabel": "Application type",
+      "typeBot": "Bot application",
+      "typeBotDesc": "Responds to commands and events in servers with a bot account and token.",
+      "typeGui": "GUI application",
+      "typeGuiDesc": "An interface app that opens inside a server. Starts without a bot account; you can add bot ability later."
     },
     "detail": {
       "notFound": "Application not found",
@@ -6585,7 +6594,8 @@
       "apps": "Applications",
       "loading": "Loading...",
       "dangerZone": "Danger Zone",
-      "deleteApp": "Delete Application"
+      "deleteApp": "Delete Application",
+      "deleteAppDesc": "Permanently delete this application. Its bot, commands and all settings are removed and this cannot be undone."
     },
     "nav": {
       "general": "General",
@@ -6749,10 +6759,10 @@
       "urlGenerator": "OAuth2 URL Generator",
       "urlGeneratorDesc": "Generate an invite or authorization link for your application. Start by choosing what you want to do.",
       "step1": "Step 1 — What do you want to do?",
-      "step2Bot": "Step 2 — Bot Scopes",
-      "step3Perms": "Step 3 — Bot Server Permissions",
+      "step2Bot": "Bot Scopes",
+      "step3Perms": "Bot Server Permissions",
       "step4Scopes": "Step 4 — OAuth2 Scopes",
-      "step2Scopes": "Step 2 — OAuth2 Scopes",
+      "step2Scopes": "OAuth2 Scopes",
       "flowBot": "Bot Invite Link",
       "flowBotDesc": "Create an invite link to add your bot to servers.",
       "flowOAuth2": "OAuth2 Authorization",
@@ -6830,7 +6840,52 @@
       "commandUpdated": "Command updated successfully.",
       "commandDeleted": "Command deleted successfully.",
       "iconUrl": "Command Icon",
-      "iconUrlHint": "Icon URL displayed next to the command (optional)"
+      "iconUrlHint": "Icon URL displayed next to the command (optional)",
+      "intro": "Slash commands are what users run by typing / in chat. Add parameters so users can pass values to your app.",
+      "descPlaceholder": "What this command does",
+      "optionDescPlaceholder": "What this parameter is for",
+      "optionName": "Name",
+      "optionType": "Type",
+      "required": "Required",
+      "autocomplete": "Autocomplete",
+      "minValue": "Min value",
+      "maxValue": "Max value",
+      "noMin": "No minimum",
+      "noMax": "No maximum",
+      "minLength": "Min length",
+      "maxLength": "Max length",
+      "allowedChannels": "Allowed channel types",
+      "choices": "Choices",
+      "add": "+ Add",
+      "subCommands": "Sub commands",
+      "parameters": "Parameters",
+      "displayName": "Display name",
+      "value": "Value",
+      "noDm": "No DMs",
+      "paramCount": "{{count}} param",
+      "iconFormats": "PNG, JPG, WebP • Max 2 MB",
+      "nsfwHint": "Only usable in age-restricted channels",
+      "optionTypes": {
+        "1": "Sub command",
+        "2": "Sub command group",
+        "3": "Text (string)",
+        "4": "Whole number",
+        "5": "Yes / No",
+        "6": "User",
+        "7": "Channel",
+        "8": "Role",
+        "9": "User or role",
+        "10": "Decimal number",
+        "11": "Attachment"
+      },
+      "channelTypes": {
+        "0": "Text",
+        "2": "Voice",
+        "4": "Category",
+        "5": "Announcement",
+        "13": "Stage",
+        "15": "Forum"
+      }
     },
     "docsSearch": {
       "placeholder": "Search documentation...",
@@ -6861,7 +6916,17 @@
         "webhookManagement": "Webhook Management",
         "webhookExecute": "Send Messages",
         "webhookCreate": "Create Webhook",
-        "webhookSend": "Send Message"
+        "webhookSend": "Send Message",
+        "appsOverview": "Jubbio Apps",
+        "appsQuickstart": "Apps Quickstart",
+        "appsManifest": "App Manifest",
+        "appsClient": "@jubbio/gui",
+        "appsReact": "@jubbio/gui/react",
+        "appsServer": "@jubbio/gui/server",
+        "appsCli": "Apps CLI",
+        "appsPublishing": "Publishing & Installing Apps",
+        "appsSecurity": "Apps Security & Limits",
+        "appsExamples": "Apps Examples"
       },
       "categories": {
         "gettingStarted": "Getting Started",
@@ -6870,8 +6935,76 @@
         "jsApiVoice": "jubbio.js API & Voice",
         "jsAdvanced": "jubbio.js Advanced",
         "oauth2": "OAuth2",
-        "webhooks": "Webhooks"
+        "webhooks": "Webhooks",
+        "apps": "Jubbio Apps"
       }
+    },
+    "guiTab": {
+      "title": "GUI app",
+      "subtitle": "Upload your build folder and publish it. Published versions can't be changed; updates ship as new versions.",
+      "docs": "Documentation",
+      "versions": "Versions",
+      "noVersions": "No versions yet. Publish your first version below.",
+      "status": {
+        "published": "Live",
+        "draft": "Draft",
+        "revoked": "Revoked"
+      },
+      "revoke": "Revoke",
+      "publishTitle": "Publish a new version",
+      "manifest": "Manifest",
+      "manifestAria": "Application manifest",
+      "buildFolder": "Build folder",
+      "selectedFiles": "Selected files",
+      "selectFolder": "Choose a folder",
+      "filesSummary": "{{folder}} · {{count}} files · {{size}} MB",
+      "change": "Change",
+      "browse": "Browse",
+      "limits": "Up to 512 files, 16 MB per file, 100 MB in total.",
+      "validatePublish": "Validate and publish",
+      "installTitle": "Install on a server",
+      "installHint": "Allows the capabilities in the version's manifest. You need permission to manage the server.",
+      "guildId": "Server ID",
+      "installVersionAria": "Version to install",
+      "selectVersion": "Select version",
+      "install": "Install",
+      "backendTitle": "Developer backend",
+      "backendHint": "The key is used only on your app's server and is never added to the GUI bundle. It is valid for 30 days.",
+      "createKey": "Create key",
+      "keyAria": "Backend key",
+      "revokeKey": "Revoke",
+      "msg": {
+        "versionsLoadFailed": "Could not load versions.",
+        "filesLimit": "Select 1–512 files, 100 MB in total at most.",
+        "invalidFile": "Invalid file path or a file over 16 MB.",
+        "entryMissing": "The manifest entry file is not in the selected folder.",
+        "versionImmutable": "This version can't be changed. Increase the manifest version.",
+        "uploading": "Uploading files: {{current}}/{{total}}",
+        "published": "{{version}} published.",
+        "publishFailed": "Publishing failed.",
+        "needGuildVersion": "Enter a server ID and select a published version.",
+        "needPublished": "A published version is required.",
+        "installed": "App installed. You can create an app channel in the server.",
+        "revokeFailed": "Could not revoke the version.",
+        "keyCreateFailed": "Could not create the backend key.",
+        "keyRevokeFailed": "Could not revoke the key."
+      },
+      "manifestHelp": "Describes your app: its name, version, entry file and the permissions it needs. It's checked as you type.",
+      "manifestValid": "Manifest is valid",
+      "manifestInvalid": "Manifest has a problem",
+      "manifestReset": "Reset to template",
+      "fieldsTitle": "What do the fields mean?",
+      "fieldName": "Name shown to users (up to 80 characters).",
+      "fieldVersion": "Version of this release, e.g. 1.0.0. A published version can't be changed.",
+      "fieldEntryPoint": "The file that opens first. It must be inside the folder you upload.",
+      "fieldCapabilities": "Permissions the app asks for: rooms, documents, notifications, jobs, voice.",
+      "fieldRoom": "Room type (workspace, turn_based, realtime), max participants (1–128) and whether spectators are allowed.",
+      "fieldBackend": "managed: Jubbio runs the backend. external: your own wss:// endpoint.",
+      "fieldNetworkOrigins": "External addresses the app may connect to. Leave empty if none.",
+      "installGuildLabel": "Server ID",
+      "installGuildHint": "The server to install on. You need permission to manage it.",
+      "installVersionLabel": "Version",
+      "installNoPublished": "Publish a version first to install it."
     }
   },
   "legal": {
@@ -8313,7 +8446,8 @@
         "replied": "Replied",
         "archived": "Archived"
       }
-    }
+    },
+    "viewProfile": "View profile"
   },
   "discoverySettings": {
     "noPermission": "Access Denied",
@@ -8776,17 +8910,50 @@
     "replayHome": "Start app tour",
     "replayServer": "Start server tour",
     "steps": {
-      "home": { "title": "Home", "desc": "Return here to keep up with live streams and direct messages." },
-      "friends": { "title": "Friends", "desc": "See your friends and manage incoming and outgoing requests." },
-      "addFriend": { "title": "Add a friend", "desc": "Enter a username to send a friend request." },
-      "friendsArea": { "title": "Friends list", "desc": "Find your friends, pending requests and blocked accounts. Select a friend to start a conversation." },
-      "discover": { "title": "Discover", "desc": "Find communities, explore apps and join servers that match your interests." },
-      "discoverTabs": { "title": "Discover communities", "desc": "Use the filters to browse servers by topic and find communities to join." },
-      "servers": { "title": "Your servers", "desc": "Your servers and folders live here. Select a server to see its channels and conversations." },
-      "serverHeader": { "title": "Server header", "desc": "Open this menu to find invitations, notification preferences and settings you have access to." },
-      "channels": { "title": "Channels", "desc": "Browse text, voice and forum channels organized by category." },
-      "messages": { "title": "Message composer", "desc": "Write a message or share an emoji, GIF or file from here." },
-      "members": { "title": "Member list", "desc": "Find members by role. Select someone to see their profile or send a message." }
+      "home": {
+        "title": "Home",
+        "desc": "Return here to keep up with live streams and direct messages."
+      },
+      "friends": {
+        "title": "Friends",
+        "desc": "See your friends and manage incoming and outgoing requests."
+      },
+      "addFriend": {
+        "title": "Add a friend",
+        "desc": "Enter a username to send a friend request."
+      },
+      "friendsArea": {
+        "title": "Friends list",
+        "desc": "Find your friends, pending requests and blocked accounts. Select a friend to start a conversation."
+      },
+      "discover": {
+        "title": "Discover",
+        "desc": "Find communities, explore apps and join servers that match your interests."
+      },
+      "discoverTabs": {
+        "title": "Discover communities",
+        "desc": "Use the filters to browse servers by topic and find communities to join."
+      },
+      "servers": {
+        "title": "Your servers",
+        "desc": "Your servers and folders live here. Select a server to see its channels and conversations."
+      },
+      "serverHeader": {
+        "title": "Server header",
+        "desc": "Open this menu to find invitations, notification preferences and settings you have access to."
+      },
+      "channels": {
+        "title": "Channels",
+        "desc": "Browse text, voice and forum channels organized by category."
+      },
+      "messages": {
+        "title": "Message composer",
+        "desc": "Write a message or share an emoji, GIF or file from here."
+      },
+      "members": {
+        "title": "Member list",
+        "desc": "Find members by role. Select someone to see their profile or send a message."
+      }
     }
   },
   "shortcuts": {
@@ -10239,6 +10406,18 @@
         "info_requested": "Awaiting information",
         "approved": "In the store",
         "rejected": "Rejected"
+      },
+      "official": {
+        "menuMake": "Make a Jubbio app",
+        "menuRemove": "Remove from Jubbio apps",
+        "makeDesc": "“{{name}}” will be listed under “Jubbio apps” in the store without waiting for store review.",
+        "makeRequirement": "The application must be public and have a published GUI version, otherwise it won't appear in the store.",
+        "removeDesc": "“{{name}}” will be removed from the “Jubbio apps” section. If it is not approved in the store review, it won't appear in the store at all.",
+        "error": "The action could not be saved. Try again.",
+        "cancel": "Cancel",
+        "confirmMake": "Confirm",
+        "confirmRemove": "Remove",
+        "saving": "Saving…"
       }
     },
     "broadcast": {

@@ -3989,7 +3989,7 @@
       "post_id": "ID postu",
       "forum_channel_id": "ID kanału forum",
       "thread_channel_id": "ID kanału wątku",
-      "archive_trigger": "Wyzwalacz",
+      "archive_trigger": "Wyzwalacz",
       "cloned_from": "Sklonowano z",
       "archived": "Zarchiwizowano",
       "pinned": "Przypięte",
@@ -4060,7 +4060,7 @@
       "emoji_update": "Emoji zaktualizowane",
       "emoji_delete": "Emoji usunięte",
       "forum_post_archive": "Post na forum zarchiwizowany",
-      "forum_post_unarchive": "Post na forum przywrócony",
+      "forum_post_unarchive": "Post na forum przywrócony",
       "forum_post_status": "Zmieniono status posta forum",
       "forum_post_pin": "Przypięto post forum",
       "forum_post_lock": "Zablokowano post forum",
@@ -4091,7 +4091,7 @@
       "webhook": "Webhook",
       "category": "Kategoria",
       "emoji": "Emoji",
-      "forum_post": "Post na forum",
+      "forum_post": "Post na forum",
       "soundboard": "Dźwięk soundboard",
       "forum_tag": "Tag forum",
       "application_question": "Pytanie rekrutacyjne",
@@ -5876,8 +5876,7 @@
     "noRolesFound": "Nie znaleziono ról"
   },
   "linkDialog": {
-    "leavingSite": "Zaraz opuścisz tę stronę",
-
+    "leavingSite": "Zaraz opuścisz tę stronę",
     "leavingApp": "Zaraz opuścisz aplikację",
     "newTabHint": "Ten link otworzy się w nowej karcie",
     "confirmOpen": "Czy na pewno chcesz otworzyć następujący link?",
@@ -6449,7 +6448,7 @@
     "botCategories": "Kategorie botów",
     "builtins": {
       "title": "Aplikacje Jubbio",
-      "subtitle": "Gry dostępne już na Twoich serwerach. Instalacja nie jest potrzebna.",
+      "subtitle": "Aplikacje dostępne już na Twoich serwerach. Instalacja nie jest potrzebna.",
       "ready": "Gotowe",
       "howToUse": "Utwórz kanał aplikacji na swoim serwerze i wybierz {{name}} z listy aplikacji.",
       "chess": {
@@ -6460,7 +6459,8 @@
       },
       "okey101": {
         "description": "Spotkaj się ze znajomymi przy stole Okey 101, zagraj swoją rękę i śledź wyniki."
-      }
+      },
+      "openApp": "Zobacz {{name}}"
     },
     "communityApps": "Aplikacje społeczności",
     "noCommunityApps": "Brak aplikacji społeczności",
@@ -6533,7 +6533,10 @@
       "noAppsDesc": "Utwórz swoją pierwszą aplikację, aby rozpocząć i znaleźć swoje miejsce w ekosystemie Jubbio.",
       "createApp": "Utwórz aplikację",
       "retry": "Spróbuj ponownie",
-      "portalSubtitle": "Twórz, zarządzaj i udostępniaj swoje aplikacje swojej społeczności."
+      "portalSubtitle": "Twórz, zarządzaj i udostępniaj swoje aplikacje swojej społeczności.",
+      "search": "Szukaj aplikacji",
+      "noResults": "Żadna aplikacja nie pasuje do wyszukiwania.",
+      "adminTools": "Narzędzia administratora"
     },
     "header": {
       "apps": "Aplikacje",
@@ -6583,7 +6586,12 @@
       "nameRequired": "Nazwa aplikacji jest wymagana",
       "nameMaxLength": "Nazwa może mieć maksymalnie 32 znaki",
       "createSuccess": "Aplikacja została utworzona pomyślnie",
-      "createError": "Nie udało się utworzyć aplikacji"
+      "createError": "Nie udało się utworzyć aplikacji",
+      "typeLabel": "Typ aplikacji",
+      "typeBot": "Aplikacja bota",
+      "typeBotDesc": "Odpowiada na polecenia i zdarzenia na serwerach za pomocą konta bota i tokenu.",
+      "typeGui": "Aplikacja GUI",
+      "typeGuiDesc": "Aplikacja z interfejsem otwierana na serwerze. Startuje bez konta bota; możliwości bota możesz dodać później."
     },
     "detail": {
       "notFound": "Aplikacja nie znaleziona",
@@ -6593,7 +6601,8 @@
       "apps": "Aplikacje",
       "loading": "Ładowanie...",
       "dangerZone": "Strefa zagrożenia",
-      "deleteApp": "Usuń Aplikację"
+      "deleteApp": "Usuń Aplikację",
+      "deleteAppDesc": "Trwale usuń tę aplikację. Bot, polecenia i wszystkie ustawienia zostaną usunięte bez możliwości cofnięcia."
     },
     "nav": {
       "general": "Ogólne",
@@ -6757,10 +6766,10 @@
       "urlGenerator": "Generator URL OAuth2",
       "urlGeneratorDesc": "Wygeneruj link zaproszenia lub autoryzacyjny dla swojej aplikacji. Zacznij od wyboru, co chcesz zrobić.",
       "step1": "Krok 1 — Co chcesz zrobić?",
-      "step2Bot": "Krok 2 — Zakresy bota",
-      "step3Perms": "Krok 3 — Uprawnienia bota na serwerze",
+      "step2Bot": "Zakresy bota",
+      "step3Perms": "Uprawnienia bota na serwerze",
       "step4Scopes": "Krok 4 — Zakresy OAuth2",
-      "step2Scopes": "Krok 2 — Zakresy OAuth2",
+      "step2Scopes": "Zakresy OAuth2",
       "flowBot": "Link zaproszenia bota",
       "flowBotDesc": "Utwórz link zaproszenia, aby dodać swojego bota na serwery.",
       "flowOAuth2": "Autoryzacja OAuth2",
@@ -6838,7 +6847,52 @@
       "commandUpdated": "Polecenie zaktualizowane pomyślnie.",
       "commandDeleted": "Polecenie usunięte pomyślnie.",
       "iconUrl": "Ikona polecenia",
-      "iconUrlHint": "Adres URL ikony wyświetlany obok polecenia (opcjonalnie)"
+      "iconUrlHint": "Adres URL ikony wyświetlany obok polecenia (opcjonalnie)",
+      "intro": "Komendy slash użytkownicy uruchamiają, wpisując / na czacie. Dodaj parametry, aby użytkownicy mogli przekazywać wartości do aplikacji.",
+      "descPlaceholder": "Co robi ta komenda",
+      "optionDescPlaceholder": "Do czego służy ten parametr",
+      "optionName": "Nazwa",
+      "optionType": "Typ",
+      "required": "Wymagany",
+      "autocomplete": "Autouzupełnianie",
+      "minValue": "Min. wartość",
+      "maxValue": "Maks. wartość",
+      "noMin": "Bez minimum",
+      "noMax": "Bez maksimum",
+      "minLength": "Min. długość",
+      "maxLength": "Maks. długość",
+      "allowedChannels": "Dozwolone typy kanałów",
+      "choices": "Opcje",
+      "add": "+ Dodaj",
+      "subCommands": "Podkomendy",
+      "parameters": "Parametry",
+      "displayName": "Nazwa wyświetlana",
+      "value": "Wartość",
+      "noDm": "Bez DM",
+      "paramCount": "{{count}} param.",
+      "iconFormats": "PNG, JPG, WebP • Maks. 2 MB",
+      "nsfwHint": "Tylko na kanałach z ograniczeniem wiekowym",
+      "optionTypes": {
+        "1": "Podkomenda",
+        "2": "Grupa podkomend",
+        "3": "Tekst (string)",
+        "4": "Liczba całkowita",
+        "5": "Tak / Nie",
+        "6": "Użytkownik",
+        "7": "Kanał",
+        "8": "Rola",
+        "9": "Użytkownik lub rola",
+        "10": "Liczba dziesiętna",
+        "11": "Załącznik"
+      },
+      "channelTypes": {
+        "0": "Tekstowy",
+        "2": "Głosowy",
+        "4": "Kategoria",
+        "5": "Ogłoszenia",
+        "13": "Scena",
+        "15": "Forum"
+      }
     },
     "docsSearch": {
       "placeholder": "Przeszukaj dokumentację...",
@@ -6869,7 +6923,17 @@
         "webhookManagement": "Zarządzanie webhookami",
         "webhookExecute": "Wysyłaj wiadomości",
         "webhookCreate": "Utwórz webhook",
-        "webhookSend": "Wyślij wiadomość"
+        "webhookSend": "Wyślij wiadomość",
+        "appsOverview": "Jubbio Apps",
+        "appsQuickstart": "Szybki start z Apps",
+        "appsManifest": "Manifest aplikacji",
+        "appsClient": "@jubbio/gui",
+        "appsReact": "@jubbio/gui/react",
+        "appsServer": "@jubbio/gui/server",
+        "appsCli": "CLI Apps",
+        "appsPublishing": "Publikowanie i instalacja aplikacji",
+        "appsSecurity": "Bezpieczeństwo i limity Apps",
+        "appsExamples": "Przykłady Apps"
       },
       "categories": {
         "gettingStarted": "Pierwsze kroki",
@@ -6878,8 +6942,76 @@
         "jsApiVoice": "jubbio.js API i głos",
         "jsAdvanced": "Zaawansowane jubbio.js",
         "oauth2": "OAuth2",
-        "webhooks": "Webhooki"
+        "webhooks": "Webhooki",
+        "apps": "Jubbio Apps"
       }
+    },
+    "guiTab": {
+      "title": "Aplikacja GUI",
+      "subtitle": "Prześlij folder build i opublikuj go. Opublikowanych wersji nie można zmieniać; aktualizacje wychodzą jako nowe wersje.",
+      "docs": "Dokumentacja",
+      "versions": "Wersje",
+      "noVersions": "Brak wersji. Opublikuj pierwszą poniżej.",
+      "status": {
+        "published": "Aktywna",
+        "draft": "Wersja robocza",
+        "revoked": "Wycofana"
+      },
+      "revoke": "Wycofaj",
+      "publishTitle": "Opublikuj nową wersję",
+      "manifest": "Manifest",
+      "manifestAria": "Manifest aplikacji",
+      "buildFolder": "Folder build",
+      "selectedFiles": "Wybrane pliki",
+      "selectFolder": "Wybierz folder",
+      "filesSummary": "{{folder}} · {{count}} plików · {{size}} MB",
+      "change": "Zmień",
+      "browse": "Przeglądaj",
+      "limits": "Do 512 plików, 16 MB na plik, łącznie 100 MB.",
+      "validatePublish": "Zweryfikuj i opublikuj",
+      "installTitle": "Zainstaluj na serwerze",
+      "installHint": "Zezwala na możliwości z manifestu wersji. Wymagane uprawnienie do zarządzania serwerem.",
+      "guildId": "ID serwera",
+      "installVersionAria": "Wersja do zainstalowania",
+      "selectVersion": "Wybierz wersję",
+      "install": "Zainstaluj",
+      "backendTitle": "Backend dewelopera",
+      "backendHint": "Klucz jest używany tylko na serwerze Twojej aplikacji i nie trafia do pakietu GUI. Jest ważny 30 dni.",
+      "createKey": "Utwórz klucz",
+      "keyAria": "Klucz backendu",
+      "revokeKey": "Unieważnij",
+      "msg": {
+        "versionsLoadFailed": "Nie udało się wczytać wersji.",
+        "filesLimit": "Wybierz od 1 do 512 plików, łącznie maksymalnie 100 MB.",
+        "invalidFile": "Nieprawidłowa ścieżka pliku lub plik większy niż 16 MB.",
+        "entryMissing": "Plik wejściowy z manifestu nie znajduje się w wybranym folderze.",
+        "versionImmutable": "Tej wersji nie można zmienić. Zwiększ wersję w manifeście.",
+        "uploading": "Przesyłanie plików: {{current}}/{{total}}",
+        "published": "Opublikowano {{version}}.",
+        "publishFailed": "Publikowanie nie powiodło się.",
+        "needGuildVersion": "Podaj ID serwera i wybierz opublikowaną wersję.",
+        "needPublished": "Wymagana jest opublikowana wersja.",
+        "installed": "Aplikacja zainstalowana. Możesz utworzyć kanał aplikacji na serwerze.",
+        "revokeFailed": "Nie udało się wycofać wersji.",
+        "keyCreateFailed": "Nie udało się utworzyć klucza backendu.",
+        "keyRevokeFailed": "Nie udało się unieważnić klucza."
+      },
+      "manifestHelp": "Opisuje aplikację: nazwę, wersję, plik startowy i potrzebne uprawnienia. Sprawdzany podczas pisania.",
+      "manifestValid": "Manifest jest poprawny",
+      "manifestInvalid": "Manifest ma problem",
+      "manifestReset": "Przywróć szablon",
+      "fieldsTitle": "Co oznaczają pola?",
+      "fieldName": "Nazwa widoczna dla użytkowników (do 80 znaków).",
+      "fieldVersion": "Wersja tego wydania, np. 1.0.0. Opublikowanej wersji nie można zmienić.",
+      "fieldEntryPoint": "Plik otwierany jako pierwszy. Musi być w przesyłanym folderze.",
+      "fieldCapabilities": "Uprawnienia, o które prosi aplikacja: rooms, documents, notifications, jobs, voice.",
+      "fieldRoom": "Typ pokoju (workspace, turn_based, realtime), maks. uczestników (1–128) i czy dozwoleni są widzowie.",
+      "fieldBackend": "managed: backend uruchamia Jubbio. external: własny adres wss://.",
+      "fieldNetworkOrigins": "Zewnętrzne adresy, z którymi aplikacja może się łączyć. Zostaw puste, jeśli brak.",
+      "installGuildLabel": "ID serwera",
+      "installGuildHint": "Serwer, na którym zainstalować. Potrzebujesz uprawnień do zarządzania nim.",
+      "installVersionLabel": "Wersja",
+      "installNoPublished": "Najpierw opublikuj wersję, aby ją zainstalować."
     }
   },
   "legal": {
@@ -8321,7 +8453,8 @@
         "replied": "Odpowiedziano",
         "archived": "Zarchiwizowane"
       }
-    }
+    },
+    "viewProfile": "Pokaż profil"
   },
   "discoverySettings": {
     "noPermission": "Dostęp zabroniony",
@@ -10309,6 +10442,18 @@
         "info_requested": "Oczekuje na informacje",
         "approved": "W sklepie",
         "rejected": "Odrzucona"
+      },
+      "official": {
+        "menuMake": "Ustaw jako aplikację Jubbio",
+        "menuRemove": "Usuń z aplikacji Jubbio",
+        "makeDesc": "„{{name}}” będzie widoczna w sklepie w sekcji „Aplikacje Jubbio” bez czekania na przegląd.",
+        "makeRequirement": "Aplikacja musi być publiczna i mieć opublikowaną wersję GUI, w przeciwnym razie nie pojawi się w sklepie.",
+        "removeDesc": "„{{name}}” zostanie usunięta z sekcji „Aplikacje Jubbio”. Jeśli nie została zatwierdzona w przeglądzie sklepu, nie pojawi się w nim wcale.",
+        "error": "Nie udało się zapisać akcji. Spróbuj ponownie.",
+        "cancel": "Anuluj",
+        "confirmMake": "Potwierdź",
+        "confirmRemove": "Usuń",
+        "saving": "Zapisywanie…"
       }
     },
     "broadcast": {

@@ -6442,7 +6442,7 @@
     "botCategories": "Bot kategorileri",
     "builtins": {
       "title": "Jubbio uygulamaları",
-      "subtitle": "Sunucularında hazır bulunan oyunlar. Kurulum gerektirmez.",
+      "subtitle": "Sunucularında hazır bulunan uygulamalar. Kurulum gerektirmez.",
       "ready": "Hazır",
       "howToUse": "Sunucunda bir uygulama kanalı oluştur ve uygulama listesinden {{name}} seç.",
       "chess": {
@@ -6453,7 +6453,8 @@
       },
       "okey101": {
         "description": "101 Okey masasında arkadaşlarınla buluş; ellerini aç, puanları takip et."
-      }
+      },
+      "openApp": "{{name}} uygulamasını görüntüle"
     },
     "communityApps": "Topluluk uygulamaları",
     "noCommunityApps": "Henüz topluluk uygulaması yok",
@@ -6526,7 +6527,10 @@
       "noAppsDesc": "Başlamak için ilk uygulamanızı oluşturun ve Jubbio ekosisteminde yerinizi alın.",
       "createApp": "Uygulama Oluştur",
       "retry": "Tekrar Dene",
-      "portalSubtitle": "Uygulamalarını oluştur, yönet ve topluluğunla paylaş."
+      "portalSubtitle": "Uygulamalarını oluştur, yönet ve topluluğunla paylaş.",
+      "search": "Uygulama ara",
+      "noResults": "Aramanla eşleşen uygulama yok.",
+      "adminTools": "Yönetici araçları"
     },
     "header": {
       "apps": "Uygulamalar",
@@ -6576,7 +6580,12 @@
       "nameRequired": "Uygulama adı gerekli",
       "nameMaxLength": "Ad en fazla 32 karakter olmalı",
       "createSuccess": "Uygulama başarıyla oluşturuldu",
-      "createError": "Uygulama oluşturulamadı"
+      "createError": "Uygulama oluşturulamadı",
+      "typeLabel": "Uygulama türü",
+      "typeBot": "Bot uygulaması",
+      "typeBotDesc": "Bot hesabı ve token ile sunucularda komutlara ve olaylara yanıt verir.",
+      "typeGui": "GUI uygulaması",
+      "typeGuiDesc": "Sunucuda açılan arayüz uygulaması. Bot hesabı olmadan başlar, bot yeteneğini sonradan ekleyebilirsin."
     },
     "detail": {
       "notFound": "Uygulama bulunamadı",
@@ -6586,7 +6595,8 @@
       "apps": "Uygulamalar",
       "loading": "Yükleniyor...",
       "dangerZone": "Tehlikeli Alan",
-      "deleteApp": "Uygulamayı Sil"
+      "deleteApp": "Uygulamayı Sil",
+      "deleteAppDesc": "Bu uygulamayı kalıcı olarak silersin. Bot, komutlar ve tüm ayarlar geri alınamaz şekilde kaldırılır."
     },
     "nav": {
       "general": "Genel",
@@ -6750,10 +6760,10 @@
       "urlGenerator": "OAuth2 URL Oluşturucu",
       "urlGeneratorDesc": "Uygulamanız için davet veya yetkilendirme linki oluşturun. Önce ne yapmak istediğinizi seçin.",
       "step1": "1. Adım — Ne yapmak istiyorsunuz?",
-      "step2Bot": "2. Adım — Bot Scope'ları",
-      "step3Perms": "3. Adım — Bot Sunucu İzinleri",
+      "step2Bot": "Bot Scope'ları",
+      "step3Perms": "Bot Sunucu İzinleri",
       "step4Scopes": "4. Adım — OAuth2 Scope'ları",
-      "step2Scopes": "2. Adım — OAuth2 Scope'ları",
+      "step2Scopes": "OAuth2 Scope'ları",
       "flowBot": "Bot Davet Linki",
       "flowBotDesc": "Botu kullanıcıların sunucularına eklemek için bir davet linki oluşturun.",
       "flowOAuth2": "OAuth2 Yetkilendirme",
@@ -6831,7 +6841,52 @@
       "commandUpdated": "Komut başarıyla güncellendi.",
       "commandDeleted": "Komut başarıyla silindi.",
       "iconUrl": "Komut İkonu",
-      "iconUrlHint": "Komutun yanında gösterilecek ikon URL'si (opsiyonel)"
+      "iconUrlHint": "Komutun yanında gösterilecek ikon URL'si (opsiyonel)",
+      "intro": "Slash komutları, kullanıcıların sohbette / yazarak çalıştırdığı komutlardır. Kullanıcıların uygulamana değer gönderebilmesi için parametre ekle.",
+      "descPlaceholder": "Bu komut ne yapar",
+      "optionDescPlaceholder": "Bu parametre ne için",
+      "optionName": "Ad",
+      "optionType": "Tür",
+      "required": "Zorunlu",
+      "autocomplete": "Otomatik tamamlama",
+      "minValue": "En küçük değer",
+      "maxValue": "En büyük değer",
+      "noMin": "Alt sınır yok",
+      "noMax": "Üst sınır yok",
+      "minLength": "En az uzunluk",
+      "maxLength": "En çok uzunluk",
+      "allowedChannels": "İzin verilen kanal türleri",
+      "choices": "Seçenekler",
+      "add": "+ Ekle",
+      "subCommands": "Alt komutlar",
+      "parameters": "Parametreler",
+      "displayName": "Görünen ad",
+      "value": "Değer",
+      "noDm": "DM yok",
+      "paramCount": "{{count}} parametre",
+      "iconFormats": "PNG, JPG, WebP • En fazla 2 MB",
+      "nsfwHint": "Yalnızca yaş sınırlı kanallarda kullanılabilir",
+      "optionTypes": {
+        "1": "Alt komut",
+        "2": "Alt komut grubu",
+        "3": "Metin (string)",
+        "4": "Tam sayı",
+        "5": "Evet / Hayır",
+        "6": "Kullanıcı",
+        "7": "Kanal",
+        "8": "Rol",
+        "9": "Kullanıcı veya rol",
+        "10": "Ondalıklı sayı",
+        "11": "Ek dosya"
+      },
+      "channelTypes": {
+        "0": "Metin",
+        "2": "Ses",
+        "4": "Kategori",
+        "5": "Duyuru",
+        "13": "Sahne",
+        "15": "Forum"
+      }
     },
     "docsSearch": {
       "placeholder": "Dokümanlarda ara...",
@@ -6862,7 +6917,17 @@
         "webhookManagement": "Webhook Yönetimi",
         "webhookExecute": "Mesaj Gönderme",
         "webhookCreate": "Webhook Oluşturma",
-        "webhookSend": "Mesaj Gönderme"
+        "webhookSend": "Mesaj Gönderme",
+        "appsOverview": "Jubbio Apps",
+        "appsQuickstart": "Apps Hızlı Başlangıç",
+        "appsManifest": "App Manifest",
+        "appsClient": "@jubbio/gui",
+        "appsReact": "@jubbio/gui/react",
+        "appsServer": "@jubbio/gui/server",
+        "appsCli": "Apps CLI",
+        "appsPublishing": "App Yayınlama ve Kurulum",
+        "appsSecurity": "Apps Güvenlik ve Limitler",
+        "appsExamples": "Apps Örnekleri"
       },
       "categories": {
         "gettingStarted": "Başlangıç",
@@ -6871,8 +6936,76 @@
         "jsApiVoice": "jubbio.js API & Ses",
         "jsAdvanced": "jubbio.js İleri Düzey",
         "oauth2": "OAuth2",
-        "webhooks": "Webhooks"
+        "webhooks": "Webhooks",
+        "apps": "Jubbio Apps"
       }
+    },
+    "guiTab": {
+      "title": "GUI uygulaması",
+      "subtitle": "Build klasörünü yükleyip yayınla. Yayınlanan sürümler değiştirilemez, güncellemeler yeni sürüm olur.",
+      "docs": "Dokümantasyon",
+      "versions": "Sürümler",
+      "noVersions": "Henüz sürüm yok. Aşağıdan ilk sürümünü yayınla.",
+      "status": {
+        "published": "Yayında",
+        "draft": "Taslak",
+        "revoked": "Geri çekildi"
+      },
+      "revoke": "Geri çek",
+      "publishTitle": "Yeni sürüm yayınla",
+      "manifest": "Manifest",
+      "manifestAria": "Uygulama manifesti",
+      "buildFolder": "Build klasörü",
+      "selectedFiles": "Seçili dosyalar",
+      "selectFolder": "Klasör seç",
+      "filesSummary": "{{folder}} · {{count}} dosya · {{size}} MB",
+      "change": "Değiştir",
+      "browse": "Gözat",
+      "limits": "En fazla 512 dosya, dosya başına 16 MB, toplam 100 MB.",
+      "validatePublish": "Doğrula ve yayınla",
+      "installTitle": "Sunucuya kur",
+      "installHint": "Sürümün manifestindeki yeteneklere izin verir. Sunucuyu yönetme yetkisi gerekir.",
+      "guildId": "Sunucu kimliği",
+      "installVersionAria": "Kurulacak sürüm",
+      "selectVersion": "Sürüm seç",
+      "install": "Kur",
+      "backendTitle": "Geliştirici backend’i",
+      "backendHint": "Anahtar yalnız uygulamanın sunucusunda kullanılır, GUI paketine eklenmez. 30 gün geçerlidir.",
+      "createKey": "Anahtar oluştur",
+      "keyAria": "Backend anahtarı",
+      "revokeKey": "İptal et",
+      "msg": {
+        "versionsLoadFailed": "Sürümler alınamadı.",
+        "filesLimit": "1–512 dosya, toplam en fazla 100 MB seçin.",
+        "invalidFile": "Geçersiz dosya yolu veya 16 MB üzerinde dosya.",
+        "entryMissing": "Manifest giriş dosyası seçilen klasörde yok.",
+        "versionImmutable": "Bu sürüm değiştirilemez. Manifest sürümünü artırın.",
+        "uploading": "Dosyalar yükleniyor: {{current}}/{{total}}",
+        "published": "{{version}} yayınlandı.",
+        "publishFailed": "Yayınlama başarısız.",
+        "needGuildVersion": "Sunucu kimliği girin ve yayınlanmış bir sürüm seçin.",
+        "needPublished": "Yayınlanmış sürüm gerekli.",
+        "installed": "Uygulama kuruldu. Sunucuda uygulama kanalı oluşturabilirsiniz.",
+        "revokeFailed": "Sürüm geri çekilemedi.",
+        "keyCreateFailed": "Backend anahtarı oluşturulamadı.",
+        "keyRevokeFailed": "Anahtar iptal edilemedi."
+      },
+      "manifestHelp": "Uygulamanı tanımlar: adı, sürümü, giriş dosyası ve ihtiyaç duyduğu izinler. Yazdıkça doğrulanır.",
+      "manifestValid": "Manifest geçerli",
+      "manifestInvalid": "Manifestte bir sorun var",
+      "manifestReset": "Şablona dön",
+      "fieldsTitle": "Alanlar ne anlama geliyor?",
+      "fieldName": "Kullanıcılara gösterilen ad (en fazla 80 karakter).",
+      "fieldVersion": "Bu sürümün numarası, örn. 1.0.0. Yayınlanan sürüm değiştirilemez.",
+      "fieldEntryPoint": "İlk açılan dosya. Yüklediğin klasörün içinde olmalı.",
+      "fieldCapabilities": "Uygulamanın istediği izinler: rooms, documents, notifications, jobs, voice.",
+      "fieldRoom": "Oda türü (workspace, turn_based, realtime), en fazla katılımcı (1–128) ve izleyicilere izin verilip verilmediği.",
+      "fieldBackend": "managed: Backend'i Jubbio çalıştırır. external: kendi wss:// adresin.",
+      "fieldNetworkOrigins": "Uygulamanın bağlanabileceği dış adresler. Yoksa boş bırak.",
+      "installGuildLabel": "Sunucu ID",
+      "installGuildHint": "Kurulacak sunucu. Sunucuyu yönetme iznin olmalı.",
+      "installVersionLabel": "Sürüm",
+      "installNoPublished": "Kurmak için önce bir sürüm yayınla."
     }
   },
   "legal": {
@@ -8314,7 +8447,8 @@
         "replied": "Yanıtlandı",
         "archived": "Arşivlendi"
       }
-    }
+    },
+    "viewProfile": "Profili görüntüle"
   },
   "discoverySettings": {
     "noPermission": "Erişim Reddedildi",
@@ -8777,17 +8911,50 @@
     "replayHome": "Uygulama turunu başlat",
     "replayServer": "Sunucu turunu başlat",
     "steps": {
-      "home": { "title": "Ana Sayfa", "desc": "Canlı yayınları ve özel mesajlarını buradan takip edebilirsin." },
-      "friends": { "title": "Arkadaşlar", "desc": "Arkadaşlarını gör, gelen ve gönderilen istekleri yönet." },
-      "addFriend": { "title": "Arkadaş Ekle", "desc": "Bir kullanıcı adı girerek arkadaşlık isteği gönderebilirsin." },
-      "friendsArea": { "title": "Arkadaş Listesi", "desc": "Arkadaşlarını, bekleyen istekleri ve engellediğin hesapları burada bulabilirsin. Sohbet başlatmak için bir arkadaşını seç." },
-      "discover": { "title": "Keşfet", "desc": "Yeni topluluklar bul, uygulamaları keşfet ve ilgi alanlarına uygun sunuculara katıl." },
-      "discoverTabs": { "title": "Toplulukları Keşfet", "desc": "Filtrelerle sunucuları konulara göre gezip katılmak istediğin toplulukları bulabilirsin." },
-      "servers": { "title": "Sunucuların", "desc": "Sunucuların ve klasörlerin burada listelenir. Kanallarını ve sohbetlerini görmek için bir sunucu seç." },
-      "serverHeader": { "title": "Sunucu Başlığı", "desc": "Bu menüden davetlere, bildirim tercihlerine ve yetkin olan ayarlara ulaşabilirsin." },
-      "channels": { "title": "Odalar", "desc": "Kategorilere ayrılan metin, ses ve forum odalarını burada bulabilirsin." },
-      "messages": { "title": "Mesaj Alanı", "desc": "Buradan mesaj yazabilir, emoji, GIF veya dosya paylaşabilirsin." },
-      "members": { "title": "Üye Listesi", "desc": "Üyeleri rollerine göre bulabilirsin. Profilini görmek veya mesaj göndermek için bir üye seç." }
+      "home": {
+        "title": "Ana Sayfa",
+        "desc": "Canlı yayınları ve özel mesajlarını buradan takip edebilirsin."
+      },
+      "friends": {
+        "title": "Arkadaşlar",
+        "desc": "Arkadaşlarını gör, gelen ve gönderilen istekleri yönet."
+      },
+      "addFriend": {
+        "title": "Arkadaş Ekle",
+        "desc": "Bir kullanıcı adı girerek arkadaşlık isteği gönderebilirsin."
+      },
+      "friendsArea": {
+        "title": "Arkadaş Listesi",
+        "desc": "Arkadaşlarını, bekleyen istekleri ve engellediğin hesapları burada bulabilirsin. Sohbet başlatmak için bir arkadaşını seç."
+      },
+      "discover": {
+        "title": "Keşfet",
+        "desc": "Yeni topluluklar bul, uygulamaları keşfet ve ilgi alanlarına uygun sunuculara katıl."
+      },
+      "discoverTabs": {
+        "title": "Toplulukları Keşfet",
+        "desc": "Filtrelerle sunucuları konulara göre gezip katılmak istediğin toplulukları bulabilirsin."
+      },
+      "servers": {
+        "title": "Sunucuların",
+        "desc": "Sunucuların ve klasörlerin burada listelenir. Kanallarını ve sohbetlerini görmek için bir sunucu seç."
+      },
+      "serverHeader": {
+        "title": "Sunucu Başlığı",
+        "desc": "Bu menüden davetlere, bildirim tercihlerine ve yetkin olan ayarlara ulaşabilirsin."
+      },
+      "channels": {
+        "title": "Odalar",
+        "desc": "Kategorilere ayrılan metin, ses ve forum odalarını burada bulabilirsin."
+      },
+      "messages": {
+        "title": "Mesaj Alanı",
+        "desc": "Buradan mesaj yazabilir, emoji, GIF veya dosya paylaşabilirsin."
+      },
+      "members": {
+        "title": "Üye Listesi",
+        "desc": "Üyeleri rollerine göre bulabilirsin. Profilini görmek veya mesaj göndermek için bir üye seç."
+      }
     }
   },
   "shortcuts": {
@@ -10240,6 +10407,18 @@
         "info_requested": "Ek bilgi bekliyor",
         "approved": "Mağazada",
         "rejected": "Reddedildi"
+      },
+      "official": {
+        "menuMake": "Jubbio uygulaması yap",
+        "menuRemove": "Jubbio uygulamalarından kaldır",
+        "makeDesc": "“{{name}}” mağazada “Jubbio uygulamaları” bölümünde, mağaza incelemesi beklemeden listelenir.",
+        "makeRequirement": "Uygulamanın herkese açık olması ve yayınlanmış bir GUI sürümünün bulunması gerekir; aksi halde mağazada görünmez.",
+        "removeDesc": "“{{name}}” mağazada “Jubbio uygulamaları” bölümünden çıkar. Mağaza incelemesinden onaylı değilse mağazada hiç görünmez.",
+        "error": "İşlem kaydedilemedi, tekrar deneyin.",
+        "cancel": "Vazgeç",
+        "confirmMake": "Onayla",
+        "confirmRemove": "Kaldır",
+        "saving": "Kaydediliyor…"
       }
     },
     "broadcast": {

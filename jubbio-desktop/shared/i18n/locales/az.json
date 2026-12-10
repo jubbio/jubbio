@@ -3927,7 +3927,7 @@
       "post_id": "Mövzu ID",
       "forum_channel_id": "Forum kanalı ID",
       "thread_channel_id": "Mövzu kanalı ID",
-      "archive_trigger": "Əməliyyat səbəbi",
+      "archive_trigger": "Əməliyyat səbəbi",
       "cloned_from": "Klonlandığı kanal",
       "archived": "Arxivləndi",
       "pinned": "Sabitləndi",
@@ -3998,7 +3998,7 @@
       "emoji_update": "Emoji Yeniləmə",
       "emoji_delete": "Emoji Silmə",
       "forum_post_archive": "Forum Mövzusunun Arxivlənməsi",
-      "forum_post_unarchive": "Forum Mövzusunun Arxivdən Çıxarılması",
+      "forum_post_unarchive": "Forum Mövzusunun Arxivdən Çıxarılması",
       "forum_post_status": "Forum mövzusunun statusu dəyişdirildi",
       "forum_post_pin": "Forum mövzusu sabitləndi",
       "forum_post_lock": "Forum mövzusu kilidləndi",
@@ -4029,7 +4029,7 @@
       "webhook": "Webhook",
       "category": "Kateqoriya",
       "emoji": "Emoji",
-      "forum_post": "Forum Mövzusu",
+      "forum_post": "Forum Mövzusu",
       "soundboard": "Səs lövhəsi səsi",
       "forum_tag": "Forum teqi",
       "application_question": "Müraciət sualı",
@@ -5807,8 +5807,7 @@
     "clearTimeoutConfirm": "{{name}} üçün susdurulmanı ləğv etmək istədiyinizə əminsiniz?"
   },
   "linkDialog": {
-    "leavingSite": "Saytdan Çıxmaq Üzrəsiniz",
-
+    "leavingSite": "Saytdan Çıxmaq Üzrəsiniz",
     "leavingApp": "Tətbiqdən Çıxmaq Üzrəsiniz",
     "newTabHint": "Bu link yeni tabda açılacaq",
     "confirmOpen": "Aşağıdakı linki açmaq istədiyinizə əminsiniz?",
@@ -6378,7 +6377,7 @@
     "botCategories": "Bot kateqoriyaları",
     "builtins": {
       "title": "Jubbio tətbiqləri",
-      "subtitle": "Serverlərinizdə artıq mövcud olan oyunlar. Quraşdırma tələb olunmur.",
+      "subtitle": "Serverlərinizdə artıq mövcud olan tətbiqlər. Quraşdırma tələb olunmur.",
       "ready": "Hazırdır",
       "howToUse": "Serverinizdə tətbiq kanalı yaradın və tətbiq siyahısından {{name}} seçin.",
       "chess": {
@@ -6389,7 +6388,8 @@
       },
       "okey101": {
         "description": "Dostlarınızla 101 Okey masasında görüşün, əlinizi oynayın və xalları izləyin."
-      }
+      },
+      "openApp": "{{name}} tətbiqinə bax"
     },
     "communityApps": "İcma tətbiqləri",
     "noCommunityApps": "Hələ icma tətbiqi yoxdur",
@@ -6464,7 +6464,10 @@
       "noAppsDesc": "Başlamaq üçün ilk tətbiqinizi yaradın və Jubbio ekosistemində yerinizi tutun.",
       "createApp": "Tətbiq Yarat",
       "retry": "Yenidən Cəhd Et",
-      "portalSubtitle": "Tətbiqlərinizi yaradın, idarə edin və icmanızla paylaşın."
+      "portalSubtitle": "Tətbiqlərinizi yaradın, idarə edin və icmanızla paylaşın.",
+      "search": "Tətbiq axtar",
+      "noResults": "Axtarışa uyğun tətbiq yoxdur.",
+      "adminTools": "Admin alətləri"
     },
     "header": {
       "apps": "Tətbiqlər",
@@ -6488,7 +6491,12 @@
       "nameRequired": "Tətbiq adı tələb olunur",
       "nameMaxLength": "Ad ən çox 32 simvol olmalıdır",
       "createSuccess": "Tətbiq uğurla yaradıldı",
-      "createError": "Tətbiq yaradıla bilmədi"
+      "createError": "Tətbiq yaradıla bilmədi",
+      "typeLabel": "Tətbiq növü",
+      "typeBot": "Bot tətbiqi",
+      "typeBotDesc": "Bot hesabı və token ilə serverlərdə əmrlərə və hadisələrə cavab verir.",
+      "typeGui": "GUI tətbiqi",
+      "typeGuiDesc": "Serverdə açılan interfeys tətbiqi. Bot hesabı olmadan başlayır, bot imkanını sonra əlavə edə bilərsiniz."
     },
     "detail": {
       "notFound": "Tətbiq tapılmadı",
@@ -6498,7 +6506,8 @@
       "apps": "Tətbiqlər",
       "loading": "Yüklənir...",
       "dangerZone": "Təhlükəli Zona",
-      "deleteApp": "Tətbiqi Sil"
+      "deleteApp": "Tətbiqi Sil",
+      "deleteAppDesc": "Bu tətbiqi həmişəlik silin. Bot, əmrlər və bütün parametrlər geri qaytarılmaz şəkildə silinir."
     },
     "nav": {
       "general": "Ümumi",
@@ -6662,10 +6671,10 @@
       "urlGenerator": "OAuth2 URL Yaradıcısı",
       "urlGeneratorDesc": "Tətbiqiniz üçün dəvət və ya icazə linki yaradın. Əvvəlcə nə etmək istədiyinizi seçin.",
       "step1": "1. Addım — Nə etmək istəyirsiniz?",
-      "step2Bot": "2. Addım — Bot Scope'ları",
-      "step3Perms": "3. Addım — Bot Server İcazələri",
+      "step2Bot": "Bot Scope'ları",
+      "step3Perms": "Bot Server İcazələri",
       "step4Scopes": "4. Addım — OAuth2 Scope'ları",
-      "step2Scopes": "2. Addım — OAuth2 Scope'ları",
+      "step2Scopes": "OAuth2 Scope'ları",
       "flowBot": "Bot Dəvət Linki",
       "flowBotDesc": "Botu istifadəçilərin serverlərinə əlavə etmək üçün dəvət linki yaradın.",
       "flowOAuth2": "OAuth2 İcazə",
@@ -6743,7 +6752,52 @@
       "commandUpdated": "Əmr uğurla yeniləndi.",
       "commandDeleted": "Əmr uğurla silindi.",
       "iconUrl": "Əmr İkonu",
-      "iconUrlHint": "Əmrin yanında göstəriləcək ikon URL-si (ixtiyari)"
+      "iconUrlHint": "Əmrin yanında göstəriləcək ikon URL-si (ixtiyari)",
+      "intro": "Slash əmrləri istifadəçilərin söhbətdə / yazaraq işlətdiyi əmrlərdir. İstifadəçilərin tətbiqinizə dəyər göndərə bilməsi üçün parametr əlavə edin.",
+      "descPlaceholder": "Bu əmr nə edir",
+      "optionDescPlaceholder": "Bu parametr nə üçündür",
+      "optionName": "Ad",
+      "optionType": "Növ",
+      "required": "Məcburi",
+      "autocomplete": "Avto tamamlama",
+      "minValue": "Minimum dəyər",
+      "maxValue": "Maksimum dəyər",
+      "noMin": "Minimum yoxdur",
+      "noMax": "Maksimum yoxdur",
+      "minLength": "Minimum uzunluq",
+      "maxLength": "Maksimum uzunluq",
+      "allowedChannels": "İcazə verilən kanal növləri",
+      "choices": "Seçimlər",
+      "add": "+ Əlavə et",
+      "subCommands": "Alt əmrlər",
+      "parameters": "Parametrlər",
+      "displayName": "Göstərilən ad",
+      "value": "Dəyər",
+      "noDm": "DM yoxdur",
+      "paramCount": "{{count}} parametr",
+      "iconFormats": "PNG, JPG, WebP • Maks. 2 MB",
+      "nsfwHint": "Yalnız yaş məhdudiyyətli kanallarda istifadə olunur",
+      "optionTypes": {
+        "1": "Alt əmr",
+        "2": "Alt əmr qrupu",
+        "3": "Mətn (string)",
+        "4": "Tam ədəd",
+        "5": "Bəli / Xeyr",
+        "6": "İstifadəçi",
+        "7": "Kanal",
+        "8": "Rol",
+        "9": "İstifadəçi və ya rol",
+        "10": "Onluq ədəd",
+        "11": "Qoşma"
+      },
+      "channelTypes": {
+        "0": "Mətn",
+        "2": "Səs",
+        "4": "Kateqoriya",
+        "5": "Elan",
+        "13": "Səhnə",
+        "15": "Forum"
+      }
     },
     "docsSearch": {
       "placeholder": "Sənədlərdə axtar...",
@@ -6774,7 +6828,17 @@
         "webhookCreate": "Webhook Yaratma",
         "webhookSend": "Mesaj Göndərmə",
         "webhookManagement": "Webhook İdarəetməsi",
-        "webhookExecute": "Mesaj Göndərmə"
+        "webhookExecute": "Mesaj Göndərmə",
+        "appsOverview": "Jubbio Apps",
+        "appsQuickstart": "Apps sürətli başlanğıc",
+        "appsManifest": "Tətbiq manifesti",
+        "appsClient": "@jubbio/gui",
+        "appsReact": "@jubbio/gui/react",
+        "appsServer": "@jubbio/gui/server",
+        "appsCli": "Apps CLI",
+        "appsPublishing": "Apps yayımlama və quraşdırma",
+        "appsSecurity": "Apps təhlükəsizlik və limitlər",
+        "appsExamples": "Apps nümunələri"
       },
       "categories": {
         "gettingStarted": "Başlanğıc",
@@ -6783,7 +6847,8 @@
         "jsApiVoice": "jubbio.js API & Səs",
         "jsAdvanced": "jubbio.js Təkmilləşdirilmiş",
         "oauth2": "OAuth2",
-        "webhooks": "Webhooks"
+        "webhooks": "Webhooks",
+        "apps": "Jubbio Apps"
       }
     },
     "instances": {
@@ -6811,6 +6876,73 @@
       "deleted": "İnstansiya silindi",
       "deleteTitle": "İnstansiyanı sil",
       "deleteDesc": "{{name}} instansiyasını silmək istədiyinizə əminsiniz? Bu əməliyyat geri qaytarıla bilməz."
+    },
+    "guiTab": {
+      "title": "GUI tətbiqi",
+      "subtitle": "Build qovluğunu yükləyib dərc edin. Dərc olunmuş versiyalar dəyişdirilə bilməz, yeniləmələr yeni versiya kimi çıxır.",
+      "docs": "Sənədlər",
+      "versions": "Versiyalar",
+      "noVersions": "Hələ versiya yoxdur. İlk versiyanı aşağıdan dərc edin.",
+      "status": {
+        "published": "Yayımdadır",
+        "draft": "Qaralama",
+        "revoked": "Geri çəkilib"
+      },
+      "revoke": "Geri çək",
+      "publishTitle": "Yeni versiya dərc et",
+      "manifest": "Manifest",
+      "manifestAria": "Tətbiq manifesti",
+      "buildFolder": "Build qovluğu",
+      "selectedFiles": "Seçilmiş fayllar",
+      "selectFolder": "Qovluq seç",
+      "filesSummary": "{{folder}} · {{count}} fayl · {{size}} MB",
+      "change": "Dəyiş",
+      "browse": "Seç",
+      "limits": "Ən çox 512 fayl, hər fayl 16 MB, cəmi 100 MB.",
+      "validatePublish": "Yoxla və dərc et",
+      "installTitle": "Serverə quraşdır",
+      "installHint": "Versiyanın manifestindəki imkanlara icazə verir. Serveri idarə etmək səlahiyyəti lazımdır.",
+      "guildId": "Server ID",
+      "installVersionAria": "Quraşdırılacaq versiya",
+      "selectVersion": "Versiya seç",
+      "install": "Quraşdır",
+      "backendTitle": "Developer backend-i",
+      "backendHint": "Açar yalnız tətbiqinizin serverində istifadə olunur, GUI paketinə əlavə edilmir. 30 gün etibarlıdır.",
+      "createKey": "Açar yarat",
+      "keyAria": "Backend açarı",
+      "revokeKey": "Ləğv et",
+      "msg": {
+        "versionsLoadFailed": "Versiyalar yüklənmədi.",
+        "filesLimit": "1–512 fayl seçin, cəmi ən çox 100 MB.",
+        "invalidFile": "Yanlış fayl yolu və ya 16 MB-dan böyük fayl.",
+        "entryMissing": "Manifestdəki giriş faylı seçilən qovluqda yoxdur.",
+        "versionImmutable": "Bu versiya dəyişdirilə bilməz. Manifest versiyasını artırın.",
+        "uploading": "Fayllar yüklənir: {{current}}/{{total}}",
+        "published": "{{version}} dərc olundu.",
+        "publishFailed": "Dərc etmək alınmadı.",
+        "needGuildVersion": "Server ID daxil edin və dərc olunmuş versiya seçin.",
+        "needPublished": "Dərc olunmuş versiya tələb olunur.",
+        "installed": "Tətbiq quraşdırıldı. Serverdə tətbiq kanalı yarada bilərsiniz.",
+        "revokeFailed": "Versiya geri çəkilmədi.",
+        "keyCreateFailed": "Backend açarı yaradılmadı.",
+        "keyRevokeFailed": "Açar ləğv edilmədi."
+      },
+      "manifestHelp": "Tətbiqinizi təsvir edir: adı, versiyası, giriş faylı və lazım olan icazələr. Yazdıqca yoxlanılır.",
+      "manifestValid": "Manifest etibarlıdır",
+      "manifestInvalid": "Manifestdə problem var",
+      "manifestReset": "Şablona qayıt",
+      "fieldsTitle": "Sahələr nə deməkdir?",
+      "fieldName": "İstifadəçilərə göstərilən ad (ən çox 80 simvol).",
+      "fieldVersion": "Bu buraxılışın versiyası, məs. 1.0.0. Dərc olunmuş versiya dəyişdirilə bilməz.",
+      "fieldEntryPoint": "İlk açılan fayl. Yüklədiyiniz qovluğun içində olmalıdır.",
+      "fieldCapabilities": "Tətbiqin istədiyi icazələr: rooms, documents, notifications, jobs, voice.",
+      "fieldRoom": "Otaq növü (workspace, turn_based, realtime), maksimum iştirakçı (1–128) və izləyicilərə icazə verilməsi.",
+      "fieldBackend": "managed: Backend-i Jubbio işlədir. external: öz wss:// ünvanınız.",
+      "fieldNetworkOrigins": "Tətbiqin qoşula biləcəyi xarici ünvanlar. Yoxdursa boş buraxın.",
+      "installGuildLabel": "Server ID",
+      "installGuildHint": "Quraşdırılacaq server. Onu idarə etmək icazəniz olmalıdır.",
+      "installVersionLabel": "Versiya",
+      "installNoPublished": "Quraşdırmaq üçün əvvəlcə versiya dərc edin."
     }
   },
   "legal": {
@@ -8252,7 +8384,8 @@
         "replied": "Cavablandırılıb",
         "archived": "Arxivlənib"
       }
-    }
+    },
+    "viewProfile": "Profilə bax"
   },
   "discoverySettings": {
     "noPermission": "Giriş Rədd Edildi",
@@ -10282,6 +10415,18 @@
         "info_requested": "Məlumat gözləyir",
         "approved": "Mağazadadır",
         "rejected": "Rədd edilib"
+      },
+      "official": {
+        "menuMake": "Jubbio tətbiqi et",
+        "menuRemove": "Jubbio tətbiqlərindən çıxar",
+        "makeDesc": "“{{name}}” mağazada mağaza yoxlamasını gözləmədən “Jubbio tətbiqləri” bölməsində siyahıya salınacaq.",
+        "makeRequirement": "Tətbiq hamıya açıq olmalı və dərc olunmuş GUI versiyası olmalıdır, əks halda mağazada görünməyəcək.",
+        "removeDesc": "“{{name}}” “Jubbio tətbiqləri” bölməsindən çıxarılacaq. Mağaza yoxlamasında təsdiqlənməyibsə, mağazada heç görünməyəcək.",
+        "error": "Əməliyyat yadda saxlanmadı. Yenidən cəhd edin.",
+        "cancel": "Ləğv et",
+        "confirmMake": "Təsdiqlə",
+        "confirmRemove": "Çıxar",
+        "saving": "Yadda saxlanılır…"
       }
     },
     "broadcast": {

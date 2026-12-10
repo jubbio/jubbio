@@ -3979,7 +3979,7 @@
       "post_id": "Bericht-ID",
       "forum_channel_id": "Forumkanaal-ID",
       "thread_channel_id": "Draadkanaal-ID",
-      "archive_trigger": "Activering",
+      "archive_trigger": "Activering",
       "cloned_from": "Gekloond van",
       "archived": "Gearchiveerd",
       "pinned": "Vastgezet",
@@ -4050,7 +4050,7 @@
       "emoji_update": "Emoji bijgewerkt",
       "emoji_delete": "Emoji verwijderd",
       "forum_post_archive": "Forumbericht gearchiveerd",
-      "forum_post_unarchive": "Forumbericht gearchivering opgeheven",
+      "forum_post_unarchive": "Forumbericht gearchivering opgeheven",
       "forum_post_status": "Forumberichtstatus gewijzigd",
       "forum_post_pin": "Forumbericht vastgezet",
       "forum_post_lock": "Forumbericht vergrendeld",
@@ -4081,7 +4081,7 @@
       "webhook": "Webhook",
       "category": "Categorie",
       "emoji": "Emoji",
-      "forum_post": "Forumbericht",
+      "forum_post": "Forumbericht",
       "soundboard": "Soundboardgeluid",
       "forum_tag": "Forumtag",
       "application_question": "Sollicitatievraag",
@@ -5866,8 +5866,7 @@
     "noRolesFound": "Geen rollen gevonden"
   },
   "linkDialog": {
-    "leavingSite": "U staat op het punt deze site te verlaten",
-
+    "leavingSite": "U staat op het punt deze site te verlaten",
     "leavingApp": "U staat op het punt de app te verlaten",
     "newTabHint": "Deze link wordt geopend in een nieuw tabblad",
     "confirmOpen": "Weet u zeker dat u de volgende link wilt openen?",
@@ -6439,7 +6438,7 @@
     "botCategories": "Botcategorieën",
     "builtins": {
       "title": "Jubbio-apps",
-      "subtitle": "Spellen die al beschikbaar zijn op je servers. Installeren is niet nodig.",
+      "subtitle": "Apps die al beschikbaar zijn op je servers. Installeren is niet nodig.",
       "ready": "Klaar",
       "howToUse": "Maak een app-kanaal op je server en kies {{name}} in de lijst met apps.",
       "chess": {
@@ -6450,7 +6449,8 @@
       },
       "okey101": {
         "description": "Spreek af met vrienden aan een Okey 101-tafel, speel je hand en houd de scores bij."
-      }
+      },
+      "openApp": "{{name}} bekijken"
     },
     "communityApps": "Community-apps",
     "noCommunityApps": "Nog geen community-apps",
@@ -6523,7 +6523,10 @@
       "noAppsDesc": "Maak uw eerste applicatie aan om aan de slag te gaan en uw plek in het Jubbio-ecosysteem in te nemen.",
       "createApp": "Applicatie aanmaken",
       "retry": "Opnieuw proberen",
-      "portalSubtitle": "Maak, beheer en deel uw apps met uw community."
+      "portalSubtitle": "Maak, beheer en deel uw apps met uw community.",
+      "search": "Applicaties zoeken",
+      "noResults": "Geen applicaties gevonden voor je zoekopdracht.",
+      "adminTools": "Beheerdershulpmiddelen"
     },
     "header": {
       "apps": "Applicaties",
@@ -6573,7 +6576,12 @@
       "nameRequired": "Applicatienaam is verplicht",
       "nameMaxLength": "Naam mag maximaal 32 tekens zijn",
       "createSuccess": "Applicatie succesvol aangemaakt",
-      "createError": "Applicatie aanmaken mislukt"
+      "createError": "Applicatie aanmaken mislukt",
+      "typeLabel": "Applicatietype",
+      "typeBot": "Botapplicatie",
+      "typeBotDesc": "Reageert met een botaccount en token op opdrachten en gebeurtenissen in servers.",
+      "typeGui": "GUI-applicatie",
+      "typeGuiDesc": "Een interface-app die in een server opent. Start zonder botaccount; je kunt later botfunctionaliteit toevoegen."
     },
     "detail": {
       "notFound": "Applicatie niet gevonden",
@@ -6583,7 +6591,8 @@
       "apps": "Applicaties",
       "loading": "Loading...",
       "dangerZone": "Gevaarlijke zone",
-      "deleteApp": "Applicatie verwijderen"
+      "deleteApp": "Applicatie verwijderen",
+      "deleteAppDesc": "Verwijder deze applicatie permanent. De bot, opdrachten en alle instellingen worden onherroepelijk verwijderd."
     },
     "nav": {
       "general": "Algemeen",
@@ -6747,10 +6756,10 @@
       "urlGenerator": "OAuth2-URL-generator",
       "urlGeneratorDesc": "Genereer een uitnodiging of autorisatielink voor uw applicatie. Begin met te kiezen wat u wilt doen.",
       "step1": "Stap 1 — Wat wilt u doen?",
-      "step2Bot": "Stap 2 — Botbereiken",
-      "step3Perms": "Stap 3 — Botservermachtigingen",
+      "step2Bot": "Botbereiken",
+      "step3Perms": "Botservermachtigingen",
       "step4Scopes": "Stap 4 — OAuth2-bereiken",
-      "step2Scopes": "Stap 2 — OAuth2-bereiken",
+      "step2Scopes": "OAuth2-bereiken",
       "flowBot": "Botuitnodigingslink",
       "flowBotDesc": "Maak een uitnodigingslink aan om uw bot aan servers toe te voegen.",
       "flowOAuth2": "OAuth2-autorisatie",
@@ -6828,7 +6837,52 @@
       "commandUpdated": "Opdracht succesvol bijgewerkt.",
       "commandDeleted": "Opdracht succesvol verwijderd.",
       "iconUrl": "Opdraaticoon",
-      "iconUrlHint": "Pictogram-URL weergegeven naast de opdracht (optioneel)"
+      "iconUrlHint": "Pictogram-URL weergegeven naast de opdracht (optioneel)",
+      "intro": "Slash-commando's voeren gebruikers uit door / in de chat te typen. Voeg parameters toe zodat gebruikers waarden aan je app kunnen doorgeven.",
+      "descPlaceholder": "Wat dit commando doet",
+      "optionDescPlaceholder": "Waar deze parameter voor is",
+      "optionName": "Naam",
+      "optionType": "Type",
+      "required": "Verplicht",
+      "autocomplete": "Automatisch aanvullen",
+      "minValue": "Min. waarde",
+      "maxValue": "Max. waarde",
+      "noMin": "Geen minimum",
+      "noMax": "Geen maximum",
+      "minLength": "Min. lengte",
+      "maxLength": "Max. lengte",
+      "allowedChannels": "Toegestane kanaaltypen",
+      "choices": "Keuzes",
+      "add": "+ Toevoegen",
+      "subCommands": "Subcommando's",
+      "parameters": "Parameters",
+      "displayName": "Weergavenaam",
+      "value": "Waarde",
+      "noDm": "Geen DM's",
+      "paramCount": "{{count}} param.",
+      "iconFormats": "PNG, JPG, WebP • Max. 2 MB",
+      "nsfwHint": "Alleen bruikbaar in kanalen met leeftijdsbeperking",
+      "optionTypes": {
+        "1": "Subcommando",
+        "2": "Subcommandogroep",
+        "3": "Tekst (string)",
+        "4": "Geheel getal",
+        "5": "Ja / Nee",
+        "6": "Gebruiker",
+        "7": "Kanaal",
+        "8": "Rol",
+        "9": "Gebruiker of rol",
+        "10": "Decimaal getal",
+        "11": "Bijlage"
+      },
+      "channelTypes": {
+        "0": "Tekst",
+        "2": "Spraak",
+        "4": "Categorie",
+        "5": "Aankondiging",
+        "13": "Podium",
+        "15": "Forum"
+      }
     },
     "docsSearch": {
       "placeholder": "Zoek documentatie.",
@@ -6859,7 +6913,17 @@
         "webhookManagement": "Webhookbeheer",
         "webhookExecute": "Berichten sturen",
         "webhookCreate": "Webhook aanmaken",
-        "webhookSend": "Bericht sturen"
+        "webhookSend": "Bericht sturen",
+        "appsOverview": "Jubbio Apps",
+        "appsQuickstart": "Snelstart voor apps",
+        "appsManifest": "App-manifest",
+        "appsClient": "@jubbio/gui",
+        "appsReact": "@jubbio/gui/react",
+        "appsServer": "@jubbio/gui/server",
+        "appsCli": "Apps-CLI",
+        "appsPublishing": "Apps publiceren en installeren",
+        "appsSecurity": "Beveiliging en limieten van apps",
+        "appsExamples": "Voorbeelden van apps"
       },
       "categories": {
         "gettingStarted": "Aan de slag",
@@ -6868,8 +6932,76 @@
         "jsApiVoice": "jubbio.js API & Spraak",
         "jsAdvanced": "jubbio.js Geavanceerd",
         "oauth2": "OAuth2",
-        "webhooks": "Webhooks"
+        "webhooks": "Webhooks",
+        "apps": "Jubbio Apps"
       }
+    },
+    "guiTab": {
+      "title": "GUI-app",
+      "subtitle": "Upload je buildmap en publiceer hem. Gepubliceerde versies kunnen niet worden gewijzigd; updates verschijnen als nieuwe versies.",
+      "docs": "Documentatie",
+      "versions": "Versies",
+      "noVersions": "Nog geen versies. Publiceer hieronder je eerste versie.",
+      "status": {
+        "published": "Live",
+        "draft": "Concept",
+        "revoked": "Ingetrokken"
+      },
+      "revoke": "Intrekken",
+      "publishTitle": "Nieuwe versie publiceren",
+      "manifest": "Manifest",
+      "manifestAria": "Applicatiemanifest",
+      "buildFolder": "Buildmap",
+      "selectedFiles": "Geselecteerde bestanden",
+      "selectFolder": "Kies een map",
+      "filesSummary": "{{folder}} · {{count}} bestanden · {{size}} MB",
+      "change": "Wijzigen",
+      "browse": "Bladeren",
+      "limits": "Maximaal 512 bestanden, 16 MB per bestand, 100 MB in totaal.",
+      "validatePublish": "Valideren en publiceren",
+      "installTitle": "Installeren op een server",
+      "installHint": "Staat de mogelijkheden uit het manifest van de versie toe. Je hebt rechten nodig om de server te beheren.",
+      "guildId": "Server-ID",
+      "installVersionAria": "Te installeren versie",
+      "selectVersion": "Kies een versie",
+      "install": "Installeren",
+      "backendTitle": "Ontwikkelaarsbackend",
+      "backendHint": "De sleutel wordt alleen op de server van je app gebruikt en nooit aan de GUI-bundel toegevoegd. Hij is 30 dagen geldig.",
+      "createKey": "Sleutel maken",
+      "keyAria": "Backendsleutel",
+      "revokeKey": "Intrekken",
+      "msg": {
+        "versionsLoadFailed": "Versies konden niet worden geladen.",
+        "filesLimit": "Kies 1–512 bestanden, in totaal maximaal 100 MB.",
+        "invalidFile": "Ongeldig bestandspad of bestand groter dan 16 MB.",
+        "entryMissing": "Het ingangsbestand uit het manifest staat niet in de gekozen map.",
+        "versionImmutable": "Deze versie kan niet worden gewijzigd. Verhoog de manifestversie.",
+        "uploading": "Bestanden uploaden: {{current}}/{{total}}",
+        "published": "{{version}} gepubliceerd.",
+        "publishFailed": "Publiceren mislukt.",
+        "needGuildVersion": "Voer een server-ID in en kies een gepubliceerde versie.",
+        "needPublished": "Een gepubliceerde versie is vereist.",
+        "installed": "App geïnstalleerd. Je kunt op de server een appkanaal maken.",
+        "revokeFailed": "Versie kon niet worden ingetrokken.",
+        "keyCreateFailed": "Backendsleutel kon niet worden gemaakt.",
+        "keyRevokeFailed": "Sleutel kon niet worden ingetrokken."
+      },
+      "manifestHelp": "Beschrijft je app: naam, versie, startbestand en benodigde rechten. Wordt gecontroleerd terwijl je typt.",
+      "manifestValid": "Manifest is geldig",
+      "manifestInvalid": "Het manifest heeft een probleem",
+      "manifestReset": "Terug naar sjabloon",
+      "fieldsTitle": "Wat betekenen de velden?",
+      "fieldName": "Naam die gebruikers zien (maximaal 80 tekens).",
+      "fieldVersion": "Versie van deze release, bijv. 1.0.0. Een gepubliceerde versie kan niet worden gewijzigd.",
+      "fieldEntryPoint": "Het bestand dat als eerste opent. Het moet in de geüploade map staan.",
+      "fieldCapabilities": "Rechten die de app vraagt: rooms, documents, notifications, jobs, voice.",
+      "fieldRoom": "Kamertype (workspace, turn_based, realtime), maximaal aantal deelnemers (1–128) en of toeschouwers zijn toegestaan.",
+      "fieldBackend": "managed: Jubbio draait de backend. external: je eigen wss://-eindpunt.",
+      "fieldNetworkOrigins": "Externe adressen waarmee de app mag verbinden. Laat leeg als er geen zijn.",
+      "installGuildLabel": "Server-ID",
+      "installGuildHint": "De server om op te installeren. Je hebt beheerrechten nodig.",
+      "installVersionLabel": "Versie",
+      "installNoPublished": "Publiceer eerst een versie om te installeren."
     }
   },
   "legal": {
@@ -8311,7 +8443,8 @@
         "replied": "Beantwoord",
         "archived": "Gearchiveerd"
       }
-    }
+    },
+    "viewProfile": "Profiel bekijken"
   },
   "discoverySettings": {
     "noPermission": "Toegang geweigerd",
@@ -10281,6 +10414,18 @@
         "info_requested": "Wacht op informatie",
         "approved": "In de store",
         "rejected": "Afgewezen"
+      },
+      "official": {
+        "menuMake": "Maak een Jubbio-app",
+        "menuRemove": "Verwijderen uit Jubbio-apps",
+        "makeDesc": "“{{name}}” wordt in de store onder “Jubbio-apps” getoond zonder de storebeoordeling af te wachten.",
+        "makeRequirement": "De applicatie moet openbaar zijn en een gepubliceerde GUI-versie hebben, anders verschijnt ze niet in de store.",
+        "removeDesc": "“{{name}}” wordt verwijderd uit het gedeelte “Jubbio-apps”. Als de app niet is goedgekeurd in de storebeoordeling, verschijnt ze helemaal niet in de store.",
+        "error": "De actie kon niet worden opgeslagen. Probeer het opnieuw.",
+        "cancel": "Annuleren",
+        "confirmMake": "Bevestigen",
+        "confirmRemove": "Verwijderen",
+        "saving": "Opslaan…"
       }
     },
     "broadcast": {
