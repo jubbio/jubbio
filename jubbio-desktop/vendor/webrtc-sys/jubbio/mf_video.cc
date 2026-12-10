@@ -98,9 +98,9 @@ bool AnnexB(const BYTE* data, size_t size, std::vector<uint8_t>& out) {
 class MfEncoder final : public VideoEncoder {
  public:
   explicit MfEncoder(bool unavailable_for_test = false) : unavailable_for_test_(unavailable_for_test) {}
+  explicit MfEncoder(std::unique_ptr<VideoEncoder> startup) : startup_(std::move(startup)) {}
   ~MfEncoder() override { Release(); }
-  int InitEncode(const VideoCodec* codec, const Settings&) override {
-    fprintf(stderr, "MFSTAMP init %llu\n", GetTickCount64());
+  int InitEncode(const VideoCodec* codec, const Settings& settings) override {
     Release();
     if (unavailable_for_test_ || !codec || codec->width == 0 || codec->height == 0 || codec->width % 2 || codec->height % 2) return WEBRTC_VIDEO_CODEC_FALLBACK_SOFTWARE;
     codec_ = *codec;
@@ -109,21 +109,35 @@ class MfEncoder final : public VideoEncoder {
     std::promise<bool> ready;
     auto result = ready.get_future();
     worker_ = std::thread([this, ready = std::move(ready)]() mutable { Run(std::move(ready)); });
+    // Keep sending H264 while the driver activates the transform at the new size.
+    if (startup_ && startup_->InitEncode(codec, settings) == WEBRTC_VIDEO_CODEC_OK) {
+      startup_->RegisterEncodeCompleteCallback(callback_);
+      starting_ = std::move(result);
+      return WEBRTC_VIDEO_CODEC_OK;
+    }
     if (!result.get()) { Release(); return WEBRTC_VIDEO_CODEC_FALLBACK_SOFTWARE; }
     return WEBRTC_VIDEO_CODEC_OK;
   }
   int32_t RegisterEncodeCompleteCallback(EncodedImageCallback* callback) override {
+    if (startup_) startup_->RegisterEncodeCompleteCallback(callback);
     std::lock_guard<std::mutex> lock(callback_mutex_); callback_ = callback; return WEBRTC_VIDEO_CODEC_OK;
   }
   int32_t Release() override {
     stop_.store(true); wake_.notify_all();
-    fprintf(stderr, "MFSTAMP release %llu\n", GetTickCount64());
     if (worker_.joinable()) worker_.join();
-    fprintf(stderr, "MFSTAMP released %llu\n", GetTickCount64());
+    if (starting_.valid()) { starting_.get(); startup_->Release(); }
     std::lock_guard<std::mutex> lock(mutex_); pending_.reset();
     return WEBRTC_VIDEO_CODEC_OK;
   }
   int32_t Encode(const VideoFrame& frame, const std::vector<VideoFrameType>* types) override {
+    if (starting_.valid()) {
+      if (starting_.wait_for(std::chrono::seconds(0)) != std::future_status::ready)
+        return startup_->Encode(frame, types);
+      const bool ready = starting_.get();
+      startup_->Release();
+      if (!ready) return WEBRTC_VIDEO_CODEC_FALLBACK_SOFTWARE;
+      key_.store(true);
+    }
     if (failed_.load() || !worker_.joinable()) return WEBRTC_VIDEO_CODEC_FALLBACK_SOFTWARE;
     if (types && !types->empty() && (*types)[0] == VideoFrameType::kVideoFrameKey) key_.store(true);
     if (bitrate_.load() == 0 || (types && !types->empty() && (*types)[0] == VideoFrameType::kEmptyFrame)) { ReportDrop(frame.rtp_timestamp()); return WEBRTC_VIDEO_CODEC_OK; }
@@ -133,7 +147,7 @@ class MfEncoder final : public VideoEncoder {
     wake_.notify_one();
     return WEBRTC_VIDEO_CODEC_OK;
   }
-  void SetRates(const RateControlParameters& rates) override { bitrate_.store(rates.bitrate.get_sum_bps()); wake_.notify_one(); }
+  void SetRates(const RateControlParameters& rates) override { if (starting_.valid()) startup_->SetRates(rates); bitrate_.store(rates.bitrate.get_sum_bps()); wake_.notify_one(); }
   EncoderInfo GetEncoderInfo() const override {
     EncoderInfo info;
     info.implementation_name = "MediaFoundation H264 (hardware)";
@@ -244,7 +258,6 @@ class MfEncoder final : public VideoEncoder {
         events.Reset(); transform.Reset(); candidates.items[i]->ShutdownObject();
       }
     }
-    fprintf(stderr, "MFSTAMP ready %llu\n", GetTickCount64());
     ready.set_value(bool(activation));
     if (!activation) return;
     RTC_LOG(LS_INFO) << "Jubbio: Media Foundation hardware encoder started " << codec_.width << "x" << codec_.height << " @ " << codec_.maxFramerate;
@@ -301,7 +314,6 @@ class MfEncoder final : public VideoEncoder {
       if (stop_.load()) break;
       wake_.wait_for(lock, std::chrono::milliseconds(in_flight.empty() && !pending_ ? 100 : 2));
     }
-    fprintf(stderr, "MFSTAMP stop %llu\n", GetTickCount64());
     failed_.store(!good);
     transform->ProcessMessage(MFT_MESSAGE_NOTIFY_END_OF_STREAM, 0);
     transform->ProcessMessage(MFT_MESSAGE_COMMAND_FLUSH, 0);
@@ -315,6 +327,8 @@ class MfEncoder final : public VideoEncoder {
   std::condition_variable wake_;
   std::optional<VideoFrame> pending_;
   EncodedImageCallback* callback_ = nullptr; // WebRTC owns this; Release joins before unregister/destruction.
+  std::unique_ptr<VideoEncoder> startup_;
+  std::future<bool> starting_;
   bool unavailable_for_test_ = false;
 };
 
@@ -326,7 +340,7 @@ class MfEncoderFactory final : public VideoEncoderFactory {
     using SoftwareFactory = VideoEncoderFactoryTemplate<OpenH264EncoderTemplateAdapter>;
     auto software = SoftwareFactory().Create(env, format);
     if (!software) return nullptr;
-    return CreateVideoEncoderSoftwareFallbackWrapper(env, std::move(software), std::make_unique<MfEncoder>(), false);
+    return CreateVideoEncoderSoftwareFallbackWrapper(env, std::move(software), std::make_unique<MfEncoder>(SoftwareFactory().Create(env, format)), false);
   }
 };
 
@@ -540,7 +554,9 @@ bool mf_video_lifecycle_for_test(bool force_software) {
   using SoftwareFactory = VideoEncoderFactoryTemplate<OpenH264EncoderTemplateAdapter>;
   for (int session = 0; session < 6; ++session) {
     Encoded encoded;
-    auto encoder = CreateVideoEncoderSoftwareFallbackWrapper(env, SoftwareFactory().Create(env, Formats().front()), std::make_unique<MfEncoder>(force_software), false);
+    auto native = force_software ? std::make_unique<MfEncoder>(true)
+                                 : std::make_unique<MfEncoder>(SoftwareFactory().Create(env, Formats().front()));
+    auto encoder = CreateVideoEncoderSoftwareFallbackWrapper(env, SoftwareFactory().Create(env, Formats().front()), std::move(native), false);
     VideoCodec codec{};
     codec.codecType = kVideoCodecH264; codec.width = 128; codec.height = 96;
     codec.maxFramerate = 30; codec.startBitrate = 300; codec.maxBitrate = 1000; codec.minBitrate = 64;

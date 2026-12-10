@@ -17,6 +17,7 @@
 #include "livekit/video_track.h"
 
 #include <algorithm>
+#include <cstring>
 #include <iostream>
 #include <memory>
 #include <mutex>
@@ -35,11 +36,38 @@
 #include "rtc_base/ref_counted_object.h"
 #include "rtc_base/synchronization/mutex.h"
 #include "rtc_base/time_utils.h"
+#include "third_party/libyuv/include/libyuv/scale.h"
 #include "webrtc-sys/src/packet_trailer.rs.h"
 #include "webrtc-sys/src/video_track.rs.h"
 
 namespace livekit_ffi {
 namespace {
+
+webrtc::scoped_refptr<webrtc::I420Buffer> FitScreenFrame(
+    const webrtc::I420BufferInterface& source, int width, int height) {
+  if (width < 2 || height < 2) return nullptr;
+  const int64_t width_at_full_height = int64_t{height} * source.width();
+  const int64_t height_at_full_width = int64_t{width} * source.height();
+  const bool fit_width = width_at_full_height >= height_at_full_width;
+  const int fitted_width = fit_width ? width : std::max(2, static_cast<int>(width_at_full_height / source.height()) & ~1);
+  const int fitted_height = fit_width ? std::max(2, static_cast<int>(height_at_full_width / source.width()) & ~1) : height;
+
+  // Center the picture on even coordinates so the I420 chroma planes align.
+  const int x = (width - fitted_width) / 4 * 2;
+  const int y = (height - fitted_height) / 4 * 2;
+  auto output = webrtc::I420Buffer::Create(width, height);
+  webrtc::I420Buffer::SetBlack(output.get());
+  if (libyuv::I420Scale(
+          source.DataY(), source.StrideY(), source.DataU(), source.StrideU(),
+          source.DataV(), source.StrideV(), source.width(), source.height(),
+          output->MutableDataY() + y * output->StrideY() + x, output->StrideY(),
+          output->MutableDataU() + (y / 2) * output->StrideU() + x / 2, output->StrideU(),
+          output->MutableDataV() + (y / 2) * output->StrideV() + x / 2, output->StrideV(),
+          fitted_width, fitted_height, libyuv::kFilterBox) != 0) {
+    return nullptr;
+  }
+  return output;
+}
 
 livekit::EncodedVideoCodec ToNativeEncodedCodec(EncodedVideoCodec codec) {
   switch (codec) {
@@ -225,7 +253,13 @@ bool VideoTrackSource::InternalSource::on_captured_frame(
     return false;
   }
 
-  if (adapted_width != frame.width() || adapted_height != frame.height()) {
+  if (is_screencast_ && (crop_width < buffer->width() || crop_height < buffer->height())) {
+    // Honor the encoder dimensions while retaining every part of the desktop.
+    auto i420 = buffer->ToI420();
+    if (!i420) return false;
+    buffer = FitScreenFrame(*i420, adapted_width, adapted_height);
+    if (!buffer) return false;
+  } else if (adapted_width != frame.width() || adapted_height != frame.height()) {
     buffer = buffer->CropAndScale(crop_x, crop_y, crop_width, crop_height,
                                   adapted_width, adapted_height);
   }
@@ -343,6 +377,17 @@ rust::Vec<uint32_t> raw_capture_resolution_for_test() {
 }
 namespace {
 
+class ScreenEdgesRecorder : public webrtc::VideoSinkInterface<webrtc::VideoFrame> {
+ public:
+  void OnFrame(const webrtc::VideoFrame& frame) override {
+    auto yuv = frame.video_frame_buffer()->ToI420();
+    const auto* row = yuv->DataY() + (yuv->height() / 2) * yuv->StrideY();
+    received_both_edges = row[0] == 64 && row[yuv->width() - 1] == 192;
+  }
+
+  bool received_both_edges = false;
+};
+
 class SequenceRecorder : public webrtc::VideoSinkInterface<webrtc::VideoFrame> {
  public:
   void OnFrame(const webrtc::VideoFrame& frame) override {
@@ -364,6 +409,31 @@ class SequenceRecorder : public webrtc::VideoSinkInterface<webrtc::VideoFrame> {
 };
 
 }  // namespace
+
+bool screen_share_preserves_edges_for_test() {
+  // Screen capture only requires even dimensions. This width must be
+  // adapted to WebRTC's four-pixel source alignment.
+  VideoTrackSource source(VideoResolution{1282, 400}, true);
+  webrtc::VideoTrackSourceInterface* track_source = source.get().get();
+  ScreenEdgesRecorder recorder;
+  webrtc::VideoSinkWants wants;
+  wants.is_active = true;
+  track_source->AddOrUpdateSink(&recorder, wants);
+  auto buffer = webrtc::I420Buffer::Create(1282, 400);
+  webrtc::I420Buffer::SetBlack(buffer.get());
+  for (int y = 0; y < buffer->height(); ++y) {
+    auto* row = buffer->MutableDataY() + y * buffer->StrideY();
+    std::memset(row, 64, 2);
+    std::memset(row + buffer->width() - 2, 192, 2);
+  }
+  VideoFrame frame(webrtc::VideoFrame::Builder()
+      .set_video_frame_buffer(buffer)
+      .set_timestamp_us(webrtc::TimeMicros())
+      .build());
+  const bool accepted = source.on_captured_frame(std::make_unique<VideoFrame>(frame), FrameMetadata{});
+  track_source->RemoveSink(&recorder);
+  return accepted && recorder.received_both_edges;
+}
 
 rust::Vec<uint64_t> encoded_capture_order_for_test(uint32_t threads,
                                                    uint32_t frames_per_thread) {

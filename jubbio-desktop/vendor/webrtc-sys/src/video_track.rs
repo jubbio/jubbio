@@ -196,6 +196,7 @@ mod tests {
 
             fn encoded_capture_order_for_test(threads: u32, frames_per_thread: u32) -> Vec<u64>;
             fn raw_capture_resolution_for_test() -> Vec<u32>;
+            fn screen_share_preserves_edges_for_test() -> bool;
         }
     }
 
@@ -209,6 +210,11 @@ mod tests {
     #[test]
     fn actual_source_dimensions_preserve_monitor_and_camera_aspect_ratios() {
         assert_eq!(ffi_tests::raw_capture_resolution_for_test(), [1280, 800, 404, 720]);
+    }
+
+    #[test]
+    fn wide_screen_share_keeps_both_edges_when_width_needs_alignment() {
+        assert!(ffi_tests::screen_share_preserves_edges_for_test());
     }
 
     /// Delta frames after a frame dropped before the encoder are held, with a

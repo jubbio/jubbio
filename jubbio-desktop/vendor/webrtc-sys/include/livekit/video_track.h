@@ -168,6 +168,7 @@ std::shared_ptr<VideoTrackSource> new_video_track_source(
 
 #ifdef LIVEKIT_TEST
 rust::Vec<uint32_t> raw_capture_resolution_for_test();
+bool screen_share_preserves_edges_for_test();
 // Captures encoded frames from several threads at once and returns the
 // sequence numbers in the order a sink received them.
 rust::Vec<uint64_t> encoded_capture_order_for_test(uint32_t threads,
