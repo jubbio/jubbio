@@ -547,10 +547,17 @@ impl HomeView {
     /// Mutually exclusive with the other body pages, matching `open_store`.
     pub fn open_nexus(&mut self, cx: &mut Context<Self>) {
         self.message_ui.nexus_from_upload = false;
+        self.message_ui.nexus_embedded = false;
         self.prepare_route(&crate::navigation::Route::Nexus, cx);
         self.ensure_nexus(cx);
         self.sync_gateway_subscriptions();
         cx.notify();
+    }
+
+    /// Whether the Nexus page itself is showing (the state also exists for the upload dialog and for the settings'
+    /// Subscription tab, which must not open the page).
+    pub(crate) fn nexus_page_open(&self) -> bool {
+        self.nexus.is_some() && !self.message_ui.nexus_from_upload && !self.message_ui.nexus_embedded
     }
 
     pub(crate) fn open_upload_nexus(&mut self, cx: &mut Context<Self>) {
@@ -2085,7 +2092,16 @@ impl HomeView {
 
     /// React `SubscriptionManageView`: status / period / interval + add-time / cancel actions.
     /// The add-time button returns to Plans; cancel opens a confirm that POSTs the cancellation.
+    /// The standalone Nexus page: the manage body inside the page column.
     fn nexus_manage(&mut self, sub: &UserSubscription, cx: &mut Context<Self>) -> AnyElement {
+        let inner = self.nexus_manage_body(sub, cx);
+        // React: `<div className="max-w-lg mx-auto px-6 pt-24 pb-12">` (NexusContent): the top padding clears the
+        // fixed HUD pills (top 24, 44 high).
+        div().w_full().max_w(px(512.0)).mx_auto().px(px(24.0)).pt(px(96.0)).pb(px(48.0)).child(inner).into_any_element()
+    }
+
+    /// The manage cards without a page column (also used by the settings tab, which supplies its own).
+    pub(crate) fn nexus_manage_body(&mut self, sub: &UserSubscription, cx: &mut Context<Self>) -> AnyElement {
         let accent = plan_accent(&sub.plan.color);
         let is_cancelled = sub.status == SubStatus::Cancelled;
         let is_expired = sub.status == SubStatus::Expired;
@@ -2177,7 +2193,8 @@ impl HomeView {
         let header = div()
             .rounded(px(20.0))
             .border_1()
-            .border_color(alpha(accent, 0.2))
+            .border_raised()
+            .border_color(alpha(accent, 0.42))
             .bg(linear_gradient(
                 160.0,
                 linear_color_stop(alpha(accent, 0.12), 0.0),
@@ -2598,22 +2615,19 @@ impl HomeView {
             .children(gift_redeem)
             .children(confirm_dialog);
 
-        // React: `<div className="max-w-lg mx-auto px-6 pt-24 pb-12">` (NexusContent): the top padding clears the
-        // fixed HUD pills (top 24, 44 high).
-        div()
-            .w_full()
-            .max_w(px(512.0))
-            .mx_auto()
-            .px(px(24.0))
-            .pt(px(96.0))
-            .pb(px(48.0))
-            .child(inner)
-            .into_any_element()
+        inner.into_any_element()
     }
 
     /// React `CheckoutPlaceholder`: the order summary + features + buy button. The buy button is a
     /// NO-OP (TODO) — it never calls `subscribe`/`subscribeGift`, so checkout spends no money.
-    fn nexus_checkout(
+    /// The standalone Nexus page: the checkout body inside the page column.
+    fn nexus_checkout(&mut self, plan: &SubscriptionPlan, pricing: &PlanPricing, is_gift: bool, cx: &mut Context<Self>) -> AnyElement {
+        let inner = self.nexus_checkout_body(plan, pricing, is_gift, cx);
+        div().w_full().max_w(px(512.0)).mx_auto().px(px(24.0)).pt(px(96.0)).pb(px(48.0)).child(inner).into_any_element()
+    }
+
+    /// The checkout cards without a page column (the settings tab supplies its own).
+    pub(crate) fn nexus_checkout_body(
         &mut self,
         plan: &SubscriptionPlan,
         pricing: &PlanPricing,
@@ -3049,17 +3063,7 @@ impl HomeView {
             .child(buy)
             .child(terms);
 
-        // React: `<div className="max-w-lg mx-auto px-6 pt-24 pb-12">` (NexusContent): the top padding clears the
-        // fixed HUD pills (top 24, 44 high).
-        div()
-            .w_full()
-            .max_w(px(512.0))
-            .mx_auto()
-            .px(px(24.0))
-            .pt(px(96.0))
-            .pb(px(48.0))
-            .child(inner)
-            .into_any_element()
+        inner.into_any_element()
     }
 
     /// React `NexusSkeleton`: three package card placeholders + a comparison-table placeholder.

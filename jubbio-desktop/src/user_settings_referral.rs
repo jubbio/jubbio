@@ -100,12 +100,14 @@ impl HomeView {
         let link_section = {
             let block = crate::user_settings::page::cull(window, cx, "referral-link_section");
             let body = block.visible.then(|| {
+            // The copy action lives inside the box as an icon-only button, same height as the input.
             let code_box = div()
                 .flex_1()
                 .when(narrow, |d| d.w_full().flex_none())
                 .min_w_0()
                 .h(px(48.0))
-                .px(px(12.0))
+                .pl(px(12.0))
+                .pr(px(8.0))
                 .flex()
                 .items_center()
                 .gap(px(8.0))
@@ -122,35 +124,31 @@ impl HomeView {
                         .text_color(Theme::text_primary())
                         .truncate()
                         .child(SharedString::from(code.clone())),
+                )
+                .child(
+                    div()
+                        .id("referral-copy")
+                        .size(px(32.0))
+                        .flex_none()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .rounded(px(6.0))
+                        .cursor_pointer()
+                        .hover(|style| style.bg(Theme::interactive_hover()))
+                        .child(icon("icons/solar-copy-bold-duotone.svg", 16.0, Theme::text_secondary()))
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            cx.write_to_clipboard(gpui::ClipboardItem::new_string(referral_link(&code)));
+                            if let Some(state) = this.settings.as_mut() {
+                                state.referral_notice = Some(crate::i18n::tr("referrals.copied").to_owned());
+                            }
+                            cx.notify();
+                        })),
                 );
-            let copy_button = div()
-                .id("referral-copy")
-                .h(px(40.0))
-                .px(px(16.0))
-                .flex_none()
-                .flex()
-                .items_center()
-                .gap(px(8.0))
-                .rounded(px(8.0))
-                .bg(Theme::surface_overlay())
-                .cursor_pointer()
-                .hover(|style| style.bg(Theme::interactive_hover()))
-                .text_size(px(14.0))
-                .font(crate::theme::inter(FontWeight::MEDIUM))
-                .text_color(Theme::text_primary())
-                .child(icon("icons/solar-copy-bold-duotone.svg", 16.0, Theme::text_primary()))
-                .child(tr("referrals.copyLink"))
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    cx.write_to_clipboard(gpui::ClipboardItem::new_string(referral_link(&code)));
-                    if let Some(state) = this.settings.as_mut() {
-                        state.referral_notice = Some(crate::i18n::tr("referrals.copied").to_owned());
-                    }
-                    cx.notify();
-                }));
 
             let link_section = div().w_full().min_w_0()
                 .child(crate::ui::SectionHeader::new(tr("referrals.yourLink")).icon("icons/solar-link-bold-duotone.svg").description_opt(Some(tr("referrals.linkHint")).filter(|text| !text.is_empty())).mb(20.0).desc_gap(2.0).element())
-                .child(div().w_full().min_w_0().flex().when(narrow, |d| d.flex_col()).when(!narrow, |d| d.items_center()).gap(px(12.0)).child(code_box).child(copy_button));
+                .child(div().w_full().min_w_0().flex().when(narrow, |d| d.flex_col()).when(!narrow, |d| d.items_center()).gap(px(12.0)).child(code_box));
 
             // Balance card: coin + points, then four equal counters.
                 link_section.into_any_element()

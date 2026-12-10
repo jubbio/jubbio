@@ -179,7 +179,8 @@ impl HomeView {
                                 .py(px(8.0))
                                 .rounded(px(8.0))
                                 .border_1()
-                                .border_color(alpha(Theme::border_strong(), 0.3))
+                                .when(Theme::is_dark(), |d| d.border_raised())
+                                .border_color(if Theme::is_dark() { alpha(tw::white(), 0.15) } else { alpha(Theme::border_strong(), 0.3) })
                                 .bg(alpha(Theme::surface_inset(), 0.15))
                                 .text_size(px(13.0))
                                 .line_height(px(19.5))
@@ -192,7 +193,7 @@ impl HomeView {
                                         .hover(|style| {
                                             style
                                                 .bg(alpha(tw::emerald_500(), 0.15))
-                                                .border_color(alpha(tw::emerald_500(), 0.3))
+                                                .border_color(alpha(tw::emerald_400(), if Theme::is_dark() { 0.45 } else { 0.3 }))
                                                 .text_color(tw::emerald_400())
                                         })
                                         .on_click(cx.listener(move |this, _, _, cx| {

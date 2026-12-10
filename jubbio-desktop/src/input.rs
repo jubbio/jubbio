@@ -1104,7 +1104,7 @@ impl Element for TextElement {
             runs.retain(|run| run.len > 0);
             runs
         };
-        let font_size = style.font_size.to_pixels(window.rem_size());
+        let font_size = style.font_size.to_pixels(window.rem_size()) * gpui::text_scale();
         let line = window.text_system().shape_line(display_text, font_size, &runs, None);
         let cursor_pos = line.x_for_index(input.content_to_shown(cursor));
         let horizontal_offset = single_line_offset(

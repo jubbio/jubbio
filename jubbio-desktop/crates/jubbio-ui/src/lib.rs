@@ -56,6 +56,7 @@ pub mod checkbox;
 pub mod choice_group;
 pub mod color_picker;
 pub mod confirm;
+pub mod danger_button;
 pub mod dialog;
 pub mod empty_state;
 pub mod failed_message_notice;
@@ -84,6 +85,7 @@ pub mod select;
 pub mod setting_panel;
 pub mod permission_manager;
 pub use permission_manager::PermissionManager;
+pub mod raised;
 pub mod section_header;
 pub mod separator;
 pub mod sheet;
@@ -92,6 +94,7 @@ pub mod sticky;
 pub mod style;
 pub mod submit_button;
 pub mod switch;
+pub mod switch_card;
 pub mod tab_pill;
 pub mod table;
 pub mod tabs;
@@ -115,7 +118,7 @@ pub use otp::{OtpEditor, OtpInput};
 pub use card::{card, card_content, card_description, card_footer, card_header, card_title};
 pub use carousel::Carousel;
 pub use checkbox::Checkbox;
-pub use choice_group::{Choice, ChoiceArt, ChoiceGroup, ChoiceStyle};
+pub use choice_group::{choice_preview, Choice, ChoiceArt, ChoiceGroup, ChoiceStyle};
 pub use confirm::ConfirmDialog;
 pub use frozen::Frozen;
 pub use hover_card::{HoverAlign, HoverCard, HoverSide, HoverTone};
@@ -137,6 +140,7 @@ pub use kbd::Kbd;
 pub use label::Label;
 pub use link::Link;
 pub use pagination::{page_items, Pagination};
+pub use raised::{chip_bg, raised_active_bg, raised_edge, raised_fill, raised_ghost_hover_bg, raised_hover_bg};
 pub use popover::{popover, Popover};
 pub use scrollbar::{scrollbar, ScrollMetrics, ScrollTarget};
 pub use select::{Select, SelectLeading};
@@ -149,6 +153,8 @@ pub use color_picker::{hsv_to_hex, hsv_to_rgb, rgb_to_hsv, ColorPicker, Hsv};
 pub use style::{h_flex, ring, v_flex, StyledExt};
 pub use submit_button::{Btn, BtnKind};
 pub use switch::{IosSwitch, Switch, SwitchSize};
+pub use switch_card::SwitchCard;
+pub use danger_button::DangerButton;
 pub use table::{table_caption, table_footer, Table, TableCell, TableHead, TableRow};
 pub use tabs::Tabs;
 pub use toast::{Toast, ToastHost, ToastKind, ToastPosition};
@@ -181,6 +187,8 @@ pub mod prelude {
 
 /// Once per application: registers Inter (the font every component asks for) and the kit's keys.
 pub fn init(cx: &mut App) {
+    // Raised borders follow the theme: register the starting theme's border colours.
+    theme::Theme::sync_raised_borders();
     cx.text_system()
         .add_fonts(vec![
             Cow::Borrowed(include_bytes!("../../../assets/fonts/inter/Inter-Variable.ttf").as_slice()),

@@ -6,7 +6,7 @@
 use super::*;
 use crate::input::TextInput;
 use crate::theme::tw;
-use crate::ui::{Select, Separator, Switch};
+use crate::ui::{Select, Separator};
 use gpui::{Entity, FontWeight, IntoElement as _};
 use std::path::PathBuf;
 
@@ -608,32 +608,10 @@ impl HomeView {
                 }
                 cx.notify();
             });
-            div()
-                .id(id)
-                .w_full()
-                .flex()
-                .items_center()
-                .justify_between()
-                .px(px(16.0))
-                .py(px(12.0))
-                .cursor_pointer()
-                .hover(|style| style.bg(alpha(Theme::surface_overlay(), 0.5)))
-                .on_click(flip)
-                .child(lines(title, desc, Theme::text_secondary(), Theme::text_tertiary()).pr(px(12.0)))
-                .child(
-                    div()
-                        .flex_none()
-                        // the switch has its own click: a press on it must not toggle twice
-                        .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                        .child(Switch::new(SharedString::from(format!("{id}-switch")), checked).on_toggle(cx.listener(
-                            move |this, _, _, cx| {
-                                if let Some(draft) = this.privacy_draft_mut() {
-                                    toggle(draft);
-                                }
-                                cx.notify();
-                            },
-                        ))),
-                )
+            jubbio_ui::SwitchCard::new(id, title, checked)
+                .description(desc)
+                .row()
+                .on_toggle(flip)
                 .into_any_element()
         };
         let settings = surface()
@@ -706,7 +684,8 @@ impl HomeView {
                         .p(px(12.0))
                         .rounded(px(12.0))
                         .border_1()
-                        .border_color(alpha(tw::amber_500(), 0.2))
+                        .border_raised()
+                        .border_color(alpha(tw::amber_400(), if Theme::is_dark() { 0.38 } else { 0.2 }))
                         .bg(alpha(tw::amber_500(), 0.05))
                         .flex()
                         .items_start()
@@ -742,8 +721,8 @@ impl HomeView {
         let green_dim = if Theme::is_dark() { alpha(tw::green_400(), 0.8) } else { alpha(tw::green_600(), 0.8) };
         let mut two = div().w_full().rounded(px(12.0)).overflow_hidden().border_1();
         two = if enabled {
-            two.bg(if Theme::is_dark() { alpha(tw::green_900(), 0.2) } else { alpha(tw::green_500(), 0.1) })
-                .border_color(if Theme::is_dark() { alpha(tw::green_800(), 0.5) } else { alpha(tw::green_500(), 0.2) })
+            two.border_raised().bg(if Theme::is_dark() { alpha(tw::green_900(), 0.2) } else { alpha(tw::green_500(), 0.1) })
+                .border_color(if Theme::is_dark() { alpha(tw::green_400(), 0.36) } else { alpha(tw::green_500(), 0.2) })
         } else {
             two.bg(alpha(Theme::surface_overlay(), 0.4)).border_color(Theme::border_default())
         };
@@ -966,7 +945,8 @@ impl HomeView {
                             .gap(px(10.0))
                             .rounded(px(12.0))
                             .border_1()
-                            .border_color(alpha(tw::green_500(), 0.2))
+                            .border_raised()
+                            .border_color(alpha(tw::green_400(), if Theme::is_dark() { 0.38 } else { 0.2 }))
                             .bg(alpha(tw::green_500(), 0.1))
                             .px(px(16.0))
                             .py(px(12.0))
@@ -1070,7 +1050,8 @@ impl HomeView {
                 .rounded(px(12.0))
                 .overflow_hidden()
                 .border_1()
-                .border_color(if dark { alpha(tw::blue_800(), 0.5) } else { alpha(tw::blue_500(), 0.2) })
+                .border_raised()
+                .border_color(if dark { alpha(tw::blue_400(), 0.36) } else { alpha(tw::blue_500(), 0.2) })
                 .bg(if dark { alpha(tw::blue_900(), 0.2) } else { alpha(tw::blue_500(), 0.1) })
                 .child(
                     div()
@@ -1256,7 +1237,8 @@ impl HomeView {
                     .rounded(px(12.0))
                     .overflow_hidden()
                     .border_1()
-                    .border_color(if dark { alpha(tw::red_800(), 0.5) } else { alpha(tw::red_500(), 0.2) })
+                    .border_raised()
+                    .border_color(if dark { alpha(tw::red_400(), 0.36) } else { alpha(tw::red_500(), 0.2) })
                     .bg(if dark { alpha(tw::red_900(), 0.2) } else { alpha(tw::red_500(), 0.1) })
                     .child(
                         div()

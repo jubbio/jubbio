@@ -23,6 +23,8 @@ mod deleted_page;
 mod whats_new_page;
 #[path = "user_settings_choices.rs"]
 mod choices_page;
+#[path = "user_settings_appearance.rs"]
+mod appearance_page;
 #[path = "user_settings_blocked.rs"]
 mod blocked_page;
 #[path = "user_settings_connections.rs"]
@@ -37,7 +39,7 @@ pub(crate) use server_profile_page::Picked;
 use crate::home::HomeView;
 use crate::rest::settings_model::{AppearanceSettingsPatch, NotificationSettingsPatch, Patch};
 use crate::theme::{alpha, Theme};
-use crate::ui::{icon, IosSwitch, Slider, StyledExt};
+use crate::ui::{icon, IosSwitch, Slider};
 use gpui::{
     div, prelude::*, px, AnyElement, Context, FontWeight, ScrollHandle, SharedString,
     Window,
@@ -827,55 +829,17 @@ impl HomeView {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let on_toggle = std::rc::Rc::new(on_toggle);
-        div()
-            .w_full()
-            .flex()
-            .items_center()
-            .gap(px(12.0))
-            .px(px(16.0))
-            .py(px(14.0))
-            .map(|d| if disabled { d.opacity(0.5) } else { d })
-            .child(
-                div()
-                    .size(px(36.0))
-                    .flex_none()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .rounded(px(10.0))
-                    .bg(alpha(Theme::surface_overlay(), 0.7))
-                    .child(icon(icon_path, 16.0, Theme::text_secondary())),
-            )
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .flex()
-                    .flex_col()
-                    .gap(px(2.0))
-                    .child(
-                        div()
-                            .text_size(px(14.0))
-                            .font(crate::theme::inter(FontWeight::MEDIUM))
-                            .text_color(Theme::text_secondary())
-                            .child(title),
-                    )
-                    .child(
-                        div()
-                            .text_size(px(11.0))
-                            .text_color(Theme::text_muted())
-                            .child(desc),
-                    ),
-            )
-            .child({
-                let handler = on_toggle.clone();
-                let listener = cx.listener(move |this: &mut Self, _: &gpui::ClickEvent, _: &mut Window, cx: &mut Context<Self>| {
-                    if !disabled {
-                        handler(this, cx);
-                    }
-                });
-                IosSwitch::new(id, checked).on_toggle(move |e, w, c| listener(e, w, c))
-            })
+        let listener = cx.listener(move |this: &mut Self, _: &gpui::ClickEvent, _: &mut Window, cx: &mut Context<Self>| {
+            if !disabled {
+                on_toggle(this, cx);
+            }
+        });
+        jubbio_ui::SwitchCard::new(id, title, checked)
+            .description(desc)
+            .icon(icon_path)
+            .row()
+            .disabled(disabled)
+            .on_toggle(move |e, w, c| listener(e, w, c))
             .into_any_element()
     }
 
@@ -1137,7 +1101,6 @@ impl HomeView {
 
 impl HomeView {
     fn settings_appearance_page(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
-        let custom = self.settings.as_ref().unwrap().appearance.theme == "custom";
         let section = |title, description, icon, group| {
             div()
                 .child(crate::ui::SectionHeader::new(title).icon(icon).description(description).mb(16.0).element())
@@ -1149,9 +1112,8 @@ impl HomeView {
                 tr("appearance.themeTitle"),
                 tr("appearance.themeDesc"),
                 "icons/lucide-palette.svg",
-                self.theme_group(cx),
+                div().flex().flex_col().child(self.theme_group(cx)).child(self.custom_color_card(cx)).into_any_element(),
             ))
-            .when(custom, |page| page.lazy_isolated(page::cull(window, cx, "custom-color"), || self.settings_custom_color_card(cx)))
             .lazy_isolated(page::cull(window, cx, "nav"), || section(
                 tr("appearance.navigationLayout"),
                 tr("appearance.navigationLayoutDesc"),
@@ -1173,88 +1135,18 @@ impl HomeView {
             .into_any_element()
     }
 
-    fn settings_custom_color_card(&mut self, cx: &mut Context<Self>) -> AnyElement {
-        let d = self.settings.as_ref().unwrap().appearance.clone();
-        let hue = d.accent_color.as_deref().and_then(|hue| hue.parse::<f32>().ok()).unwrap_or(0.0).clamp(0.0, 360.0);
-        let neutral = d.accent_color.as_deref() == Some("-1");
-        let mode_dark = d.color_mode != "light";
-        let vivid = d.color_intensity != "pastel";
-        let swatch = |id: &'static str, label: &'static str, selected: bool| {
-            div().id(id).px(px(12.0)).py(px(6.0)).rounded(px(8.0)).cursor_pointer()
-                .bg(if selected { Theme::accent_subtle() } else { Theme::surface_inset() })
-                .hover(|style| style.bg(Theme::interactive_hover()))
-                .child(div().text_size(px(12.0)).medium().child(tr(label)))
-        };
-        div().flex().flex_col()
-            .child(crate::ui::SectionHeader::new(tr("appearance.customColor")).icon("icons/solar-palette-bold-duotone.svg").description(tr("appearance.colorAdjustmentInfo")).mb(16.0).element())
-            .child(card(vec![
-                div().px(px(16.0)).py(px(12.0)).flex().flex_col().gap(px(10.0))
-                    .child(div().flex().items_center().justify_between()
-                        .child(div().text_size(px(13.0)).medium().child(tr("appearance.customColor")))
-                        .child(div().text_size(px(12.0)).text_color(Theme::text_tertiary())
-                            .child(if neutral { SharedString::from(tr("appearance.neutral")) } else { SharedString::from(format!("{hue:.0}°")) })))
-                    .child(Slider::new("theme-accent-hue", hue).range(0.0, 360.0).step(1.0)
-                        .on_change(cx.listener(|this, value: &f32, _, cx| {
-                            if let Some(state) = this.settings.as_mut() {
-                                state.appearance.theme = "custom".to_owned();
-                                state.appearance.accent_color = Some(format!("{:.0}", value));
-                            }
-                            this.apply_appearance_draft(cx);
-                            this.settings_recompute_dirty();
-                            cx.notify();
-                        })))
-                    .into_any_element(),
-                div().px(px(16.0)).pb(px(12.0)).flex().items_center().gap(px(8.0))
-                    .child(swatch("theme-random-hue", "appearance.randomize", false).on_click(cx.listener(|this, _, _, cx| {
-                        if let Some(state) = this.settings.as_mut() {
-                            state.appearance.theme = "custom".to_owned();
-                            state.appearance.accent_color = Some(format!("{:.0}", crate::theme::random_hue()));
-                        }
-                        this.apply_appearance_draft(cx); this.settings_recompute_dirty(); cx.notify();
-                    })))
-                    .child(swatch("theme-neutral-hue", "appearance.neutral", neutral).on_click(cx.listener(|this, _, _, cx| {
-                        if let Some(state) = this.settings.as_mut() {
-                            state.appearance.theme = "custom".to_owned();
-                            state.appearance.accent_color = Some("-1".to_owned());
-                        }
-                        this.apply_appearance_draft(cx); this.settings_recompute_dirty(); cx.notify();
-                    })))
-                    .child(swatch("theme-reset-hue", "appearance.resetColor", false).on_click(cx.listener(|this, _, _, cx| {
-                        if let Some(state) = this.settings.as_mut() {
-                            state.appearance.theme = "dark".to_owned();
-                            state.appearance.accent_color = None;
-                            state.appearance.color_mode = "dark".to_owned();
-                            state.appearance.color_intensity = "vivid".to_owned();
-                        }
-                        this.apply_appearance_draft(cx); this.settings_recompute_dirty(); cx.notify();
-                    })))
-                    .into_any_element(),
-                div().px(px(16.0)).pb(px(16.0)).flex().items_center().gap(px(8.0))
-                    .child(swatch("theme-mode-dark", "appearance.modeDark", mode_dark).on_click(cx.listener(|this, _, _, cx| {
-                        if let Some(state) = this.settings.as_mut() { state.appearance.theme = "custom".to_owned(); state.appearance.color_mode = "dark".to_owned(); }
-                        this.apply_appearance_draft(cx); this.settings_recompute_dirty(); cx.notify();
-                    })))
-                    .child(swatch("theme-mode-light", "appearance.modeLight", !mode_dark).on_click(cx.listener(|this, _, _, cx| {
-                        if let Some(state) = this.settings.as_mut() { state.appearance.theme = "custom".to_owned(); state.appearance.color_mode = "light".to_owned(); }
-                        this.apply_appearance_draft(cx); this.settings_recompute_dirty(); cx.notify();
-                    })))
-                    .child(swatch("theme-intensity-vivid", "appearance.intensityVivid", vivid).on_click(cx.listener(|this, _, _, cx| {
-                        if let Some(state) = this.settings.as_mut() { state.appearance.theme = "custom".to_owned(); state.appearance.color_intensity = "vivid".to_owned(); }
-                        this.apply_appearance_draft(cx); this.settings_recompute_dirty(); cx.notify();
-                    })))
-                    .child(swatch("theme-intensity-pastel", "appearance.intensityPastel", !vivid).on_click(cx.listener(|this, _, _, cx| {
-                        if let Some(state) = this.settings.as_mut() { state.appearance.theme = "custom".to_owned(); state.appearance.color_intensity = "pastel".to_owned(); }
-                        this.apply_appearance_draft(cx); this.settings_recompute_dirty(); cx.notify();
-                    })))
-                    .into_any_element(),
-            ]))
-            .into_any_element()
-    }
-
-    fn apply_appearance_draft(&self, cx: &mut Context<Self>) {
+    pub(super) fn apply_appearance_draft(&mut self, cx: &mut Context<Self>) {
+        // the page behind the panel is a frozen copy of the last frame: a theme change has to rebuild it, or the preview
+        // would only recolour the settings panel
+        self.thaw_shell();
+        cx.refresh_windows();
         if let Some(state) = self.settings.as_ref() {
             let d = &state.appearance;
             crate::theme::apply(&d.theme, d.accent_color.as_deref().and_then(|hue| hue.parse().ok()), &d.color_mode, &d.color_intensity, crate::theme::system_is_light(cx.window_appearance()));
+            // The font size previews live too, like the web's `app-font-*` class on <html>.
+            if crate::theme::apply_font_size(&d.font_size) {
+                cx.refresh_windows();
+            }
         }
     }
 
@@ -1569,8 +1461,23 @@ impl HomeView {
             move |this, cx| this.settings_toggle_game_activity(!show_activity, cx),
             cx,
         )]);
+        // A Flatpak sandbox cannot see the games' processes, so detection is not offered there.
+        let sandboxed = crate::platform::flatpak();
+        let master = if sandboxed {
+            div()
+                .text_size(px(12.0))
+                .text_color(Theme::text_muted())
+                .child(if crate::i18n::language() == "tr" {
+                    "Flatpak sürümü oyunları otomatik algılayamaz (uygulama kutusu diğer süreçleri göremez). Oyun etkinliğini masaüstü sürümünden ya da elle ekleyerek kullanabilirsin."
+                } else {
+                    "The Flatpak version cannot detect games automatically (the sandbox cannot see other processes)."
+                })
+                .into_any_element()
+        } else {
+            master.into_any_element()
+        };
 
-        let scanner = show_activity.then(|| {
+        let scanner = (show_activity && !sandboxed).then(|| {
             let scanning = self.realtime.games.scanning;
             div()
                 .mt(px(12.0))

@@ -57,6 +57,7 @@ pub struct Button {
     icon_right: Option<&'static str>,
     disabled: bool,
     full_width: bool,
+    raised: bool,
     on_click: Option<ClickHandler>,
 }
 
@@ -78,8 +79,22 @@ impl Button {
             icon_right: None,
             disabled: false,
             full_width: false,
+            raised: true,
             on_click: None,
         }
+    }
+
+    /// Draws the plain shadcn look even on dark themes (no raised edge).
+    pub fn flat(mut self) -> Self {
+        self.raised = false;
+        self
+    }
+
+    /// The raised look (on by default, dark themes only; see [`Self::flat`]): outline and secondary buttons get a white gradient and the raised edge instead of their border
+    /// and shadow, and a ghost button gets them while hovered.
+    pub fn raised(mut self) -> Self {
+        self.raised = true;
+        self
     }
 
     /// `size="icon"`: a square button holding only an icon.
@@ -213,6 +228,10 @@ impl Button {
         let handler = self.on_click.filter(|_| !self.disabled);
 
         let clickable = handler.is_some();
+        let raised = self.raised && Theme::is_dark();
+        let raised_fill = raised && matches!(self.variant, ButtonVariant::Outline | ButtonVariant::Secondary);
+        let raised_ghost = raised && self.variant == ButtonVariant::Ghost;
+        let radius_px = radius::MD;
         Self::frame(self.id)
             .group(group.clone())
             .relative()
@@ -230,17 +249,24 @@ impl Button {
             .medium()
             .whitespace_nowrap()
             .text_color(ink)
-            .when_some(look.bg, |b, bg| b.bg(bg))
-            .when_some(look.border, |b, border| b.border_1().border_color(border))
-            .when(look.shadow, |b| b.shadow(shadow_xs()))
+            .when(raised_fill, |b| b.bg(crate::raised::raised_active_bg()))
+            .when(!raised_fill, |b| b.when_some(look.bg, |b, bg| b.bg(bg)))
+            .when(!raised_fill, |b| b.when_some(look.border, |b, border| b.border_1().border_color(border)))
+            .when(look.shadow && !raised_fill, |b| b.shadow(shadow_xs()))
             .when(self.disabled, |b| b.opacity(0.5))
             .when(!self.disabled, |b| {
                 b.cursor_pointer().hover(|s| {
                     let s = s.text_color(hover_ink);
                     let s = if self.variant == ButtonVariant::Link { s.underline() } else { s };
-                    match look.hover_bg {
-                        Some(bg) => s.bg(bg),
-                        None => s,
+                    if raised_fill {
+                        s.bg(crate::raised::raised_hover_bg())
+                    } else if raised_ghost {
+                        s.bg(crate::raised::raised_ghost_hover_bg())
+                    } else {
+                        match look.hover_bg {
+                            Some(bg) => s.bg(bg),
+                            None => s,
+                        }
                     }
                 })
             })
@@ -252,6 +278,8 @@ impl Button {
             .when_some(self.icon, |b, path| b.child(glyph(path)))
             .when_some(self.label, |b, label| b.child(label))
             .when_some(self.icon_right, |b, path| b.child(glyph(path)))
+            .when(raised_fill, |b| b.child(crate::raised::raised_edge(radius_px).active()))
+            .when(raised_ghost, |b| b.child(crate::raised::raised_edge(radius_px).ghost().hover_group(group.clone())))
     }
 }
 

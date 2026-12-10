@@ -687,39 +687,8 @@ impl HomeView {
 
     /// The red "Sunucuyu Sil" row under the navigation (`renderDeleteButton`).
     pub(crate) fn ss_delete_server_row(&self, cx: &mut Context<Self>) -> AnyElement {
-        div()
-            .id("ss-delete-server")
-            .w_full()
-            .flex()
-            .items_center()
-            .gap(px(10.0))
-            .p(px(6.0))
-            .rounded(px(6.0))
-            .border_1()
-            .border_color(alpha(tw::red_500(), 0.3))
-            .bg(alpha(tw::red_500(), 0.05))
-            .cursor_pointer()
-            .hover(|s| s.bg(alpha(tw::red_500(), 0.15)))
-            .child(
-                div()
-                    .size(px(28.0))
-                    .flex_none()
-                    .rounded(px(6.0))
-                    .bg(alpha(tw::red_500(), 0.2))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .child(icon("icons/solar-trash-bin-trash-bold-duotone.svg", 16.0, tw::red_400())),
-            )
-            .child(
-                div()
-                    .flex_1()
-                    .truncate()
-                    .text_size(px(14.0))
-                    .font(crate::theme::inter(FontWeight::MEDIUM))
-                    .text_color(tw::red_400())
-                    .child(crate::i18n::tr("serverSettings.deleteServer.button")),
-            )
+        jubbio_ui::DangerButton::new("ss-delete-server", crate::i18n::tr("serverSettings.deleteServer.button"))
+            .icon("icons/solar-trash-bin-trash-bold-duotone.svg")
             .on_click(cx.listener(|this, _, _, cx| this.ss_sensitive_open(Purpose::Delete, cx)))
             .into_any_element()
     }

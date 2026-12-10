@@ -12,6 +12,7 @@ use crate::{
     point, quad, rems, size,
 };
 use collections::HashSet;
+use std::sync::atomic::{AtomicU32, Ordering};
 use refineable::Refineable;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -466,9 +467,9 @@ impl TextStyle {
         }
     }
 
-    /// Returns the rounded line height in pixels.
+    /// Returns the rounded line height in pixels, times the app-wide [`text_scale`].
     pub fn line_height_in_pixels(&self, rem_size: Pixels) -> Pixels {
-        self.line_height.to_pixels(self.font_size, rem_size).round()
+        (self.line_height.to_pixels(self.font_size, rem_size) * text_scale()).round()
     }
 
     /// Convert this text style into a [`TextRun`], for the given length of the text.
@@ -600,6 +601,26 @@ impl Style {
         }
     }
 
+    /// Whether this element's border is drawn as the raised edge: a uniform 1px border in one of the
+    /// theme's border colours (any alpha) on a box big enough to carry it, while raised borders are on.
+    fn raised_border(&self, bounds: Bounds<Pixels>, rem_size: Pixels) -> bool {
+        let Some(color) = self.border_color else { return false };
+        if color.a < 0.02 || bounds.size.width < crate::px(24.) || bounds.size.height < crate::px(20.) {
+            return false;
+        }
+        let widths = self.border_widths.to_pixels(rem_size);
+        let width = widths.top;
+        if width <= Pixels::ZERO
+            || width > crate::px(1.5)
+            || widths.right != width
+            || widths.bottom != width
+            || widths.left != width
+        {
+            return false;
+        }
+        raised_palette_has(color)
+    }
+
     /// Paints the background of an element styled with this style.
     pub fn paint(
         &self,
@@ -651,9 +672,39 @@ impl Style {
             ));
         }
 
+        // JUBBIO PATCH: raised borders. `border_raised()` asks for the ring explicitly; a plain uniform border in
+        // a theme border colour gets it plus the faint fill (see `raised_border`).
+        let explicit_raised = self.border_style == BorderStyle::Raised && self.is_border_visible();
+        let auto_raised = !explicit_raised && self.border_style == BorderStyle::Solid && self.is_border_visible() && self.raised_border(bounds, rem_size);
+        if auto_raised {
+            window.paint_quad(quad(
+                bounds,
+                corner_radii,
+                crate::linear_gradient(
+                    180.,
+                    crate::linear_color_stop(raised_white(RAISED_FILL_TOP), 0.),
+                    crate::linear_color_stop(raised_white(RAISED_FILL_BOTTOM), 1.),
+                ),
+                Edges::default(),
+                crate::transparent_black(),
+                BorderStyle::Solid,
+            ));
+        }
+
         continuation(window, cx);
 
-        if self.is_border_visible() {
+        if explicit_raised || auto_raised {
+            // One quad: the shader fades the ring from the top (`color.a`) over the sides to the bottom.
+            let color = if explicit_raised { self.border_color.unwrap_or_default() } else { raised_white(RAISED_TOP) };
+            window.paint_quad(quad(
+                bounds,
+                corner_radii,
+                crate::transparent_black(),
+                Edges::all(crate::px(1.)),
+                color,
+                BorderStyle::Raised,
+            ));
+        } else if self.is_border_visible() {
             let border_widths = self.border_widths.to_pixels(rem_size);
             let max_border_width = border_widths.max();
             let max_corner_radius = corner_radii.max();
@@ -1469,4 +1520,59 @@ mod tests {
             ]
         );
     }
+}
+
+/// JUBBIO PATCH: the user's font-size preference. The web sets the root font size (14 / 16 / 18px) and
+/// everything in rem follows; this app's sizes are pixel literals, so text takes the factor instead.
+/// Every place that turns a text style into pixels multiplies by it (`StyledText`, `line_height_in_pixels`
+/// and the app's own text elements). Call `Window::refresh` / `App::refresh_windows` after changing it.
+static TEXT_SCALE: AtomicU32 = AtomicU32::new(0x3f80_0000); // 1.0f32
+
+/// The current text scale (1.0 = the medium font size).
+pub fn text_scale() -> f32 {
+    f32::from_bits(TEXT_SCALE.load(Ordering::Relaxed))
+}
+
+/// Sets the text scale, clamped to 0.5 to 2.0. Returns whether it changed.
+pub fn set_text_scale(scale: f32) -> bool {
+    let scale = if scale.is_finite() { scale.clamp(0.5, 2.0) } else { 1.0 };
+    TEXT_SCALE.swap(scale.to_bits(), Ordering::Relaxed) != scale.to_bits()
+}
+
+// JUBBIO PATCH: raised borders. The web draws every border in the theme's border colours as a bright top
+// edge, faint sides and an almost invisible bottom over a faint white gradient (src/index.css, the
+// `.dev-ui` rules). The app registers those colours here and `Style::paint` then draws any uniform 1px border
+// in one of them that way, so every bordered box of the app gets it without touching its code.
+// Edge strengths are the web's times 1.5 (the bottom times 0.6, a solid GPUI line reads stronger).
+/// Top edge alpha.
+pub const RAISED_TOP: f32 = 0.15;
+/// Side edge alpha.
+pub const RAISED_SIDE: f32 = 0.052;
+/// Bottom edge alpha.
+pub const RAISED_BOTTOM: f32 = 0.025;
+/// Fill gradient alpha at the top / bottom of the box.
+pub const RAISED_FILL_TOP: f32 = 0.04;
+/// Fill gradient alpha at the bottom of the box.
+pub const RAISED_FILL_BOTTOM: f32 = 0.01;
+
+fn raised_white(alpha: f32) -> Hsla {
+    Hsla { h: 0., s: 0., l: 1., a: alpha }
+}
+
+static RAISED_BORDERS: std::sync::RwLock<(bool, Vec<Hsla>)> = std::sync::RwLock::new((false, Vec::new()));
+
+/// Turns raised borders on or off and sets the border colours that get them (compared without alpha).
+/// Call `App::refresh_windows` afterwards.
+pub fn set_raised_borders(enabled: bool, palette: Vec<Hsla>) {
+    if let Ok(mut state) = RAISED_BORDERS.write() {
+        *state = (enabled, palette);
+    }
+}
+
+fn raised_palette_has(color: Hsla) -> bool {
+    let Ok(state) = RAISED_BORDERS.read() else { return false };
+    state.0
+        && state.1.iter().any(|known| {
+            (known.h - color.h).abs() < 0.004 && (known.s - color.s).abs() < 0.004 && (known.l - color.l).abs() < 0.004
+        })
 }

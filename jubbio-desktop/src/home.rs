@@ -58,6 +58,13 @@ pub struct Pagination {
     pub last_last_id: Option<String>,
     pub last_first_index: usize,
     pub last_item_count: usize,
+    /// Identity hash of every row at the last paint, to tell exactly which rows changed.
+    pub last_keys: Vec<u64>,
+    /// The `epoch` the list was last sized for. A different epoch means the messages were replaced
+    /// (channel switch, fresh first page, "around" page), so the list restarts from scratch.
+    pub synced_epoch: Option<u64>,
+    /// The last first-page load marked an unread divider the list should open at (consumed once).
+    pub reveal_marker: bool,
     pub jump: Option<String>,
     pub around_history: bool,
     pub highlight: Option<(String, Instant)>,
@@ -427,6 +434,9 @@ pub fn load_data(session: crate::C, me: CurrentUser) -> Result<HomeData, Restore
         friends: Vec::new(),
     })
 }
+
+/// Height of the title bar inside the app.
+const TITLE_BAR_IN_APP: f32 = 40.0;
 
 impl HomeView {
     pub fn new(cx: &mut Context<Self>) -> Self {
@@ -1158,6 +1168,12 @@ impl HomeView {
         self.realtime.history_epoch = self.realtime.history_epoch.wrapping_add(1);
         let history_epoch = self.realtime.history_epoch;
         let target_channel = channel.clone();
+        if let Some(message) = self.take_jump_on_open(&channel) {
+            // Opened at a message: fetch the page around it, not the newest page.
+            self.jump_to_message(message, cx);
+            cx.notify();
+            return;
+        }
         let work = cx.background_spawn(async move {
             let api = AppApi::for_session(session, 0)?;
             api.list_dm_messages(
@@ -1200,7 +1216,9 @@ impl HomeView {
                         state.pagination.last_item_count = 0;
                         let mut rows = page.messages;
                         rows.sort_by_cached_key(crate::chat::message_policy::message_order_key);
+                        state.pagination.reveal_marker = false;
                         if let Some(marker) = first_unread_in_page(&rows, unread_after) {
+                            state.pagination.reveal_marker = true;
                             this.stores.mark_new_messages(&target_channel, marker);
                         }
                         Fetch::Ready(rows.into())
@@ -1412,7 +1430,14 @@ impl HomeView {
         let generation = self.realtime.generation;
         self.realtime.history_epoch = self.realtime.history_epoch.wrapping_add(1);
         let history_epoch = self.realtime.history_epoch;
+        let jump_on_open = self.take_jump_on_open(&channel);
         if !self.can_read_chat_history() {
+            cx.notify();
+            return;
+        }
+        if let Some(message) = jump_on_open {
+            // Opened at a message: fetch the page around it, not the newest page.
+            self.jump_to_message(message, cx);
             cx.notify();
             return;
         }
@@ -1461,7 +1486,9 @@ impl HomeView {
                         let mut rows = page.messages;
                         // oldest first, like the chat shows them
                         rows.sort_by_cached_key(crate::chat::message_policy::message_order_key);
+                        state.pagination.reveal_marker = false;
                         if let Some(marker) = first_unread_in_page(&rows, unread_after) {
+                            state.pagination.reveal_marker = true;
                             this.stores.mark_new_messages(&channel, marker);
                         }
                         Fetch::Ready(rows.into())
@@ -2649,10 +2676,14 @@ impl Render for HomeView {
 
         crate::video::begin_watch_media_frame();
         self.update_app_tour(in_app, window, cx);
-        let body = self.render_body(window, moderation_blocked, cx);
+        // A settings panel covers the title bar; only the window buttons stay on top of it.
+        let bar_under_panel = in_app && self.settings_overlay_open();
+        let body = self.render_body(window, moderation_blocked, bar_under_panel, cx);
         self.sync_crop_preview_atlas(window);
         let message_overlay = in_app.then(|| self.message_overlay_layer(window, cx)).flatten();
-        let bar = self.title_bar(in_app, window, cx);
+        let controls_over_panel = bar_under_panel.then(|| self.window_controls_overlay(window, cx));
+        // the bar stays in the layout (the page behind the panel does not move); the body is pulled up over it
+        let bar = Some(self.title_bar(in_app, window, cx));
         if let Some(started) = started {
             eprintln!("render: {:.1} ms", started.elapsed().as_secs_f64() * 1000.0);
         }
@@ -2770,10 +2801,11 @@ impl Render for HomeView {
                         if this.voice_capture_mouse(MouseButton::Navigate(gpui::NavigationDirection::Forward), event.modifiers, cx) { cx.stop_propagation(); }
                     }),
                 )
-                .child(bar)
+                .children(bar)
                 .children(self.top_banners(cx))
-                .child(div().relative().flex_1().min_h_0().w_full().child(body).child(crate::ui::scrollbar::drag_guard()))
+                .child(div().relative().flex_1().min_h_0().w_full().when(bar_under_panel, |d| d.mt(px(-TITLE_BAR_IN_APP))).child(body).child(crate::ui::scrollbar::drag_guard()))
                 .children(tip_layer)
+                .children(controls_over_panel)
                 .children(self.voice_fullscreen_layer(cx))
                 .children(self.voice_widget_layer(window, cx))
                 .children(message_overlay)
@@ -2802,7 +2834,7 @@ impl Render for HomeView {
                     }),
                 ))
                 .child(body)
-                .child(div().absolute().top_0().left_0().w_full().child(bar))
+                .child(div().absolute().top_0().left_0().w_full().children(bar))
                 .children(moderation_blocked.then(|| self.moderation_layer(window, cx)).flatten())
                 .children(tip_layer)
                 .into_any_element()
@@ -2811,7 +2843,7 @@ impl Render for HomeView {
 }
 
 impl HomeView {
-    fn render_body(&mut self, window: &mut Window, moderation_blocked: bool, cx: &mut Context<Self>) -> AnyElement {
+    fn render_body(&mut self, window: &mut Window, moderation_blocked: bool, bar_under_panel: bool, cx: &mut Context<Self>) -> AnyElement {
         self.sync_api_feedback(cx);
         self.forum_unread_discover(cx);
         let voice_layer = (!moderation_blocked).then(|| self.voice_layer(cx)).flatten();
@@ -2848,6 +2880,8 @@ impl HomeView {
             .relative()
             .flex()
             .size_full()
+            // pulled up over the title bar (see `render`): the page keeps its place, the panels (absolute, inset 0) reach the top
+            .when(bar_under_panel, |root| root.pt(px(TITLE_BAR_IN_APP)))
             .bg(Theme::surface_base())
             .text_color(Theme::text_primary())
             .children(voice_layer)
@@ -3073,7 +3107,7 @@ impl HomeView {
                         .children(server_settings)
                         .child(toasts)
                         .into_any_element()
-                } else if self.nexus.is_some() && !self.message_ui.nexus_from_upload {
+                } else if self.nexus_page_open() {
                     // Nexus shares the home sidebar with friends, tasks and the dashboard.
                     let sidebar = self.panes(cx).dm_sidebar();
                     let content = self.nexus_page(window, cx);

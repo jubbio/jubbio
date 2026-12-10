@@ -953,6 +953,11 @@ impl HomeView {
 }
 
 /// Channel type icon (`ChannelTypeIcons.icon`).
+/// Side of a channel row's leading tile: the picture of a channel with an avatar and the icon tile of one without share it.
+const CHANNEL_TILE: f32 = 24.0;
+/// Height of a channel row: the tile sits the same distance from the top, bottom and left.
+const CHANNEL_ROW: f32 = 40.0;
+
 pub(crate) fn channel_icon(channel: &Channel) -> &'static str {
     match channel.channel_type.as_str() {
         "voice" | "announcement" => "icons/solar-volume-loud-bold-duotone.svg",
@@ -1029,11 +1034,11 @@ impl HomeView {
         };
         let in_this_voice = self.voice.is_in(&channel.id);
         let mentions = self.sidebar_mentions(&channel.id);
-        let unread = self.unread.channel(&id).unread > 0 || mentions > 0;
+        let unread = self.sidebar_channel_unread(&id);
         let strong = selected || unread || live;
         let avatar_url = channel.avatar_url.as_deref().filter(|url| !url.is_empty());
-        let tile = match avatar_url.and_then(|url| self.images.get(url, 32, cx)) {
-            Some(picture) => crate::media::picture(picture, format!("channel-avatar-{}", channel.id)).size(px(32.0)).object_fit(gpui::ObjectFit::Cover).rounded(px(4.0)).into_any_element(),
+        let tile = match avatar_url.and_then(|url| self.images.get(url, 56, cx)) {
+            Some(picture) => crate::media::picture(picture, format!("channel-avatar-{}", channel.id)).size(px(CHANNEL_TILE)).object_fit(gpui::ObjectFit::Cover).rounded(px(4.0)).into_any_element(),
             None => crate::ui::icon(
                 channel_icon(channel),
                 16.0,
@@ -1042,10 +1047,31 @@ impl HomeView {
             .into_any_element(),
         };
         let pill = if mentions > 0 { 10.0 } else { 6.0 };
+        // channel names carry emoji ("📚 rules"): drawn as the Twemoji pictures like everywhere else
+        let name_content: AnyElement = if crate::chat::emoji::segments(&channel.name).iter().any(|segment| matches!(segment, crate::chat::emoji::Segment::Emoji(_))) {
+            let mut row = div().flex().items_center().whitespace_nowrap();
+            for (index, segment) in crate::chat::emoji::segments(&channel.name).into_iter().enumerate() {
+                row = match segment {
+                    crate::chat::emoji::Segment::Text(text) => row.child(SharedString::from(text.to_owned())),
+                    crate::chat::emoji::Segment::Emoji(native) => {
+                        let url = crate::chat::emoji::twemoji_url(native);
+                        let picture = match self.images.get_fit_playing(&url, 32, false, cx) {
+                            Some(image) => crate::media::picture(image, format!("channel-name-emoji-{}-{index}", channel.id))
+                                .size(px(16.0)).flex_none().object_fit(gpui::ObjectFit::Contain).into_any_element(),
+                            None => div().size(px(16.0)).flex_none().into_any_element(),
+                        };
+                        row.child(div().flex_none().mx(px(1.0)).child(picture))
+                    }
+                };
+            }
+            row.into_any_element()
+        } else {
+            SharedString::from(channel.name.clone()).into_any_element()
+        };
         let label = div().min_w_0().truncate().text_size(px(14.0)).line_height(px(18.0))
             .font(crate::theme::inter(FontWeight::MEDIUM))
             .text_color(if strong { Theme::text_primary() } else { Theme::text_tertiary() })
-            .child(SharedString::from(channel.name.clone()));
+            .child(name_content);
         let label = if let Some(topic) = channel.topic.as_deref().filter(|topic| !topic.trim().is_empty()) {
             div().flex_1().min_w_0().flex().flex_col().justify_center().child(label.w_full())
                 .child(div().w_full().min_w_0().truncate().text_size(px(11.0)).line_height(px(14.0))
@@ -1065,16 +1091,16 @@ impl HomeView {
             .relative()
             .ml(px(12.0))
             .flex_none()
-            .h(px(44.0))
-            // px = py (the 32px tile sits 6px from every edge)
-            .px(px(6.0))
-            .py(px(6.0))
+            .h(px(CHANNEL_ROW))
+            // the tile's icon keeps its centre 22px from the left edge whatever the tile size
+            .px(px(22.0 - CHANNEL_TILE / 2.0))
+            .py(px(4.0))
             .flex()
             .items_center()
             .gap(px(12.0))
             .rounded(px(4.0))
             .cursor_pointer()
-            .when(!live && (selected || in_this_voice), |row| row.bg(alpha(Theme::surface_overlay(), 0.8)).border_1().border_color(alpha(tw::white(), 0.06)))
+            .when(!live && (selected || in_this_voice), |row| row.bg(alpha(Theme::surface_overlay(), 0.8)).child(crate::ui::raised_edge(4.0).active()))
             .when(!live && !selected && !in_this_voice, |row| row.hover(|style| style.bg(alpha(Theme::surface_overlay(), 0.5))))
             .when(live, |row| row.bg(gpui::linear_gradient(
                 90.0,
@@ -1084,7 +1110,7 @@ impl HomeView {
             .child(
                 div()
                     .relative()
-                    .size(px(32.0))
+                    .size(px(CHANNEL_TILE))
                     .flex_none()
                     .flex()
                     .items_center()
@@ -1108,8 +1134,11 @@ impl HomeView {
             .when(channel.is_nsfw, |row| row.child(crate::ui::icon("icons/lucide-triangle-alert.svg", 12.0, tw::orange_400())))
             .when(channel.is_private, |row| row.child(crate::ui::icon("icons/solar-lock-bold-duotone.svg", 14.0, Theme::text_muted())))
             .children(typing)
-            .when(mentions > 0 && !selected, |row| {
-                row.child(crate::home::count_badge(mentions as u64, Theme::surface_base()).metrics(20.0, 20.0, 12.0, 4.0))
+            .when(mentions > 0 && (!selected || is_forum), |row| {
+                let channel = channel.id.clone();
+                row.child(div().flex_none()
+                    .debug_selector(move || format!("sidebar-channel-mention-{channel}-{mentions}-{selected}"))
+                    .child(crate::home::count_badge(mentions, Theme::surface_base()).metrics(20.0, 20.0, 12.0, 4.0)))
             })
             .when_some(channel.user_limit.filter(|limit| has_limit && *limit > 0), |row, limit| {
                 let count = participants.len() as i64;
@@ -1162,7 +1191,7 @@ impl HomeView {
                     div()
                         .absolute()
                         .left(px(-12.0))
-                        .top(px((44.0 - pill) / 2.0))
+                        .top(px((CHANNEL_ROW - pill) / 2.0))
                         .w(px(4.0))
                         .h(px(pill))
                         .rounded_r(px(2.0))

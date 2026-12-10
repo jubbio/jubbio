@@ -5,9 +5,8 @@
 //! all apps) when nothing is filtered, or a flat results grid while searching / filtering. When the
 //! `bot` content type is active a secondary category nav (`store.categories`) shows below the hero.
 //!
-//! React is the single source of truth; the Slint client is the secondary reference. The GUI-only
-//! sections `StoreBuiltinApps` and `StoreThemes` wrap separate backends and are not ported in this
-//! pass (the `theme` tab shows an empty-state). Clicking an app card opens its detail sub-page
+//! React is the single source of truth; the Slint client is the secondary reference. //! `StoreBuiltinApps` shows the admin-marked official apps
+//! (`is_official` + `gui_enabled`) and `StoreThemes` the built-in themes. Clicking an app card opens its detail sub-page
 //! (`store_detail.rs`, React `StoreAppDetailPage`) via `open_store_detail`.
 use crate::home::{Fetch, HomeView};
 use crate::input::{Submit, TextInput};
@@ -68,6 +67,9 @@ const CATEGORIES: &[(&str, &str, &str)] = &[
 pub struct StoreState {
     /// The public applications currently displayed and their paging cursor.
     pub apps: Fetch<Vec<PublicApplication>>,
+    /// React `officialApps`: official GUI apps split off the fetched pages (shown in the "Jubbio
+    /// apps" section, never in the community grid).
+    pub official_apps: Vec<PublicApplication>,
     pub next_cursor: Option<String>,
     pub loading_more: bool,
     /// React `contentType`: the active top-bar tab (`all` / `bot` / `gui` / `theme`).
@@ -167,6 +169,12 @@ fn server_count_label(count: i64) -> String {
 }
 
 /// The display name of an app (React: the GUI name, else the bot display name / username).
+/// React: admin-marked GUI apps are official ("Jubbio apps"); everything else is community.
+fn split_official(apps: Vec<PublicApplication>) -> (Vec<PublicApplication>, Vec<PublicApplication>) {
+    apps.into_iter()
+        .partition(|app| app.is_official == Some(true) && app.gui_enabled == Some(true))
+}
+
 fn app_name(app: &PublicApplication) -> String {
     if app.gui_enabled == Some(true) {
         return app.name.clone();
@@ -229,6 +237,7 @@ impl HomeView {
                 .detach();
             self.store = Some(StoreState {
                 apps: Fetch::Loading,
+                official_apps: Vec::new(),
                 next_cursor: None,
                 loading_more: false,
                 content_type: "all".to_owned(),
@@ -299,7 +308,9 @@ impl HomeView {
                 match result {
                     Ok(response) => {
                         state.next_cursor = response.cursors.next.clone();
-                        state.apps = Fetch::Ready(response.applications);
+                        let (official, community) = split_official(response.applications);
+                        state.official_apps = official;
+                        state.apps = Fetch::Ready(community);
                     }
                     Err(error) => state.apps = Fetch::Failed(error.message),
                 }
@@ -358,8 +369,10 @@ impl HomeView {
                 state.loading_more = false;
                 if let Ok(response) = result {
                     state.next_cursor = response.cursors.next.clone();
+                    let (official, community) = split_official(response.applications);
+                    state.official_apps.extend(official);
                     if let Fetch::Ready(existing) = &mut state.apps {
-                        for app in response.applications {
+                        for app in community {
                             if !existing.iter().any(|a| a.id == app.id) {
                                 existing.push(app);
                             }
@@ -553,9 +566,15 @@ impl HomeView {
         // React renders the GUI-only sections ABOVE the applications block:
         //   StoreBuiltinApps when content type is `all` or `gui`
         //   StoreThemes     when content type is `theme`, or (`all` and no bot category)
-        let show_builtins = content_type == "all" || content_type == "gui";
+        let needle = query.trim().to_lowercase();
+        let official_apps: Vec<PublicApplication> = self.store.as_ref()
+            .map(|state| state.official_apps.iter()
+                .filter(|app| format!("{} {}", app.name, app.description).to_lowercase().contains(&needle))
+                .cloned().collect())
+            .unwrap_or_default();
+        let show_builtins = (content_type == "all" || content_type == "gui") && !official_apps.is_empty();
         let show_themes = content_type == "theme" || (content_type == "all" && category == "all");
-        let builtins = show_builtins.then(|| self.store_builtin_apps(cx));
+        let builtins = show_builtins.then(|| self.store_builtin_apps(&official_apps, width, cx));
         let themes = show_themes.then(|| self.store_themes_section(cx));
 
         // The applications block (React: loading / error / search-results / empty / home). The
@@ -925,17 +944,13 @@ impl HomeView {
                     .pr(px(16.0))
                     .py(px(8.0))
                     .when(!stacked, |card| card.min_w(px(280.0)))
+                    .relative()
                     .rounded(px(8.0))
                     .cursor_pointer()
                     .when(loading, |card| card.opacity(0.65))
                     .bg(alpha(Theme::surface_overlay(), 0.5))
-                    .border_1()
-                    .border_color(alpha(Theme::border_default(), 0.5))
-                    .hover(|style| {
-                        style
-                            .bg(alpha(Theme::surface_overlay(), 0.7))
-                            .border_color(alpha(Theme::border_strong(), 0.6))
-                    })
+                    .hover(|style| style.bg(alpha(Theme::surface_overlay(), 0.7)))
+                    .child(crate::ui::raised_fill(8.0))
                     .child(
                         div()
                             .flex_none()
@@ -980,6 +995,7 @@ impl HomeView {
                                     ))),
                             ),
                     )
+                    .child(crate::ui::raised_edge(8.0))
                     .on_click(cx.listener(|this, _, _, cx| this.store_open_dev_server(cx))),
             )
             .into_any_element()
@@ -1149,12 +1165,12 @@ impl HomeView {
                         .items_center()
                         .justify_center()
                         .gap(px(8.0))
+                        .relative()
                         .rounded_full()
                         .cursor_pointer()
-                        .border_1()
-                        .border_color(Theme::border_default())
-                        .bg(alpha(Theme::surface_inset(), 0.4))
-                        .hover(|style| style.bg(alpha(Theme::surface_inset(), 0.7)))
+                        // Web: an outline `Button` under `.dev-ui` (raised gradient + edge, `rounded-full`).
+                        .bg(crate::ui::raised_active_bg())
+                        .hover(|style| style.bg(crate::ui::raised_hover_bg()))
                         .child(
                             div()
                                 .text_size(px(13.0))
@@ -1162,6 +1178,7 @@ impl HomeView {
                                 .text_color(Theme::text_secondary())
                                 .child(s(tr("store.loadMore"))),
                         )
+                        .child(crate::ui::raised_edge(20.0).active())
                         .on_click(cx.listener(|this, _, _, cx| this.load_more_store(cx))),
                 )
                 .into_any_element(),
@@ -1694,15 +1711,16 @@ impl HomeView {
             .child(
                 div()
                     .w_full()
+                    .relative()
                     .flex()
                     .gap(px(4.0))
                     .rounded(px(16.0))
                     .bg(alpha(Theme::surface_raised(), 0.5))
-                    .border_1()
-                    .border_color(alpha(Theme::border_default(), 0.5))
                     .p(px(8.0))
+                    .child(crate::ui::raised_fill(16.0))
                     .child(left)
-                    .child(right),
+                    .child(right)
+                    .child(crate::ui::raised_edge(16.0)),
             )
             .into_any_element()
     }
@@ -1806,6 +1824,8 @@ impl HomeView {
             row = row.child(
                 div()
                     .id(SharedString::from(format!("store-staff-{}", app.id)))
+                    .group(SharedString::from(format!("store-staff-{}", app.id)))
+                    .relative()
                     .flex_1()
                     .min_w_0()
                     .p(px(16.0))
@@ -1816,9 +1836,6 @@ impl HomeView {
                         gpui::linear_color_stop(alpha(pink, 0.1), 0.0),
                         gpui::linear_color_stop(alpha(Theme::surface_raised(), 0.5), 1.0),
                     ))
-                    .border_1()
-                    .border_color(alpha(pink, 0.2))
-                    .hover(|style| style.border_color(alpha(pink, 0.4)))
                     .child(
                         div()
                             .flex()
@@ -1872,6 +1889,11 @@ impl HomeView {
                             .text_color(Theme::text_tertiary())
                             .child(s(bio))
                     }))
+                    .child(
+                        crate::ui::raised_edge(16.0)
+                            .tint(pink)
+                            .hover_group(SharedString::from(format!("store-staff-{}", app.id))),
+                    )
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.open_store_detail(app_id.clone(), cx);
                     })),
@@ -1925,13 +1947,13 @@ impl HomeView {
             .bg(alpha(Theme::surface_overlay(), 0.5));
         skeleton_banner.style().aspect_ratio = Some(CARD_BANNER_RATIO);
         div()
+            .relative()
             .flex()
             .flex_col()
             .overflow_hidden()
             .rounded(px(16.0))
             .bg(alpha(Theme::surface_overlay(), 0.4))
-            .border_1()
-            .border_color(alpha(Theme::border_strong(), 0.4))
+            .child(crate::ui::raised_fill(16.0))
             .child(skeleton_banner)
             .child(
                 div()
@@ -1989,6 +2011,7 @@ impl HomeView {
                             ),
                     ),
             )
+            .child(crate::ui::raised_edge(16.0))
     }
 
     fn store_card(&mut self, app: &PublicApplication, cx: &mut Context<Self>) -> AnyElement {
@@ -2051,15 +2074,14 @@ impl HomeView {
             // The card takes exactly its grid cell: its text wraps inside it instead of widening it.
             .w_full()
             .min_w_0()
+            .relative()
             .flex()
             .flex_col()
             .overflow_hidden()
             .rounded(px(16.0))
             .cursor_pointer()
             .bg(alpha(Theme::surface_overlay(), 0.4))
-            .border_1()
-            .border_color(alpha(Theme::border_strong(), 0.4))
-            .hover(|style| style.border_color(alpha(Theme::surface_inset(), 0.6)))
+            .child(crate::ui::raised_fill(16.0))
             .child(banner)
             .child(
                 div()
@@ -2130,23 +2152,17 @@ impl HomeView {
                             })),
                     ),
             )
+            .child(crate::ui::raised_edge(16.0))
             .on_click(cx.listener(move |this, _, _, cx| {
                 this.open_store_detail(app_id.clone(), cx);
             }))
             .into_any_element()
     }
 
-    /// The built-in Jubbio apps section (React `StoreBuiltinApps`): a titled section with three
-    /// fixed cards (chess / okey / 101 okey), each an icon tile + "Jubbio" + name + a "ready" chip,
-    /// then the description and a how-to-use footnote. The React catalog returns exactly these.
-    fn store_builtin_apps(&mut self, cx: &mut Context<Self>) -> AnyElement {
-        let _ = cx;
-        // (slug, name, i18n description key). Matches React `PLACEHOLDERS` / the server catalog.
-        let apps: &[(&str, &str, &str)] = &[
-            ("chess", crate::i18n::tr("socialRoom.chess"), "store.builtins.chess.description"),
-            ("okey", "Okey", "store.builtins.okey.description"),
-            ("okey101", "101 Okey", "store.builtins.okey101.description"),
-        ];
+    /// The official Jubbio apps section (React `StoreBuiltinApps`): a titled section with one
+    /// clickable card per admin-marked app (`is_official` GUI apps): avatar (or a widget glyph),
+    /// "Jubbio" + name, a "ready" chip and the description. A click opens the app's detail page.
+    fn store_builtin_apps(&mut self, apps: &[PublicApplication], width: f32, cx: &mut Context<Self>) -> AnyElement {
         let header = div()
             .mb(px(16.0))
             .flex()
@@ -2163,139 +2179,19 @@ impl HomeView {
                 "store.builtins.subtitle",
             ))));
 
-        let mut row = div().w_full().flex().gap(px(16.0));
-        for (slug, name, desc_key) in apps {
-            // Icon tile: chess uses the crown duotone; okey/101 show two numbered tiles.
-            let tile: AnyElement = if *slug == "chess" {
-                icon("icons/solar-crown-bold-duotone.svg", 32.0, Theme::accent_primary()).into_any_element()
-            } else {
-                let (a, b) = if *slug == "okey101" { ("10", "1") } else { ("7", "8") };
-                div()
-                    .flex()
-                    .gap(px(4.0))
-                    .child(
-                        div()
-                            .rounded(px(4.0))
-                            .border_1()
-                            .border_color(Theme::border_strong())
-                            .bg(Theme::surface_raised())
-                            .px(px(6.0))
-                            .py(px(4.0))
-                            .text_size(px(16.0))
-                            .font(crate::theme::inter(FontWeight::BOLD))
-                            .text_color(Theme::text_primary())
-                            .child(s(a)),
-                    )
-                    .child(
-                        div()
-                            .rounded(px(4.0))
-                            .border_1()
-                            .border_color(Theme::border_strong())
-                            .bg(Theme::surface_raised())
-                            .px(px(6.0))
-                            .py(px(4.0))
-                            .text_size(px(16.0))
-                            .font(crate::theme::inter(FontWeight::BOLD))
-                            .text_color(Theme::text_secondary())
-                            .child(s(b)),
-                    )
-                    .into_any_element()
-            };
-            let how = crate::i18n::format("store.builtins.howToUse", &[("name", name)]);
-            row = row.child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .flex()
-                    .flex_col()
-                    .rounded(px(16.0))
-                    .overflow_hidden()
-                    .border_1()
-                    .border_color(Theme::border_default())
-                    .bg(Theme::surface_raised())
-                    .child(
-                        // Top band.
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap(px(16.0))
-                            .p(px(20.0))
-                            .bg(alpha(Theme::surface_overlay(), 0.4))
-                            .child(
-                                div()
-                                    .flex_none()
-                                    .size(px(56.0))
-                                    .rounded(px(12.0))
-                                    .bg(Theme::surface_inset())
-                                    .flex()
-                                    .items_center()
-                                    .justify_center()
-                                    .text_color(Theme::accent_primary())
-                                    .child(tile),
-                            )
-                            .child(
-                                div()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .flex()
-                                    .flex_col()
-                                    .child(
-                                        div()
-                                            .text_size(px(12.0))
-                                            .text_color(Theme::text_muted())
-                                            .child(s("Jubbio")),
-                                    )
-                                    .child(
-                                        div()
-                                            .mt(px(4.0))
-                                            .w_full()
-                                            .truncate()
-                                            .text_size(px(16.0))
-                                            .font(crate::theme::inter(FontWeight::SEMIBOLD))
-                                            .text_color(Theme::text_primary())
-                                            .child(s(*name)),
-                                    ),
-                            )
-                            .child(
-                                div()
-                                    .flex_none()
-                                    .rounded(px(6.0))
-                                    .bg(alpha(Theme::accent_primary(), 0.1))
-                                    .px(px(8.0))
-                                    .py(px(4.0))
-                                    .text_size(px(11.0))
-                                    .font(crate::theme::inter(FontWeight::MEDIUM))
-                                    .text_color(Theme::accent_primary_text())
-                                    .child(s(tr("store.builtins.ready"))),
-                            ),
-                    )
-                    .child(
-                        // Body.
-                        div()
-                            .flex_1()
-                            .flex()
-                            .flex_col()
-                            .p(px(20.0))
-                            .child(
-                                div()
-                                    .text_size(px(14.0))
-                                    .line_height(px(20.0))
-                                    .text_color(Theme::text_secondary())
-                                    .child(s(tr(desc_key))),
-                            )
-                            .child(
-                                div()
-                                    .mt(px(16.0))
-                                    .pt(px(16.0))
-                                    .border_t_1()
-                                    .border_color(Theme::border_default())
-                                    .text_size(px(12.0))
-                                    .line_height(px(16.0))
-                                    .text_color(Theme::text_muted())
-                                    .child(s(how)),
-                            ),
-                    ),
-            );
+        // React grid: 1 column, sm:2, lg:3.
+        let columns = if width >= 860.0 { 3 } else if width >= 560.0 { 2 } else { 1 };
+        let mut grid = div().w_full().flex().flex_col().gap(px(16.0));
+        for chunk in apps.chunks(columns) {
+            let mut row = div().w_full().flex().gap(px(16.0));
+            for app in chunk {
+                row = row.child(self.store_official_card(app, cx));
+            }
+            // Keep the last row's cards the same width as the others.
+            for _ in chunk.len()..columns {
+                row = row.child(div().flex_1().min_w_0());
+            }
+            grid = grid.child(row);
         }
 
         div()
@@ -2303,7 +2199,92 @@ impl HomeView {
             .flex()
             .flex_col()
             .child(header)
-            .child(row)
+            .child(grid)
+            .into_any_element()
+    }
+
+    fn store_official_card(&mut self, app: &PublicApplication, cx: &mut Context<Self>) -> AnyElement {
+        let tile: AnyElement = match app.avatar_url.as_deref().filter(|url| !url.is_empty()) {
+            Some(url) => self.avatar_shaped(Some(url), &app.name, 56.0, 12.0, Some(12.0), cx).into_any_element(),
+            None => div()
+                .size(px(56.0))
+                .rounded(px(12.0))
+                .bg(Theme::surface_inset())
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(icon("icons/solar-widget-bold-duotone.svg", 32.0, Theme::accent_primary()))
+                .into_any_element(),
+        };
+        let app_id = app.id.clone();
+        let name = app.name.clone();
+        div()
+            .id(SharedString::from(format!("store-official-{}", app.id)))
+            .relative()
+            .flex_1()
+            .min_w_0()
+            .flex()
+            .flex_col()
+            .rounded(px(16.0))
+            .overflow_hidden()
+            .cursor_pointer()
+            .bg(Theme::surface_raised())
+            .child(crate::ui::raised_fill(16.0))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(16.0))
+                    .p(px(20.0))
+                    .bg(alpha(Theme::surface_overlay(), 0.4))
+                    .child(div().flex_none().child(tile))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .flex()
+                            .flex_col()
+                            .child(div().text_size(px(12.0)).text_color(Theme::text_muted()).child(s("Jubbio")))
+                            .child(
+                                div()
+                                    .mt(px(4.0))
+                                    .w_full()
+                                    .truncate()
+                                    .text_size(px(16.0))
+                                    .font(crate::theme::inter(FontWeight::SEMIBOLD))
+                                    .text_color(Theme::text_primary())
+                                    .child(s(name)),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .flex_none()
+                            .rounded(px(6.0))
+                            .bg(alpha(Theme::accent_primary(), 0.1))
+                            .px(px(8.0))
+                            .py(px(4.0))
+                            .text_size(px(11.0))
+                            .font(crate::theme::inter(FontWeight::MEDIUM))
+                            .text_color(Theme::accent_primary_text())
+                            .child(s(tr("store.builtins.ready"))),
+                    ),
+            )
+            .child(
+                div().flex_1().flex().flex_col().p(px(20.0)).child(
+                    div()
+                        .w_full()
+                        .min_w_0()
+                        .whitespace_normal()
+                        .text_size(px(14.0))
+                        .line_height(px(20.0))
+                        .text_color(Theme::text_secondary())
+                        .child(s(app.description.clone())),
+                ),
+            )
+            .child(crate::ui::raised_edge(16.0))
+            .on_click(cx.listener(move |this, _, _, cx| {
+                this.open_store_detail(app_id.clone(), cx);
+            }))
             .into_any_element()
     }
 
@@ -2412,15 +2393,15 @@ impl HomeView {
 
             row = row.child(
                 div()
+                    .relative()
                     .flex_1()
                     .min_w_0()
                     .flex()
                     .flex_col()
                     .rounded(px(16.0))
                     .overflow_hidden()
-                    .border_1()
-                    .border_color(Theme::border_default())
                     .bg(Theme::surface_raised())
+                    .child(crate::ui::raised_fill(16.0))
                     .child(preview)
                     .child(
                         div()
@@ -2444,12 +2425,14 @@ impl HomeView {
                             .child({
                                 let button = crate::ui::Button::new(SharedString::from(format!("store-theme-{id}")), s(label))
                                     .variant(if active { crate::ui::ButtonVariant::Secondary } else { crate::ui::ButtonVariant::Outline })
+                                    .raised()
                                     .full_width()
                                     .disabled(saving.is_some() || active)
                                     .on_click(move |_, _, cx| entity.update(cx, |this, cx| this.store_apply_theme(&theme_id, cx)));
                                 if active { button.icon("icons/lucide-check.svg") } else { button }
                             }),
-                    ),
+                    )
+                    .child(crate::ui::raised_edge(16.0)),
             );
         }
 
@@ -2541,20 +2524,10 @@ impl HomeView {
                     .child(s(tr("store.error"))),
             )
             .child(
-                div()
-                    .id("store-retry")
-                    .px(px(16.0))
-                    .py(px(8.0))
-                    .rounded(px(8.0))
-                    .cursor_pointer()
-                    .border_1()
-                    .border_color(Theme::border_default())
-                    .bg(alpha(Theme::surface_inset(), 0.4))
-                    .hover(|style| style.bg(alpha(Theme::surface_inset(), 0.7)))
-                    .text_size(px(13.0))
-                    .font(crate::theme::inter(FontWeight::MEDIUM))
-                    .text_color(Theme::text_secondary())
-                    .child(s(tr("store.retry")))
+                // Web: `<Button variant="outline">` (raised under `.dev-ui`).
+                crate::ui::Button::new("store-retry", s(tr("store.retry")))
+                    .variant(crate::ui::ButtonVariant::Outline)
+                    .raised()
                     .on_click(cx.listener(|this, _, _, cx| this.load_store_apps(cx))),
             )
             .into_any_element()

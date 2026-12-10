@@ -81,7 +81,7 @@ impl MultilineElement {
         let mut last: Option<(Pixels, char)> = None;
         let mut current: Option<(Pixels, Pixels)> = None; // (left, top)
         let style = window.text_style();
-        let font_size = style.font_size.to_pixels(window.rem_size());
+        let font_size = style.font_size.to_pixels(window.rem_size()) * gpui::text_scale();
         let advance = |character: char, window: &mut Window| {
             let text: SharedString = character.to_string().into();
             let run = gpui::TextRun { len: text.len(), font: style.font(), color: style.color, background_color: None, underline: None, strikethrough: None };

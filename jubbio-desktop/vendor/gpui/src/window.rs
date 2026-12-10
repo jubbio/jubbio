@@ -884,6 +884,9 @@ pub struct Window {
     pub(crate) element_offset_stack: Vec<Point<Pixels>>,
     pub(crate) element_opacity: f32,
     pub(crate) subtree_scale: crate::ScaleTransform,
+    /// JUBBIO PATCH: set by `Img` just before it paints an image that overflows its element (`ObjectFit::Cover`):
+    /// the part that is visible. The sprite is cropped to it, so the corner radii apply to the visible corners.
+    pub(crate) image_visible: Option<Bounds<Pixels>>,
     pub(crate) press_feedback: crate::PressFeedback,
     pub(crate) content_mask_stack: Vec<ContentMask<Pixels>>,
     pub(crate) requested_autoscroll: Option<Bounds<Pixels>>,
@@ -1289,6 +1292,7 @@ impl Window {
             content_mask_stack: Vec::new(),
             element_opacity: 1.0,
             subtree_scale: crate::ScaleTransform::default(),
+            image_visible: None,
             press_feedback: crate::PressFeedback::default(),
             requested_autoscroll: None,
             rendered_frame: Frame::new(DispatchTree::new(cx.keymap.clone(), cx.actions.clone())),
@@ -3340,6 +3344,28 @@ impl Window {
                 )))
             })?
             .expect("Callback above only returns Some");
+        // JUBBIO PATCH: crop the sprite to the visible part (see `image_visible`).
+        let (bounds, tile) = match self.image_visible.take() {
+            Some(visible) => {
+                let clipped = bounds.intersect(&visible.scale(scale_factor));
+                if clipped.is_empty() || clipped == bounds || bounds.size.width.0 <= 0.0 || bounds.size.height.0 <= 0.0 {
+                    (bounds, tile)
+                } else {
+                    let u0 = (clipped.origin.x.0 - bounds.origin.x.0) / bounds.size.width.0;
+                    let u1 = u0 + clipped.size.width.0 / bounds.size.width.0;
+                    let v0 = (clipped.origin.y.0 - bounds.origin.y.0) / bounds.size.height.0;
+                    let v1 = v0 + clipped.size.height.0 / bounds.size.height.0;
+                    let (tw, th) = (tile.bounds.size.width.0 as f32, tile.bounds.size.height.0 as f32);
+                    let mut cropped = tile.clone();
+                    cropped.bounds.origin.x.0 += (u0 * tw).round() as i32;
+                    cropped.bounds.origin.y.0 += (v0 * th).round() as i32;
+                    cropped.bounds.size.width.0 = (((u1 - u0) * tw).round() as i32).max(1);
+                    cropped.bounds.size.height.0 = (((v1 - v0) * th).round() as i32).max(1);
+                    (clipped, cropped)
+                }
+            }
+            None => (bounds, tile),
+        };
         let content_mask = self.content_mask().scale(scale_factor);
         let corner_radii = corner_radii.scale(scale_factor);
         let opacity = self.element_opacity();

@@ -207,7 +207,7 @@ impl HomeView {
                 label: "Nexus",
                 icon: "icons/nexus.png",
                 active_icon: "icons/nexus.png",
-                active: self.nexus.is_some() && !self.message_ui.nexus_from_upload,
+                active: self.nexus_page_open(),
                 original_colors: true,
                 external: false,
                 trailing: None,

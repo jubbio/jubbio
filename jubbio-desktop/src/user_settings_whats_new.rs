@@ -159,37 +159,14 @@ impl HomeView {
                 .into_any_element()
         };
 
-        let switch_row = div()
-            .id("whats-new-auto-open")
-            .flex()
-            .items_center()
-            .justify_between()
-            .gap(px(16.0))
-            .p(px(16.0))
-            .rounded(px(12.0))
-            .border_1()
-            .border_color(Theme::border_default())
-            .bg(alpha(Theme::surface_raised(), 0.4))
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(2.0))
-                    .child(
-                        div()
-                            .text_size(px(14.0))
-                            .font(crate::theme::inter(FontWeight::MEDIUM))
-                            .text_color(Theme::text_primary())
-                            .child(tr("changelog.showAfterUpdate")),
-                    )
-                    .child(div().text_size(px(13.0)).text_color(Theme::text_muted()).child(tr("changelog.showAfterUpdateDescription"))),
-            )
-            .child({
-                let listener = cx.listener(move |this: &mut Self, _: &gpui::ClickEvent, _: &mut Window, cx: &mut Context<Self>| {
-                    this.set_changelog_auto_open(!auto_open, cx);
-                });
-                IosSwitch::new("whats-new-auto-open-switch", auto_open).on_toggle(move |e, w, c| listener(e, w, c))
+        let switch_row = {
+            let listener = cx.listener(move |this: &mut Self, _: &gpui::ClickEvent, _: &mut Window, cx: &mut Context<Self>| {
+                this.set_changelog_auto_open(!auto_open, cx);
             });
+            jubbio_ui::SwitchCard::new("whats-new-auto-open", tr("changelog.showAfterUpdate"), auto_open)
+                .description(tr("changelog.showAfterUpdateDescription"))
+                .on_toggle(move |e, w, c| listener(e, w, c))
+        };
 
         let mut page = super::page::page().gap(24.0).child(
             crate::ui::SectionHeader::new(tr("changelog.whatsNew"))

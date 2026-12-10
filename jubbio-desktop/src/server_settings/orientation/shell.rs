@@ -828,46 +828,17 @@ impl HomeView {
         let busy = self.ss_orientation_saving();
         let change = std::rc::Rc::new(change);
         let row_change = change.clone();
-        div()
-            .id(SharedString::from(format!("{id}-row")))
-            .py(px(4.0))
-            .flex()
-            .items_center()
-            .justify_between()
-            .gap(px(16.0))
-            .cursor_pointer()
-            .on_click(cx.listener(move |this, _, _, cx| {
+        let card = jubbio_ui::SwitchCard::new(SharedString::from(id.to_owned()), SharedString::from(title.to_owned()), checked)
+            .row()
+            .disabled(busy)
+            .on_toggle(cx.listener(move |this, _, _, cx| {
                 let change = row_change.clone();
                 this.ss_orientation_change(move |c| change(c, !checked), cx)
-            }))
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .child(
-                        div()
-                            .text_size(px(13.0))
-                            .line_height(px(19.0))
-                            .font(crate::theme::inter(FontWeight::MEDIUM))
-                            .text_color(Theme::text_primary())
-                            .child(SharedString::from(title.to_owned())),
-                    )
-                    .children(desc.map(|desc| {
-                        div()
-                            .mt(px(4.0))
-                            .text_size(px(12.0))
-                            .line_height(px(19.0))
-                            .text_color(Theme::text_muted())
-                            .child(SharedString::from(desc.to_owned()))
-                    })),
-            )
-            .child(div().flex_none().child(Switch::new(SharedString::from(id.to_owned()), checked).disabled(busy).on_toggle(
-                cx.listener(move |this, _, _, cx| {
-                    let change = change.clone();
-                    this.ss_orientation_change(move |c| change(c, !checked), cx)
-                }),
-            )))
-            .into_any_element()
+            }));
+        match desc {
+            Some(desc) => card.description(SharedString::from(desc.to_owned())).into_any_element(),
+            None => card.into_any_element(),
+        }
     }
 
     /// The colour picker popover of the accent swatch.

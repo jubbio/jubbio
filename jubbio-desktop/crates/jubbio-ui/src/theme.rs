@@ -210,6 +210,22 @@ macro_rules! tokens {
 
 #[allow(dead_code)]
 impl Theme {
+    /// The two halves of a custom-colour swatch (the web's `surfaceHex` / `hueToHex`): the surface of the mode and the accent.
+    pub fn accent_swatch(hue: f32, neutral: bool, dark: bool, pastel: bool) -> (Rgba, Rgba) {
+        let kind = if dark { ThemeKind::Dark } else { ThemeKind::Light };
+        let intensity = if pastel { ColorIntensity::Pastel } else { ColorIntensity::Vivid };
+        let p = accent_palette(kind, hue, intensity, neutral);
+        (rgba(p.surface_base), rgba(p.accent_primary))
+    }
+
+    /// Colours along the hue circle for a hue slider's track.
+    pub fn hue_stops() -> Vec<Rgba> {
+        (0..=12).map(|step| {
+            let hue = step as f32 * 30.0;
+            rgba(oklch(0.72, accent_chroma(hue).min(0.2), hue, 1.0))
+        }).collect()
+    }
+
     pub fn kind() -> ThemeKind {
         match ACTIVE.load(Ordering::Relaxed) {
             1 => ThemeKind::DarkV2,
@@ -228,6 +244,7 @@ impl Theme {
             },
             Ordering::Relaxed,
         );
+        Self::sync_raised_borders();
     }
 
     /// Applies the web's full hue palette (`generateFullPalette`). `hue = None` restores the
@@ -239,6 +256,20 @@ impl Theme {
             Some(accent_palette(Self::kind(), hue.unwrap_or(0.0), intensity, neutral))
         };
         *custom().lock().unwrap() = value;
+        Self::sync_raised_borders();
+    }
+
+    /// Tells GPUI which border colours are drawn as the raised edge (the web's `.dev-ui` border rules:
+    /// `border-border-default|subtle|strong`, `slate-800` and `slate-700`
+    /// (`--input` is `border_strong`). Dark themes only: the edge is white, which a light theme cannot show.
+    pub fn sync_raised_borders() {
+        let p = Self::palette();
+        let mut colors: Vec<gpui::Hsla> = [p.border_default, p.border_subtle, p.border_strong]
+            .into_iter()
+            .map(|value| gpui::Hsla::from(gpui::rgba(value)))
+            .collect();
+        colors.extend([0x1e293b_u32, 0x334155].into_iter().map(|value| gpui::Hsla::from(gpui::rgb(value))));
+        gpui::set_raised_borders(Self::is_dark(), colors);
     }
 
     pub fn palette() -> Palette {

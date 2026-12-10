@@ -143,40 +143,8 @@ impl HomeView {
 
     /// The red logout row (`renderDeleteButton`) and, while asked, its confirm dialog.
     fn settings_logout_row(&mut self, cx: &mut Context<Self>) -> (AnyElement, Option<AnyElement>) {
-        let red = crate::theme::tw::red_400();
-        let row = div()
-            .id("settings-logout")
-            .flex()
-            .items_center()
-            .gap(px(10.0))
-            .p(px(5.0))
-            .rounded(px(8.0))
-            .border_1()
-            .border_color(alpha(crate::theme::tw::red_500(), 0.3))
-            .bg(alpha(crate::theme::tw::red_500(), 0.05))
-            .cursor_pointer()
-            .hover(|s| s.bg(alpha(crate::theme::tw::red_500(), 0.15)))
-            .child(
-                div()
-                    .size(px(28.0))
-                    .flex_none()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .rounded(px(8.0))
-                    .bg(alpha(crate::theme::tw::red_500(), 0.2))
-                    .child(icon("icons/solar-logout-2-bold-duotone.svg", 16.0, red)),
-            )
-            .child(
-                div()
-                    .flex_1()
-                    .truncate()
-                    .text_size(px(14.0))
-                    .line_height(px(20.0))
-                    .font(crate::theme::inter(FontWeight::MEDIUM))
-                    .text_color(red)
-                    .child(tr("settings.logout")),
-            )
+        let row = jubbio_ui::DangerButton::new("settings-logout", tr("settings.logout"))
+            .icon("icons/solar-logout-2-bold-duotone.svg")
             .on_click(cx.listener(|this, _, _, cx| {
                 if let Some(state) = this.settings.as_mut() {
                     state.logout_confirm = true;

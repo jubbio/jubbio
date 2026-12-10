@@ -62,7 +62,7 @@ pub(crate) struct SidebarLayout {
     manage: bool,
     move_members: bool,
     onboarding: Option<Value>,
-    unread_revision: Option<u64>,
+    unread_revision: Option<(u64, u64)>,
     voice_channels: HashMap<String, Value>,
     bottom: f32,
 }
@@ -92,7 +92,7 @@ impl HomeView {
         let open = state.channel.as_deref();
         let active_forum = state.forum.as_ref().map(|forum| forum.channel.as_str());
         let unread_revision = (summary.is_some() || !state.collapsed_categories.is_empty())
-            .then(|| self.unread.sidebar_revision());
+            .then(|| (self.unread.sidebar_revision(), self.forum_unread.sidebar_revision));
         let voices = self.stores.voice_states.get(guild);
         let bottom = if self.nav_vertical() && self.voice.status != crate::voice::VoiceStatus::Idle {
             208.0
@@ -422,11 +422,11 @@ impl HomeView {
                 for width in [76.0, 110.0, 94.0, 120.0, 80.0, 110.0] {
                     group = group.child(
                         div()
-                            .h(px(44.0))
+                            .h(px(40.0))
                             .flex()
                             .items_center()
                             .gap(px(12.0))
-                            .child(div().size(px(32.0)).rounded_sm().bg(Theme::surface_inset()))
+                            .child(div().size(px(24.0)).rounded_sm().bg(Theme::surface_inset()))
                             .child(div().w(px(width)).h(px(12.0)).rounded_sm().bg(Theme::surface_inset())),
                     );
                 }

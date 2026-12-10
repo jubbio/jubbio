@@ -524,9 +524,10 @@ impl HomeView {
                                         .justify_center()
                                         .rounded(px(6.0))
                                         .border_1()
-                                        .border_color(alpha(tw::red_500(), 0.2))
+                                        .when(Theme::is_dark(), |d| d.border_raised())
+                                        .border_color(alpha(tw::red_400(), if Theme::is_dark() { 0.32 } else { 0.2 }))
                                         .bg(alpha(tw::red_500(), 0.1))
-                                        .hover(|s| s.bg(alpha(tw::red_500(), 0.15)).border_color(alpha(tw::red_500(), 0.3)))
+                                        .hover(|s| s.bg(alpha(tw::red_500(), 0.15)).border_color(alpha(tw::red_400(), if Theme::is_dark() { 0.5 } else { 0.3 })))
                                         .cursor_pointer()
                                         .text_size(px(12.0))
                                         .line_height(px(16.0))
@@ -674,7 +675,7 @@ impl HomeView {
                 .flex()
                 .flex_col()
                 .gap(px(6.0))
-                .child(crate::ui::Field::new("server-profile-nickname", &nickname).label(tr("profile.serverNickname")).box_height(48.0))
+                .child(crate::ui::Field::new("server-profile-nickname", &nickname).label(tr("profile.serverNickname")).label_color(Theme::text_tertiary()).box_height(48.0))
                 .child(counter(nickname_len, NICKNAME_MAX));
                 nickname_section.into_any_element()
             });

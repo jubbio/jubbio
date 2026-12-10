@@ -5,6 +5,9 @@ use super::*;
 
 impl HomeView {
     pub(crate) fn settings_subscription_page(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        if self.nexus.is_none() {
+            self.message_ui.nexus_embedded = true;
+        }
         self.ensure_nexus(cx);
         let (view, plans, current, gift_open, gift_code) = {
             let Some(state) = self.nexus.as_ref() else { return div().into_any_element() };
@@ -38,7 +41,7 @@ impl HomeView {
                     Some((plan.clone(), pricing.clone()))
                 });
                 match found {
-                    Some((plan, pricing)) => div().w_full().max_w(px(512.0)).mx_auto().child(self.nexus_checkout(&plan, &pricing, *is_gift, cx)).into_any_element(),
+                    Some((plan, pricing)) => div().w_full().max_w(px(512.0)).mx_auto().child(self.nexus_checkout_body(&plan, &pricing, *is_gift, cx)).into_any_element(),
                     None => self.settings_subscription_plans(plans.as_deref(), current.as_ref(), gift_open, gift_code, window, cx),
                 }
             }
@@ -49,7 +52,7 @@ impl HomeView {
                     .max_w(px(512.0))
                     .mx_auto()
                     .child(back_link("settings-nexus-back", tr("nexus.backToPlans"), NexusView::Plans, cx))
-                    .child(self.nexus_manage(&subscription, cx))
+                    .child(self.nexus_manage_body(&subscription, cx))
                     .into_any_element()
             }
             _ => self.settings_subscription_plans(plans.as_deref(), current.as_ref(), gift_open, gift_code, window, cx),

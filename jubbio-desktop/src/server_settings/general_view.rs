@@ -256,7 +256,8 @@ impl HomeView {
             .flex_1()
             .rounded(px(16.0))
             .border_1()
-            .border_dashed()
+            // an uploaded image gets the plain (raised) frame; the dashed one is the empty drop zone
+            .when(!preview, |card| card.border_dashed())
             .border_color(Theme::border_default())
             .bg(alpha(Theme::surface_raised(), 0.4))
             .overflow_hidden();
@@ -267,7 +268,7 @@ impl HomeView {
                     .absolute()
                     .inset_0()
                     .size_full()
-                    .rounded(px(15.0))
+                    .rounded(px(16.0))
                     .object_fit(ObjectFit::Cover),
             ),
             None => card.child(
@@ -697,6 +698,8 @@ impl HomeView {
                     .relative()
                     .w_full()
                     .rounded(px(16.0))
+                    .border_1()
+                    .border_color(Theme::border_default())
                     .overflow_hidden()
                     .shadow_lg()
                     .child(backdrop)

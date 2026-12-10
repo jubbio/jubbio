@@ -240,6 +240,28 @@ impl HomeView {
         };
         (icon, title.into())
     }
+
+    /// (picture url, name) of the server on screen: the page header shows its picture instead of an icon.
+    fn page_header_guild(&self) -> Option<(Option<String>, String)> {
+        let crate::navigation::Route::Guild(id, _) = self.active_route() else { return None };
+        self.data()?.guilds.iter().find(|guild| guild.id == id).map(|guild| (guild.avatar_url.clone(), guild.name.clone()))
+    }
+    /// Only the window buttons, in the top-right corner over everything: while a settings panel is open the rest of the
+    /// title bar goes under the panel.
+    #[cfg_attr(target_os = "macos", allow(unused_variables))]
+    pub fn window_controls_overlay(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let controls = div().absolute().top_0().right_0().h(px(40.0)).flex().items_center();
+        #[cfg(not(target_os = "macos"))]
+        let controls = {
+            let maximized = window.is_maximized();
+            controls
+                .child(win_button(Control::Minimize, maximized, 40.0, cx))
+                .child(win_button(Control::Maximize, maximized, 40.0, cx))
+                .child(win_button(Control::Close, maximized, 40.0, cx))
+        };
+        gpui::deferred(controls).with_priority(600).into_any_element()
+    }
+
     #[cfg_attr(target_os = "macos", allow(unused_variables))]
     pub fn title_bar(&mut self, in_app: bool, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         // only the Windows/Linux caption buttons use it; macOS keeps its native traffic lights
@@ -291,6 +313,9 @@ impl HomeView {
         }
 
         let (page_icon, page_title) = self.page_header();
+        let page_face = self
+            .page_header_guild()
+            .map(|(url, name)| self.avatar_shaped(url.as_deref(), &name, 20.0, 10.0, Some(6.0), cx));
         let (can_back, can_forward) = (self.can_go(false), self.can_go(true));
         bar.pl(px(leading))
             .child(
@@ -329,7 +354,10 @@ impl HomeView {
                     .items_center()
                     .justify_center()
                     .gap(px(8.0))
-                    .child(icon(page_icon, 16.0, Theme::text_tertiary()))
+                    .child(match page_face {
+                        Some(face) => div().flex_none().child(face).into_any_element(),
+                        None => icon(page_icon, 16.0, Theme::text_tertiary()).into_any_element(),
+                    })
                     .child(
                         div()
                             .truncate()

@@ -4,7 +4,7 @@
 use crate::home::{Fetch, HomeView};
 use crate::i18n::{format, tr};
 use crate::theme::{alpha, Theme};
-use crate::ui::{icon, DialogButton, Select, Slider, Switch};
+use crate::ui::{icon, DialogButton, Select, Slider};
 use crate::user_settings::{card, Tab};
 use crate::voice::prefs::{combo_string, input_name, Combo, Prefs, DEFAULT};
 use gpui::{div, prelude::*, px, AnyElement, Context, FontWeight, KeyDownEvent, MouseButton, SharedString};
@@ -1149,6 +1149,8 @@ impl HomeView {
                     .px(px(16.0))
                     .py(px(12.0))
                     .cursor_pointer()
+                    .when(!push_to_talk, |d| d.rounded_t(px(11.0)))
+                    .when(push_to_talk, |d| d.rounded_b(px(11.0)))
                     .map(|d| {
                         if selected {
                             d.bg(Theme::accent_subtle())
@@ -1506,43 +1508,17 @@ impl HomeView {
                 }
                 delay = delay.child(presets);
 
-                let sound_row = div()
-                    .flex()
-                    .items_center()
-                    .gap(px(12.0))
-                    .px(px(16.0))
-                    .py(px(14.0))
-                    .child(disc("icons/solar-volume-loud-bold-duotone.svg"))
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .flex()
-                            .flex_col()
-                            .gap(px(2.0))
-                            .child(
-                                div()
-                                    .text_size(px(13.0))
-                                    .font(crate::theme::inter(FontWeight::MEDIUM))
-                                    .text_color(Theme::text_secondary())
-                                    .child(trs("voice.soundEffect")),
-                            )
-                            .child(
-                                div()
-                                    .text_size(px(11.0))
-                                    .text_color(Theme::text_muted())
-                                    .child(trs("voice.soundEffectDesc")),
-                            ),
-                    )
-                    .child(
-                        Switch::new("voice-ptt-sound", prefs.ptt_sound).on_toggle(cx.listener(|this, _, _, cx| {
-                            if let Some(state) = this.settings.as_mut() {
-                                state.voice.prefs.ptt_sound = !state.voice.prefs.ptt_sound;
-                            }
-                            this.settings_recompute_dirty();
-                            cx.notify();
-                        })),
-                    );
+                let sound_row = jubbio_ui::SwitchCard::new("voice-ptt-sound", trs("voice.soundEffect"), prefs.ptt_sound)
+                    .description(trs("voice.soundEffectDesc"))
+                    .icon("icons/solar-volume-loud-bold-duotone.svg")
+                    .row()
+                    .on_toggle(cx.listener(|this, _, _, cx| {
+                        if let Some(state) = this.settings.as_mut() {
+                            state.voice.prefs.ptt_sound = !state.voice.prefs.ptt_sound;
+                        }
+                        this.settings_recompute_dirty();
+                        cx.notify();
+                    }));
 
                 let mut rows = vec![delay.into_any_element(), sound_row.into_any_element()];
                 if prefs.ptt_sound {
@@ -1694,10 +1670,11 @@ impl HomeView {
                         .py(px(12.0))
                         .rounded(px(12.0))
                         .border_1()
-                        .border_color(Theme::border_default())
+                        .when(Theme::is_dark(), |d| d.border_raised())
+                        .border_color(if Theme::is_dark() { alpha(crate::theme::tw::white(), 0.15) } else { Theme::border_default() })
                         .bg(alpha(Theme::surface_overlay(), 0.6))
                         .cursor_pointer()
-                        .hover(|d| d.bg(alpha(Theme::danger(), 0.1)).border_color(alpha(Theme::danger(), 0.2)))
+                        .hover(|d| d.bg(alpha(Theme::danger(), 0.1)).border_color(alpha(Theme::danger(), if Theme::is_dark() { 0.4 } else { 0.2 })))
                         .on_click(cx.listener(|this, _, _, cx| this.voice_reset_to_defaults(cx)))
                         .child(icon("icons/lucide-refresh-cw.svg", 16.0, Theme::text_muted()))
                         .child(

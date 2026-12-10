@@ -29,8 +29,20 @@ static APPLIED: Mutex<Option<(String, Option<i32>, String, String, bool)>> = Mut
 
 /// Applies the appearance object the web keeps in `user.settings.appearance`.
 /// `is_light` is the OS appearance for `theme: "system"`.
+/// The web's `html.app-font-small|medium|large` (14 / 16 / 18px on a 16px base) as the text scale.
+/// Anything else (the old numeric 16) is the medium size, like the web where no class matches.
+/// Returns whether the scale changed; the caller then refreshes the windows.
+pub fn apply_font_size(size: &str) -> bool {
+    gpui::set_text_scale(match size {
+        "small" => 14.0 / 16.0,
+        "large" => 18.0 / 16.0,
+        _ => 1.0,
+    })
+}
+
 pub fn apply_settings(settings: &serde_json::Value, is_light: bool) {
     let appearance = settings.pointer("/appearance");
+    apply_font_size(appearance.and_then(|value| value.get("fontSize")).and_then(serde_json::Value::as_str).unwrap_or("medium"));
     let theme = appearance
         .and_then(|value| value.get("theme"))
         .and_then(serde_json::Value::as_str)

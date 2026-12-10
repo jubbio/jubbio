@@ -571,7 +571,7 @@ impl HomeView {
                 }))
         });
 
-        let editor = self.composer_box(None, cx);
+        let (editor, _) = self.composer_box(None, None, cx);
         // Below the app title bar (which stays usable, like React's header above the overlay).
         // React: `transition-all duration-200 ease-out` between opacity 0 / scale-95 and 1 / scale-100.
         // The overlay is drawn in its own deferred layer, outside the chat tree, so it must set the app font itself

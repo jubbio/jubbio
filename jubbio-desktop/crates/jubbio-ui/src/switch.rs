@@ -45,6 +45,8 @@ pub struct Switch {
     checked: bool,
     size: SwitchSize,
     disabled: bool,
+    /// `Some`: a parent (a [`crate::SwitchCard`]) owns the click and the press; this switch only draws.
+    pressed: Option<bool>,
     on_toggle: Option<Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>>,
 }
 
@@ -58,6 +60,7 @@ impl Switch {
             checked,
             size: SwitchSize::Default,
             disabled: false,
+            pressed: None,
             on_toggle: None,
         }
     }
@@ -69,6 +72,13 @@ impl Switch {
 
     pub fn disabled(mut self, disabled: bool) -> Self {
         self.disabled = disabled;
+        self
+    }
+
+    /// The press state comes from the parent that handles the click; the switch then has no mouse handling or
+    /// focus stop of its own.
+    pub fn pressed(mut self, pressed: bool) -> Self {
+        self.pressed = Some(pressed);
         self
     }
 
@@ -93,7 +103,8 @@ impl RenderOnce for Switch {
             pressed: false, from: initial, to: initial, since: None,
         });
         let ((thumb_width, left, colour), animating) = state.update(cx, |motion, _| {
-            if self.disabled || !window.is_window_active() { motion.pressed = false; }
+            if let Some(pressed) = self.pressed { motion.pressed = pressed && !self.disabled; }
+            else if self.disabled || !window.is_window_active() { motion.pressed = false; }
             let stretch = if motion.pressed { if thumb == 27.0 { 6.0 } else { 4.0 } } else { 0.0 };
             let target = [thumb + stretch, if checked { on_x - stretch } else { 2.0 }, if checked { 1.0 } else { 0.0 }];
             let now = Instant::now();
@@ -111,10 +122,11 @@ impl RenderOnce for Switch {
         let up = state.clone();
         let outside = state.clone();
         let disabled = self.disabled;
+        let controlled = self.pressed.is_some();
         div()
             .id(self.id)
             .press_scale(false)
-            .when(!self.disabled, |d| crate::focus::tabbable(d))
+            .when(!self.disabled && !controlled, |d| crate::focus::tabbable(d))
             .relative()
             .w(px(width))
             .h(px(height))
@@ -124,22 +136,23 @@ impl RenderOnce for Switch {
             .when(self.disabled, |d| d.opacity(0.5))
             .when(!self.disabled, |d| d.cursor_pointer())
             .on_mouse_down(MouseButton::Left, move |_, window, cx| {
-                if disabled { return; }
+                if disabled || controlled { return; }
                 down.update(cx, |motion, cx| { motion.pressed = true; cx.notify(); });
                 window.refresh();
             })
             .on_mouse_up(MouseButton::Left, move |_, window, cx| {
+                if controlled { return; }
                 up.update(cx, |motion, cx| { motion.pressed = false; cx.notify(); });
                 window.refresh();
             })
             .on_mouse_up_out(MouseButton::Left, move |_, window, cx| {
-                if outside.read(cx).pressed {
+                if !controlled && outside.read(cx).pressed {
                     outside.update(cx, |motion, cx| { motion.pressed = false; cx.notify(); });
                     window.refresh();
                 }
             })
             .on_hover(move |hovered, window, cx| {
-                if !hovered && state.read(cx).pressed {
+                if !controlled && !hovered && state.read(cx).pressed {
                     state.update(cx, |motion, cx| { motion.pressed = false; cx.notify(); });
                     window.refresh();
                 }

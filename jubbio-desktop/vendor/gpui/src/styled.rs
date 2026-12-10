@@ -378,6 +378,19 @@ pub trait Styled: Sized {
         self
     }
 
+    /// JUBBIO PATCH: draws the element's uniform 1px border as the raised edge (see `BorderStyle::Raised`): the
+    /// border colour's alpha is the top edge, the sides and bottom follow from it.
+    fn border_raised(mut self) -> Self {
+        self.style().border_style = Some(BorderStyle::Raised);
+        self
+    }
+
+    /// JUBBIO PATCH: keeps this element's border a plain line, opting out of the automatic raised edge.
+    fn border_flat(mut self) -> Self {
+        self.style().border_style = Some(BorderStyle::Flat);
+        self
+    }
+
     /// Sets the border style of the element.
     fn border_dashed(mut self) -> Self {
         self.style().border_style = Some(BorderStyle::Dashed);

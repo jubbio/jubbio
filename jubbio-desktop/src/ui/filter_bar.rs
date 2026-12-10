@@ -318,7 +318,9 @@ impl FilterBar {
                 .h(px(40.0))
                 .w(px(rect.1))
                 .rounded(px(12.0))
-                .bg(alpha(Theme::surface_inset(), 0.6));
+                // Web: the active tab is a raised highlight (white gradient + bright top edge).
+                .bg(jubbio_ui::raised_active_bg())
+                .child(jubbio_ui::raised_edge(12.0).active());
             match pill::target_scoped(id_prefix, &key, rect) {
                 pill::Phase::Static((x, w)) => {
                     base.left(px(BAR_PAD + x)).w(px(w)).into_any_element()
@@ -389,12 +391,12 @@ impl FilterBar {
             .p(px(BAR_PAD))
             .rounded(px(16.0))
             .bg(Theme::surface_raised())
-            .border_1()
-            .border_color(Theme::border_subtle())
+            .child(jubbio_ui::raised_fill(16.0))
             .children(pill_el)
             .child(all_tab)
             .child(region)
             .child(search_box)
+            .child(jubbio_ui::raised_edge(16.0))
             .into_any_element()
     }
 }

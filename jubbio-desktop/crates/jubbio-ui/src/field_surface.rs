@@ -2,7 +2,7 @@
 //! border and focus ring, so a field next to a select or a textarea reads as one family.
 use crate::style::ring;
 use crate::theme::{alpha, radius, Theme, ThemeKind};
-use gpui::{Div, Rgba};
+use gpui::{Div, Rgba, Styled};
 
 /// The fill of a field. The dark_v2 base is slate-950, where slate-700 at 30 % reads almost white, so that theme
 /// uses the overlay tint; the other themes use the inset tint.
@@ -27,6 +27,9 @@ pub fn field_rings(focused: bool, invalid: bool) -> Vec<Div> {
             ring(1.0, 0.0, radius::LG, alpha(accent, 0.55)),
         ]
     } else {
-        vec![ring(1.0, 0.0, radius::LG, if invalid { Theme::destructive() } else { alpha(Theme::border_strong(), 0.65) })]
+        // Drawn inside the box, not as an outside ring: a parent that clips to its own bounds (settings pages)
+        // would cut an outside ring's left/top edge off and leave only the bright corner arc.
+        let colour = if invalid { Theme::destructive() } else { alpha(Theme::border_strong(), 0.65) };
+        vec![gpui::div().absolute().top_0().left_0().right_0().bottom_0().rounded(gpui::px(radius::LG)).border_1().border_color(colour)]
     }
 }

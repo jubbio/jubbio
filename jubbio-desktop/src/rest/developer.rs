@@ -842,6 +842,13 @@ pub struct PublicApplication {
         deserialize_with = "crate::rest::lenient::opt_bool"
     )]
     pub gui_enabled: Option<bool>,
+    /// Marked by an admin: shown under "Jubbio apps" in the store instead of the community grid.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "crate::rest::lenient::opt_bool"
+    )]
+    pub is_official: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub bot: Option<PublicApplicationBot>,
     #[serde(deserialize_with = "crate::rest::lenient::string")]

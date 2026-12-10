@@ -364,7 +364,7 @@ impl HomeView {
                         .child(if busy {
                             crate::ui::spinner(SharedString::from(format!("connecting-{}", provider.id)), 16.0, Theme::text_muted()).into_any_element()
                         } else {
-                            icon("icons/solar-square-arrow-right-up-bold-duotone.svg", 16.0, Theme::text_tertiary()).into_any_element()
+                            icon("icons/lucide-external-link.svg", 16.0, Theme::text_tertiary()).into_any_element()
                         }),
                 );
             }

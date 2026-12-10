@@ -21,6 +21,7 @@ pub struct Field {
     info: Option<SharedString>,
     box_h: f32,
     label_size: f32,
+    label_color: Option<gpui::Rgba>,
     password: bool,
     borderless: bool,
     right: Option<AnyElement>,
@@ -39,6 +40,7 @@ impl Field {
             info: None,
             box_h: 48.0,
             label_size: 14.0,
+            label_color: None,
             password: false,
             borderless: false,
             right: None,
@@ -96,6 +98,12 @@ impl Field {
         self
     }
 
+    /// Label colour when it is not the primary text (the web's `text-text-tertiary` profile labels).
+    pub fn label_color(mut self, colour: gpui::Rgba) -> Self {
+        self.label_color = Some(colour);
+        self
+    }
+
     /// Something at the right end of the box (an emoji button); the password eye takes that place when set.
     pub fn right(mut self, element: impl IntoElement) -> Self {
         self.right = Some(element.into_any_element());
@@ -126,7 +134,7 @@ impl RenderOnce for Field {
                 .flex()
                 .items_center()
                 .child(
-                    jubbio_ui::Label::new(label).into_div().text_size(px(self.label_size)),
+                    jubbio_ui::Label::new(label).into_div().text_size(px(self.label_size)).when_some(self.label_color, |l, c| l.text_color(c)),
                 )
                 .when(self.required, |row| {
                     row.child(

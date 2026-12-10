@@ -826,6 +826,13 @@ pub enum BorderStyle {
     Solid = 0,
     /// A dashed border.
     Dashed = 1,
+    /// JUBBIO PATCH: the raised edge of the web's `.dev-ui` boxes. The shader fades the border's alpha with the
+    /// direction of the surface normal: full (`border_color.a`) facing up, 0.3467 of it on the sides and
+    /// 0.1667 of it facing down, summed like the web's three inset shadows, so the edge flows around rounded
+    /// corners in one piece. Meant for uniform borders; the ratios are constants in all three shaders.
+    Raised = 2,
+    /// JUBBIO PATCH: a plain solid border that opts out of the automatic raised edge (draws like `Solid`).
+    Flat = 3,
 }
 
 /// A data type representing a 2 dimensional transformation that can be applied to an element.

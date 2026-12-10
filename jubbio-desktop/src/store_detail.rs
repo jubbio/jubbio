@@ -816,8 +816,11 @@ impl HomeView {
         // React: a GUI app that also has a bot offers the separate OAuth bot install path.
         let add_bot = (is_gui && app.bot.is_some()).then(|| {
             let this = cx.entity();
-            crate::ui::Btn::new("store-detail-add-bot", tr("store.gui.addBot"))
-                .kind(crate::ui::BtnKind::Secondary)
+            // Web: `<Button variant="outline" className="w-full">`, raised under `.dev-ui`.
+            crate::ui::Button::new("store-detail-add-bot", tr("store.gui.addBot"))
+                .variant(crate::ui::ButtonVariant::Outline)
+                .raised()
+                .full_width()
                 .on_click(move |_, _, cx| {
                     this.update(cx, |view, cx| view.open_store_oauth(cx));
                 })
@@ -825,13 +828,13 @@ impl HomeView {
 
         div()
             .w_full()
+            .relative()
             .rounded(px(16.0))
-            .border_1()
-            .border_color(alpha(Theme::border_default(), 0.5))
             .bg(alpha(Theme::surface_raised(), 0.8))
             .p(px(16.0))
             .flex()
             .flex_col()
+            .child(crate::ui::raised_fill(16.0))
             .child(head)
             .child(
                 div()
@@ -843,6 +846,7 @@ impl HomeView {
             )
             .child(div().mt(px(16.0)).w_full().child(add_btn))
             .children(add_bot.map(|b| div().mt(px(8.0)).w_full().child(b)))
+            .child(crate::ui::raised_edge(16.0))
             .into_any_element()
     }
 
@@ -881,11 +885,11 @@ impl HomeView {
         };
         let mut inner = div()
             .w_full()
+            .relative()
             .rounded(px(16.0))
-            .border_1()
-            .border_color(alpha(Theme::border_default(), 0.5))
             .bg(alpha(Theme::surface_raised(), 0.5))
             .p(px(16.0))
+            .child(crate::ui::raised_fill(16.0))
             .child(
                 div()
                     .text_size(px(14.0))
@@ -908,7 +912,7 @@ impl HomeView {
                         .px(px(12.0))
                         .py(px(4.0))
                         .rounded_full()
-                        .bg(alpha(Theme::surface_overlay(), 0.7))
+                        .bg(jubbio_ui::chip_bg())
                         .text_size(px(12.0))
                         .font(crate::theme::inter(FontWeight::MEDIUM))
                         .text_color(Theme::text_secondary())
@@ -917,6 +921,7 @@ impl HomeView {
             }
             inner = inner.child(tags);
         }
+        let inner = inner.child(crate::ui::raised_edge(16.0));
 
         div()
             .w_full()
@@ -940,13 +945,13 @@ impl HomeView {
         let heading = format!("{} ({})", tr("store.detail.commands"), commands.len());
         let mut list = div()
             .w_full()
+            .relative()
             .rounded(px(16.0))
             .overflow_hidden()
-            .border_1()
-            .border_color(alpha(Theme::border_default(), 0.5))
             .bg(alpha(Theme::surface_raised(), 0.5))
             .flex()
-            .flex_col();
+            .flex_col()
+            .child(crate::ui::raised_fill(16.0));
         let last = commands.len().saturating_sub(1);
         for (index, cmd) in commands.iter().enumerate() {
             let mut row = div()
@@ -979,7 +984,7 @@ impl HomeView {
                     let (bg, fg) = if required {
                         (alpha(Theme::accent_primary(), 0.1), Theme::accent_primary_text())
                     } else {
-                        (alpha(Theme::surface_overlay(), 0.7), Theme::text_muted())
+                        (jubbio_ui::chip_bg(), Theme::text_muted())
                     };
                     opt_row = opt_row.child(
                         div()
@@ -997,6 +1002,7 @@ impl HomeView {
             }
             list = list.child(row);
         }
+        let list = list.child(crate::ui::raised_edge(16.0));
 
         Some(
             div()
@@ -1077,7 +1083,7 @@ impl HomeView {
             .hover(|s| s.bg(alpha(Theme::surface_overlay(), 0.5)))
             .child(info_icon_tile(
                 icon_path,
-                alpha(Theme::surface_overlay(), 0.7),
+                jubbio_ui::chip_bg(),
                 Theme::text_tertiary(),
             ))
             .child(
@@ -1209,10 +1215,10 @@ impl HomeView {
                     .gap(px(12.0))
                     .px(px(16.0))
                     .py(px(12.0))
+                    .relative()
                     .rounded(px(16.0))
-                    .border_1()
-                    .border_color(alpha(Theme::border_strong(), 0.5))
                     .bg(alpha(Theme::surface_raised(), 0.95))
+                    .child(crate::ui::raised_fill(16.0))
                     .child(div().flex_none().child(avatar))
                     .child(
                         div()
@@ -1240,15 +1246,17 @@ impl HomeView {
                         // `Btn` is full-width by default; in this flex row that would eat all the
                         // space and crush the name/count column to one-char-per-line. Cap it to a
                         // compact fixed width (React's floating-bar button) and keep it flex_none.
-                        div().flex_none().w(px(120.0)).child(
+                        div().flex_none().w(px(152.0)).child(
                             crate::ui::Btn::new("store-detail-floating-add", add_label)
                                 .kind(crate::ui::BtnKind::Default)
+                                .height(36.0)
                                 .on_click({
                                     let this = cx.entity();
                                     move |_, _, cx| this.update(cx, |view, cx| view.store_detail_add_to_server(cx))
                                 }),
                         ),
-                    ),
+                    )
+                    .child(crate::ui::raised_edge(16.0)),
             )
             .into_any_element()
     }
@@ -1258,7 +1266,7 @@ impl HomeView {
     fn install_dialog_layer(
         &mut self,
         app: &PublicApplication,
-        _window: &mut Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let state = self.store_detail.as_ref()?;
@@ -1315,8 +1323,8 @@ impl HomeView {
                 .gap(px(8.0))
                 .child(
                     div()
-                        .text_size(px(14.0))
-                        .text_color(Theme::text_secondary())
+                        .text_size(px(12.0))
+                        .text_color(Theme::text_tertiary())
                         .child(s(tr("store.gui.server"))),
                 )
                 .child(server_field),
@@ -1337,8 +1345,8 @@ impl HomeView {
                 .gap(px(8.0))
                 .child(
                     div()
-                        .text_size(px(14.0))
-                        .text_color(Theme::text_secondary())
+                        .text_size(px(12.0))
+                        .text_color(Theme::text_tertiary())
                         .child(s(tr("apps.version"))),
                 )
                 .child(version_field),
@@ -1346,10 +1354,12 @@ impl HomeView {
         if let Some(row) = selected {
             let mut panel = div()
                 .w_full()
-                .rounded(px(8.0))
+                .rounded(px(12.0))
                 .border_1()
                 .border_color(Theme::border_default())
-                .p(px(12.0))
+                .bg(alpha(Theme::surface_base(), 0.6))
+                .px(px(16.0))
+                .py(px(12.0))
                 .flex()
                 .flex_col()
                 .child(
@@ -1375,12 +1385,26 @@ impl HomeView {
         }
 
         let body: AnyElement = if loading {
-            div()
-                .py(px(20.0))
-                .text_size(px(14.0))
-                .text_color(Theme::text_muted())
-                .child(s(tr("store.loading")))
-                .into_any_element()
+            // the form's own shape (label + select, label + select, permissions card), pulsing like the store's skeletons
+            let bar = |w: Option<f32>, h: f32, radius: f32, opacity: f32| {
+                let el = div().h(px(h)).rounded(px(radius)).bg(alpha(Theme::surface_overlay(), opacity));
+                match w { Some(w) => el.w(px(w)), None => el.w_full() }
+            };
+            let field = |label_w: f32| {
+                div().w_full().flex().flex_col().gap(px(8.0))
+                    .child(bar(Some(label_w), 12.0, 4.0, 0.6))
+                    .child(bar(None, 42.0, 8.0, 0.5))
+            };
+            let card = div().w_full().rounded(px(12.0)).border_1().border_color(alpha(Theme::border_default(), 0.5))
+                .px(px(16.0)).py(px(12.0)).flex().flex_col().gap(px(8.0))
+                .child(bar(Some(120.0), 14.0, 4.0, 0.6))
+                .child(bar(Some(200.0), 14.0, 4.0, 0.4));
+            gpui::paint_animation(
+                gpui::ElementId::Name("install-skeleton".into()),
+                div().w_full().flex().flex_col().gap(px(16.0)).child(field(48.0)).child(field(40.0)).child(card),
+                gpui::PaintAnimation::Pulse { duration: std::time::Duration::from_millis(2000), min_opacity: 0.5 },
+            )
+            .into_any_element()
         } else {
             fields.into_any_element()
         };
@@ -1414,7 +1438,6 @@ impl HomeView {
         let can_install = !busy && !loading && !guild_failed && !selected_guild.is_empty() && selected.is_some();
         let submit = this.clone();
         let install_btn = crate::ui::Btn::new("install-submit", tr("store.detail.addToServer"))
-            .height(36.0)
             .disabled(!can_install)
             .loading(busy || loading)
             .disabled_reason(if guild_failed {
@@ -1429,42 +1452,76 @@ impl HomeView {
             });
 
         let dismiss = this.clone();
+        let cancel = this.clone();
+        let left = self.consent_left_panel(
+            &app_name(app),
+            Some(app.description.as_str()),
+            app_avatar_url(app).as_deref(),
+            &app.tags,
+            window,
+            cx,
+        );
+        let narrow = f32::from(window.viewport_size().width) < 768.0;
+        let cancel_btn = crate::ui::Btn::new("install-cancel", tr("oauth2.cancel"))
+            .kind(crate::ui::BtnKind::Outline)
+            .disabled(busy)
+            .on_click(move |_, _, cx| {
+                cancel.update(cx, |view, cx| view.close_install_dialog(cx));
+            });
+        let footer = div()
+            .mt_auto()
+            .pt(px(20.0))
+            .border_t_1()
+            .border_color(alpha(Theme::border_default(), 0.5))
+            .flex()
+            .gap(px(12.0))
+            .child(div().flex_1().child(cancel_btn))
+            .child(div().flex_1().child(install_btn));
+        let right = div()
+            .flex_1()
+            .min_w_0()
+            .p(px(if narrow { 24.0 } else { 32.0 }))
+            .flex()
+            .flex_col()
+            .child(
+                div()
+                    .mb(px(20.0))
+                    .child(
+                        div()
+                            .text_size(px(16.0))
+                            .font(crate::theme::inter(FontWeight::SEMIBOLD))
+                            .text_color(Theme::text_primary())
+                            .child(SharedString::from(crate::i18n::format("store.gui.installTitle", &[("name", &app.name)]))),
+                    )
+                    .child(
+                        div()
+                            .mt(px(4.0))
+                            .text_size(px(14.0))
+                            .text_color(Theme::text_muted())
+                            .child(SharedString::from(tr("store.gui.installDescription"))),
+                    ),
+            )
+            .child(
+                div()
+                    .id("install-scroll")
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_y_scroll()
+                    .flex()
+                    .flex_col()
+                    .gap(px(16.0))
+                    .pb(px(20.0))
+                    .child(body)
+                    .children(error_block),
+            )
+            .child(footer);
         Some(
-            crate::ui::Dialog::new("install-dialog")
-                .plain()
-                .max_width(448.0)
+            crate::store_oauth::consent_dialog("install-dialog")
+                .dismiss_on_click()
                 .on_dismiss(move |_, cx| {
                     dismiss.update(cx, |view, cx| view.close_install_dialog(cx));
                 })
-                .child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .gap(px(16.0))
-                        .p(px(24.0))
-                        .child(
-                            div()
-                                .flex()
-                                .flex_col()
-                                .gap(px(4.0))
-                                .child(crate::ui::dialog::dialog_title(
-                                    SharedString::from(crate::i18n::format(
-                                        "store.gui.installTitle",
-                                        &[("name", &app.name)],
-                                    )),
-                                    18.0,
-                                ))
-                                .child(crate::ui::dialog::dialog_description(
-                                    SharedString::from(tr(
-                                        "store.gui.installDescription",
-                                    )),
-                                    14.0,
-                                )),
-                        )
-                        .child(body)
-                        .children(error_block)
-                        .child(install_btn),
-                )
+                .child(crate::store_oauth::consent_shell(left, right, narrow, window))
                 .into_any_element(),
         )
     }
@@ -1562,7 +1619,7 @@ fn info_row_static(icon_path: &'static str, label: String, value: String) -> Any
         .py(px(12.0))
         .child(info_icon_tile(
             icon_path,
-            alpha(Theme::surface_overlay(), 0.7),
+            jubbio_ui::chip_bg(),
             Theme::text_tertiary(),
         ))
         .child(
@@ -1626,13 +1683,13 @@ fn section_card(rows: Vec<Option<AnyElement>>) -> AnyElement {
     let mut card = div()
         .w_full()
         .flex_shrink_0()
+        .relative()
         .rounded(px(16.0))
         .overflow_hidden()
-        .border_1()
-        .border_color(alpha(Theme::border_default(), 0.5))
         .bg(alpha(Theme::surface_raised(), 0.5))
         .flex()
-        .flex_col();
+        .flex_col()
+        .child(crate::ui::raised_fill(16.0));
     for (index, row) in rows.into_iter().enumerate() {
         card = card.child(
             div()
@@ -1643,5 +1700,5 @@ fn section_card(rows: Vec<Option<AnyElement>>) -> AnyElement {
                 .child(row),
         );
     }
-    card.into_any_element()
+    card.child(crate::ui::raised_edge(16.0)).into_any_element()
 }

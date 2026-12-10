@@ -61,7 +61,7 @@ impl HomeView {
                 .map(|state| Route::StoreApp(state.app_id.clone()))
                 .unwrap_or(Route::Store);
         }
-        if self.nexus.is_some() && !self.message_ui.nexus_from_upload {
+        if self.nexus_page_open() {
             return Route::Nexus;
         }
         if self.dashboard_is_open() {
@@ -124,6 +124,7 @@ impl HomeView {
         if !matches!(route, Route::Nexus) {
             self.nexus = None;
             self.message_ui.nexus_from_upload = false;
+            self.message_ui.nexus_embedded = false;
         }
         self.clear_idle_store_oauth_on_navigation();
     }

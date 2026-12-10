@@ -461,7 +461,7 @@ impl HomeView {
                         .gap(px(4.0))
                         .pl(px(8.0))
                         .pr(px(if can_manage_roles && !role_id.is_empty() { 4.0 } else { 8.0 }))
-                        .py(px(4.0))
+                        .h(px(ROLE_CHIP))
                         .rounded(px(8.0))
                         .bg(alpha(palette.inset, 0.4))
                         .text_size(px(12.0))
@@ -489,7 +489,8 @@ impl HomeView {
                     div()
                         .id("popover-role-add")
                         .relative()
-                        .size(px(24.0))
+                        .size(px(ROLE_CHIP))
+                        .flex_none()
                         .flex()
                         .items_center()
                         .justify_center()
@@ -736,6 +737,9 @@ impl HomeView {
 }
 
 /// A role colour: React gets it as a number or as `#rrggbb`; 0 / empty means none.
+/// Height of a role chip, and the side of the square add (+) button next to them.
+const ROLE_CHIP: f32 = 28.0;
+
 fn role_ink(value: &serde_json::Value) -> Option<gpui::Rgba> {
     let number = match value {
         serde_json::Value::Number(number) => number.as_u64().map(|n| n as u32),

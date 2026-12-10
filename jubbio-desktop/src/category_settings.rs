@@ -14,10 +14,10 @@ use crate::input::{Edited, TextInput};
 use crate::rest::channels::Category;
 use crate::server_settings::counter;
 
-use crate::theme::{alpha, tw, Theme};
+use crate::theme::Theme;
 use crate::ui::icon;
 use gpui::{
-    div, prelude::*, px, AnyElement, Context, Entity, FontWeight, SharedString,
+    div, prelude::*, px, AnyElement, Context, Entity,
     Window,
 };
 

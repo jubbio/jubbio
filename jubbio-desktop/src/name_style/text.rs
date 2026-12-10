@@ -91,8 +91,9 @@ impl Element for NameText {
         let inherited = window.text_style();
         let rem = window.rem_size();
         // `font-size: {scale}em`, and the line height follows the new size like a unitless CSS line-height
-        let size = inherited.font_size.to_pixels(rem) * self.style.scale;
-        let line_height = inherited.line_height.to_pixels(AbsoluteLength::Pixels(size), rem).round();
+        let base = inherited.font_size.to_pixels(rem) * self.style.scale;
+        let size = base * gpui::text_scale();
+        let line_height = (inherited.line_height.to_pixels(AbsoluteLength::Pixels(base), rem) * gpui::text_scale()).round();
         let pieces: Vec<Piece> = self
             .pieces(inherited.color, &inherited.font())
             .into_iter()

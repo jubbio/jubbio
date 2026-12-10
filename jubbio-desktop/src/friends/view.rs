@@ -1028,6 +1028,7 @@ impl HomeView {
                     .overflow_hidden()
                     .rounded(px(8.0))
                     .border_1()
+                    .border_flat()
                     .border_color(Theme::border_subtle())
                     .bg(Theme::surface_raised())
                     .child(header)

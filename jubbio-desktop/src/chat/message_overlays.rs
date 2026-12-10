@@ -16,6 +16,7 @@ pub(crate) struct State {
     pub(super) poll_creator: Option<super::poll_creator::PollCreator>,
     pub(super) expiry: super::expiry::State,
     pub(super) autocomplete: super::autocomplete::State,
+    pub(super) composer_mention_names: std::collections::HashMap<String, std::collections::HashMap<String, String>>,
     pub(crate) composer_mention_here: bool,
     pub(crate) composer_mention_everyone: bool,
     pub(super) temporary_attachments: Vec<super::composer::TemporaryAttachment>,
@@ -34,6 +35,8 @@ pub(crate) struct State {
     pub(super) dm_send_denials: std::collections::HashMap<String, bool>,
     pub(super) joining_invites: std::collections::HashSet<String>,
     pub(super) role_members: Option<super::role_members::RoleMembers>,
+    /// The compact layout's author name, handed to the message text as its first inline item.
+    pub(super) compact_lead: Option<gpui::AnyElement>,
     pub(super) oversized_upload: Option<(String, u64)>,
     pub(super) attachment_preview: Option<(String, usize)>,
     pub(super) crop: Option<super::composer::CropState>,
@@ -42,6 +45,8 @@ pub(crate) struct State {
     pub(crate) preview_sends: std::collections::HashSet<String>,
     pub(super) attachment_preview_seen: Option<std::time::Instant>,
     pub(crate) nexus_from_upload: bool,
+    /// The Nexus state was created for the settings' Subscription tab, not by opening the Nexus page.
+    pub(crate) nexus_embedded: bool,
     pub gif_favorites: crate::chat::gif_favorites::Favorites,
     pub emoji_picker: Option<crate::chat::emoji_picker::EmojiPickerState>,
     pub moderation: Option<Moderation>,

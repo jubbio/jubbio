@@ -345,13 +345,13 @@ impl RenderOnce for ChoiceGroup {
         if style == ChoiceStyle::Segmented {
             let desc = self.choices.iter().find(|c| c.value == self.selected).map(|c| c.desc.clone()).unwrap_or_default();
             let mut track = div()
+                .relative()
                 .flex()
                 .gap(px(4.0))
                 .p(px(4.0))
                 .rounded(px(12.0))
-                .border_1()
-                .border_color(Theme::border_default())
-                .bg(Theme::surface_inset());
+                .bg(Theme::surface_inset())
+                .child(crate::raised::raised_fill(12.0));
             for choice in &self.choices {
                 let active = choice.value == self.selected;
                 let ink = if active { Theme::text_primary() } else { Theme::text_tertiary() };
@@ -374,19 +374,21 @@ impl RenderOnce for ChoiceGroup {
                         .text_size(px(14.0))
                         .font(crate::theme::inter(if active { FontWeight::SEMIBOLD } else { FontWeight::MEDIUM }))
                         .text_color(ink)
-                        .when(active, |segment| segment.bg(Theme::surface_raised()))
+                        .relative()
+                        .when(active, |segment| segment.bg(crate::raised::raised_active_bg()))
                         .when(!active, |segment| {
                             segment.hover(|style| style.bg(Theme::interactive_hover()).text_color(Theme::text_secondary()))
                         })
                         .on_click(pick(choice.value.clone()))
                         .children(icon_path.map(|path| icon(path, 16.0, ink)))
-                        .child(div().truncate().child(choice.label.clone())),
+                        .child(div().truncate().child(choice.label.clone()))
+                        .when(active, |segment| segment.child(crate::raised::raised_edge(9.0).active())),
                 );
             }
             return div()
                 .flex()
                 .flex_col()
-                .child(track)
+                .child(track.child(crate::raised::raised_edge(12.0)))
                 .children((!desc.is_empty()).then(|| {
                     div().mt(px(10.0)).px(px(4.0)).text_size(px(12.0)).line_height(px(18.0)).text_color(Theme::text_muted()).child(desc)
                 }))
@@ -477,4 +479,9 @@ pub fn style_switcher(id: &'static str, on_change: impl Fn(&mut Window, &mut App
         );
     }
     row
+}
+
+/// The picture of a `Navigation` / `Messages` choice on its own (the web's layout and density previews), 112px tall.
+pub fn choice_preview(art: &ChoiceArt) -> AnyElement {
+    div().w_full().h(px(112.0)).overflow_hidden().child(art_view(art, Theme::text_secondary(), Theme::surface_inset(), false)).into_any_element()
 }

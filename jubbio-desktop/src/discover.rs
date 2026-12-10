@@ -98,6 +98,10 @@ fn category_label(cat: &DiscoveryCategory) -> String {
     crate::i18n::lookup(&key).unwrap_or(&cat.key).to_owned()
 }
 
+/// The discovery card's picture and the ring around it (`ring-6 ring-surface-raised`).
+const AVATAR_RADIUS: f32 = 10.0;
+const AVATAR_RING: f32 = 6.0;
+
 impl HomeView {
     /// Opens the discover page and loads it if not already loaded. Mutually exclusive with the other
     /// body pages (clears `server`/`dm`/`tasks`/`feed`/`home_dash`), matching `open_feed`.
@@ -853,6 +857,7 @@ impl HomeView {
         let guild_id = guild.id.clone();
         div()
             .id(SharedString::from(format!("discover-featured-{}", guild.id)))
+            .relative()
             .flex()
             .items_center()
             .gap(px(12.0))
@@ -863,13 +868,8 @@ impl HomeView {
             .rounded(px(8.0))
             .cursor_pointer()
             .bg(alpha(Theme::surface_overlay(), 0.5))
-            .border_1()
-            .border_color(alpha(Theme::border_default(), 0.5))
-            .hover(|style| {
-                style
-                    .bg(alpha(Theme::surface_overlay(), 0.7))
-                    .border_color(alpha(Theme::border_strong(), 0.6))
-            })
+            .hover(|style| style.bg(alpha(Theme::surface_overlay(), 0.7)))
+            .child(crate::ui::raised_fill(8.0))
             .child(avatar)
             .child(
                 div()
@@ -936,6 +936,7 @@ impl HomeView {
                             ))),
                     ),
             )
+            .child(crate::ui::raised_edge(8.0))
             .on_click(cx.listener(move |this, _, _, cx| this.discover_open_guild(guild_id.clone(), cx)))
             .into_any_element()
     }
@@ -991,13 +992,13 @@ impl HomeView {
                 .bg(alpha(Theme::surface_overlay(), opacity))
         };
         div()
+            .relative()
             .flex()
             .flex_col()
             .overflow_hidden()
             .rounded(px(12.0))
             .bg(alpha(Theme::surface_overlay(), 0.5))
-            .border_1()
-            .border_color(alpha(Theme::border_default(), 0.5))
+            .child(crate::ui::raised_fill(12.0))
             .child(
                 div()
                     .w_full()
@@ -1017,8 +1018,10 @@ impl HomeView {
                     .gap(px(6.0))
                     .child(
                         div()
-                            .rounded(px(16.0))
-                            .border(px(6.0))
+                            // concentric: the ring's outer radius is the picture's radius plus the ring's width, so
+                            // the hole is exactly as round as the picture and no corner gap is left
+                            .rounded(px(AVATAR_RADIUS + AVATAR_RING))
+                            .border(px(AVATAR_RING))
                             .border_color(Theme::surface_raised())
                             .child(
                                 div()
@@ -1085,6 +1088,7 @@ impl HomeView {
                             ),
                     ),
             )
+            .child(crate::ui::raised_edge(12.0))
     }
 
     /// One discoverable-guild card (React `DiscoveryGuildCard`): banner/splash, LIVE badge,
@@ -1157,7 +1161,7 @@ impl HomeView {
                     .px(px(10.0))
                     .py(px(4.0))
                     .rounded(px(8.0))
-                    .bg(alpha(Theme::surface_raised(), 0.9))
+                    .bg(Theme::surface_raised())
                     .border_1()
                     .border_color(Theme::border_subtle())
                     .child(icon(
@@ -1258,10 +1262,10 @@ impl HomeView {
                     .px(px(6.0))
                     .py(px(2.0))
                     .rounded(px(4.0))
-                    .bg(alpha(Theme::surface_overlay(), 0.6))
+                    .bg(jubbio_ui::chip_bg())
                     .text_size(px(10.0))
                     .font(crate::theme::inter(FontWeight::MEDIUM))
-                    .text_color(Theme::text_muted())
+                    .text_color(Theme::text_tertiary())
                     .child(SharedString::from(category_label(cat)))
             }));
 
@@ -1309,7 +1313,7 @@ impl HomeView {
                     ))),
             );
 
-        let avatar = self.avatar_shaped(guild.avatar_url.as_deref(), &guild.name, 64.0, 16.0, Some(12.0), cx);
+        let avatar = self.avatar_shaped(guild.avatar_url.as_deref(), &guild.name, 64.0, 16.0, Some(AVATAR_RADIUS), cx);
 
         let guild_id = guild.id.clone();
         let report_guild = guild.id.clone();
@@ -1325,15 +1329,14 @@ impl HomeView {
                     Vec::new(), event.position, window, cx,
                 );
             }))
+            .relative()
             .flex()
             .flex_col()
             .overflow_hidden()
             .rounded(px(12.0))
             .cursor_pointer()
             .bg(alpha(Theme::surface_overlay(), 0.5))
-            .border_1()
-            .border_color(alpha(Theme::border_default(), 0.5))
-            .hover(|style| style.border_color(alpha(Theme::border_strong(), 0.6)))
+            .child(crate::ui::raised_fill(12.0))
             .child(banner)
             .child(
                 div()
@@ -1363,6 +1366,7 @@ impl HomeView {
                             .child(counts),
                     ),
             )
+            .child(crate::ui::raised_edge(12.0))
             .on_click(cx.listener(move |this, _, _, cx| this.discover_open_guild(guild_id.clone(), cx)))
             .into_any_element()
     }

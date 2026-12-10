@@ -344,10 +344,12 @@ impl TextLayout {
         _: &mut App,
     ) -> LayoutId {
         let text_style = window.text_style();
-        let font_size = text_style.font_size.to_pixels(window.rem_size());
+        let base_font_size = text_style.font_size.to_pixels(window.rem_size());
+        let font_size = base_font_size * crate::text_scale();
         let line_height = text_style
             .line_height
-            .to_pixels(font_size.into(), window.rem_size());
+            .to_pixels(base_font_size.into(), window.rem_size())
+            * crate::text_scale();
 
         let runs = if let Some(runs) = runs {
             runs

@@ -10,7 +10,7 @@
 use super::{icon, spinner};
 use crate::theme::{alpha, tw, Theme};
 use gpui::{
-    deferred, div, linear_color_stop, linear_gradient, prelude::*, px, Animation, AnimationExt, AnyElement, App,
+    deferred, div, prelude::*, px, Animation, AnimationExt, AnyElement, App,
     BoxShadow, ClickEvent, ElementId, FontWeight, IntoElement, MouseButton, ParentElement, SharedString, Window,
 };
 use std::rc::Rc;
@@ -124,6 +124,10 @@ fn card_shadow() -> Vec<BoxShadow> {
     }]
 }
 
+/// Corner radius of a dialog card, and of the plain (`bg-surface-raised border`) variant.
+pub const RADIUS: f32 = 22.0;
+pub const PLAIN_RADIUS: f32 = 14.0;
+
 impl RenderOnce for Dialog {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         // while the dialog is open Tab stays inside its card
@@ -154,8 +158,8 @@ impl RenderOnce for Dialog {
         } else {
             content
                 .overflow_hidden()
-                .rounded(px(self.radius.unwrap_or(if plain { 8.0 } else { 15.0 })))
-                .when(!plain, |c| c.bg(alpha(Theme::surface_raised(), 0.95)))
+                .rounded(px(self.radius.unwrap_or(if plain { PLAIN_RADIUS } else { RADIUS })))
+                .when(!plain, |c| c.bg(Theme::surface_raised()))
                 .children(self.children)
         };
 
@@ -177,40 +181,22 @@ impl RenderOnce for Dialog {
             .rounded(px(if bare {
                 0.0
             } else {
-                self.radius.unwrap_or(if plain { 8.0 } else { 16.0 })
+                self.radius.unwrap_or(if plain { PLAIN_RADIUS } else { RADIUS })
             }))
             .when(!bare, |f| f.shadow(card_shadow()))
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .when(on_click, |frame| frame.on_click(|_, _, cx| cx.stop_propagation()))
             .when(plain && !bare, |f| {
-                // React `DialogContent`: `bg-surface-raised/95 rounded-lg border`.
-                f.bg(alpha(Theme::surface_raised(), 0.95))
+                // React `DialogContent` (opaque here): `bg-surface-raised rounded-lg border`.
+                f.bg(Theme::surface_raised())
                     .border_1()
                     .border_color(Theme::border_default())
             })
-            .when(!plain && !bare, |f| {
-                // `p-px` gradient ring: two corner gradients stand in for the 3-stop original.
-                f.p(px(1.0))
-                    .bg(linear_gradient(
-                        135.0,
-                        linear_color_stop(alpha(Theme::border_strong(), 0.4), 0.0),
-                        linear_color_stop(alpha(Theme::border_strong(), 0.0), 1.0),
-                    ))
-                    .child(
-                        div()
-                            .absolute()
-                            .top_0()
-                            .left_0()
-                            .size_full()
-                            .rounded(px(16.0))
-                            .bg(linear_gradient(
-                                315.0,
-                                linear_color_stop(alpha(Theme::border_default(), 0.4), 0.0),
-                                linear_color_stop(alpha(Theme::border_default(), 0.0), 0.6),
-                            )),
-                    )
-            })
             .child(content)
+            .when(!plain && !bare, |f| {
+                // The raised edge replaces the gradient ring: one edge that follows the corners, drawn over the content.
+                f.child(crate::raised::raised_edge(self.radius.unwrap_or(RADIUS)))
+            })
             .when(self.show_close, |f| {
                 f.child(
                     // React: `size-9 rounded-full bg-surface-inset/50 hover:bg-surface-inset/80`;

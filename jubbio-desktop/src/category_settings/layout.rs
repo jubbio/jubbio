@@ -119,49 +119,14 @@ impl HomeView {
     }
 
     fn cats_delete_button(&self, cx: &mut Context<Self>) -> AnyElement {
-        div()
-            .id("cats-delete")
-            .flex()
-            .w_full()
-            .items_center()
-            .gap(px(10.0))
-            .p(px(6.0))
-            .rounded(px(6.0))
-            .border_1()
-            .border_color(alpha(tw::red_500(), 0.3))
-            .bg(alpha(tw::red_500(), 0.05))
-            .cursor_pointer()
-            .hover(|s| s.bg(alpha(tw::red_500(), 0.15)))
+        jubbio_ui::DangerButton::new("cats-delete", crate::i18n::tr("serverSettings.categorySettings.deleteCategory"))
+            .icon("icons/solar-trash-bin-trash-bold-duotone.svg")
             .on_click(cx.listener(|this, _, _, cx| {
                 if let Some(state) = this.category_settings.as_mut() {
                     state.confirm_delete = true;
                     cx.notify();
                 }
             }))
-            .child(
-                div()
-                    .size(px(28.0))
-                    .flex_none()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .rounded(px(6.0))
-                    .bg(alpha(tw::red_500(), 0.2))
-                    .child(icon(
-                        "icons/solar-trash-bin-trash-bold-duotone.svg",
-                        20.0,
-                        tw::red_400(),
-                    )),
-            )
-            .child(
-                div()
-                    .flex_1()
-                    .truncate()
-                    .text_size(px(14.0))
-                    .font(crate::theme::inter(FontWeight::MEDIUM))
-                    .text_color(tw::red_400())
-                    .child(SharedString::from(crate::i18n::tr("serverSettings.categorySettings.deleteCategory"))),
-            )
             .into_any_element()
     }
 }

@@ -444,6 +444,7 @@ impl HomeView {
                     let o = state.appearance.original.clone();
                     crate::theme::apply(&o.theme, o.accent_color.clone().and_then(|hue| hue.parse().ok()), &o.color_mode, &o.color_intensity, crate::theme::system_is_light(cx.window_appearance()));
                     state.appearance.navigation_layout = o.navigation_layout;
+                    if crate::theme::apply_font_size(&o.font_size) { cx.refresh_windows(); }
                     state.appearance.font_size = o.font_size;
                     state.appearance.message_density = o.message_density;
                     state.appearance.theme = o.theme;

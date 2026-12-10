@@ -588,63 +588,12 @@ impl HomeView {
             }
         };
         let has_extra = extra.is_some();
-        let row = crate::ui::Button::frame(SharedString::from(format!("ss-flag-card-{id}")))
-            .w_full()
-            .justify_between()
-            .gap(px(12.0))
-            .px(px(16.0))
-            .py(px(12.0))
-            .when(has_extra, |row| row.rounded_t(px(11.0)))
-            .when(!has_extra, |row| row.rounded(px(11.0)))
-            .cursor_pointer()
-            .hover(|style| style.bg(alpha(Theme::surface_overlay(), 0.3)))
-            .on_click(cx.listener(move |this, _, _, cx| toggle(this, cx)))
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(12.0))
-                    .flex_1()
-                    .min_w_0()
-                    .child(
-                        div()
-                            .size(px(32.0))
-                            .flex_none()
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .rounded(px(8.0))
-                            .bg(alpha(tile, 0.1))
-                            .child(icon(icon_path, 16.0, ink)),
-                    )
-                    .child(
-                        div()
-                            .min_w_0()
-                            .child(
-                                div()
-                                    .text_size(px(14.0))
-                                    .line_height(px(20.0))
-                                    .font(crate::theme::inter(FontWeight::MEDIUM))
-                                    .text_color(Theme::text_secondary())
-                                    .child(SharedString::from(title.to_owned())),
-                            )
-                            .child(
-                                div()
-                                    .text_size(px(12.0))
-                                    .line_height(px(16.0))
-                                    .text_color(Theme::text_muted())
-                                    .child(SharedString::from(desc.to_owned())),
-                            ),
-                    ),
-            )
-            .child(
-                crate::ui::Switch::new(SharedString::from(format!("ss-flag-{id}")), enabled).on_toggle(cx.listener(
-                    move |this, _, _, cx| {
-                        cx.stop_propagation();
-                        toggle(this, cx);
-                    },
-                )),
-            );
+        let row = jubbio_ui::SwitchCard::new(SharedString::from(format!("ss-flag-{id}")), SharedString::from(title.to_owned()), enabled)
+            .row()
+            .corners(true, !has_extra)
+            .icon_tile(icon_path, ink, alpha(tile, 0.1), 32.0)
+            .description(SharedString::from(desc.to_owned()))
+            .on_toggle(cx.listener(move |this, _, _, cx| toggle(this, cx)));
         div()
             .w_full()
             .rounded(px(12.0))

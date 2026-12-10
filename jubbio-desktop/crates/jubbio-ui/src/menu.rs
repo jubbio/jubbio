@@ -726,9 +726,12 @@ impl Menu {
         let content: f32 = entries.iter().map(MenuEntry::height).sum::<f32>() + PANEL_PADDING * 2.0 + quick;
         div()
             .w(px(if is_main { self.width } else { Self::WIDTH }))
-            .h(px(content.min(height_limit)))
+            // +2: the 1px border (a token colour, so dark themes draw it as the raised edge) is inside the box
+            .h(px(content.min(height_limit) + 2.0))
             .flex_none()
             .rounded(px(PANEL_RADIUS))
+            .border_1()
+            .border_color(Theme::border_default())
             .bg(crate::theme::popup_surface())
             .shadow_lg()
             .occlude()

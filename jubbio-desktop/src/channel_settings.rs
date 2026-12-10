@@ -20,7 +20,7 @@ use crate::rest::webhooks::Webhook;
 use crate::server_settings::{decode_entities, separator};
 
 use crate::theme::{alpha, tw, Theme};
-use crate::ui::{icon, ConfirmDialog, IosSwitch};
+use crate::ui::{icon, ConfirmDialog};
 use gpui::{
     div, prelude::*, px, AnyElement, Context, Entity, FontWeight, SharedString,
     Window,
@@ -778,34 +778,9 @@ pub(crate) fn toggle_row(
     on: bool,
     handler: impl Fn(&gpui::ClickEvent, &mut Window, &mut gpui::App) + 'static,
 ) -> AnyElement {
-    div()
-        .flex()
-        .items_center()
-        .justify_between()
-        .gap(px(16.0))
-        .rounded(px(10.0))
-        .border_1()
-        .border_color(Theme::border_default())
-        .bg(alpha(Theme::surface_raised(), 0.4))
-        .px(px(14.0))
-        .py(px(12.0))
-        .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .flex()
-                .flex_col()
-                .gap(px(2.0))
-                .child(
-                    div()
-                        .text_size(px(14.0))
-                        .font(crate::theme::inter(FontWeight::MEDIUM))
-                        .text_color(Theme::text_secondary())
-                        .child(SharedString::from(title.to_owned())),
-                )
-                .child(div().text_size(px(13.0)).text_color(Theme::text_muted()).child(SharedString::from(desc.to_owned()))),
-        )
-        .child(IosSwitch::new(gpui::ElementId::Name(gpui::SharedString::from(format!("{id}-switch"))), on).on_toggle(handler))
+    jubbio_ui::SwitchCard::new(gpui::ElementId::Name(gpui::SharedString::from(format!("{id}-card"))), SharedString::from(title.to_owned()), on)
+        .description(SharedString::from(desc.to_owned()))
+        .on_toggle(handler)
         .into_any_element()
 }
 

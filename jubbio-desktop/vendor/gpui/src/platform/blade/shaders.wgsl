@@ -648,6 +648,18 @@ fn fs_quad(input: QuadVarying) -> @location(0) vec4<f32> {
     if (border_sdf < antialias_threshold) {
         var border_color = input.border_color;
 
+        // JUBBIO PATCH: raised border (border_style == 2), see BorderStyle::Raised.
+        if (quad.border_style == 2u) {
+            var raised_normal = vec2<f32>(1.0, 0.0);
+            if (is_near_rounded_corner) {
+                raised_normal = normalize(corner_center_to_point);
+            } else if (corner_center_to_point.x < corner_center_to_point.y) {
+                raised_normal = vec2<f32>(0.0, 1.0);
+            }
+            raised_normal *= vec2<f32>(select(1.0, -1.0, center_to_point.x < 0.0), select(1.0, -1.0, center_to_point.y < 0.0));
+            border_color.a *= max(-raised_normal.y, 0.0) + abs(raised_normal.x) * 0.3467 + max(raised_normal.y, 0.0) * 0.1667;
+        }
+
         // Dashed border logic when border_style == 1
         if (quad.border_style == 1) {
             // Position along the perimeter in "dash space", where each dash

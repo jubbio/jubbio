@@ -299,10 +299,7 @@ impl HomeView {
             .and_then(|url| url.host_str().map(str::to_owned));
         let permissions = state.link.as_ref().and_then(|link| link.permissions.clone());
         let dismiss = this.clone();
-        let mut dialog = Dialog::new("store-oauth-dialog")
-            .plain()
-            .corner_radius(16.0)
-            .max_width(896.0)
+        let mut dialog = consent_dialog("store-oauth-dialog")
             .dismiss_on_click()
             .on_dismiss(move |_, cx| {
                 dismiss.update(cx, |view, cx| view.dismiss_store_oauth(cx));
@@ -375,116 +372,8 @@ impl HomeView {
             .icon_url
             .clone()
             .or_else(|| info.bot.as_ref().and_then(|bot| bot.avatar_url.clone()));
-        let user = self.data().map(|data| {
-            (
-                data.me.avatar_url.clone(),
-                data.me.display_name.clone().unwrap_or_else(|| data.me.username.clone()),
-            )
-        });
-        let app_picture = if app_avatar.is_some() {
-            self.avatar_shaped(app_avatar.as_deref(), &info.name, 96.0, 32.0, Some(16.0), cx)
-        } else {
-            div()
-                .size(px(96.0))
-                .rounded(px(16.0))
-                .bg(Theme::surface_inset())
-                .flex()
-                .items_center()
-                .justify_center()
-                .child(icon("icons/lucide-bot.svg", 48.0, Theme::text_tertiary()))
-                .into_any_element()
-        };
-        let mut identity = div()
-            .flex_1()
-            .flex()
-            .flex_col()
-            .items_center()
-            .justify_center()
-            .py(px(16.0))
-            .child(div().mb(px(16.0)).child(app_picture))
-            .child(
-                div()
-                    .text_size(px(20.0))
-                    .font_weight(FontWeight::BOLD)
-                    .text_center()
-                    .child(info.name.clone()),
-            );
-        if let Some(description) = &info.description {
-            identity = identity.child(
-                div()
-                    .mt(px(8.0))
-                    .max_w(px(300.0))
-                    .line_clamp(3)
-                    .text_size(px(14.0))
-                    .text_color(Theme::text_tertiary())
-                    .text_center()
-                    .child(description.clone()),
-            );
-        }
-        let tags = div()
-            .mt(px(12.0))
-            .flex()
-            .flex_wrap()
-            .justify_center()
-            .gap(px(6.0))
-            .children(info.tags.iter().take(3).map(|tag| {
-                div()
-                    .px(px(8.0))
-                    .py(px(2.0))
-                    .rounded_full()
-                    .bg(alpha(Theme::surface_inset(), 0.4))
-                    .text_size(px(12.0))
-                    .text_color(Theme::text_tertiary())
-                    .child(tag.clone())
-            }));
-        identity = identity.child(tags);
-        if let Some((avatar, name)) = user {
-            let user_avatar = self.avatar(avatar.as_deref(), &name, 40.0, 16.0, cx);
-            let app_small = self.avatar_shaped(app_avatar.as_deref(), &info.name, 40.0, 16.0, Some(12.0), cx);
-            identity = identity
-                .child(
-                    div()
-                        .mt(px(24.0))
-                        .flex()
-                        .items_center()
-                        .gap(px(12.0))
-                        .child(user_avatar)
-                        .child(icon("icons/lucide-arrow-right.svg", 16.0, Theme::text_muted()))
-                        .child(app_small),
-                )
-                .child(
-                    div()
-                        .mt(px(12.0))
-                        .text_size(px(12.0))
-                        .text_center()
-                        .text_color(Theme::text_muted())
-                        .child(crate::i18n::format("oauth2.consent.continueAs", &[("name", &name)])),
-                );
-        }
-        let narrow: f32 = if f32::from(window.viewport_size().width) < 768.0 {
-            1.0
-        } else {
-            0.0
-        };
-        let left = div()
-            .when(narrow == 0.0, |d| d.w(gpui::relative(0.4)).border_r_1())
-            .when(narrow != 0.0, |d| d.w_full().border_b_1())
-            .flex_none()
-            .bg(alpha(Theme::surface_base(), 0.5))
-            .border_color(Theme::border_default())
-            .p(px(if narrow == 0.0 { 32.0 } else { 24.0 }))
-            .flex()
-            .flex_col()
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(8.0))
-                    .mb(px(32.0))
-                    // The embedded-asset loader preserves SVG colours and rasterizes for HiDPI.
-                    .child(img("icons/jubbio-logo.svg").w(px(24.0)).h(px(24.75))),
-            )
-            .child(identity);
+        let left = self.consent_left_panel(&info.name, info.description.as_deref(), app_avatar.as_deref(), &info.tags, window, cx);
+        let narrow: f32 = if f32::from(window.viewport_size().width) < 768.0 { 1.0 } else { 0.0 };
         // the server picker: the kit's Select with a search field in its list, the server pictures and the role hint
         let q = query.read(cx).text().trim().to_lowercase();
         let mut select = crate::ui::Select::new("oauth-server-select", (!selected.is_empty()).then(|| SharedString::from(selected.clone())))
@@ -807,16 +696,105 @@ impl HomeView {
                     .child(warning),
             )
             .child(footer);
-        dialog = dialog.child(
-            div()
-                .flex()
-                .when(narrow != 0.0, |d| d.flex_col())
-                .min_h(px(480.0))
-                .max_h(window.viewport_size().height * 0.85)
-                .child(left)
-                .child(right),
-        );
+        dialog = dialog.child(consent_shell(left, right, narrow != 0.0, window));
         Some(dialog.into_any_element())
+    }
+}
+
+/// The two-pane consent layout shared by the OAuth dialog and the store's install dialog: the identity panel on the
+/// left (40 %), the form on the right.
+pub(crate) fn consent_shell(left: gpui::Div, right: gpui::Div, narrow: bool, window: &Window) -> gpui::Div {
+    div()
+        .flex()
+        .when(narrow, |d| d.flex_col())
+        .min_h(px(480.0))
+        .max_h(window.viewport_size().height * 0.85)
+        .child(left)
+        .child(right)
+}
+
+/// The consent dialog's `Dialog`: plain card, 16px corners, 896px wide.
+pub(crate) fn consent_dialog(id: &'static str) -> Dialog {
+    Dialog::new(id).plain().corner_radius(16.0).max_width(896.0)
+}
+
+impl HomeView {
+    /// The identity panel: logo, picture, name, description, tags and the "you -> app" row.
+    pub(crate) fn consent_left_panel(
+        &mut self,
+        name: &str,
+        description: Option<&str>,
+        app_avatar: Option<&str>,
+        tags: &[String],
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> gpui::Div {
+        let info_name = name.to_owned();
+        let user = self.data().map(|data| {
+            (
+                data.me.avatar_url.clone(),
+                data.me.display_name.clone().unwrap_or_else(|| data.me.username.clone()),
+            )
+        });
+        let app_picture = if app_avatar.is_some() {
+            self.avatar_shaped(app_avatar, &info_name, 96.0, 32.0, Some(16.0), cx)
+        } else {
+            div()
+                .size(px(96.0))
+                .rounded(px(16.0))
+                .bg(Theme::surface_inset())
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(icon("icons/lucide-bot.svg", 48.0, Theme::text_tertiary()))
+                .into_any_element()
+        };
+        let mut identity = div()
+            .flex_1()
+            .flex()
+            .flex_col()
+            .items_center()
+            .justify_center()
+            .py(px(16.0))
+            .child(div().mb(px(16.0)).child(app_picture))
+            .child(div().text_size(px(20.0)).font_weight(FontWeight::BOLD).text_center().child(info_name.clone()));
+        if let Some(description) = description.filter(|text| !text.is_empty()) {
+            identity = identity.child(
+                div().mt(px(8.0)).max_w(px(300.0)).line_clamp(3).text_size(px(14.0)).text_color(Theme::text_tertiary())
+                    .text_center().child(description.to_owned()),
+            );
+        }
+        identity = identity.child(
+            div().mt(px(12.0)).flex().flex_wrap().justify_center().gap(px(6.0)).children(tags.iter().take(3).map(|tag| {
+                div().px(px(8.0)).py(px(2.0)).rounded_full().bg(jubbio_ui::chip_bg()).text_size(px(12.0))
+                    .text_color(Theme::text_tertiary()).child(tag.clone())
+            })),
+        );
+        if let Some((avatar, user_name)) = user {
+            let user_avatar = self.avatar(avatar.as_deref(), &user_name, 40.0, 16.0, cx);
+            let app_small = self.avatar_shaped(app_avatar, &info_name, 40.0, 16.0, Some(12.0), cx);
+            identity = identity
+                .child(
+                    div().mt(px(24.0)).flex().items_center().gap(px(12.0)).child(user_avatar)
+                        .child(icon("icons/lucide-arrow-right.svg", 16.0, Theme::text_muted())).child(app_small),
+                )
+                .child(
+                    div().mt(px(12.0)).text_size(px(12.0)).text_center().text_color(Theme::text_muted())
+                        .child(crate::i18n::format("oauth2.consent.continueAs", &[("name", &user_name)])),
+                );
+        }
+        let narrow = f32::from(window.viewport_size().width) < 768.0;
+        div()
+            .when(!narrow, |d| d.w(gpui::relative(0.4)).border_r_1())
+            .when(narrow, |d| d.w_full().border_b_1())
+            .flex_none()
+            .bg(Theme::surface_base())
+            .border_color(Theme::border_default())
+            .p(px(if narrow { 24.0 } else { 32.0 }))
+            .flex()
+            .flex_col()
+            .child(div().flex().items_center().gap(px(8.0)).mb(px(32.0)).child(img("icons/jubbio-logo.svg").w(px(24.0)).h(px(24.75))))
+            .child(identity)
     }
 }
 

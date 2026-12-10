@@ -120,9 +120,9 @@ impl HomeView {
     }
 
     pub(crate) fn refresh_composer_commands(&mut self, cx: &mut Context<Self>) {
-        let Some((guild, channel)) = self.command_scope() else { return };
         let text = self.composer.read(cx).text();
         if !text.starts_with('/') || text.chars().any(char::is_whitespace) { return; }
+        let Some((guild, channel)) = self.command_scope() else { return };
         if self.message_ui.slash.commands.get(&guild).is_some_and(|(at, _)| at.elapsed() < Duration::from_secs(60))
             || !self.message_ui.slash.fetching.insert(guild.clone()) { return; }
         let generation = self.realtime.generation;
@@ -232,8 +232,7 @@ impl HomeView {
             } else {
                 suggestions = suggestions.child(tr("chat.loadingSuggestions"));
             }
-        Some(div().absolute().bottom(gpui::relative(1.0)).left_0().right_0().mb(px(8.0))
-            .rounded(px(8.0)).border_1().border_color(Theme::border_default()).bg(Theme::surface_raised())
+        Some(div().rounded(px(8.0)).border_1().border_color(Theme::border_default()).bg(Theme::surface_raised())
             .shadow_lg().text_size(px(14.0)).text_color(Theme::text_secondary()).child(suggestions).into_any_element())
     }
 

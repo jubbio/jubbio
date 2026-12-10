@@ -262,7 +262,7 @@ impl HomeView {
                                 gpui::linear_color_stop(alpha(Theme::border_default(), 0.2), 1.0),
                             ))
                             .child(
-                                div().rounded(px(16.0)).overflow_hidden().bg(alpha(Theme::surface_raised(), 0.95)).flex().flex_col()
+                                div().rounded(px(16.0)).overflow_hidden().bg(Theme::surface_raised()).flex().flex_col()
                                     .child(div().px(px(16.0)).pt(px(16.0)).pb(px(12.0)).border_b_1().border_color(Theme::border_subtle())
                                         .child(div().text_size(px(15.0)).font(inter(FontWeight::SEMIBOLD)).text_color(Theme::text_primary())
                                             .child(SharedString::from(question.clone()))))

@@ -1166,6 +1166,16 @@ impl Gallery {
                 .child(Switch::new("sw-off", true).disabled(true))
                 .child(Switch::new("sw-off-2", false).size(SwitchSize::Sm).disabled(true)),
         )
+        .child(
+            div().w_full().max_w(px(520.0)).child(
+                jubbio_ui::SwitchCard::new("sw-card", "Show release notes after an update", self.sounds)
+                    .description("When a new version ships, the notes open on their own.")
+                    .on_toggle(cx.listener(|this, _, _, cx| {
+                        this.sounds = !this.sounds;
+                        cx.notify();
+                    })),
+            ),
+        )
     }
 
     fn sliders(&self, cx: &mut Context<Self>) -> Div {

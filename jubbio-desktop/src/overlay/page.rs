@@ -407,10 +407,11 @@ impl HomeView {
                     .py(px(12.0))
                     .rounded(px(12.0))
                     .border_1()
-                    .border_color(Theme::border_default())
+                    .when(Theme::is_dark(), |d| d.border_raised())
+                    .border_color(if Theme::is_dark() { alpha(crate::theme::tw::white(), 0.15) } else { Theme::border_default() })
                     .bg(alpha(Theme::surface_overlay(), 0.6))
                     .cursor_pointer()
-                    .hover(|d| d.bg(alpha(Theme::danger(), 0.1)).border_color(alpha(Theme::danger(), 0.2)))
+                    .hover(|d| d.bg(alpha(Theme::danger(), 0.1)).border_color(alpha(Theme::danger(), if Theme::is_dark() { 0.4 } else { 0.2 })))
                     .on_click(cx.listener(|this, _, _, cx| {
                         super::positions::reset();
                         this.overlay_positions_reset(cx);

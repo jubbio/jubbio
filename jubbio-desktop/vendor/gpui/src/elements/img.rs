@@ -458,7 +458,10 @@ impl Element for Img {
                     let corner_radii = style
                         .corner_radii
                         .to_pixels(window.rem_size())
-                        .clamp_radii_for_quad_size(new_bounds.size);
+                        .clamp_radii_for_quad_size(if new_bounds != bounds { bounds.size } else { new_bounds.size });
+                    if new_bounds != bounds {
+                        window.image_visible = Some(bounds);
+                    }
                     if data.frame_count() > 1 || data.stream().is_some() {
                         let playback = window.with_optional_element_state(global_id, |state: Option<Option<ImgState>>, _| {
                             let mut state = state.flatten().unwrap_or(ImgState { frame_index: 0, started_loading: None, playback: None });
@@ -473,6 +476,7 @@ impl Element for Img {
                     } else {
                         window.paint_image(new_bounds, corner_radii, data, layout_state.frame_index, self.style.grayscale).log_err();
                     }
+                    window.image_visible = None;
                 } else if let Some(replacement) = &mut layout_state.replacement {
                     replacement.paint(window, cx);
                 }
