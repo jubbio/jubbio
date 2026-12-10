@@ -25,6 +25,9 @@ pub struct History {
     pub dm_reload_epoch: u64,
     /// A message destination whose channel or conversation is still being resolved.
     pub(crate) message_request: Option<u64>,
+    /// `(channel, message)`: the conversation being opened is opened AT this message, so its loader
+    /// fetches the page around it instead of the newest page (see `HomeView::take_jump_on_open`).
+    pub(crate) jump_on_open: Option<(String, String)>,
     /// The route the progress line (`PageProgressBar`) last started for, and when.
     pub progress_route: Option<Route>,
     pub progress_at: Option<std::time::Instant>,

@@ -24,10 +24,13 @@ pub struct Topic {
 pub struct State {
     /// thread channel id → topic
     topics: HashMap<String, Topic>,
+    threads_by_forum: HashMap<String, HashSet<String>>,
+    pub(crate) sidebar_revision: u64,
     /// `(guild, forum)` whose unread topics were requested for this connection.
     synced: HashSet<(String, String)>,
     /// The connection the synced set belongs to.
     generation: u64,
+    pub(crate) resolving: HashSet<(u64, String)>,
     /// The thread a "go to mention" request is running for.
     pub jumping: Option<String>,
 }
@@ -38,6 +41,16 @@ impl State {
     }
 
     pub fn register(&mut self, thread: &str, topic: Topic) {
+        let previous_forum = self.topics.get(thread).map(|known| known.forum.as_str());
+        if previous_forum != Some(topic.forum.as_str()) {
+            if let Some(previous) = previous_forum {
+                if let Some(ids) = self.threads_by_forum.get_mut(previous) {
+                    ids.remove(thread);
+                }
+            }
+            self.threads_by_forum.entry(topic.forum.clone()).or_default().insert(thread.to_owned());
+            self.sidebar_revision = self.sidebar_revision.wrapping_add(1);
+        }
         match self.topics.get_mut(thread) {
             Some(known) => {
                 let last_read = topic.last_read.clone().or_else(|| known.last_read.take());
@@ -50,12 +63,17 @@ impl State {
     }
 
     pub fn remove(&mut self, thread: &str) {
-        self.topics.remove(thread);
+        if let Some(topic) = self.topics.remove(thread) {
+            if let Some(ids) = self.threads_by_forum.get_mut(&topic.forum) {
+                ids.remove(thread);
+            }
+            self.sidebar_revision = self.sidebar_revision.wrapping_add(1);
+        }
     }
 
     /// The threads of one forum.
-    pub fn of_forum<'a>(&'a self, forum: &'a str) -> impl Iterator<Item = (&'a String, &'a Topic)> {
-        self.topics.iter().filter(move |(_, topic)| topic.forum == forum)
+    pub fn of_forum<'a>(&'a self, forum: &str) -> impl Iterator<Item = (&'a String, &'a Topic)> {
+        self.threads_by_forum.get(forum).into_iter().flatten().map(|id| (id, &self.topics[id]))
     }
 }
 
@@ -63,10 +81,11 @@ impl State {
 pub fn topic_of_event(data: &serde_json::Value) -> Option<(String, Topic)> {
     let id = |value: &serde_json::Value| crate::wire::id(value).filter(|text| !text.is_empty());
     let thread = id(&data["thread_channel_id"]).or_else(|| id(&data["thread_id"]))?;
-    let forum = id(&data["channel_id"])?;
+    let forum = id(&data["forum_channel_id"]).or_else(|| id(&data["channel_id"]))?;
+    if forum == thread { return None; }
     let guild = id(&data["guild_id"])?;
     let post = id(&data["post_id"]).or_else(|| id(&data["id"]))?;
-    let name = data["title"].as_str().or_else(|| data["post"]["title"].as_str()).or_else(|| data["name"].as_str()).unwrap_or_default().to_owned();
+    let name = data["title"].as_str().or_else(|| data["post_title"].as_str()).or_else(|| data["post"]["title"].as_str()).or_else(|| data["name"].as_str()).unwrap_or_default().to_owned();
     Some((thread, Topic { guild, forum, post, name, last_read: None }))
 }
 
@@ -121,6 +140,7 @@ impl HomeView {
         if self.forum_unread.generation != generation {
             self.forum_unread.generation = generation;
             self.forum_unread.synced.clear();
+            self.forum_unread.resolving.retain(|(owner, _)| *owner == generation);
         }
         let Some(guilds) = self.data().map(|data| data.guilds.iter().map(|guild| guild.id.clone()).collect::<Vec<_>>()) else { return };
         let mut jobs: Vec<(String, String)> = Vec::new();

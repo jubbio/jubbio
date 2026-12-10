@@ -320,7 +320,7 @@ fn notification_envelopes_update_badges_and_share_one_popup_with_message_created
         .expect("notification envelopes open the desktop popup while focused"));
     let mut popup = VisualTestContext::from_window(popup, cx);
     popup.update(|window, cx| window.draw(cx).clear());
-    assert!(popup.debug_bounds("message-text-901-0").is_some());
+    assert!(popup.debug_bounds("notification-text-901").is_some());
 }
 
 #[gpui::test]
@@ -393,8 +393,9 @@ fn notification_preview(cx: &mut TestAppContext, foreground: bool) {
             .expect("desktop notification window"));
         let mut popup = VisualTestContext::from_window(popup, cx);
         popup.update(|window, cx| window.draw(cx).clear());
-        assert!(popup.debug_bounds("message-text-174-0").is_some());
-        assert!(popup.debug_bounds("message-embed-174-0-image").is_some());
+        // The popup preview is text only (selectable message rows and embeds are chat-only).
+        assert!(popup.debug_bounds("notification-text-174").is_some());
+        assert!(popup.debug_bounds("message-embed-174-0-image").is_none());
     }
 }
 
@@ -917,6 +918,39 @@ fn forum_sidebar_opens_the_requested_topic_in_its_thread(cx: &mut TestAppContext
         view.nav_step(true, cx);
         assert!(view.server.as_ref().unwrap().forum.as_ref().unwrap().expanded);
     });
+}
+
+#[gpui::test]
+fn unsubscribed_topic_mentions_stay_visible_when_the_forum_is_open(cx: &mut TestAppContext) {
+    let server = MockServer::new();
+    let (view, cx) = fixture(cx, &server);
+    view.update(cx, |view, cx| {
+        view.status = 2;
+        // The first notice carries only the thread ID, which the read-state lookup resolves.
+        // The second includes the forum context in the event itself.
+        let notice = |data| crate::gateway::parse_event("notification:mention", data);
+        view.apply(vec![
+            notice(json!({"guild_id":"qa-guild", "channel_id":"qa-thread", "message_id":"901", "author":{"id":42,"username":"Ada"}, "message":{"content":"Hello"}})),
+            notice(json!({"guild_id":"qa-guild", "channel_id":"qa-other-thread", "message_id":"902", "author":{"id":42,"username":"Ada"}, "message":{"content":"Hello"}, "forum_channel_id":"qa-forum", "thread_channel_id":"qa-other-thread", "post_id":"qa-other-post"})),
+        ], cx);
+    });
+    cx.run_until_parked();
+    cx.update(|window, cx| window.draw(cx).clear());
+    assert!(server.saw("/api/v1/channels/qa-guild/qa-forum/forum/read-states?before=800"));
+    assert!(cx.debug_bounds("sidebar-channel-mention-qa-forum-2-false").is_some());
+
+    view.update(cx, |view, cx| view.open_forum_channel_by_user("qa-forum".into(), cx));
+    cx.run_until_parked();
+    cx.update(|window, cx| window.draw(cx).clear());
+    assert!(cx.debug_bounds("sidebar-channel-mention-qa-forum-2-true").is_some());
+
+    view.update(cx, |view, cx| {
+        view.apply(vec![crate::gateway::parse_event("message_ack", json!({"channel_id":"qa-thread", "user_id":"1"}))], cx);
+        assert_eq!(view.unread.channel("qa-thread").mentions, 0);
+        assert_eq!(view.unread.channel("qa-other-thread").mentions, 1);
+    });
+    cx.update(|window, cx| window.draw(cx).clear());
+    assert!(cx.debug_bounds("sidebar-channel-mention-qa-forum-1-true").is_some());
 }
 
 #[gpui::test]

@@ -18,10 +18,12 @@ impl HomeView {
     }
 
     pub(super) fn sidebar_thread_reads<'a>(&'a self, channel: &str) -> impl Iterator<Item = &'a str> + 'a {
-        self.sidebar_subscribed(channel)
-            .iter()
-            .filter(|thread| self.sidebar_thread_unread(thread))
-            .map(|thread| thread.thread_channel_id.as_str())
+        self.forum_unread.of_forum(channel)
+            .map(|(id, _)| id.as_str())
+            .filter(|id| {
+                let read = self.unread.channel(id);
+                read.unread > 0 || read.mentions > 0
+            })
     }
 
     pub(super) fn sidebar_read_ids(&self, channel: &str) -> Vec<String> {
@@ -34,10 +36,9 @@ impl HomeView {
     }
 
     pub(in crate::server) fn sidebar_mentions(&self, channel: &str) -> u64 {
-        self.sidebar_subscribed(channel)
-            .iter()
-            .fold(self.unread.channel(channel).mentions, |total, thread| {
-                total.saturating_add(self.unread.channel(&thread.thread_channel_id).mentions)
+        self.forum_unread.of_forum(channel)
+            .fold(self.unread.channel(channel).mentions, |total, (thread, _)| {
+                total.saturating_add(self.unread.channel(thread).mentions)
             })
     }
 
@@ -253,7 +254,9 @@ impl HomeView {
             return;
         }
         if self.open_scope().is_none_or(|(_, channel)| channel != *thread) {
+            self.nav.jump_on_open = jump.clone();
             self.open_forum_post(post, cx);
+            self.nav.jump_on_open = None;
         }
         if expanded {
             self.expand_forum_post(cx);

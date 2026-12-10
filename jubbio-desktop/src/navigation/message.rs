@@ -1,5 +1,6 @@
 use crate::{
     app_api::{ApiError, AppApi, Channel, ChannelCategory},
+    forum_unread::Topic,
     home::{Fetch, HomeView},
 };
 use gpui::Context;
@@ -20,7 +21,7 @@ fn find_forum_topic(
     guild: &str,
     forums: &[String],
     thread: &str,
-) -> Result<Option<(String, String)>, ApiError> {
+) -> Result<Option<Topic>, ApiError> {
     let mut failure = None;
     for forum_id in forums {
         let mut before = None;
@@ -39,7 +40,8 @@ fn find_forum_topic(
                     && row.forum_channel_id == *forum_id
                     && !row.post_id.is_empty()
             }) {
-                return Ok(Some((row.forum_channel_id, row.post_id)));
+                return Ok(Some(Topic { guild: row.guild_id, forum: row.forum_channel_id,
+                    post: row.post_id, name: row.name, last_read: row.last_read_message_id }));
             }
             let Some(next) = page
                 .next_cursor
@@ -81,7 +83,7 @@ fn resolve_destination(api: &AppApi, guild: &str, channel: &str) -> Result<Optio
         .map(|row| row.id.clone())
         .collect();
     match find_forum_topic(api, guild, &forums, channel)? {
-        Some((forum, post)) => Ok(Some(Destination::Topic { forum, post })),
+        Some(topic) => Ok(Some(Destination::Topic { forum: topic.forum, post: topic.post })),
         None if known.is_some() && forums.is_empty() => Ok(Some(Destination::Channel {
             forum: false,
             channels: categories,
@@ -91,6 +93,37 @@ fn resolve_destination(api: &AppApi, guild: &str, channel: &str) -> Result<Optio
 }
 
 impl HomeView {
+    /// The mention arrived before the forum event that identifies its thread.
+    pub(crate) fn resolve_forum_mention_topic(&mut self, guild: &str, thread: &str, cx: &mut Context<Self>) {
+        if self.forum_unread.get(thread).is_some() { return; }
+        let active = self.server.as_ref().filter(|_| self.channel_sidebar_guild().as_deref() == Some(guild))
+            .and_then(|state| match &state.channels { Fetch::Ready(categories) => Some(categories.as_slice()), _ => None });
+        let cached = active.is_none().then(|| self.known_channels(guild)).flatten();
+        let Some(categories) = active.or(cached.as_deref()) else { return; };
+        let known = channel_in(categories, thread);
+        if known.is_some_and(|channel| channel.channel_type != "thread") { return; }
+        let parent = known.and_then(|channel| channel.parent_id.as_deref());
+        let forums: Vec<_> = categories.iter().flat_map(|category| &category.channels)
+            .filter(|channel| channel.channel_type == "forum" && parent.is_none_or(|id| id == channel.id))
+            .map(|channel| channel.id.clone()).collect();
+        let lookup = (self.realtime.generation, thread.to_owned());
+        if forums.is_empty() || !self.forum_unread.resolving.insert(lookup.clone()) { return; }
+        let guild = guild.to_owned();
+        let thread = thread.to_owned();
+        self.run_in_background(
+            move |api| find_forum_topic(&api, &guild, &forums, &thread),
+            move |this, result, cx| {
+                this.forum_unread.resolving.remove(&lookup);
+                if let Ok(Some(topic)) = result {
+                    if this.unread.channel(&lookup.1).mentions > 0 && this.forum_unread.get(&lookup.1).is_none() {
+                        this.forum_unread.register(&lookup.1, topic);
+                        cx.notify();
+                    }
+                }
+            }, cx,
+        );
+    }
+
     pub(crate) fn message_destination_error(&mut self, error: Option<&ApiError>, cx: &mut Context<Self>) {
         let key = if error.is_none_or(|error| matches!(error.status, Some(400 | 403 | 404))) {
             "messageJump.notFound"
@@ -131,7 +164,9 @@ impl HomeView {
                 .data()
                 .and_then(|data| data.dms.iter().position(|dm| dm.channel_id == channel))
             {
+                self.nav.jump_on_open = message.clone().map(|message| (channel.clone(), message));
                 self.open_dm_by_user(index, cx);
+                self.nav.jump_on_open = None;
                 self.reveal_destination_message(None, channel, message, cx);
                 return;
             }
@@ -247,7 +282,9 @@ impl HomeView {
                 self.message_destination_error(None, cx);
             }
         } else {
+            self.nav.jump_on_open = message.clone().map(|message| (channel.clone(), message));
             self.open_channel_by_user(channel.clone(), cx);
+            self.nav.jump_on_open = None;
             self.reveal_destination_message(Some(guild), channel, message, cx);
         }
     }

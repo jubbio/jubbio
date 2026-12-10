@@ -21,7 +21,8 @@ fn notification_message(data: &serde_json::Value, mention: bool) -> Option<serde
         .or_else(|| crate::wire::id(&raw["id"]))?;
     raw["id"] = id.into();
     raw["channel_id"] = channel.into();
-    for key in ["guild_id", "guild_name", "channel_name", "author", "created_at"] {
+    for key in ["guild_id", "guild_name", "channel_name", "author", "created_at",
+        "forum_channel_id", "thread_channel_id", "post_id", "post_title"] {
         if let Some(value) = data.get(key).filter(|value| !value.is_null()) {
             raw[key] = value.clone();
         }
@@ -413,6 +414,13 @@ impl HomeView {
         }
         let channel = &message.channel_id;
         let guild = crate::wire::id(&raw["guild_id"]).filter(|guild| !guild.is_empty() && guild != "0");
+        if crate::wire::id(&raw["post_id"]).is_some() {
+            if let Some((thread, topic)) = crate::forum_unread::topic_of_event(raw)
+                .filter(|(thread, _)| thread == channel)
+            {
+                self.forum_unread.register(&thread, topic);
+            }
+        }
         let mention = crate::unread::mentions_me(raw, me);
         let viewing = self.viewing_message_channel(channel);
         let guild_settings = guild.as_deref().and_then(|guild| self.stores.guild_notifications.get(guild));
@@ -452,6 +460,11 @@ impl HomeView {
             // Upgrade the inbox entry without incrementing its unread count again.
             if let Some(row) = self.inbox.rows.iter_mut().find(|row| row.message.as_deref() == Some(message.id.as_str())) {
                 row.kind = "mention";
+            }
+        }
+        if mention && (add_unread || add_mention) {
+            if let Some(guild) = guild.as_deref() {
+                self.resolve_forum_mention_topic(guild, channel, cx);
             }
         }
         if notify {
@@ -1622,6 +1635,18 @@ pub(crate) fn parse_realtime_message(raw: &serde_json::Value) -> Option<Message>
         }
     }?;
 
+    // Gateway events carry the id flat as `message_id`; without it every event of one message
+    // would look like a different, anonymous message (double unread counts, no popup preview).
+    if message.id.is_empty() {
+        if let Some(id) = crate::wire::id(&raw["message_id"]) {
+            message.id = id;
+        }
+    }
+    if message.channel_id.is_empty() {
+        if let Some(channel) = crate::wire::id(&raw["channel_id"]) {
+            message.channel_id = channel;
+        }
+    }
     if let Some(mentions) = crate::chat::message_policy::message_mentions(raw, &message.mentions) {
         message.mentions = mentions;
     }
@@ -1912,6 +1937,13 @@ mod realtime_message_tests {
         assert_eq!(preview.content, "");
         let author = preview.author.unwrap();
         assert_eq!((author.id, author.display_name.as_deref()), (12, Some("veli")));
+    }
+
+    #[test]
+    fn a_flat_message_id_becomes_the_message_id() {
+        let raw = serde_json::json!({"message_id": 5.0, "channel_id": "3", "content": "hi", "user_id": "9"});
+        let message = parse_realtime_message(&raw).unwrap();
+        assert_eq!((message.id.as_str(), message.channel_id.as_str()), ("5", "3"));
     }
 
     #[test]
