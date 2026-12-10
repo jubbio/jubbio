@@ -1,5 +1,5 @@
 // Builds `../video-player.html` (one file, script and styles inline) from `entry.jsx` with the
-// repository's own esbuild, React and @videojs/react:  node tools/video-player/build.mjs
+// repository's own esbuild, React and @videojs/react:  node tools/video-player/build.mjs (from the application folder)
 import { build } from 'esbuild'
 import { readFileSync, writeFileSync, rmSync, mkdirSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'

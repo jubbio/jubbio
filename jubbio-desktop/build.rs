@@ -7,7 +7,7 @@ fn main() {
     let shipped = root.join("shared");
     let source = if shipped.is_dir() { shipped } else { root.join("../src") };
     assert!(source.join("i18n/locales").is_dir() && source.join("data/legal").is_dir(),
-        "missing shared resources: jubbio-desktop/shared (i18n/locales and data/legal)");
+        "missing shared resources: shared/ (or ../src in the monorepo) must hold i18n/locales and data/legal");
     println!("cargo:rustc-env=JUBBIO_SHARED_SRC={}", source.display());
     println!("cargo:rerun-if-changed={}", source.join("i18n/locales").display());
     println!("cargo:rerun-if-changed={}", source.join("data/legal").display());
