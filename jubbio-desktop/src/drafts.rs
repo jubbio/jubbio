@@ -3,6 +3,7 @@ use gpui::{Context, Task};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
@@ -11,7 +12,7 @@ pub(crate) struct ForumDraft {
     pub content: String,
 }
 
-#[derive(Default, Deserialize, Serialize)]
+#[derive(Clone, Default, Deserialize, Serialize)]
 #[serde(default)]
 struct DraftData {
     messages: HashMap<String, String>,
@@ -22,8 +23,34 @@ struct DraftData {
 pub(crate) struct Drafts {
     path: Option<PathBuf>,
     data: DraftData,
-    dirty: bool,
+    revision: u64,
+    saved_revision: u64,
+    // Serializes disk writes with the final save on sign-out or exit.
+    write_revision: Arc<Mutex<u64>>,
     save_task: Option<Task<()>>,
+}
+
+struct DraftWrite {
+    path: PathBuf,
+    data: DraftData,
+    revision: u64,
+    write_revision: Arc<Mutex<u64>>,
+}
+
+impl DraftWrite {
+    fn persist(self) -> bool {
+        let mut latest = self.write_revision.lock().unwrap_or_else(|error| error.into_inner());
+        if *latest > self.revision {
+            return true;
+        }
+        // A failed save can retry this revision, while older snapshots stay superseded.
+        *latest = self.revision;
+        if crate::store::write_local_json(&self.path, &self.data).is_err() {
+            crate::diagnostics::record("Could not save local drafts");
+            return false;
+        }
+        true
+    }
 }
 
 impl Drafts {
@@ -53,7 +80,7 @@ impl Drafts {
         } else {
             false
         };
-        self.dirty |= changed;
+        if changed { self.revision += 1; }
     }
 
     pub fn forum_post(&self, channel: &str) -> Option<&ForumDraft> {
@@ -69,32 +96,53 @@ impl Drafts {
         } else {
             self.data.forum_posts.remove(channel);
         }
-        self.dirty = true;
+        self.revision += 1;
+    }
+
+    fn pending_write(&self) -> Option<DraftWrite> {
+        if self.revision == self.saved_revision { return None; }
+        Some(DraftWrite {
+            path: self.path.clone()?,
+            data: self.data.clone(),
+            revision: self.revision,
+            write_revision: self.write_revision.clone(),
+        })
     }
 
     pub fn flush(&mut self) {
         self.save_task = None;
-        if !self.dirty {
-            return;
+        if self.pending_write().is_none_or(DraftWrite::persist) {
+            self.saved_revision = self.revision;
         }
-        if let Some(path) = &self.path {
-            if crate::store::write_local_json(path, &self.data).is_err() {
-                crate::diagnostics::record("Could not save local drafts");
-                return;
-            }
-        }
-        self.dirty = false;
     }
 }
 
 impl HomeView {
     pub(crate) fn queue_draft_save(&mut self, cx: &mut Context<Self>) {
-        if !self.drafts.dirty || self.drafts.save_task.is_some() {
+        if self.drafts.path.is_none() || self.drafts.revision == self.drafts.saved_revision || self.drafts.save_task.is_some() {
             return;
         }
         self.drafts.save_task = Some(cx.spawn(async move |this, cx| {
             cx.background_executor().timer(Duration::from_millis(400)).await;
-            let _ = this.update(cx, |this, _| this.drafts.flush());
+            let Ok(Some(write)) = this.update(cx, |this, _| this.drafts.pending_write()) else { return };
+            let revision = write.revision;
+            #[cfg(test)]
+            let worker = cx.background_executor().clone();
+            let saved = cx.background_executor().spawn(async move {
+                #[cfg(test)]
+                assert!(!worker.is_main_thread());
+                write.persist()
+            }).await;
+            let _ = this.update(cx, |this, cx| {
+                this.drafts.save_task = None;
+                if saved {
+                    this.drafts.saved_revision = revision;
+                }
+                // A keystroke may have changed the draft while the write was in flight.
+                if this.drafts.revision != revision {
+                    this.queue_draft_save(cx);
+                }
+            });
         }));
     }
 
@@ -121,6 +169,47 @@ impl HomeView {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use gpui::AppContext as _;
+
+    #[gpui::test]
+    fn typing_queues_one_background_draft_save(cx: &mut gpui::TestAppContext) {
+        let dir = std::env::temp_dir().join(format!("jubbio-drafts-worker-{:032x}", rand::random::<u128>()));
+        let path = dir.join("drafts.json");
+        let view = cx.new(|cx| {
+            let mut view = HomeView::create(cx, false);
+            view.drafts = Drafts::load(Some(path.clone()));
+            view
+        });
+        view.update(cx, |view, cx| {
+            for text in ["Mer", "Merha", "Merhaba"] {
+                view.set_message_draft("thread", text, cx);
+            }
+        });
+        cx.run_until_parked();
+        assert!(!path.exists());
+        cx.executor().advance_clock(Duration::from_millis(400));
+        cx.run_until_parked();
+        assert_eq!(Drafts::load(Some(path.clone())).message("thread"), "Merhaba");
+
+        std::fs::remove_file(path).unwrap();
+        std::fs::remove_dir(dir).unwrap();
+    }
+
+    #[test]
+    fn a_queued_save_cannot_overwrite_the_final_draft() {
+        let dir = std::env::temp_dir().join(format!("jubbio-drafts-order-{:032x}", rand::random::<u128>()));
+        let path = dir.join("drafts.json");
+        let mut drafts = Drafts::load(Some(path.clone()));
+        drafts.set_message("thread", "İlk sürüm");
+        let queued = drafts.pending_write().unwrap();
+        drafts.set_message("thread", "Son sürüm");
+        drafts.flush();
+        assert!(queued.persist());
+        assert_eq!(Drafts::load(Some(path.clone())).message("thread"), "Son sürüm");
+
+        std::fs::remove_file(path).unwrap();
+        std::fs::remove_dir(dir).unwrap();
+    }
 
     #[test]
     fn reopens_message_and_forum_drafts_for_their_own_account_only() {

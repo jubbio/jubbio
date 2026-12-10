@@ -1,6 +1,9 @@
 use crate::{home::{Fetch, HomeView}, i18n::tr, theme::{alpha, tw, Theme}, ui::icon};
+use crate::rest::components::app::message::text_editor_utils::{
+    types::MentionableUser, use_mention_autocomplete::list_mentionables,
+};
 use gpui::{div, point, prelude::*, px, AnyElement, Context, FontWeight, ScrollHandle, SharedString, Window};
-use std::{cell::Cell, ops::Range};
+use std::{cell::Cell, collections::HashSet, ops::Range, time::Duration};
 
 #[derive(Default)]
 pub(super) struct State {
@@ -9,6 +12,15 @@ pub(super) struct State {
     /// The list scrolls to the selected row after the keyboard moved it.
     scroll: ScrollHandle,
     scroll_to: Cell<bool>,
+    member_search: Option<MemberSearch>,
+}
+
+struct MemberSearch {
+    guild: String,
+    query: String,
+    generation: u64,
+    users: Option<Vec<MentionableUser>>,
+    _task: gpui::Task<()>,
 }
 
 /// One suggestion (React `MentionItem` / `EmojiResult` / `SlashCommand`): what the row shows and what is inserted.
@@ -63,7 +75,7 @@ struct Suggestions {
     range: Range<usize>,
     entries: Vec<Completion>,
     empty: &'static str,
-    loading: bool,
+    loading_label: Option<&'static str>,
     query: String,
 }
 
@@ -81,6 +93,18 @@ fn trigger(text: &str, caret: usize) -> Option<(Range<usize>, char, &str)> {
     Some((start..end, kind, query))
 }
 
+fn mention_match_rank(name: &str, username: &str, query: &str) -> u8 {
+    let name = name.to_lowercase();
+    let username = username.to_lowercase();
+    if name == query || username == query {
+        0
+    } else if name.starts_with(query) || username.starts_with(query) {
+        1
+    } else {
+        2
+    }
+}
+
 /// React's channel type icons in the mention list.
 fn channel_icon(channel_type: &str) -> &'static str {
     match channel_type {
@@ -94,7 +118,7 @@ fn channel_icon(channel_type: &str) -> &'static str {
 
 #[cfg(test)]
 mod tests {
-    use super::trigger;
+    use super::{mention_match_rank, trigger};
 
     #[test]
     fn completion_keeps_text_after_the_active_token() {
@@ -111,6 +135,36 @@ mod tests {
         assert!(trigger("a /ping", 7).is_none());
         assert!(trigger(":smile:", 7).is_none());
     }
+
+    #[test]
+    fn user_mention_prefixes_rank_above_substring_matches() {
+        assert_eq!(mention_match_rank("Yu Narukami", "narukami", "yu"), 1);
+        assert_eq!(mention_match_rank("Narukami", "yu", "yu"), 0);
+        assert_eq!(mention_match_rank("ValentinoLovers", "ryuyilmaz5144", "yu"), 2);
+    }
+
+    #[gpui::test]
+    fn clicking_an_author_keeps_their_name_even_without_a_cached_member(cx: &mut gpui::TestAppContext) {
+        use crate::home::HomeView;
+
+        cx.update(|cx| {
+            jubbio_ui::init(cx);
+            crate::input::bind_keys(cx);
+        });
+        let (view, cx) = cx.add_window_view(|_, cx| {
+            let mut view = HomeView::create(cx, false);
+            view.bench_start("chat-history".into(), cx);
+            view.bench = None;
+            view
+        });
+        cx.update(|window, cx| view.update(cx, |view, cx| {
+            assert!(view.mention_user_name(35174, false).is_none());
+            view.insert_composer_mention(35174, "senpai", window, cx);
+            let text = view.composer.read(cx).text();
+            assert_eq!(text, "<@35174> ");
+            assert_eq!(view.composer_mention_labels(text).get("<@35174>").map(String::as_str), Some("@senpai"));
+        }));
+    }
 }
 
 impl HomeView {
@@ -118,16 +172,62 @@ impl HomeView {
         self.message_ui.autocomplete = State::default();
     }
 
-    fn composer_suggestions(&self, cx: &Context<Self>) -> Option<Suggestions> {
-        let (guild, _) = self.open_scope()?;
+    fn active_composer_completion<'a>(&'a self, cx: &'a Context<Self>) -> Option<(Range<usize>, char, &'a str)> {
         let input = self.composer.read(cx);
         let text = input.text();
         let caret = input.cursor_offset();
         if self.message_ui.autocomplete.dismissed.as_ref().is_some_and(|(old, at)| old == text && *at == caret) {
             return None;
         }
-        let (range, kind, query) = trigger(text, caret)?;
-        let query = query.to_lowercase();
+        trigger(text, caret)
+    }
+
+    fn refresh_composer_member_search(&mut self, cx: &mut Context<Self>) {
+        let Some((_, '@', query)) = self.active_composer_completion(cx).filter(|(_, _, query)| !query.is_empty()) else {
+            self.message_ui.autocomplete.member_search = None;
+            return;
+        };
+        let Some((Some(guild), _)) = self.open_scope() else {
+            self.message_ui.autocomplete.member_search = None;
+            return;
+        };
+        let generation = self.realtime.generation;
+        if self.message_ui.autocomplete.member_search.as_ref().is_some_and(|search| {
+            search.guild == guild && search.query == query && search.generation == generation
+        }) {
+            return;
+        }
+        let Some(session) = self.data().map(|data| data.session.clone()) else { return };
+        let query = query.to_owned();
+        let request_guild = guild.clone();
+        let request_query = query.clone();
+        let task = cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(Duration::from_millis(180)).await;
+            let users = cx.background_spawn(async move {
+                crate::app_api::AppApi::for_session(session, 0)
+                    .and_then(|api| list_mentionables(&api, &request_guild, &request_query))
+                    .map(|response| response.users)
+                    .unwrap_or_default()
+            }).await;
+            let _ = this.update(cx, |this, cx| {
+                if this.realtime.generation != generation { return; }
+                let state = &mut this.message_ui.autocomplete;
+                if let Some(search) = state.member_search.as_mut() {
+                    search.users = Some(users);
+                    state.selected = 0;
+                    cx.notify();
+                }
+            });
+        });
+        let state = &mut self.message_ui.autocomplete;
+        state.selected = 0;
+        state.member_search = Some(MemberSearch { guild, query, generation, users: None, _task: task });
+    }
+
+    fn composer_suggestions(&self, cx: &Context<Self>) -> Option<Suggestions> {
+        let (range, kind, raw_query) = self.active_composer_completion(cx)?;
+        let (guild, _) = self.open_scope()?;
+        let query = raw_query.to_lowercase();
         if kind == '/' {
             let (loading, commands) = self.composer_commands(&query)?;
             let entries = commands.into_iter().map(|command| {
@@ -140,29 +240,42 @@ impl HomeView {
                 }
             }).collect();
             return Some(Suggestions {
-                range, entries, loading, query,
+                range, entries, loading_label: loading.then(|| tr("chat.loadingCommands")), query,
                 empty: tr("chat.noCommandsFound"),
             });
         }
-        let mut entries: Vec<Completion> = Vec::new();
+        let user = |id: i64, name: &str, username: &str, avatar: Option<String>| Completion {
+            text: name.to_owned(),
+            search: username.to_owned(),
+            insert: format!("<@{id}>"),
+            group: Group::Users,
+            avatar,
+            detail: (!username.is_empty()).then(|| format!("@{username}")),
+            ..Default::default()
+        };
+        let member_search = self.message_ui.autocomplete.member_search.as_ref().filter(|search| {
+            kind == '@' && guild.as_ref() == Some(&search.guild) && search.query == raw_query
+                && search.generation == self.realtime.generation
+        });
+        let mut entries: Vec<Completion> = member_search
+            .and_then(|search| search.users.as_ref())
+            .into_iter().flatten()
+            .filter_map(|member| {
+                let username = member.username.as_deref().unwrap_or_default();
+                let name = member.display_name.as_deref().filter(|name| !name.is_empty()).unwrap_or(username);
+                (member.id > 0 && !name.is_empty()).then(|| user(member.id, name, username, member.avatar_url.clone()))
+            })
+            .collect();
+        let mut seen: HashSet<_> = entries.iter().map(|entry| entry.insert.clone()).collect();
         let mut add = |entry: Completion| {
             if !entry.text.is_empty() && (entry.text.to_lowercase().contains(&query) || entry.search.to_lowercase().contains(&query))
-                && (entry.insert.is_empty() || !entries.iter().any(|row| row.insert == entry.insert))
+                && (entry.insert.is_empty() || seen.insert(entry.insert.clone()))
             {
                 entries.push(entry);
             }
         };
         let empty = match kind {
             '@' => {
-                let user = |id: i64, name: &str, username: &str, avatar: Option<String>| Completion {
-                    text: name.to_owned(),
-                    search: username.to_owned(),
-                    insert: format!("<@{id}>"),
-                    group: Group::Users,
-                    avatar,
-                    detail: Some(format!("@{username}")),
-                    ..Default::default()
-                };
                 if let Some(Fetch::Ready(members)) = self.server.as_ref().map(|state| &state.members) {
                     for line in members {
                         if let crate::server::Line::Member(member) = line {
@@ -259,9 +372,17 @@ impl HomeView {
             _ => return None,
         };
         // locked emojis have no insert text, so the de-duplication above must not merge them
-        entries.sort_by(|a, b| (a.group, a.text.to_lowercase()).cmp(&(b.group, b.text.to_lowercase())));
+        entries.sort_by_cached_key(|entry| {
+            let rank = if kind == '@' && entry.group == Group::Users && !query.is_empty() {
+                mention_match_rank(&entry.text, &entry.search, &query)
+            } else {
+                0
+            };
+            (entry.group, rank, entry.text.to_lowercase())
+        });
         entries.truncate(12);
-        Some(Suggestions { range, entries, empty, loading: false, query })
+        let loading_label = member_search.is_some_and(|search| search.users.is_none()).then(|| tr("chat.loadingSuggestions"));
+        Some(Suggestions { range, entries, empty, loading_label, query })
     }
 
     fn choose_composer_completion(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
@@ -277,6 +398,9 @@ impl HomeView {
             return;
         }
         let insert = format!("{} ", choice.insert);
+        if choice.group == Group::Users {
+            self.remember_composer_mention_name(&choice.insert, &choice.text);
+        }
         if choice.insert == "@here" { self.message_ui.composer_mention_here = true; }
         self.composer.update(cx, |input, cx| input.replace_completion(suggestions.range, &insert, cx));
         self.composer.read(cx).focus(window);
@@ -294,18 +418,30 @@ impl HomeView {
     }
 
     /// React `insertMention` (the message author name was clicked): `<@id> ` at the caret, composer focused.
-    pub(crate) fn insert_composer_mention(&mut self, user_id: i64, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn insert_composer_mention(&mut self, user_id: i64, name: &str, window: &mut Window, cx: &mut Context<Self>) {
         if self.composer_is_restricted() || self.message_ui.read_only || self.open_scope().is_none() { return; }
-        self.composer.update(cx, |input, cx| input.insert_text(&format!("<@{user_id}> "), cx));
+        let token = format!("<@{user_id}>");
+        self.remember_composer_mention_name(&token, name);
+        self.composer.update(cx, |input, cx| input.insert_text(&format!("{token} "), cx));
         self.composer.read(cx).focus(window);
         cx.notify();
+    }
+
+    fn remember_composer_mention_name(&mut self, token: &str, name: &str) {
+        if name.is_empty() { return; }
+        if let Some((guild, channel)) = self.open_scope() {
+            self.message_ui.composer_mention_names.entry(guild.unwrap_or(channel)).or_default()
+                .insert(token.to_owned(), name.to_owned());
+        }
     }
 
     /// Up / Down / Enter / Tab / Escape while the suggestion list is open. Called from the window's keystroke
     /// interceptor: key bindings run before key listeners, so only an interceptor sees Enter before the
     /// input's own Enter action sends the message. Returns whether the key was used.
     pub(crate) fn composer_autocomplete_key(&mut self, keystroke: &gpui::Keystroke, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        if !gpui::Focusable::focus_handle(self.composer.read(cx), cx).is_focused(window) {
+        if !matches!(keystroke.key.as_str(), "up" | "down" | "enter" | "tab" | "escape")
+            || !gpui::Focusable::focus_handle(self.composer.read(cx), cx).is_focused(window)
+        {
             return false;
         }
         let Some(suggestions) = self.composer_suggestions(cx) else { return false };
@@ -328,7 +464,8 @@ impl HomeView {
         true
     }
 
-    pub(super) fn composer_autocomplete_layer(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+    pub(super) fn composer_autocomplete_layer(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        self.refresh_composer_member_search(cx);
         let suggestions = self.composer_suggestions(cx)?;
         let state = &self.message_ui.autocomplete;
         let selected = state.selected.min(suggestions.entries.len().saturating_sub(1));
@@ -346,11 +483,11 @@ impl HomeView {
         };
 
         if suggestions.entries.is_empty() {
-            let body = if suggestions.loading {
+            let body = if let Some(label) = suggestions.loading_label {
                 div().flex().flex_col().items_center().gap(px(8.0)).px(px(16.0)).py(px(20.0))
                     .text_size(px(14.0)).text_color(Theme::text_muted())
                     .child(crate::ui::spinner("composer-completion-spinner", 16.0, Theme::text_muted()))
-                    .child(tr("chat.loadingCommands"))
+                    .child(label)
             } else {
                 div().flex().flex_col().items_center().justify_center().gap(px(8.0)).py(px(24.0))
                     .text_size(px(14.0)).text_color(Theme::text_muted())
@@ -485,8 +622,7 @@ impl HomeView {
             state.scroll.scroll_to_item(selected_child);
         }
         Some(
-            div().absolute().bottom(gpui::relative(1.0)).left_0().right_0().mb(px(8.0))
-                .overflow_hidden().rounded(px(8.0)).border_1().border_color(Theme::border_default())
+            div().overflow_hidden().rounded(px(8.0)).border_1().border_color(Theme::border_default())
                 .bg(Theme::surface_raised())
                 .shadow(vec![gpui::BoxShadow {
                     color: alpha(tw::black(), 0.5).into(),
@@ -509,7 +645,11 @@ impl HomeView {
     pub(super) fn composer_mention_labels(&self, text: &str) -> std::collections::HashMap<String, String> {
         let mut labels = std::collections::HashMap::new();
         if !text.contains("<@") && !text.contains("<#") { return labels; }
-        let guild = self.open_scope().and_then(|(guild, _)| guild);
+        let scope = self.open_scope();
+        let guild = scope.as_ref().and_then(|(guild, _)| guild.as_deref());
+        let names = scope.as_ref().and_then(|(guild, channel)| {
+            self.message_ui.composer_mention_names.get(guild.as_ref().unwrap_or(channel))
+        });
         for (at, _) in text.match_indices('<') {
             let rest = &text[at..];
             let (kind, skip) = if rest.starts_with("<@&") { ('&', 3) } else if rest.starts_with("<@") { ('@', 2) } else if rest.starts_with("<#") { ('#', 2) } else { continue };
@@ -518,13 +658,15 @@ impl HomeView {
             let token = &rest[..skip + digits + 1];
             let id = &rest[skip..skip + digits];
             let label = match kind {
-                '@' => id.parse::<i64>().ok().and_then(|id| self.mention_user_name(id, false)).map(|name| format!("@{name}")),
-                '&' => guild.as_deref()
+                '@' => names.and_then(|names| names.get(token)).cloned()
+                    .or_else(|| id.parse::<i64>().ok().and_then(|id| self.mention_user_name(id, false)))
+                    .map(|name| format!("@{name}")),
+                '&' => guild
                     .and_then(|guild| self.stores.guild_roles.get(guild))
                     .and_then(|roles| roles.get(id))
                     .and_then(|role| role["name"].as_str())
                     .map(|name| format!("@{name}")),
-                _ => guild.as_deref()
+                _ => guild
                     .and_then(|guild| self.known_channels(guild))
                     .and_then(|groups| groups.into_iter().flat_map(|group| group.channels).find(|channel| channel.id == id))
                     .map(|channel| format!("#{}", channel.name)),

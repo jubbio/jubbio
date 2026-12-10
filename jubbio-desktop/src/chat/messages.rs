@@ -144,6 +144,22 @@ impl ChatRows {
         self.items.len()
     }
 
+    /// Identity of a row for diffing consecutive layouts (not its look: a changed `grouped` flag
+    /// keeps the key, the visible rows are re-measured on every paint anyway).
+    fn item_key(&self, item: &ChatItem) -> u64 {
+        use std::hash::{Hash, Hasher};
+        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        match item {
+            ChatItem::Welcome => 0u8.hash(&mut hasher),
+            ChatItem::DateSeparator { date } => { 1u8.hash(&mut hasher); date.hash(&mut hasher) }
+            ChatItem::NewMessages { .. } => 2u8.hash(&mut hasher),
+            ChatItem::System(_) => { 3u8.hash(&mut hasher); self.message_id(item).hash(&mut hasher) }
+            ChatItem::Message { .. } => { 4u8.hash(&mut hasher); self.message_id(item).hash(&mut hasher) }
+            ChatItem::Pending { .. } => { 5u8.hash(&mut hasher); self.message_id(item).hash(&mut hasher) }
+        }
+        hasher.finish()
+    }
+
     fn message_id<'a>(&'a self, item: &'a ChatItem) -> Option<&'a str> {
         match item {
             ChatItem::Pending { draft, .. } => Some(&draft.message.id),
@@ -2383,7 +2399,11 @@ impl HomeView {
         let base = text::Style { size: 13.0, flat_headers: true, ..text::Style::body() };
         let words = text::render_with(self, cx, &format!("notification:{}", message.id), shown, &mentions, base);
         div().flex().flex_col().min_w_0().w_full().text_size(px(13.0)).line_height(px(18.0))
-            .when(!words.is_empty(), |body| body.child(div().w_full().flex().flex_wrap().items_center().children(words)))
+            .when(!words.is_empty(), |body| body.child(
+                div().w_full().flex().flex_wrap().items_center()
+                    .debug_selector({ let id = message.id.clone(); move || format!("notification-text-{id}") })
+                    .children(words),
+            ))
             .when(!labels.is_empty(), |body| body.child(div().text_color(Theme::text_tertiary()).child(labels)))
             .into_any_element()
     }
@@ -2391,6 +2411,13 @@ impl HomeView {
     /// Everything under the author line: the text, attachments, embeds, poll, components, expiry notice and the
     /// reactions. The chat rows and the inbox previews (React `MessageItemLite` `contentOnly`) share it.
     pub(crate) fn message_body(&mut self, message: &Message, cx: &mut Context<Self>) -> gpui::Div {
+        self.message_body_parts(message, false, cx).0
+    }
+
+    /// [`Self::message_body`], with the reaction chips handed back separately when `split_reactions` is set (the compact
+    /// layout draws them as their own row under the message).
+    pub(crate) fn message_body_parts(&mut self, message: &Message, split_reactions: bool, cx: &mut Context<Self>) -> (gpui::Div, Option<gpui::Div>) {
+        let mut reaction_row = None;
         // Keep natural vertical height inside column layouts; grouped/compact rows apply `flex_1`
         // only when laying out horizontally.
         let mut body = div().flex().flex_col().min_w(px(0.0)).flex_none()
@@ -2448,15 +2475,19 @@ impl HomeView {
         } else {
             let mentions: Mentions = text::mentions_of(&message.mentions);
             // Edited text uses inline spans so the marker can follow the last word on a wrapped line.
-            let words = if edited.is_some() {
+            // `render` has a one-element fast path for plain text (a full-width block that cannot share a line with the
+            // compact name): with a lead name the text is flowed word by word like an edited one
+            let words = if edited.is_some() || self.message_ui.compact_lead.is_some() {
                 text::render_with(self, cx, &message.id, &message.content, &mentions, text::Style::body())
             } else {
                 text::render(self, cx, &message.id, &message.content, &mentions)
             };
             if !words.is_empty() || edited.is_some() {
+                let lead = self.message_ui.compact_lead.take();
                 body = body.child(
                     div().w_full().flex().flex_wrap().items_center().line_height(px(22.0))
                         .when(has_attachments, |text| text.mt(px(4.0)))
+                        .children(lead.map(|name| div().flex_none().mr(px(6.0)).child(name)))
                         .children(words)
                         .children(edited.map(|label| label.ml(px(8.0)).flex_none().whitespace_nowrap())),
                 );
@@ -2577,9 +2608,13 @@ impl HomeView {
                         }))),
                 );
             }
-            body = body.child(chips);
+            if split_reactions {
+                reaction_row = Some(chips);
+            } else {
+                body = body.child(chips);
+            }
         }
-        body
+        (body, reaction_row)
     }
 
     // ==================== MESSAGE ROW (with hover actions) ====================
@@ -2736,7 +2771,44 @@ impl HomeView {
         if message.deferred || Self::message_ephemeral(message) {
             return self.interaction_card(message, &display, cx);
         }
-        let mut body = self.message_body(message, cx);
+        let compact = self.data().is_some_and(|data| data.me.settings.pointer("/appearance/messageDensity").and_then(|value| value.as_str()) == Some("compact"));
+        // Compact layout: the name is the first inline item of the text, so a wrapped line starts at the left edge under it
+        // (the web's `<span>name:</span> text`). Rows with attachments, embeds, a poll... keep the name beside the block.
+        let compact_block = compact && (pending_files.is_some() || !message.attachments.is_empty() || message.forwarded_from.is_some()
+            || message.embeds.as_array().is_some_and(|embeds| !embeds.is_empty())
+            || message.components.as_ref().is_some_and(|nodes| !nodes.is_empty())
+            || message.poll.as_ref().is_some_and(|poll| !poll.is_null()));
+        let compact_name: Option<AnyElement> = if compact {
+        let mention_name = display.clone();
+        let name = div().id(SharedString::from(format!("compact-name-{}", message.id)))
+            .flex().items_start().gap(px(4.0))
+            .text_size(px(15.0)).line_height(px(22.0)).font(crate::theme::inter(FontWeight::MEDIUM))
+            .text_color(author_color(author.color).map(Into::into).unwrap_or(Theme::text_primary()))
+            .when(author_clickable, |name| name.cursor_pointer().hover(|style| style.underline()))
+            // the member's name style (font, effects) as in the cozy layout, then the colon
+            .child(div().flex().items_start()
+                .child(crate::name_style::name(Some(author_id).filter(|id| *id > 0 && message.webhook_id.is_none()), display.clone()))
+                .child(":"))
+            .when(message.webhook_id.is_some(), |name| name.child(Self::message_badge(
+                "HOOK", tw::purple_400(), alpha(tw::purple_500(), 0.15),
+            )))
+            .on_click(cx.listener(move |this, _: &gpui::ClickEvent, window, cx| {
+                // React: the name inserts a mention into the composer (the avatar opens the profile)
+                if author_clickable {
+                    cx.stop_propagation();
+                    this.insert_composer_mention(author_id, &mention_name, window, cx);
+                }
+            }))
+            ;
+            Some(name.into_any_element())
+        } else { None };
+        let mut name_beside = None;
+        if let Some(name) = compact_name {
+            if compact_block { name_beside = Some(name); } else { self.message_ui.compact_lead = Some(name); }
+        }
+        let (mut body, reaction_row) = self.message_body_parts(message, compact, cx);
+        // not taken by the text (an invite card, a GIF, no text at all): the name stays beside the body
+        if name_beside.is_none() { name_beside = self.message_ui.compact_lead.take(); }
         if let Some(files) = pending_files {
             body = body.children(files.iter().map(|name| {
                 div().mt(px(4.0)).flex().items_center().gap(px(6.0)).text_size(px(13.0))
@@ -2783,7 +2855,9 @@ impl HomeView {
                     .child(
                         // ml-[21px] mr-1 mt-2 w-[33px] h-[13px] border-l-2 border-t-2 rounded-tl-lg.
                         div()
-                            .ml(px(if compact { 32.0 } else { 21.0 }))
+                            // compact: the 16px avatar + 4px gap end where the message's name column starts (48px), so the
+                            // replied-to name lines up with the author names below
+                            .ml(px(if compact { 12.0 } else { 21.0 }))
                             .mr(px(4.0))
                             .mt(px(8.0))
                             .w(px(if compact { 12.0 } else { 33.0 }))
@@ -2799,34 +2873,22 @@ impl HomeView {
         });
 
         let row = if compact {
-            let name = div().id(SharedString::from(format!("compact-name-{}", message.id)))
-                .flex().items_center().gap(px(4.0))
-                .text_size(px(15.0)).font(crate::theme::inter(FontWeight::MEDIUM))
-                .text_color(author_color(author.color).map(Into::into).unwrap_or(Theme::text_primary()))
-                .when(author_clickable, |name| name.cursor_pointer().hover(|style| style.underline()))
-                .child(SharedString::from(format!("{display}:")))
-                .when(message.webhook_id.is_some(), |name| name.child(Self::message_badge(
-                    "HOOK", tw::purple_400(), alpha(tw::purple_500(), 0.15),
-                )))
-                .on_click(cx.listener(move |this, _: &gpui::ClickEvent, window, cx| {
-                    // React: the name inserts a mention into the composer (the avatar opens the profile)
-                    if author_clickable {
-                        cx.stop_propagation();
-                        this.insert_composer_mention(author_id, window, cx);
-                    }
-                }));
-            let block = pending_files.is_some() || !message.attachments.is_empty() || message.forwarded_from.is_some()
-                || message.embeds.as_array().is_some_and(|embeds| !embeds.is_empty())
-                || message.components.as_ref().is_some_and(|nodes| !nodes.is_empty())
-                || message.poll.as_ref().is_some_and(|poll| !poll.is_null());
-            div().id(ElementId::Name(msg_key.clone().into())).group("").relative().w_full().px(px(16.0)).py(px(2.0))
+            let block = compact_block;
+            // One 22px line height for the time, the name and the text, and equal padding above and below: the row's
+            // content sits exactly in the middle, and the name stays on the first line however long the message is.
+            div().id(ElementId::Name(msg_key.clone().into())).group("").relative().w_full().px(px(16.0)).py(px(4.0))
                 .flex().flex_col()
                 .children(reply_row)
                 .child(div().w_full().flex().items_start().gap(px(8.0))
-                    .child(div().w(px(40.0)).flex_none().pt(px(3.0)).mt(px(4.0)).text_right().text_size(px(12.0)).text_color(Theme::text_muted())
+                    .child(div().w(px(40.0)).flex_none().text_right().text_size(px(12.0)).line_height(px(22.0)).text_color(Theme::text_muted())
                         .child(SharedString::from(short_time(&message.created_at))))
-                    .child(div().flex_1().min_w_0().flex().when(block, |content| content.flex_col()).gap(px(8.0)).child(name)
-                        .child(body.when(!block, |body| body.flex_1()))))
+                    .child(match name_beside {
+                        None => div().flex_1().min_w_0().child(body),
+                        Some(name) => div().flex_1().min_w_0().flex().items_start().when(block, |content| content.flex_col()).gap(px(8.0)).child(name)
+                            .child(body.when(!block, |body| body.flex_1())),
+                    }))
+                // the reactions are a row of their own under the message, in line with its text
+                .children(reaction_row.map(|chips| div().w_full().pl(px(48.0)).child(chips.mt(px(4.0)))))
                 .child(hover_toolbar)
         } else if grouped {
             // Same author within ten minutes: show the clock on hover, aligned with the text.
@@ -2869,12 +2931,13 @@ impl HomeView {
                 .text_color(name_color)
                 .child(crate::name_style::name(Some(author_id).filter(|id| *id > 0 && message.webhook_id.is_none()), display.clone()));
             let name_el: AnyElement = if author_clickable {
+                let mention_name = display.clone();
                 name_base
                     .id(ElementId::Name(format!("{msg_key}-name").into()))
                     .cursor_pointer()
                     .hover(|s| s.underline())
                     .on_click(cx.listener(move |this, _: &gpui::ClickEvent, window, cx| {
-                        this.insert_composer_mention(author_id, window, cx);
+                        this.insert_composer_mention(author_id, &mention_name, window, cx);
                     }))
                     .into_any_element()
             } else {
@@ -3003,6 +3066,10 @@ impl HomeView {
             }))
             .when(hovered, |row| row.bg(if mention_highlight { alpha(Theme::accent_subtle(), 0.8) } else { Theme::interactive_hover() }))
             .hover(move|style|style.bg(if mention_highlight{alpha(Theme::accent_subtle(),0.8)}else{Theme::interactive_hover()}))
+            // every row reserves the 2px left border (transparent unless highlighted), so a reply / mention / pinned
+            // row's text starts at the same x as its neighbours'
+            .border_l_2()
+            .border_color(gpui::transparent_black())
             .when(message.is_pinned && !answer, |row| {
             row.border_l_2()
                 .border_color(alpha(tw::amber_500(), 0.4))
@@ -3234,6 +3301,25 @@ impl HomeView {
             .child(self.message_row_with_pending(message, grouped, pending_files, cx)).into_any_element()
     }
 
+    /// The message the conversation `channel` is being opened at, if any. The first-page loaders ask
+    /// this so a notification / link into a message fetches the page AROUND it directly, instead of
+    /// loading the newest page first and replacing it a moment later.
+    pub(crate) fn take_jump_on_open(&mut self, channel: &str) -> Option<String> {
+        match self.nav.jump_on_open.take() {
+            Some((open, message)) if open == channel => Some(message),
+            _ => None,
+        }
+    }
+
+    /// Fall back to the newest page (used when a jump that replaced the first-page load fails).
+    fn reload_newest(&mut self, scope: &(Option<String>, String), cx: &mut Context<Self>) {
+        if scope.0.is_some() {
+            self.load_channel_messages(scope.1.clone(), cx);
+        } else if let Some(index) = self.data().and_then(|data| data.dms.iter().position(|dm| dm.channel_id == scope.1)) {
+            self.open_dm_history(index, true, cx);
+        }
+    }
+
     /// Reveal a message in either chat, fetching its surrounding history if needed.
     pub(crate) fn jump_to_message(&mut self, message_id: String, cx: &mut Context<Self>) {
         self.nav.message_request = None;
@@ -3256,10 +3342,19 @@ impl HomeView {
         } else if let Some(state) = self.dm.as_mut() {
             (&state.messages, &mut state.pagination)
         } else { return };
+        let loading = matches!(messages, crate::home::Fetch::Loading);
+        if loading && pagination.jump.as_deref() == Some(message_id.as_str()) {
+            return; // this very jump is already being fetched
+        }
         pagination.jump = Some(message_id.clone());
         if matches!(messages, crate::home::Fetch::Ready(rows) if rows.iter().any(|row| row.id == message_id && !super::expiry::message_expired(row))) {
             cx.notify();
             return;
+        }
+        if loading {
+            // A first-page load for this conversation is still in flight: its newest page must not
+            // land before or on top of the page around the target.
+            self.realtime.history_epoch = self.realtime.history_epoch.wrapping_add(1);
         }
         let account = self.realtime.generation;
         let history = self.realtime.history_epoch;
@@ -3286,15 +3381,19 @@ impl HomeView {
                     Ok(page) => page,
                     Err(error) => {
                         pagination.jump = None;
+                        let still_loading = matches!(messages, crate::home::Fetch::Loading);
                         let key = if matches!(error.status, Some(403 | 404)) { "messageJump.notFound" } else { "messageJump.failed" };
                         this.toast(crate::auth::ToastKind::Error, crate::i18n::tr(key), "", cx);
+                        if still_loading { this.reload_newest(&scope, cx); }
                         return;
                     }
                 };
                 page.messages.retain(|row| row.channel_id.is_empty() || row.channel_id == scope.1);
                 if !page.messages.iter().any(|row| row.id == message_id && !super::expiry::message_expired(row)) {
                     pagination.jump = None;
+                    let still_loading = matches!(messages, crate::home::Fetch::Loading);
                     this.toast(crate::auth::ToastKind::Error, &crate::i18n::tr("messageJump.notFound"), "", cx);
+                    if still_loading { this.reload_newest(&scope, cx); }
                     return;
                 }
                 page.messages.sort_by_cached_key(message_order_key);
@@ -3303,6 +3402,7 @@ impl HomeView {
                 pagination.oldest_cursor = (!page.page_info.next_cursor.is_empty()).then_some(page.page_info.next_cursor);
                 pagination.loading_older = false;
                 pagination.around_history = true;
+                pagination.reveal_marker = false;
                 pagination.epoch = pagination.epoch.wrapping_add(1);
                 *messages = crate::home::Fetch::Ready(page.messages.into());
                 this.replay_pending_messages(&scope.1, cx);
@@ -4006,9 +4106,14 @@ impl HomeView {
     }
 
     /// Shared message composer with inline emoji, attachment/emoji/GIF pickers and voice recording.
-    pub(super) fn composer_box(&mut self, bar: Option<AnyElement>, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn composer_box(
+        &mut self,
+        bar: Option<AnyElement>,
+        mut jump_button: Option<AnyElement>,
+        cx: &mut Context<Self>,
+    ) -> (AnyElement, Option<AnyElement>) {
         if let Some(banner) = self.composer_restricted_banner(cx) {
-            return banner;
+            return (banner, jump_button);
         }
         let text = self.composer.read(cx).text();
         let limit = self.composer_message_limit();
@@ -4069,10 +4174,18 @@ impl HomeView {
                 .into_any_element()
         };
         if let Some(bar) = self.voice_recorder_bar(cx) {
-            return bar;
+            return (bar, jump_button);
         }
         let command_input = self.composer_command_input(cx);
-        div()
+        let autocomplete = self.composer_autocomplete_layer(cx);
+        let command_suggestions = self.composer_command_suggestions(cx);
+        let suggestions = command_suggestions.or(autocomplete).map(|dropdown| {
+            div().absolute().bottom(gpui::relative(1.0)).left_0().right_0().mb(px(8.0))
+                .flex().flex_col().gap(px(8.0))
+                .children(jump_button.take().map(|button| div().flex().justify_center().child(button)))
+                .child(dropdown)
+        });
+        let composer = div()
             .id("composer-box")
             .w_full()
             .min_w_0()
@@ -4088,8 +4201,7 @@ impl HomeView {
             .bg(Theme::surface_overlay())
             .children(bar)
             .children(self.composer_formatting_toolbar(cx))
-            .children(self.composer_autocomplete_layer(cx))
-            .children(self.composer_command_suggestions(cx))
+            .children(suggestions)
             .child(
                 div()
                     .w_full()
@@ -4138,7 +4250,8 @@ impl HomeView {
                     .child(format!("{count}/{limit}"))
                     .when(over_limit, |counter| counter.child(crate::i18n::tr(error))))
             })
-            .into_any_element()
+            .into_any_element();
+        (composer, jump_button)
     }
 
     /// React `DMPage` floating layout: a floating `DMHeader` card (`ChannelHeader`:
@@ -4190,9 +4303,6 @@ impl HomeView {
             .flex_col()
             .overflow_hidden()
             .rounded(px(8.0))
-            .border_1()
-            .border_color(Theme::border_subtle())
-            .bg(Theme::surface_raised())
             .children(call_panel)
             .child(div().flex_1().min_h(px(0.0)).flex().flex_col().child(body));
 
@@ -4254,72 +4364,30 @@ impl HomeView {
         let items = &rows.items;
         let first_index = items.iter().position(|item| item.message_index().is_some());
         let first_id = first_index.and_then(|index| rows.message_id(&items[index]));
-
-        let old_count = list_state.item_count();
         let new_count = items.len();
+        let new_keys: Vec<u64> = items.iter().map(|item| rows.item_key(item)).collect();
 
-        // A message sent from this client always pulls the view back to the newest message, even
-        // when the user was scrolled away reading history (React's "own message ⇒ follow" rule).
-        // Prepending history moves existing messages past old_count; those are not new sends.
-        // Only messages after the previous newest message can be genuine appends.
-        let previous_tail = pagination.last_first_id.as_ref().and_then(|_| {
-            pagination.last_last_id.as_deref().and_then(|id| {
-                items.iter().rposition(|item| rows.message_id(item) == Some(id))
-            })
-        });
-        let own_append = previous_tail.is_some_and(|tail| own_id.is_some_and(|me| {
-            items[tail + 1..].iter().any(|item| rows.is_by(item, me))
-        }));
-
-        // A FRONT change grows/shrinks only the rows ABOVE the message the user is reading, while
-        // that message stays in the list: older messages are prepended, or the final page adds
-        // the welcome/date header. The loading indicator is outside the virtual list. Keep the
-        // viewport pinned to the same message, so we anchor on the PREVIOUS first message: it sat
-        // at index `old_anchor` last paint and is now at `new_anchor`; splicing `0..old_anchor`
-        // for `new_anchor` items shifts every row at/after it by exactly `new_anchor - old_anchor`,
-        // which is how far that message moved — the view does not jump. A `reset` here would snap
-        // to the newest message instead.
-        let old_anchor = pagination.last_first_index;
-        let new_anchor = pagination.last_first_id.as_deref()
-            .and_then(|previous| items.iter().position(|item| rows.message_id(item) == Some(previous)));
-
-        match new_anchor {
-            // Previous first message still present and its leading rows changed → anchored splice.
-            Some(new_anchor) if new_anchor != old_anchor => {
-                // History/loading rows preserve the reader anchor rather than enabling
-                // bottom-follow just because the previous list was near its end.
-                if !own_append { list_state.scroll_to(list_state.logical_scroll_top()); }
-                list_state.splice(0..old_anchor, new_anchor);
-                // A realtime append can arrive in the same frame as an older-page response.
-                // Reconcile both ends, otherwise the tail stays missing from the virtual list.
-                let count = list_state.item_count();
-                if new_count > count {
-                    list_state.splice(count..count, new_count - count);
-                } else if new_count < count {
-                    list_state.splice(new_count..count, 0);
-                }
-                if own_append { list_state.scroll_to_bottom(); }
-            }
-            // Append without disturbing a reader's position. Follow only if already at the end,
-            // or if the appended message is the user's own send.
-            Some(_) if new_count > old_count => {
-                let follow = own_append || list_state.is_at_bottom(px(4.0));
-                list_state.splice(old_count..old_count, new_count - old_count);
-                if follow { list_state.scroll_to_bottom(); }
-            }
-            Some(_) if old_count != new_count => list_state.reset(new_count),
-            Some(_) => {}
-            // Previous first message gone (channel/DM switch) or first load → reset / stick bottom.
-            None if old_count != new_count => {
-                list_state.reset(new_count);
+        if pagination.synced_epoch != Some(pagination.epoch) {
+            // The messages were REPLACED, not edited: a channel/DM switch, a fresh first page
+            // (also "jump to newest"), or an "around" page for a jump. Whatever the item count is
+            // (two 50-message pages often have the SAME count) the old measured heights and the old
+            // scroll anchor belong to other messages, so start from scratch. `reset` leaves the
+            // list following the newest message; the unread divider or a jump target then moves it.
+            pagination.synced_epoch = Some(pagination.epoch);
+            list_state.reset(new_count);
+            if pagination.jump.is_none() && std::mem::take(&mut pagination.reveal_marker) {
                 // React keeps the first unread message in view: the list opens at the divider.
+                // Only a load that really marked one asks for this, so a stale marker can never
+                // pull the view away from the bottom after "jump to newest".
                 if let Some(marker) = items.iter().position(|item| matches!(item, ChatItem::NewMessages { .. })) {
-                    list_state.scroll_to_reveal_item(marker);
+                    list_state.scroll_to(gpui::ListOffset { item_ix: marker, offset_in_item: px(0.0) });
                 }
             }
-            None => {}
+        } else if pagination.last_keys != new_keys {
+            Self::apply_list_changes(rows, own_id, pagination, list_state, &new_keys);
         }
 
+        pagination.last_keys = new_keys;
         if pagination.last_first_id.as_deref() != first_id {
             pagination.last_first_id = first_id.map(str::to_owned);
         }
@@ -4331,9 +4399,87 @@ impl HomeView {
         pagination.last_item_count = new_count;
         if let Some(target) = pagination.jump.as_ref() {
             if let Some(index) = items.iter().position(|item| rows.message_id(item) == Some(target.as_str())) {
-                list_state.scroll_to_reveal_item(index);
+                // Index-anchored, so it does not depend on the heights of rows that were never
+                // measured (`scroll_to_reveal_item` sums those as zero and lands somewhere else).
+                // A target that is already fully on screen stays where it is.
+                let on_screen = list_state.bounds_for_item(index).is_some_and(|bounds| {
+                    let view = list_state.viewport_bounds();
+                    bounds.top() >= view.top() && bounds.bottom() <= view.bottom()
+                });
+                if !on_screen {
+                    list_state.scroll_to(gpui::ListOffset { item_ix: index, offset_in_item: px(0.0) });
+                }
                 pagination.highlight = pagination.jump.take().map(|id| (id, std::time::Instant::now()));
             }
+        }
+    }
+
+    /// The rows changed but it is still the same conversation: older messages were prepended,
+    /// something arrived at the end, or a row in between appeared/vanished (a deleted or expired
+    /// message, the unread divider, a date separator). The list is told exactly which rows changed
+    /// so the vendored `splice` keeps the reader's anchor; a blanket `reset` would snap to the newest
+    /// message and lose the position.
+    fn apply_list_changes(rows: &ChatRows, own_id: Option<&str>, pagination: &crate::home::Pagination, list_state: &ListState, new_keys: &[u64]) {
+        let items = &rows.items;
+        let old_keys = &pagination.last_keys;
+        let (old_len, new_len) = (old_keys.len(), new_keys.len());
+        if list_state.item_count() != old_len {
+            // The list and our record of it disagree (should not happen): rebuild rather than guess.
+            list_state.reset(new_len);
+            return;
+        }
+
+        // A message sent from this client always pulls the view back to the newest message, even
+        // when the user was scrolled away reading history (React's "own message ⇒ follow" rule).
+        // Only messages after the previous newest message can be genuine appends.
+        let previous_tail = pagination.last_first_id.as_ref().and_then(|_| {
+            pagination.last_last_id.as_deref().and_then(|id| {
+                items.iter().rposition(|item| rows.message_id(item) == Some(id))
+            })
+        });
+        let own_append = previous_tail.is_some_and(|tail| own_id.is_some_and(|me| {
+            items[tail + 1..].iter().any(|item| rows.is_by(item, me))
+        }));
+        let at_bottom = list_state.is_at_bottom(px(4.0));
+
+        let prefix = old_keys.iter().zip(new_keys).take_while(|(a, b)| a == b).count();
+        let suffix = old_keys[prefix..].iter().rev().zip(new_keys[prefix..].iter().rev()).take_while(|(a, b)| a == b).count();
+        let changed_front = prefix == 0;
+        let changed_tail = suffix == 0;
+
+        if changed_front && changed_tail && old_len > 0 && new_len > 0 {
+            // Both ends moved in the same frame (e.g. an older page and a realtime message). Keep the
+            // reader on the previous first message, then reconcile the tail by count.
+            let old_anchor = pagination.last_first_index;
+            let new_anchor = pagination.last_first_id.as_deref()
+                .and_then(|previous| items.iter().position(|item| rows.message_id(item) == Some(previous)));
+            match new_anchor {
+                Some(new_anchor) if old_anchor <= old_len => {
+                    if !own_append { list_state.scroll_to(list_state.logical_scroll_top()); }
+                    list_state.splice(0..old_anchor, new_anchor);
+                    let count = list_state.item_count();
+                    if new_len > count {
+                        list_state.splice(count..count, new_len - count);
+                    } else if new_len < count {
+                        list_state.splice(new_len..count, 0);
+                    }
+                    if own_append || at_bottom { list_state.scroll_to_bottom(); }
+                }
+                _ => list_state.reset(new_len),
+            }
+            return;
+        }
+
+        let removed = old_len - prefix - suffix;
+        let added = new_len - prefix - suffix;
+        if changed_front && !own_append {
+            // History/loading rows preserve the reader anchor rather than enabling bottom-follow just
+            // because the previous list was near its end.
+            list_state.scroll_to(list_state.logical_scroll_top());
+        }
+        list_state.splice(prefix..prefix + removed, added);
+        if changed_tail && new_len > old_len && (own_append || at_bottom) {
+            list_state.scroll_to_bottom();
         }
     }
 
@@ -4358,8 +4504,6 @@ impl HomeView {
         list_state: ListState,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let bar = self.compose_bar(cx);
-        let composer_box = if self.attachment_preview_open() { div().into_any_element() } else { self.composer_box(bar, cx) };
         let failed_sends = self.failed_send_rows(cx);
         let pending_without_history = if items.is_none() && self.can_read_chat_history() {
             self.open_scope().and_then(|(_, channel)| self.message_ui.pending_messages.get(&channel))
@@ -4375,6 +4519,34 @@ impl HomeView {
         let typing = if can_read_history { self.active_typing_users() } else { Vec::new() };
         let show_jump = can_read_history && items.is_some() && (around_history || !list_state.is_at_bottom(px(4.0)));
         let jump_state = list_state.clone();
+        let jump_button = show_jump.then(|| {
+            div().id("jump-to-latest-message").flex().items_center().gap(px(8.0))
+                .block_mouse_except_scroll()
+                .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .px(px(16.0)).py(px(8.0)).rounded_full()
+                .bg(gpui::Rgba { a: 1.0, ..Theme::accent_primary() }).text_color(gpui::black())
+                .border_1().border_color(Theme::accent_border())
+                .text_size(px(14.0)).line_height(px(20.0)).font(crate::theme::inter(FontWeight::MEDIUM))
+                .shadow_md().cursor_pointer()
+                .hover(|style| style.bg(gpui::Rgba { a: 1.0, ..Theme::accent_primary() }))
+                .child(icon("icons/lucide-arrow-down.svg", 16.0, gpui::black()))
+                .child(crate::i18n::tr("chat.jumpToNewest"))
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    cx.stop_propagation();
+                    if around_history {
+                        if let Some((Some(_), channel)) = this.open_scope() { this.load_channel_messages(channel, cx); }
+                        else if let Some(index) = this.dm.as_ref().map(|state| state.index) { this.open_dm_history(index, true, cx); }
+                    } else { jump_state.scroll_to_bottom(); }
+                    cx.notify();
+                }))
+                .into_any_element()
+        });
+        let bar = self.compose_bar(cx);
+        let (composer_box, jump_button) = if self.attachment_preview_open() {
+            (div().into_any_element(), jump_button)
+        } else {
+            self.composer_box(bar, jump_button, cx)
+        };
 
         let message_area: AnyElement = match (items, error) {
             // React `Chat.tsx`: a centred lock with the title and the description under it (not the composer's banner)
@@ -4485,29 +4657,9 @@ impl HomeView {
                     .children(dm_privacy)
                     .children(self.composer_slowmode())
                     .child(composer_box)
-                    .when(show_jump, |composer| composer.child(
+                    .children(jump_button.map(|button|
                         div().absolute().bottom(gpui::relative(1.0)).left_0().w_full().mb(px(16.0))
-                            .flex().justify_center().child(
-                                div().id("jump-to-latest-message").flex().items_center().gap(px(8.0))
-                                    .block_mouse_except_scroll()
-                                    .on_mouse_down(gpui::MouseButton::Left, |_,_,cx|cx.stop_propagation())
-                                    .px(px(16.0)).py(px(8.0)).rounded_full()
-                                    .bg(gpui::Rgba { a:1.0, ..Theme::accent_primary() }).text_color(gpui::black())
-                                    .border_1().border_color(Theme::accent_border())
-                                    .text_size(px(14.0)).line_height(px(20.0)).font(crate::theme::inter(FontWeight::MEDIUM))
-                                    .shadow_md().cursor_pointer()
-                                    .hover(|style| style.bg(gpui::Rgba { a:1.0, ..Theme::accent_primary() }))
-                                    .child(icon("icons/lucide-arrow-down.svg", 16.0, gpui::black()))
-                                    .child(crate::i18n::tr("chat.jumpToNewest"))
-                                    .on_click(cx.listener(move |this, _, _, cx| {
-                                        cx.stop_propagation();
-                                        if around_history {
-                                            if let Some((Some(_), channel)) = this.open_scope() { this.load_channel_messages(channel, cx); }
-                                            else if let Some(index) = this.dm.as_ref().map(|state| state.index) { this.open_dm_history(index, true, cx); }
-                                        } else { jump_state.scroll_to_bottom(); }
-                                        cx.notify();
-                                    }))
-                            )
+                            .flex().justify_center().child(button)
                     )),
             )
             .when(self.editing.is_none() && cx.active_drag_is::<gpui::ExternalPaths>(), |body| {
@@ -4534,7 +4686,7 @@ impl HomeView {
 
 #[cfg(test)]
 mod pagination_tests {
-    use super::{ChatHistory, ChatItem, ChatMeta};
+    use super::{ChatHistory, ChatItem, ChatMeta, ChatRows};
     use crate::app_api::Message;
     use crate::home::HomeView;
     use std::rc::Rc;
@@ -4737,6 +4889,111 @@ mod pagination_tests {
         HomeView::sync_chat_list(&rows, Some("1"), &mut pagination, &list);
         assert!(list.is_at_bottom(gpui::px(0.0)));
         assert_eq!(list.item_count(), rows.len());
+    }
+
+    fn numbered(range: std::ops::RangeInclusive<u32>) -> Vec<Message> {
+        range.map(|id| msg(&id.to_string(), "2026-11-29T11:00:00Z")).collect()
+    }
+
+    fn sized(history: &ChatHistory, pagination: &mut crate::home::Pagination, list: &gpui::ListState) -> ChatRows {
+        let rows = history.chat_rows(&meta(true, false), &[]);
+        HomeView::sync_chat_list(&rows, Some("1"), pagination, list);
+        rows
+    }
+
+    // Two pages of the same size: the around page of a jump, or "jump to newest" after it. The list
+    // used to keep the previous scroll position (the count did not change, so nothing was reset).
+    #[test]
+    fn replaced_messages_of_the_same_count_start_from_the_bottom() {
+        let mut history = ChatHistory::from(numbered(1..=50));
+        let mut pagination = crate::home::Pagination::default();
+        let list = gpui::ListState::new(0, gpui::ListAlignment::Bottom, gpui::px(0.0));
+        sized(&history, &mut pagination, &list);
+        list.scroll_to(gpui::ListOffset { item_ix: 10, offset_in_item: gpui::px(5.0) });
+
+        *history.edit() = numbered(101..=150);
+        pagination.epoch += 1; // what a fresh first page / around page does
+        let rows = sized(&history, &mut pagination, &list);
+        assert_eq!(rows.len(), 50);
+        assert_eq!(list.logical_scroll_top().item_ix, list.item_count(), "must follow the newest message");
+        assert!(list.is_at_bottom(gpui::px(0.0)));
+    }
+
+    #[test]
+    fn a_stale_unread_marker_does_not_pull_jump_to_newest_into_the_middle() {
+        let mut history = ChatHistory::from(numbered(1..=20));
+        let mut pagination = crate::home::Pagination::default();
+        let list = gpui::ListState::new(0, gpui::ListAlignment::Bottom, gpui::px(0.0));
+        let with_marker = ChatMeta { first_unread: Some("5".into()), ..meta(true, false) };
+        pagination.reveal_marker = true;
+        let rows = history.chat_rows(&with_marker, &[]);
+        HomeView::sync_chat_list(&rows, Some("1"), &mut pagination, &list);
+        let anchor = list.logical_scroll_top().item_ix;
+        assert!(matches!(rows.items[anchor], ChatItem::NewMessages { .. }), "first load opens at the divider");
+
+        // Reload the newest page: the marker is still stored, but this load did not ask for it.
+        *history.edit() = numbered(1..=20);
+        pagination.epoch += 1;
+        pagination.reveal_marker = false;
+        let rows = history.chat_rows(&with_marker, &[]);
+        HomeView::sync_chat_list(&rows, Some("1"), &mut pagination, &list);
+        assert_eq!(list.logical_scroll_top().item_ix, list.item_count());
+    }
+
+    #[test]
+    fn deleting_a_message_keeps_the_reader_where_they_are() {
+        let mut history = ChatHistory::from(numbered(1..=10));
+        let mut pagination = crate::home::Pagination::default();
+        let list = gpui::ListState::new(0, gpui::ListAlignment::Bottom, gpui::px(0.0));
+        sized(&history, &mut pagination, &list);
+        list.scroll_to(gpui::ListOffset { item_ix: 5, offset_in_item: gpui::px(9.0) });
+        let reading = "6"; // the row at index 5
+
+        history.edit().remove(1); // above the reader
+        let rows = sized(&history, &mut pagination, &list);
+        let anchor = list.logical_scroll_top();
+        assert_eq!(rows.message_id(&rows.items[anchor.item_ix]), Some(reading));
+        assert_eq!(anchor.offset_in_item, gpui::px(9.0));
+
+        history.edit().remove(8); // below the reader
+        let rows = sized(&history, &mut pagination, &list);
+        let anchor = list.logical_scroll_top();
+        assert_eq!(rows.message_id(&rows.items[anchor.item_ix]), Some(reading));
+        assert_eq!(list.item_count(), rows.len());
+
+        history.edit().remove(4); // the row the reader is on
+        let rows = sized(&history, &mut pagination, &list);
+        assert!(list.logical_scroll_top().item_ix < rows.len(), "the anchor stays inside the list");
+        assert!(!list.is_at_bottom(gpui::px(0.0)) || list.logical_scroll_top().item_ix == rows.len());
+    }
+
+    #[test]
+    fn a_jump_target_is_scrolled_to_by_index_and_highlighted() {
+        let history = ChatHistory::from(numbered(1..=30));
+        let mut pagination = crate::home::Pagination::default();
+        let list = gpui::ListState::new(0, gpui::ListAlignment::Bottom, gpui::px(0.0));
+        sized(&history, &mut pagination, &list);
+        pagination.jump = Some("7".into());
+        let rows = sized(&history, &mut pagination, &list);
+        assert_eq!(rows.message_id(&rows.items[list.logical_scroll_top().item_ix]), Some("7"));
+        assert!(pagination.jump.is_none());
+        assert_eq!(pagination.highlight.as_ref().map(|(id, _)| id.as_str()), Some("7"));
+    }
+
+    #[test]
+    fn a_new_message_at_the_end_follows_only_when_the_reader_is_at_the_bottom() {
+        let mut history = ChatHistory::from(numbered(1..=10));
+        let mut pagination = crate::home::Pagination::default();
+        let list = gpui::ListState::new(0, gpui::ListAlignment::Bottom, gpui::px(0.0));
+        sized(&history, &mut pagination, &list);
+        list.scroll_to(gpui::ListOffset { item_ix: 3, offset_in_item: gpui::px(2.0) });
+        let mut incoming = msg("11", "2026-11-29T11:00:00Z");
+        incoming.author_id = "2".into();
+        history.edit().push(incoming);
+        let rows = sized(&history, &mut pagination, &list);
+        let anchor = list.logical_scroll_top();
+        assert_eq!(rows.message_id(&rows.items[anchor.item_ix]), Some("4"));
+        assert_eq!(anchor.offset_in_item, gpui::px(2.0));
     }
 
     #[test]
