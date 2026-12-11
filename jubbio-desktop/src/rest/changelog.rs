@@ -4,6 +4,10 @@ use crate::rest::{flatten, to_json};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+/// The web's `changelogPlatform()` for this client (`CLIENT_TYPE` "desktop"): the server filters the release notes by it, and
+/// without it only the notes written for "web" and "all" are found.
+const PLATFORM: &str = "desktop";
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct FetchLatestChangelogResponse {
@@ -87,6 +91,7 @@ pub struct DismissChangelogResponse {
 /// `GET /api/v1/changelog/latest`
 pub fn fetch_latest_changelog(api: &AppApi) -> Result<FetchLatestChangelogResponse, ApiError> {
     let mut args = serde_json::Map::new();
+    args.insert("platform".into(), Value::String(PLATFORM.into()));
     let response = api.execute_args_body(
         "changelog.fetchLatestChangelog#1",
         &Value::Object(args),
@@ -147,6 +152,7 @@ pub struct FetchChangelogEntryResponse {
 /// `GET /api/v1/changelog/entries` (newest first; `before` is a version for older pages)
 pub fn fetch_changelog_history(api: &AppApi, before: Option<i64>) -> Result<ChangelogHistoryPage, ApiError> {
     let mut args = serde_json::Map::new();
+    args.insert("platform".into(), Value::String(PLATFORM.into()));
     args.insert("before".into(), to_json(&before));
     let response = api.execute_args_body(
         "changelog.fetchChangelogHistory#1",
@@ -160,6 +166,7 @@ pub fn fetch_changelog_history(api: &AppApi, before: Option<i64>) -> Result<Chan
 /// `GET /api/v1/changelog/entries/{version}`
 pub fn fetch_changelog_entry(api: &AppApi, version: i64) -> Result<FetchChangelogEntryResponse, ApiError> {
     let mut args = serde_json::Map::new();
+    args.insert("platform".into(), Value::String(PLATFORM.into()));
     args.insert("version".into(), to_json(&version));
     let response = api.execute_args_body(
         "changelog.fetchChangelogEntry#1",
