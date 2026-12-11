@@ -854,8 +854,8 @@ impl HomeView {
                         match error {
                             RestoreError::NoSession => {
                                 let base = crate::api::base_url();
+                                // restore() already removed the token if the server rejected that very token
                                 store::clear_active(&base, user);
-                                store::delete_refresh(&base, user);
                                 this.auth.expired.insert(user);
                             }
                             RestoreError::Unavailable(_) => {},

@@ -192,6 +192,36 @@ fn read_accounts(base: &str) -> SavedAccounts {
         .unwrap_or_default()
 }
 
+/// The list as it can be changed. A missing file is an empty list; a file that exists but cannot be read is not
+/// replaced (`None`); a file that cannot be parsed is kept under another name before a new list starts.
+fn read_accounts_for_update(base: &str) -> Option<SavedAccounts> {
+    let Some(path) = account_path(base) else { return Some(SavedAccounts::default()) };
+    let text = match std::fs::read_to_string(&path) {
+        Ok(text) => text,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Some(SavedAccounts::default()),
+        Err(_) => {
+            crate::diagnostics::record("Could not read the saved accounts; the list was left as it is");
+            return None;
+        }
+    };
+    match serde_json::from_str::<AccountFile>(&text) {
+        Ok(file) => Some(file.into_saved()),
+        Err(_) => {
+            let stamp = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|time| time.as_secs())
+                .unwrap_or(0);
+            let backup = path.with_extension(format!("json.damaged-{stamp}"));
+            if std::fs::rename(&path, &backup).is_err() {
+                crate::diagnostics::record("Could not set the damaged account list aside; the list was left as it is");
+                return None;
+            }
+            crate::diagnostics::record("The saved accounts could not be parsed; the damaged file was kept");
+            Some(SavedAccounts::default())
+        }
+    }
+}
+
 pub fn load(base: &str) -> Vec<Account> {
     read_accounts(base).accounts
 }
@@ -224,7 +254,7 @@ pub(crate) fn write_local_json(path: &std::path::Path, data: &impl Serialize) ->
 
 /// Updates the last active account after authentication succeeds.
 pub fn upsert(base: &str, account: Account, remember: bool) {
-    let mut saved = read_accounts(base);
+    let Some(mut saved) = read_accounts_for_update(base) else { return };
     saved.accounts.retain(|a| a.user_id != account.user_id);
     saved.active_user = remember.then_some(account.user_id);
     saved.accounts.insert(0, account);
@@ -233,14 +263,14 @@ pub fn upsert(base: &str, account: Account, remember: bool) {
 
 /// Remembers a saved account after the user successfully signs in with it.
 pub(crate) fn activate_account(base: &str, user_id: i64) {
-    let mut saved = read_accounts(base);
+    let Some(mut saved) = read_accounts_for_update(base) else { return };
     if saved.activate(user_id) {
         save(base, &saved);
     }
 }
 
 pub fn clear_active(base: &str, user_id: i64) {
-    let mut saved = read_accounts(base);
+    let Some(mut saved) = read_accounts_for_update(base) else { return };
     if saved.active_user == Some(user_id) {
         saved.active_user = None;
         save(base, &saved);
@@ -248,12 +278,16 @@ pub fn clear_active(base: &str, user_id: i64) {
 }
 
 pub fn remove(base: &str, user_id: i64) -> Vec<Account> {
-    let mut saved = read_accounts(base);
+    let updated = read_accounts_for_update(base);
+    let writable = updated.is_some();
+    let mut saved = updated.unwrap_or_else(|| read_accounts(base));
     saved.accounts.retain(|a| a.user_id != user_id);
     if saved.active_user == Some(user_id) {
         saved.active_user = None;
     }
-    save(base, &saved);
+    if writable {
+        save(base, &saved);
+    }
     if let Some(path) = channel_preferences_path(user_id) {
         let _ = std::fs::remove_file(path);
     }

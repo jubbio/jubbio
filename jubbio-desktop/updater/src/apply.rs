@@ -148,7 +148,11 @@ pub fn run(job: &Job, report: &dyn Reporter) -> Result<(), String> {
             report.phase(Phase::Starting);
             report.progress(Some(0.97));
             if let Err(error) = start(&job.target) {
-                let _ = rollback(job);
+                if let Err(rollback_error) = rollback(job) {
+                    let message = rollback_failure(job, error.to_string(), &rollback_error);
+                    report.phase(Phase::Failed(message.clone()));
+                    return Err(message);
+                }
                 return fail(job, report, format!("{error}"));
             }
             let _ = std::fs::remove_file(with_suffix(&job.target, ".old"));
@@ -171,10 +175,21 @@ fn fail(job: &Job, report: &dyn Reporter, message: String) -> Result<(), String>
 fn rollback(job: &Job) -> std::io::Result<()> {
     let backup = with_suffix(&job.target, ".old");
     if backup.exists() {
-        let _ = std::fs::remove_file(&job.target);
-        std::fs::rename(&backup, &job.target)?;
+        // rename replaces an existing target; only if that fails is the blocked new file removed first
+        if rename_with_retry(&backup, &job.target).is_err() {
+            let _ = std::fs::remove_file(&job.target);
+            rename_with_retry(&backup, &job.target)?;
+        }
     }
     Ok(())
+}
+
+fn rollback_failure(job: &Job, message: String, error: &std::io::Error) -> String {
+    format!(
+        "{message} — the previous version could not be put back ({error}). It is still on disk as {}; rename it to {} to get it back.",
+        with_suffix(&job.target, ".old").display(),
+        job.target.display()
+    )
 }
 
 fn replace(job: &Job, report: &dyn Reporter) -> Result<(), String> {
@@ -216,9 +231,12 @@ fn replace(job: &Job, report: &dyn Reporter) -> Result<(), String> {
         }
     }
     if let Err(error) = rename_with_retry(&staging, &job.target) {
-        let _ = rollback(job);
+        let rolled_back = rollback(job);
         let _ = std::fs::remove_file(&staging);
-        return Err(error.to_string());
+        return Err(match rolled_back {
+            Ok(()) => error.to_string(),
+            Err(rollback_error) => rollback_failure(job, error.to_string(), &rollback_error),
+        });
     }
     report.progress(Some(0.92));
     Ok(())

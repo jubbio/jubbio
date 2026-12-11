@@ -5,9 +5,40 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, atomic::{AtomicU8, Ordering}};
 use std::time::Duration;
 
-fn downloads_dir() -> PathBuf {
-    let dir = crate::platform::home().unwrap_or_default().join("Downloads");
-    if dir.is_dir() { dir } else { std::env::temp_dir() }
+/// The user's Downloads folder, or else their home folder. Never the shared temporary directory: backup codes and
+/// account exports are saved here, and another user of the machine could read them there.
+fn downloads_dir() -> Option<PathBuf> {
+    let home = crate::platform::home()?;
+    let plain = home.join("Downloads");
+    if plain.is_dir() {
+        return Some(plain);
+    }
+    #[cfg(unix)]
+    if let Some(dir) = xdg_download_dir(&home).filter(|dir| dir.is_dir()) {
+        return Some(dir);
+    }
+    home.is_dir().then_some(home)
+}
+
+/// `XDG_DOWNLOAD_DIR` from the environment or from `user-dirs.dirs` (localized folders such as `~/İndirilenler`).
+#[cfg(unix)]
+fn xdg_download_dir(home: &Path) -> Option<PathBuf> {
+    let resolve = |value: &str| {
+        let value = value.trim().trim_matches('"');
+        let path = match value.strip_prefix("$HOME") {
+            Some(rest) => home.join(rest.trim_start_matches('/')),
+            None => PathBuf::from(value),
+        };
+        path.is_absolute().then_some(path)
+    };
+    if let Some(value) = std::env::var("XDG_DOWNLOAD_DIR").ok() {
+        if let Some(path) = resolve(&value) {
+            return Some(path);
+        }
+    }
+    let config = std::env::var_os("XDG_CONFIG_HOME").map(PathBuf::from).filter(|dir| dir.is_absolute()).unwrap_or_else(|| home.join(".config"));
+    let text = std::fs::read_to_string(config.join("user-dirs.dirs")).ok()?;
+    text.lines().find_map(|line| resolve(line.trim().strip_prefix("XDG_DOWNLOAD_DIR=")?))
 }
 
 /// A file name that is safe on Windows: no separators or reserved characters, never empty.
@@ -28,8 +59,13 @@ fn clean_name(name: &str) -> String {
 const MAX_SAVED_BYTES: u64 = 2 * 1024 * 1024 * 1024;
 
 /// Creates `path` for writing; it must not exist yet and is never written through a link.
+/// On Unix only the owner may read it (0600).
 fn create_new(path: &Path) -> std::io::Result<std::fs::File> {
-    std::fs::OpenOptions::new().write(true).create_new(true).open(path)
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    options.open(path)
 }
 
 /// The name a URL ends in (`.../clip.mp4?x=1` gives `clip.mp4`).
@@ -67,7 +103,8 @@ pub(crate) fn take_requests() -> Vec<(String, String)> {
 
 /// Writes `bytes` into the Downloads folder under `name` (a number is added when it is taken).
 pub(crate) fn save_bytes(name: &str, bytes: &[u8]) -> Result<PathBuf, String> {
-    let path = free_path(&downloads_dir(), &clean_name(name));
+    let dir = downloads_dir().ok_or_else(|| "no Downloads folder".to_owned())?;
+    let path = free_path(&dir, &clean_name(name));
     std::io::Write::write_all(&mut create_new(&path).map_err(|error| error.to_string())?, bytes).map_err(|error| error.to_string())?;
     Ok(path)
 }
@@ -144,7 +181,7 @@ impl crate::home::HomeView {
     pub(crate) fn download_chat_attachment(&mut self, url: String, name: String, cx: &mut gpui::Context<Self>) {
         if self.message_ui.downloads.get(&url).is_some_and(|download| download.active) { return; }
         let name = if name.trim().is_empty() { name_of_url(&url) } else { clean_name(&name) };
-        let selection = cx.prompt_for_new_path(&downloads_dir(), Some(&name));
+        let selection = cx.prompt_for_new_path(&downloads_dir().unwrap_or_default(), Some(&name));
         let progress = Arc::new(AtomicU8::new(INDETERMINATE));
         self.message_ui.downloads.insert(url.clone(), ChatDownload { progress: progress.clone(), active: true });
         let generation = self.realtime.generation;

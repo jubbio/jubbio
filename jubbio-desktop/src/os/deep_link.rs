@@ -158,12 +158,24 @@ pub fn parse(url: &str) -> Option<DeepLink> {
         return None;
     }
     match kind.to_ascii_lowercase().as_str() {
-        "invite" => Some(DeepLink::Invite(code)),
-        "template" => Some(DeepLink::Template(code)),
+        "invite" => is_code(&code).then(|| DeepLink::Invite(code)),
+        "template" => is_code(&code).then(|| DeepLink::Template(code)),
         "checkout" if code == "success" => Some(DeepLink::CheckoutSuccess),
         "server" => Some(DeepLink::Server(code)),
         _ => None,
     }
+}
+
+/// The same shape chat links are held to: `code` or `instance:code`, each 1-64 letters, digits, `_` or `-`.
+/// The code is put into an API path, so nothing else (`/`, `.`, `?`, `%`) may get through.
+fn is_code(code: &str) -> bool {
+    let valid = |part: &str| {
+        !part.is_empty() && part.len() <= 64 && part.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+    };
+    let mut parts = code.split(':');
+    let first = parts.next().unwrap_or("");
+    let second = parts.next();
+    parts.next().is_none() && valid(first) && second.map_or(true, valid)
 }
 
 fn query_code(url: &str) -> Option<String> {
@@ -249,6 +261,16 @@ mod tests {
         assert!(parse("jubbio://notification/42/0/66/123/extra").is_none());
         assert!(parse("jubbio://notification/42/0/66/%22").is_none());
         assert!(parse("https://jubbio.com/notification/42/0/66/123").is_none());
+    }
+
+    #[test]
+    fn invite_and_template_codes_must_be_plain() {
+        assert_eq!(parse("jubbio://invite?code=../../users/me"), None);
+        assert_eq!(parse("jubbio://invite?code=a/b"), None);
+        assert_eq!(parse("jubbio://invite?code=abc%2F.."), None);
+        assert_eq!(parse("jubbio://template?code=x?y=1"), None);
+        assert_eq!(parse("jubbio://invite?code=1:abc_D-9"), Some(DeepLink::Invite("1:abc_D-9".into())));
+        assert_eq!(parse("jubbio://invite?code=a:b:c"), None);
     }
 
     #[test]

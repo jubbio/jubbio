@@ -158,18 +158,59 @@ mod flow {
         let _ = std::fs::remove_file(pending);
     }
 
-    fn import_token(api: &Api, token: &str) -> Outcome {
+    /// The credential store slot (no real account has id 0) that keeps the token a refresh handed out until `me`
+    /// has worked, as "fingerprint of the Electron token", a newline, and the new token.
+    const PENDING_SLOT: i64 = 0;
+
+    fn fingerprint(token: &str) -> String {
+        use sha2::{Digest, Sha256};
+        format!("{:x}", Sha256::digest(token.as_bytes()))
+    }
+
+    fn pending_token(api: &Api, original: &str) -> Option<String> {
+        let saved = store::get_refresh(&api.base, PENDING_SLOT).ok()?;
+        let (print, next) = saved.split_once('\n')?;
+        (print == fingerprint(original) && !next.is_empty()).then(|| next.to_owned())
+    }
+
+    fn import_token(api: &Api, original: &str) -> Outcome {
+        // An earlier start may already have spent the Electron token; its replacement is what counts then.
+        let resumed = pending_token(api, original);
+        let token = resumed.as_deref().unwrap_or(original);
         let mut auth = match api.refresh(token) {
             Ok(auth) => auth,
-            Err(error) if session_refresh::rejected_refresh(&error) => return Outcome::Rejected,
+            Err(error) if session_refresh::rejected_refresh(&error) => {
+                store::delete_refresh(&api.base, PENDING_SLOT);
+                return Outcome::Rejected;
+            }
             Err(_) => return Outcome::Retry,
         };
-        // The refresh above already used the Electron token up, so a hiccup here gets one more try.
-        let me = match api.me(&auth.access_token).or_else(|_| api.me(&auth.access_token)) {
-            Ok(me) => me,
-            Err(error) if session_refresh::rejected_refresh(&error) => return Outcome::Rejected,
-            Err(_) => return Outcome::Retry,
+        let next = auth.refresh_token.clone().filter(|value| !value.is_empty());
+        let me = (0..3).find_map(|attempt| {
+            if attempt > 0 {
+                std::thread::sleep(std::time::Duration::from_millis(700));
+            }
+            match api.me(&auth.access_token) {
+                Ok(me) => Some(Ok(me)),
+                Err(error) if session_refresh::rejected_refresh(&error) => Some(Err(error)),
+                Err(_) => None,
+            }
+        });
+        let me = match me {
+            Some(Ok(me)) => me,
+            Some(Err(_)) => {
+                store::delete_refresh(&api.base, PENDING_SLOT);
+                return Outcome::Rejected;
+            }
+            None => {
+                // The refresh used the token up: keep what it returned for the next start.
+                if let Some(next) = &next {
+                    store::set_refresh(&api.base, PENDING_SLOT, &format!("{}\n{next}", fingerprint(original)));
+                }
+                return Outcome::Retry;
+            }
         };
+        store::delete_refresh(&api.base, PENDING_SLOT);
         // The server rotates the token; if it ever does not, the old one stays valid.
         if auth.refresh_token.as_deref().is_none_or(str::is_empty) {
             auth.refresh_token = Some(token.to_owned());

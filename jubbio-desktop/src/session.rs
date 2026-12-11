@@ -70,7 +70,10 @@ pub fn restore(user: Option<i64>) -> Result<(Arc<dyn Session>, Me), RestoreError
         None => store::active_account(&api.base),
     }
     .ok_or(RestoreError::NoSession)?;
-    let token = store::get_refresh(&api.base, account.user_id).map_err(|_| RestoreError::NoSession)?;
+    let token = store::get_refresh(&api.base, account.user_id).map_err(|error| match error {
+        keyring::Error::NoEntry => RestoreError::NoSession,
+        other => RestoreError::Unavailable(other.to_string()),
+    })?;
     let mut auth = session_refresh::request(&api, &token, || true).map_err(|error| {
         if session_refresh::rejected_refresh(&error) {
             store::clear_refresh_if_current(&api.base, account.user_id, &token);
