@@ -189,12 +189,28 @@ pub mod prelude {
 pub fn init(cx: &mut App) {
     // Raised borders follow the theme: register the starting theme's border colours.
     theme::Theme::sync_raised_borders();
-    cx.text_system()
-        .add_fonts(vec![
-            Cow::Borrowed(include_bytes!("../../../assets/fonts/inter/Inter-Variable.ttf").as_slice()),
-            Cow::Borrowed(include_bytes!("../../../assets/fonts/inter/Inter-Variable-Italic.ttf").as_slice()),
-        ])
-        .expect("failed to load Inter font");
+    // macOS (CoreText) cannot pick a weight on a variable font, so bold text came out thin there: it gets one
+    // static file per weight instead. Windows and Linux keep the variable files.
+    #[cfg(target_os = "macos")]
+    let fonts = vec![
+        Cow::Borrowed(include_bytes!("../../../assets/fonts/inter/static/Inter-Light.ttf").as_slice()),
+        Cow::Borrowed(include_bytes!("../../../assets/fonts/inter/static/Inter-Regular.ttf").as_slice()),
+        Cow::Borrowed(include_bytes!("../../../assets/fonts/inter/static/Inter-Medium.ttf").as_slice()),
+        Cow::Borrowed(include_bytes!("../../../assets/fonts/inter/static/Inter-SemiBold.ttf").as_slice()),
+        Cow::Borrowed(include_bytes!("../../../assets/fonts/inter/static/Inter-Bold.ttf").as_slice()),
+        Cow::Borrowed(include_bytes!("../../../assets/fonts/inter/static/Inter-ExtraBold.ttf").as_slice()),
+        Cow::Borrowed(include_bytes!("../../../assets/fonts/inter/static/Inter-Black.ttf").as_slice()),
+        Cow::Borrowed(include_bytes!("../../../assets/fonts/inter/static/Inter-Italic.ttf").as_slice()),
+        Cow::Borrowed(include_bytes!("../../../assets/fonts/inter/static/Inter-MediumItalic.ttf").as_slice()),
+        Cow::Borrowed(include_bytes!("../../../assets/fonts/inter/static/Inter-SemiBoldItalic.ttf").as_slice()),
+        Cow::Borrowed(include_bytes!("../../../assets/fonts/inter/static/Inter-BoldItalic.ttf").as_slice()),
+    ];
+    #[cfg(not(target_os = "macos"))]
+    let fonts = vec![
+        Cow::Borrowed(include_bytes!("../../../assets/fonts/inter/Inter-Variable.ttf").as_slice()),
+        Cow::Borrowed(include_bytes!("../../../assets/fonts/inter/Inter-Variable-Italic.ttf").as_slice()),
+    ];
+    cx.text_system().add_fonts(fonts).expect("failed to load Inter font");
     bind_keys(cx);
 }
 

@@ -1236,7 +1236,7 @@ impl HomeView {
                 .map(str::to_owned)
                 .or_else(|| reply["id"].as_i64().map(|id| id.to_string()))
                 .unwrap_or_default();
-            let style = text::Style { size: 12.0, color: Theme::text_muted(), ..text::Style::body() };
+            let style = text::Style { size: 12.0, color: Theme::text_muted(), flat_headers: true, ..text::Style::body() };
             let words = text::render_sized(self, cx, &format!("reply-{reply_id}"), &quoted_text, &mentions, style, Some(16.0));
             div()
                 .flex_1()
@@ -4013,7 +4013,7 @@ impl HomeView {
             truncate_reply_text(&reply.content, 80).split('\n').map(str::trim).filter(|line| !line.is_empty()).collect::<Vec<_>>().join(" ")
         };
         let mentions = text::mentions_of(&reply.mentions);
-        let style = text::Style { size: 12.0, color: Theme::text_secondary(), ..text::Style::body() };
+        let style = text::Style { size: 12.0, color: Theme::text_secondary(), flat_headers: true, ..text::Style::body() };
         let words = text::render_sized(self, cx, &format!("compose-reply-{}", reply.id), &quoted, &mentions, style, Some(14.0));
         Some(
             bar.child(
