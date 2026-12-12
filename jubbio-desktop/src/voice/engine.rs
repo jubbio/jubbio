@@ -305,8 +305,14 @@ impl Engine {
         }
     }
     pub fn send(&self, command: Command) {
-        // Muting must take effect even while a camera opens or a policy HTTP request is pending.
-        // WebRTC track gating is immediate; WASAPI/device work stays on the worker.
+        // Muting and releasing push-to-talk must take effect even while a camera opens or a policy
+        // HTTP request is pending. WebRTC track gating is immediate; WASAPI/device work stays on the worker.
+        if let Command::PushToTalk(false) = &command {
+            let audio = self.immediate_audio.lock().unwrap_or_else(|p| p.into_inner());
+            if let Some(mic) = &audio.mic {
+                mic.set_enabled(false);
+            }
+        }
         if let Command::Audio { muted, deaf } = &command {
             let audio = self.immediate_audio.lock().unwrap_or_else(|p| p.into_inner());
             if *muted || *deaf {
@@ -1998,6 +2004,9 @@ mod runtime_tests {
             engine.send(Command::Audio { muted, deaf });
             assert!(!track.enabled());
         }
+        track.set_enabled(true);
+        engine.send(Command::PushToTalk(false));
+        assert!(!track.enabled(), "releasing push-to-talk waits behind the busy engine");
     }
 
     #[test]
