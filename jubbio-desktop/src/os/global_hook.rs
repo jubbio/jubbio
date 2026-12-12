@@ -149,16 +149,78 @@ pub fn start() -> (Hook, UnboundedReceiver<Event>) {
 #[cfg(windows)]
 mod platform {
     use super::*;
-    use std::sync::atomic::Ordering;
-    use windows_sys::Win32::Foundation::{LPARAM, LRESULT, WPARAM};
+    use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+    use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
+    use windows_sys::Win32::UI::Input::KeyboardAndMouse::GetAsyncKeyState;
     use windows_sys::Win32::UI::WindowsAndMessaging::{
-        CallNextHookEx, GetMessageW, KBDLLHOOKSTRUCT, MSLLHOOKSTRUCT, MSG, SetWindowsHookExW,
+        CallNextHookEx, DispatchMessageW, GetMessageW, GetSystemMetrics, SetTimer, SM_SWAPBUTTON, KBDLLHOOKSTRUCT, MSLLHOOKSTRUCT, MSG, SetWindowsHookExW,
         WH_KEYBOARD_LL, WH_MOUSE_LL, WM_KEYDOWN, WM_KEYUP, WM_LBUTTONDOWN, WM_LBUTTONUP,
         WM_MBUTTONDOWN, WM_MBUTTONUP, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SYSKEYDOWN, WM_SYSKEYUP,
         WM_XBUTTONDOWN, WM_XBUTTONUP,
     };
 
     const HC_ACTION: i32 = 0;
+    /// How often a held push-to-talk key is checked against the keyboard.
+    const WATCH_MS: u32 = 100;
+
+    /// The virtual key holding push-to-talk open, and whether Windows ever reported it as down.
+    static PTT_KEY: AtomicU32 = AtomicU32::new(0);
+    static PTT_SEEN: AtomicBool = AtomicBool::new(false);
+
+    fn physically_down(vk: u32) -> bool {
+        unsafe { GetAsyncKeyState(vk as i32) < 0 }
+    }
+
+    /// A release can be missed (lock screen, secure desktop, an elevated window): forget the
+    /// modifiers Windows no longer reports as held. Only ever clears, the events do the pressing.
+    fn forget_released(inner: &Inner, down: impl Fn(u32) -> bool) {
+        let families: [(&AtomicBool, &[u32]); 4] =
+            [(&inner.shift, &[0x10]), (&inner.ctrl, &[0x11]), (&inner.alt, &[0x12]), (&inner.meta, &[0x5B, 0x5C])];
+        for (held, keys) in families {
+            if held.load(Ordering::SeqCst) && !keys.iter().any(|vk| down(*vk)) {
+                held.store(false, Ordering::SeqCst);
+            }
+        }
+    }
+
+    fn press_ptt(inner: &Inner, vk: u32) {
+        if !inner.ptt_active.swap(true, Ordering::SeqCst) {
+            PTT_KEY.store(vk, Ordering::SeqCst);
+            PTT_SEEN.store(false, Ordering::SeqCst);
+            inner.send(Event::Ptt(true));
+        }
+    }
+
+    /// Closes push-to-talk when its key is up although no release arrived. A key that never showed
+    /// as down (another program's hook swallows it) is left to the release event.
+    fn watch_ptt(inner: &Inner, down: impl Fn(u32) -> bool) {
+        if !inner.ptt_active.load(Ordering::SeqCst) {
+            return;
+        }
+        if down(PTT_KEY.load(Ordering::SeqCst)) {
+            PTT_SEEN.store(true, Ordering::SeqCst);
+        } else if PTT_SEEN.load(Ordering::SeqCst) && inner.ptt_active.swap(false, Ordering::SeqCst) {
+            inner.send(Event::Ptt(false));
+        }
+    }
+
+    unsafe extern "system" fn watch(_: HWND, _: u32, _: usize, _: u32) {
+        if let Some(inner) = STATE.get() {
+            watch_ptt(inner, physically_down);
+        }
+    }
+
+    /// The virtual key of a mouse button; Windows reports the physical ones, so a swapped mouse swaps.
+    fn mouse_vk(button: &str) -> u32 {
+        let swapped = unsafe { GetSystemMetrics(SM_SWAPBUTTON) } != 0;
+        match button {
+            "Mouse0" => if swapped { 0x02 } else { 0x01 },
+            "Mouse1" => 0x04,
+            "Mouse2" => if swapped { 0x01 } else { 0x02 },
+            "Mouse3" => 0x05,
+            _ => 0x06,
+        }
+    }
 
     fn down(message: u32) -> bool {
         matches!(message, WM_KEYDOWN | WM_SYSKEYDOWN)
@@ -193,6 +255,8 @@ mod platform {
         let event = unsafe { &*(lparam as *const KBDLLHOOKSTRUCT) };
         let vk = event.vkCode;
         let message = wparam as u32;
+        // the event's own key is not in the async state yet: it is applied right after
+        forget_released(inner, physically_down);
         track_modifier(vk, down(message), inner);
         let filters = inner.filters();
         // extended keys (numpad divide) share scan codes with the typing block
@@ -200,10 +264,8 @@ mod platform {
         if let Some(key) = physical.or_else(|| vk_code(vk)) {
             if down(message) {
                 if let Some(combo) = filters.ptt_combo() {
-                    if combo_matches(&combo, key, inner)
-                        && !inner.ptt_active.swap(true, Ordering::SeqCst)
-                    {
-                        inner.send(Event::Ptt(true));
+                    if combo_matches(&combo, key, inner) {
+                        press_ptt(inner, vk);
                     }
                 }
                 if let Some(combo) = filters.mute_combo() {
@@ -259,6 +321,7 @@ mod platform {
             _ => return CallNextHookEx(std::ptr::null_mut(), code, wparam, lparam),
         };
         let pressed = matches!(message, WM_LBUTTONDOWN | WM_MBUTTONDOWN | WM_RBUTTONDOWN | WM_XBUTTONDOWN);
+        forget_released(inner, physically_down);
         let filters = inner.filters();
         let matches = |combo: &Combo| combo.mouse && combo.key == button && {
             let ctrl = inner.ctrl.load(Ordering::SeqCst);
@@ -269,8 +332,8 @@ mod platform {
         };
         if pressed {
             if let Some(combo) = filters.ptt_combo() {
-                if matches(&combo) && !inner.ptt_active.swap(true, Ordering::SeqCst) {
-                    inner.send(Event::Ptt(true));
+                if matches(&combo) {
+                    press_ptt(inner, mouse_vk(button));
                 }
             }
             if filters.mute_combo().is_some_and(|combo| matches(&combo)) {
@@ -414,12 +477,52 @@ mod platform {
                 if keyboard.is_null() && mouse_hook.is_null() {
                     return;
                 }
+                // no event arrives for a missed release, so the held key is also polled
+                SetTimer(std::ptr::null_mut(), 0, WATCH_MS, Some(watch));
                 let mut message: MSG = std::mem::zeroed();
                 while GetMessageW(&mut message, std::ptr::null_mut(), 0, 0) > 0 {
-                    // Low-level hooks deliver through the callback; the loop only keeps the thread alive.
+                    // Low-level hooks deliver through their callbacks; the timer needs the dispatch.
+                    DispatchMessageW(&message);
                 }
             })
             .ok();
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        fn inner() -> (Inner, tokio::sync::mpsc::UnboundedReceiver<Event>) {
+            let (tx, events) = tokio::sync::mpsc::unbounded_channel();
+            let inner = Inner {
+                filters: Default::default(),
+                tx: std::sync::Mutex::new(Some(tx)),
+                ctrl: true.into(),
+                meta: true.into(),
+                shift: Default::default(),
+                alt: Default::default(),
+                ptt_active: Default::default(),
+            };
+            (inner, events)
+        }
+
+        #[test]
+        fn a_missed_release_does_not_stick() {
+            let (inner, mut events) = inner();
+            // Win was released on the lock screen, Ctrl is really held
+            forget_released(&inner, |vk| vk == 0x11);
+            assert!(!inner.meta.load(Ordering::SeqCst) && inner.ctrl.load(Ordering::SeqCst));
+
+            press_ptt(&inner, 0x56);
+            // never seen as down: left to the release event
+            watch_ptt(&inner, |_| false);
+            assert!(inner.ptt_active.load(Ordering::SeqCst));
+            watch_ptt(&inner, |vk| vk == 0x56);
+            watch_ptt(&inner, |_| false);
+            assert_eq!(events.try_recv().ok(), Some(Event::Ptt(true)));
+            assert_eq!(events.try_recv().ok(), Some(Event::Ptt(false)));
+            assert!(!inner.ptt_active.load(Ordering::SeqCst));
+        }
     }
 }
 
