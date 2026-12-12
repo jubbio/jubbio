@@ -9321,6 +9321,8 @@
   "member": {
     "playing": "{{name}} o'ynayapti",
     "playingLabel": "O'ynayapti",
+    "listening": "{{name}} tinglamoqda",
+    "listeningLabel": "Spotify'da tinglayapti",
     "activities": "Faoliyatlar"
   },
   "inbox": {

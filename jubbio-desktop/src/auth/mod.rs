@@ -705,6 +705,14 @@ impl HomeView {
 
     // ----- results ----------------------------------------------------------------------------
 
+    /// A failed sign-in request is never silent. The shared API handler shows what the server said;
+    /// this shows everything it does not see (no network, a timeout) with the error's own message,
+    /// and `toast` drops the ones already on screen.
+    fn auth_failed(&mut self, message: &str, cx: &mut Context<Self>) {
+        let message = if message.trim().is_empty() { crate::i18n::tr("common.error") } else { message };
+        self.toast(ToastKind::Error, message, "", cx);
+    }
+
     fn auth_next(&mut self, next: Next, cx: &mut Context<Self>) {
         match next {
             Next::Home(result) => {
@@ -760,7 +768,8 @@ impl HomeView {
                 self.auth_ticker(cx);
                 cx.notify();
             }
-            Next::Failed(_error) => {
+            Next::Failed(error) => {
+                self.auth_failed(&error.message, cx);
                 self.auth.busy = false;
                 if let Some(o) = &mut self.auth.otp {
                     o.busy = false;
@@ -921,7 +930,8 @@ impl HomeView {
                 }
                 match result {
                     Ok(id_token) => this.google_continue(id_token, None, referral, cx),
-                    Err(_) => {
+                    Err(message) => {
+                        this.auth_failed(&message, cx);
                         this.auth.cancel_google();
                         cx.notify();
                     }
@@ -1098,7 +1108,7 @@ impl HomeView {
                         this.auth.f_submitted = true;
 
                     }
-                    Err(_) => {},
+                    Err(error) => this.auth_failed(&error.message, cx),
                 }
                 cx.notify();
             },
@@ -1163,7 +1173,7 @@ impl HomeView {
                         }
                         this.auth.o_code.update(cx, |i, cx| i.clear(cx));
                     }
-                    Err(_) => {},
+                    Err(error) => this.auth_failed(&error.message, cx),
                 }
                 cx.notify();
             },

@@ -753,20 +753,24 @@ impl HomeView {
         let index = crop.index;
         let name = self.attachment_name(&channel, &old_path);
         let work = cx.background_spawn(async move {
-            crop_image(&crop_path, source_x, source_y, source_w, source_h)
+            // owned from the start: a crop that is not taken over below is deleted with it
+            crop_image(&crop_path, source_x, source_y, source_w, source_h).map(TemporaryAttachment)
         });
         cx.spawn(async move |this, cx| {
             let result = work.await;
             let _ = this.update(cx, |this, cx| {
                 match result {
-                    Ok(new_path) => {
+                    Ok(cropped) => {
+                        let new_path = cropped.0.clone();
                         if let Some(files) = this.composer_attachments.get_mut(&channel) {
                             if files.get(index) == Some(&old_path) {
                                 files[index] = new_path.clone();
                                 this.message_ui.attachment_names.remove(&(channel.clone(), old_path.clone()));
                                 this.message_ui.attachment_names.insert((channel.clone(), new_path.clone()), name);
                                 this.message_ui.crop = None;
+                                // deletes the previous crop (or pasted picture); this one goes when it is sent or removed
                                 this.release_clipboard_attachments(&[old_path]);
+                                this.message_ui.temporary_attachments.push(cropped);
                             }
                         }
                     }

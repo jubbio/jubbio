@@ -9392,6 +9392,8 @@
   "member": {
     "playing": "Granie {{name}}",
     "playingLabel": "Odtwarzanie",
+    "listening": "Słucha {{name}}",
+    "listeningLabel": "Słucha na Spotify",
     "activities": "Aktywności"
   },
   "inbox": {

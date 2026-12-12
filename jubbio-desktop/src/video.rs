@@ -1078,7 +1078,8 @@ struct SavedWindow {
     rect: (i32, i32, i32, i32),
 }
 
-/// Monitor rect (logical-ish px, device px here) that holds the given window, as `(x, y, w, h)`.
+/// The size of the monitor holding the window as `(0, 0, w, h)` in logical px, like every other
+/// rect the views are laid out with (Windows reports the monitor in device px).
 #[cfg(windows)]
 fn monitor_rect(hwnd: isize) -> (f32, f32, f32, f32) {
     use windows_sys::Win32::Graphics::Gdi::{
@@ -1092,7 +1093,8 @@ fn monitor_rect(hwnd: isize) -> (f32, f32, f32, f32) {
             let r = info.rcMonitor;
             // The WebView is parented to the window, so its bounds are window-relative: the
             // window will cover the monitor, so (0,0) + monitor size is the right child rect.
-            return (0.0, 0.0, (r.right - r.left) as f32, (r.bottom - r.top) as f32);
+            let scale = windows_sys::Win32::UI::HiDpi::GetDpiForWindow(hwnd as _).max(96) as f32 / 96.0;
+            return (0.0, 0.0, (r.right - r.left) as f32 / scale, (r.bottom - r.top) as f32 / scale);
         }
     }
     (0.0, 0.0, 1.0, 1.0)

@@ -117,7 +117,7 @@ fn write_history(receiver: mpsc::Receiver<Notification>) {
 impl Notification {
     fn xml(&self) -> String {
         format!(
-            "<toast activationType=\"protocol\" launch=\"{}\"><visual><binding template=\"ToastGeneric\">+             <text>{}</text><text>{}</text></binding></visual><audio silent=\"true\"/></toast>",
+            "<toast activationType=\"protocol\" launch=\"{}\"><visual><binding template=\"ToastGeneric\"><text>{}</text><text>{}</text></binding></visual><audio silent=\"true\"/></toast>",
             xml_text(&self.launch), xml_text(&self.title), xml_text(&self.body),
         )
     }

@@ -674,6 +674,7 @@ pub trait InteractiveElement: Sized {
     }
 
     /// Apply the given style to this element when the mouse hovers over it
+    #[track_caller]
     fn hover(mut self, f: impl FnOnce(StyleRefinement) -> StyleRefinement) -> Self {
         debug_assert!(
             self.interactivity().hover_style.is_none(),

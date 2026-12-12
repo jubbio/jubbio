@@ -65,17 +65,12 @@ impl HomeView {
                     .flex()
                     .items_center()
                     .gap(px(12.0))
-                    .px(px(8.0))
-                    .py(px(6.0))
-                    .rounded_sm()
-                    .when(!guide, |el| {
-                        el.relative()
-                            .flex_none()
-                            .h(px(CHANNEL_ROW))
-                            .px(px(CHANNEL_ROW_HORIZONTAL_PADDING))
-                            .py(px(4.0))
-                            .rounded(px(CHANNEL_ROW_RADIUS))
-                    })
+                    .relative()
+                    .flex_none()
+                    .h(px(CHANNEL_ROW))
+                    .px(px(CHANNEL_ROW_HORIZONTAL_PADDING))
+                    .py(px(4.0))
+                    .rounded(px(CHANNEL_ROW_RADIUS))
                     .cursor_pointer()
                     .text_sm()
                     .font_weight(FontWeight::MEDIUM)
@@ -85,7 +80,7 @@ impl HomeView {
                         Theme::text_tertiary()
                     })
                     .when(active, |el| el.bg(alpha(Theme::surface_overlay(), 0.8)))
-                    .when(active && !guide, |el| {
+                    .when(active, |el| {
                         el.child(crate::ui::raised_edge(CHANNEL_ROW_RADIUS).active())
                     })
                     .when(!active, |el| {
@@ -96,7 +91,7 @@ impl HomeView {
                     })
                     .child(
                         div()
-                            .size(px(if guide { 32.0 } else { CHANNEL_TILE }))
+                            .size(px(CHANNEL_TILE))
                             .flex_none()
                             .flex()
                             .items_center()

@@ -9392,6 +9392,8 @@
   "member": {
     "playing": "Грає {{name}}",
     "playingLabel": "Грає",
+    "listening": "Слухає {{name}}",
+    "listeningLabel": "Слухає в Spotify",
     "activities": "Активності"
   },
   "inbox": {

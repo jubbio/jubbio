@@ -13,6 +13,7 @@
 use gpui::{App, Global, RenderImage};
 #[cfg(test)]
 mod animation;
+mod disk;
 mod progressive;
 mod buffer;
 mod stream;
@@ -167,6 +168,7 @@ fn pool() -> &'static Arc<Pool> {
                     .join("image-cache")
             });
         let directory = std::fs::create_dir_all(&directory).ok().map(|_| directory);
+        disk::startup(directory.clone(), crate::platform::cache_dir(), env!("CARGO_PKG_VERSION"));
         let client = reqwest::blocking::Client::builder()
             .timeout(Duration::from_secs(15))
             .connect_timeout(Duration::from_secs(5))

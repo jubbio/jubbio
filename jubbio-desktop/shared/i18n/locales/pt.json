@@ -9386,6 +9386,8 @@
   "member": {
     "playing": "Jogando {{name}}",
     "playingLabel": "Jogando",
+    "listening": "Ouvindo {{name}}",
+    "listeningLabel": "Ouvindo no Spotify",
     "activities": "Atividades"
   },
   "inbox": {

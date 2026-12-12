@@ -1528,7 +1528,8 @@ impl HomeView {
         let view_menu = self.open_menu.as_ref().is_some_and(|menu| matches!(menu.owner, crate::menus::Owner::VoiceView));
         let dark = Theme::is_dark();
         // size-10 button on `surface-inset` (25 % darker), 1px border
-        let button = |id: &'static str| {
+        // `tinted`: the key brings its own hover colour (GPUI allows one hover style per element)
+        let button = |id: &'static str, tinted: bool| {
             div()
                 .id(id)
                 .size(px(40.0))
@@ -1541,7 +1542,7 @@ impl HomeView {
                 .border_1()
                 .border_color(Theme::border_strong())
                 .bg(crate::theme::darker(Theme::surface_inset(), 0.25))
-                .hover(|s| s.bg(alpha(Theme::surface_inset(), 0.6)))
+                .when(!tinted, |d| d.hover(|s| s.bg(alpha(Theme::surface_inset(), 0.6))))
         };
         let tinted_button = |button: gpui::Stateful<gpui::Div>, group: &'static str, fill, edge| {
             let (rest, hover) = crate::ui::raised::raised_tinted_fills(fill);
@@ -1585,7 +1586,7 @@ impl HomeView {
             } else {
                 Theme::text_secondary()
             };
-            button("voice-bar-mic")
+            button("voice-bar-mic", muted && !transmitting)
                 .child(icon(
                     if muted { "icons/jubbio-microphone-bold-muted-26.svg" } else { "icons/solar-microphone-bold.svg" },
                     26.0,
@@ -1603,7 +1604,7 @@ impl HomeView {
                 .when(!ptt, |d| d.on_click(cx.listener(|this, _, _, cx| this.toggle_self_mute(cx))))
         };
         let mic = mic.simple_tooltip("voice-mic-tip", tr("voice.microphone"));
-        let camera_button = button("voice-bar-camera")
+        let camera_button = button("voice-bar-camera", camera)
             .child(icon(
                 "icons/solar-webcam-bold.svg",
                 26.0,
@@ -1612,7 +1613,7 @@ impl HomeView {
             .when(camera, |button| tinted_button(button, "voice-bar-camera", tw::yellow_500(), tw::yellow_400()))
             .on_click(cx.listener(|this, _, _, cx| this.toggle_voice_video(false, cx)))
             .simple_tooltip("voice-camera-tip", tr("voice.screenShare.camera"));
-        let screen_button = button("voice-bar-screen")
+        let screen_button = button("voice-bar-screen", screen)
             .child(icon(
                 "icons/solar-screencast-bold.svg",
                 24.0,
@@ -1621,11 +1622,11 @@ impl HomeView {
             .when(screen, |button| tinted_button(button, "voice-bar-screen", tw::green_500(), tw::green_400()))
             .on_click(cx.listener(|this, _, _, cx| this.toggle_voice_video(true, cx)))
             .simple_tooltip("voice-share-tip", tr("voice.screenShare.title"));
-        let sounds = button("voice-bar-soundboard")
+        let sounds = button("voice-bar-soundboard", false)
             .child(icon("icons/solar-soundwave-bold-duotone.svg", 24.0, Theme::text_secondary()))
             .when(self.voice.soundboard_open, |d| d.bg(alpha(Theme::surface_inset(), 0.6)))
             .on_click(cx.listener(|this, _, _, cx| this.toggle_voice_soundboard(cx)));
-        let view_button = button("voice-bar-view")
+        let view_button = button("voice-bar-view", false)
             .child(crate::ui::anchor::probe("voice-bar-view"))
             .when(view_menu, |d| d.bg(alpha(Theme::surface_inset(), 0.6)))
             .child(icon("icons/solar-menu-dots-bold.svg", 24.0, Theme::text_secondary()))
@@ -1766,7 +1767,7 @@ impl HomeView {
             )
             .children(super::SOUNDBOARD_ENABLED.then(|| sounds))
             .children(self.voice_watch_available().then(|| {
-                button("voice-bar-watch-together")
+                button("voice-bar-watch-together", false)
                     .child(icon("icons/solar-monitor-bold.svg", 24.0, Theme::text_secondary()))
                     .simple_tooltip("voice-watch-together-tip", "Birlikte izle")
                     .on_click(cx.listener(|this, _, window, cx| this.open_watch_together(window, cx)))

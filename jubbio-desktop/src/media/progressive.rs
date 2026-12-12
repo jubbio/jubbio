@@ -52,6 +52,7 @@ impl Downloads {
         entries.retain(|_, download| download.strong_count() > 0);
         let cached = cache_file(pool, url);
         if let Some((file, len)) = cached.as_ref().and_then(|path| {
+            super::disk::touch(path);
             let file = File::open(path).ok()?;
             let len = file.metadata().ok()?.len();
             (len > 0).then_some((file, len))
@@ -120,7 +121,11 @@ impl Downloads {
                     let mut state = target.state.lock().map_err(|_| "image cache lock")?;
                     state.file.flush().map_err(|e| e.to_string())?;
                     if let Some(cached) = cached {
-                        let _ = std::fs::rename(&path, cached);
+                        if std::fs::rename(&path, &cached).is_ok() {
+                            if let Some(directory) = cached.parent() {
+                                super::disk::stored(directory, state.len);
+                            }
+                        }
                     }
                     Ok(())
                 })();
