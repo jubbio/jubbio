@@ -4,6 +4,11 @@ on:
   # also runnable on its own (Actions > Run workflow) to rebuild and sign macOS without Windows and Linux
   workflow_dispatch:
   workflow_call:
+    inputs:
+      # package the binaries an earlier run built instead of compiling again
+      binaries_run:
+        type: string
+        default: ''
     secrets:
       JUBBIO_UPDATE_SIGNING_KEY:
         required: true
@@ -20,11 +25,13 @@ on:
 
 permissions:
   contents: read
+  actions: read
 
 jobs:
   # One runner per architecture: the two compiles run side by side instead of one after the other.
   build:
     name: Build ${{ matrix.arch }}
+    if: ${{ !inputs.binaries_run }}
     runs-on: macos-latest
     strategy:
       fail-fast: true
@@ -68,6 +75,7 @@ jobs:
   package:
     name: Bundle, sign and notarize
     needs: build
+    if: ${{ !failure() && !cancelled() }}
     runs-on: macos-latest
     defaults:
       run:
@@ -86,6 +94,8 @@ jobs:
         with:
           pattern: macos-binary-*
           path: ${{ runner.temp }}/bin
+          run-id: ${{ inputs.binaries_run || github.run_id }}
+          github-token: ${{ github.token }}
 
       - name: Put the binaries where bundle.sh expects them
         run: |

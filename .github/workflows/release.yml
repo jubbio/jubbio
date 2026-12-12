@@ -4,6 +4,15 @@ on:
   push:
     tags: ['v*']
   workflow_dispatch:
+    inputs:
+      # To finish a release whose macOS packaging failed: the failed run and its tag. Windows and Linux
+      # packages and the macOS binaries come from that run; only macOS packaging and publishing run again.
+      resume_run:
+        description: Run id to reuse the builds of
+        required: false
+      tag:
+        description: Release tag to publish (with resume_run)
+        required: false
 
 concurrency:
   group: desktop-release-${{ github.ref }}
@@ -11,26 +20,32 @@ concurrency:
 
 permissions:
   contents: read
+  actions: read
 
 jobs:
   windows:
+    if: ${{ !inputs.resume_run }}
     uses: ./.github/workflows/release-windows.yml
     secrets: inherit
 
   macos:
     uses: ./.github/workflows/release-macos.yml
+    with:
+      binaries_run: ${{ inputs.resume_run }}
     secrets: inherit
 
   linux:
+    if: ${{ !inputs.resume_run }}
     uses: ./.github/workflows/release-linux.yml
     secrets: inherit
 
   publish:
-    if: ${{ github.ref_type == 'tag' }}
+    if: ${{ !failure() && !cancelled() && needs.macos.result == 'success' && (github.ref_type == 'tag' || inputs.tag) }}
     needs: [windows, macos, linux]
     runs-on: ubuntu-latest
     permissions:
       contents: write
+      actions: read
     steps:
       - uses: actions/checkout@v4
         with:
@@ -42,12 +57,22 @@ jobs:
           path: release
           merge-multiple: true
 
+      - name: Take the Windows and Linux packages of the resumed run
+        if: ${{ inputs.resume_run }}
+        uses: actions/download-artifact@v4
+        with:
+          pattern: release-{windows,linux}
+          path: release
+          merge-multiple: true
+          run-id: ${{ inputs.resume_run }}
+          github-token: ${{ github.token }}
+
       - name: Publish the complete signed release
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-          RELEASE_TAG: ${{ github.ref_name }}
+          RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
         run: |
           set -euo pipefail
           version="${RELEASE_TAG#v}"

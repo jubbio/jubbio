@@ -70,7 +70,10 @@ ditto -c -k --sequesterRsrc --keepParent "$app" "$zip"
 mkdir -p "$work/dmg"
 cp -R "$app" "$work/dmg/Jubbio.app"
 ln -s /Applications "$work/dmg/Applications"
-hdiutil create -volname "Jubbio" -srcfolder "$work/dmg" -ov -format UDZO "$dmg"
+# hdiutil sizes the scratch volume itself and can come up short ("No space left on device" on the volume, not the disk),
+# so give it room to spare; UDZO drops the free space again.
+dmg_mb=$(( $(du -sk "$work/dmg" | cut -f1) / 1024 * 3 / 2 + 100 ))
+hdiutil create -volname "Jubbio" -srcfolder "$work/dmg" -fs HFS+ -size "${dmg_mb}m" -ov -format UDZO "$dmg"
 if [ "${MACOS_SIGN:-1}" != "0" ]; then
   run_limited 900 codesign -vv --force --timestamp --sign "$identity" "$dmg"
 fi
