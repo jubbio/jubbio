@@ -222,8 +222,8 @@ impl HomeView {
         cx.notify();
     }
 
-    /// Fire a typing indicator for the open channel/DM, throttled to ~once every 3 seconds (React's
-    /// `onTyping` debounce). No-op while editing (React sends typing only for new messages) or when
+    /// Fire a typing indicator for the open channel/DM, throttled to once every 8 seconds like React's
+    /// `useTypingIndicator`, which sends it over the gateway (the REST route exists only on instances). No-op while editing (React sends typing only for new messages) or when
     /// the composer is empty.
     pub fn on_composer_edited(&mut self, cx: &mut Context<Self>) {
         self.reset_composer_autocomplete();
@@ -244,7 +244,7 @@ impl HomeView {
         let now = std::time::Instant::now();
         if self
             .last_typing_sent
-            .is_some_and(|last| now.duration_since(last) < std::time::Duration::from_secs(3))
+            .is_some_and(|last| now.duration_since(last) < std::time::Duration::from_secs(8))
         {
             return;
         }
@@ -254,16 +254,15 @@ impl HomeView {
         {
             return;
         }
-        let Some(session) = self.data().map(|data| data.session.clone()) else {
+        let Some(gateway) = &self.gateway else {
             return;
         };
         self.last_typing_sent = Some(now);
-        cx.background_spawn(async move {
-            if let Ok(api) = AppApi::for_session(session, 0) {
-                let _ = api.trigger_typing(&channel);
-            }
-        })
-        .detach();
+        let mut data = json!({ "channel_id": channel });
+        if let Some(guild) = guild {
+            data["guild_id"] = json!(guild);
+        }
+        gateway.send_dispatch("typing_start", data);
     }
 
     pub fn cancel_compose(&mut self, cx: &mut Context<Self>) {

@@ -6,7 +6,7 @@ use crate::{
     input::TextInput,
     rest::webhooks::{UpdateWebhookPayload, Webhook},
     theme::{alpha, tw, Theme},
-    ui::{icon, Select},
+    ui::{icon, Field, Select},
 };
 use gpui::{div, prelude::*, px, AnyElement, Context, FontWeight, SharedString};
 
@@ -203,18 +203,7 @@ impl HomeView {
             icon("icons/lucide-webhook.svg", 32.0, Theme::text_muted()).into_any_element()
         };
         let label = |text: &'static str| div().mb(px(4.0)).text_size(px(11.0)).text_color(Theme::text_muted()).child(text);
-        let field = |content: AnyElement| {
-            div()
-                .flex_1()
-                .min_w_0()
-                .rounded(px(12.0))
-                .bg(alpha(Theme::surface_inset(), 0.4))
-                .border_1()
-                .border_color(Theme::border_subtle())
-                .px(px(12.0))
-                .py(px(8.0))
-                .child(content)
-        };
+        let field_column = || div().flex_1().min_w_0().flex().flex_col();
         let mut select = Select::new("cs-wh-channel", Some(SharedString::from(edit.channel_id.clone()))).full_width().compact(true).disabled(saving);
         for (id, name) in channels {
             select = select.option(id, format!("# {name}"));
@@ -343,8 +332,12 @@ impl HomeView {
                                     div()
                                         .flex()
                                         .gap(px(8.0))
-                                        .child(field(div().child(label(t("nameLabel"))).child(edit.name.clone()).into_any_element()))
-                                        .child(field(div().child(label(t("channelLabel"))).child(select).into_any_element())),
+                                        .child(
+                                            field_column()
+                                                .child(label(t("nameLabel")))
+                                                .child(Field::new("cs-wh-name", &edit.name).box_height(36.0)),
+                                        )
+                                        .child(field_column().child(label(t("channelLabel"))).child(select)),
                                 )
                                 .child(div().px(px(4.0)).text_size(px(11.0)).text_color(Theme::text_muted()).child(t("avatarHint"))),
                         ),

@@ -113,7 +113,7 @@ impl HomeView {
     }
 
     /// The channel content: the application area with its header (chat, options), the chat panel when it is open.
-    pub(crate) fn app_pane(&mut self, chat: AnyElement, name: &str, cx: &mut Context<Self>) -> AnyElement {
+    pub(crate) fn app_pane(&mut self, chat: AnyElement, name: &str, topic: Option<String>, cx: &mut Context<Self>) -> AnyElement {
         let Some((guild, channel)) = self.open_app_scope() else { return chat };
         if let Some(notice) = self.moderation_action_notice(crate::moderation_ui::Action::AppUse, Some(&guild), cx) {
             return div().size_full().flex().flex_col().gap(px(8.0)).child(notice).child(chat).into_any_element();
@@ -155,7 +155,7 @@ impl HomeView {
         let header_button = |id: &'static str, glyph: &'static str, active: bool| {
             div()
                 .id(id)
-                .size(px(32.0))
+                .size(px(36.0))
                 .flex_none()
                 .flex()
                 .items_center()
@@ -164,33 +164,14 @@ impl HomeView {
                 .cursor_pointer()
                 .when(active, |d| d.bg(Theme::accent_subtle()))
                 .hover(|s| s.bg(Theme::interactive_hover()))
-                .child(icon(glyph, 16.0, if active { Theme::accent_primary_text() } else { Theme::text_secondary() }))
+                .child(icon(glyph, 20.0, if active { Theme::accent_primary_text() } else { Theme::text_tertiary() }))
         };
         let ready = self.app_channel.as_ref().is_some_and(|app| app.launch.is_some() && app.error.is_empty());
-        let header = div()
-            .h(px(57.0))
+        let actions = div()
             .flex_none()
             .flex()
             .items_center()
-            .gap(px(10.0))
-            .mx(px(12.0))
-            .mt(px(12.0))
-            .px(px(12.0))
-            .rounded(px(8.0))
-            .border_1()
-            .border_color(Theme::border_subtle())
-            .bg(Theme::surface_raised())
-            .child(icon("icons/solar-widget-bold-duotone.svg", 20.0, Theme::text_secondary()))
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .truncate()
-                    .text_size(px(16.0))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(Theme::text_primary())
-                    .child(SharedString::from(name.to_owned())),
-            )
+            .gap(px(2.0))
             .child(
                 header_button("app-channel-chat", "icons/solar-chat-round-dots-bold-duotone.svg", chat_open)
                     .simple_tooltip("app-channel-chat-tip", crate::i18n::tr(if chat_open { "server.closeChat" } else { "server.openChat" }))
@@ -209,6 +190,7 @@ impl HomeView {
                     }),
                 ))
             });
+        let header = self.channel_chat_header_with("#", name.to_owned(), topic, Vec::new(), Some(actions.into_any_element()), cx);
 
         let item = |id: &'static str, glyph: &'static str, label: &'static str| {
             div()

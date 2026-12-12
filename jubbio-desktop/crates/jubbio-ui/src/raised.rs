@@ -79,6 +79,22 @@ pub fn raised_hover_bg() -> gpui::Background {
     )
 }
 
+/// Resting and hovered fills for a tinted raised button.
+pub fn raised_tinted_fills(color: Rgba) -> (gpui::Background, gpui::Background) {
+    let gradient = |top, bottom| {
+        gpui::linear_gradient(
+            180.0,
+            gpui::linear_color_stop(alpha(color, top), 0.0),
+            gpui::linear_color_stop(alpha(color, bottom), 1.0),
+        )
+    };
+    if Theme::is_dark() {
+        (gradient(0.14, 0.05), gradient(0.22, 0.09))
+    } else {
+        (gradient(0.10, 0.10), gradient(0.16, 0.16))
+    }
+}
+
 /// The web's hover fill of a ghost button (`white/0.05` to `white/0.015`).
 pub fn raised_ghost_hover_bg() -> gpui::Background {
     gpui::linear_gradient(

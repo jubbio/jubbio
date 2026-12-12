@@ -21,12 +21,15 @@ pub(crate) struct GameActivityState {
     stale_check: Option<gpui::Task<()>>,
     /// The account's `/auth/me` activity has been looked at.
     me_checked: bool,
+    /// The list last sent, so an unchanged poll never causes a presence broadcast.
+    last_sent: Option<String>,
 }
 
 impl GameActivityState {
     /// The gateway is going away: the scanning ends with it.
     pub fn stop(&mut self) {
         self.task = None;
+        self.last_sent = None;
         self.stale_check = None;
         self.scanning = false;
         self.playing = None;
@@ -155,7 +158,7 @@ impl HomeView {
             Change::Keep => {}
             Change::Clear => {
                 self.realtime.games.playing = None;
-                self.send_game_presence(json!([]));
+                self.publish_presence(true);
             }
             Change::Set(playing) => {
                 if self.realtime.games.shows(playing.game_id) {
@@ -168,9 +171,30 @@ impl HomeView {
 
     fn broadcast_game(&mut self) {
         let games = &self.realtime.games;
-        let Some(playing) = games.playing.as_ref().filter(|playing| games.shows(playing.game_id)) else { return };
-        let activity = json!([{ "type": 0, "name": playing.name, "timestamps": { "start": playing.since } }]);
-        self.send_game_presence(activity);
+        if !games.playing.as_ref().is_some_and(|playing| games.shows(playing.game_id)) {
+            return;
+        }
+        self.publish_presence(false);
+    }
+
+    /// The games this client reports (type 0). The Spotify track is set by the server, not here.
+    /// `force` also resends an identical list.
+    fn publish_presence(&mut self, force: bool) {
+        let games = &self.realtime.games;
+        let mut activities = Vec::new();
+        if games.show {
+            if let Some(playing) = games.playing.as_ref().filter(|playing| games.shows(playing.game_id)) {
+                activities.push(json!({ "type": 0, "name": playing.name, "timestamps": { "start": playing.since } }));
+            }
+        }
+        let list = Value::Array(activities);
+        let signature = list.to_string();
+        let games = &mut self.realtime.games;
+        if !force && games.last_sent.as_deref() == Some(signature.as_str()) {
+            return;
+        }
+        games.last_sent = Some(signature);
+        self.send_game_presence(list);
     }
 
     fn send_game_presence(&self, activities: Value) {
@@ -188,7 +212,7 @@ impl HomeView {
     /// Our own presence says we are playing, but nothing here is: cleared unless a game turns up within two seconds.
     pub(crate) fn check_stale_activity(&mut self, user_id: &str, raw: &Value, cx: &mut Context<Self>) {
         let own = self.data().is_some_and(|data| data.me.id.to_string() == user_id);
-        let listed = raw["activities"].as_array().is_some_and(|list| !list.is_empty());
+        let listed = raw["activities"].as_array().is_some_and(|list| list.iter().any(|row| !super::model::is_listening(row)));
         if !own || !listed || self.realtime.games.playing.is_some() {
             return;
         }
@@ -200,7 +224,7 @@ impl HomeView {
             cx.background_executor().timer(Duration::from_secs(seconds)).await;
             let _ = this.update(cx, |this, _| {
                 if this.realtime.games.playing.is_none() {
-                    this.send_game_presence(json!([]));
+                    this.publish_presence(true);
                 }
             });
         }));
@@ -229,11 +253,8 @@ impl HomeView {
 
     /// The switch was saved: off takes the activity away, on shows the game again.
     pub(crate) fn show_activity_saved(&mut self, show: bool) {
-        if show {
-            self.broadcast_game();
-        } else {
-            self.send_game_presence(json!([]));
-        }
+        self.realtime.games.show = show;
+        self.publish_presence(true);
     }
 
     pub(crate) fn set_game_visibility(&mut self, game_id: i64, show: bool) {
@@ -245,7 +266,7 @@ impl HomeView {
     /// Hiding was saved: if it is the game being played, its activity goes.
     pub(crate) fn game_visibility_saved(&mut self, game_id: i64, show: bool) {
         if !show && self.realtime.games.playing.as_ref().is_some_and(|playing| playing.game_id == game_id) {
-            self.send_game_presence(json!([]));
+            self.publish_presence(true);
         }
     }
 }

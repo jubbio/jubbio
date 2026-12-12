@@ -1092,7 +1092,9 @@ impl HomeView {
         let can_create = self.message_channel_permission(CREATE_THREADS);
         let body = div().w_full().px(px(16.0));
         if forum.fetching || matches!(forum.posts, Fetch::Loading) {
-            return body.flex().justify_center().py(px(24.0)).child(icon("icons/spinner.svg", 24.0, Theme::accent_primary())).into_any_element();
+            return body.flex().justify_center().py(px(24.0))
+                .child(crate::ui::spinner("forum-posts-loading", 24.0, Theme::accent_primary()))
+                .into_any_element();
         }
         match &forum.posts {
             Fetch::Failed(error) => body.flex().items_center().gap(px(8.0))
@@ -1750,7 +1752,7 @@ impl HomeView {
                 extra.push(badge("forum-archived-badge", tw::amber_400(), "icons/solar-archive-bold-duotone.svg", crate::i18n::tr("forum.status.archived").to_string()));
             }
             extra.push(subscribe.into_any_element());
-            self.channel_chat_header_with("#", post.title.clone(), None, extra, cx)
+            self.channel_chat_header_with("#", post.title.clone(), None, extra, None, cx)
         } else {
             side_header.into_any_element()
         };

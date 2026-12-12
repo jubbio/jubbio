@@ -409,10 +409,8 @@ mod imp {
         if existing {
             return;
         }
-        let popup = with_cuts(&cuts, || create_popup(owner, rect, None, Corners::All));
-        if let Some(popup) = popup.filter(|_| !visible) {
-            sync_popup(owner, popup, false);
-        }
+        // A loading app must stay behind the GPUI spinner from the moment its window is created.
+        let popup = with_cuts(&cuts, || create_popup(owner, rect, None, Corners::All, visible));
         let Some(popup) = popup else {
             note("the popup window could not be created");
             return;
@@ -420,6 +418,7 @@ mod imp {
         use wry::WebViewBuilderExtWindows;
         let background = BACKGROUND.load(std::sync::atomic::Ordering::Relaxed);
         let built = WebViewBuilder::new()
+            .with_visible(visible)
             .with_background_color(((background >> 24) as u8, (background >> 16) as u8, (background >> 8) as u8, 255))
             .with_https_scheme(true)
             // third-party content never inherits the microphone, camera or notification grants of the players
@@ -454,9 +453,6 @@ mod imp {
                 note(format!("view built for session {session} ({:.0}x{:.0}, visible: {visible})", rect.2, rect.3));
                 *slot.borrow_mut() =
                     Some(AppView { session, view, hwnd: popup, owner, rect, cuts, visible });
-                if !visible {
-                    sync_popup(owner, popup, false);
-                }
             }),
             Err(error) => {
                 destroy_popup(popup);

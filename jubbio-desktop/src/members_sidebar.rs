@@ -475,36 +475,8 @@ impl HomeView {
                 );
             }
         }
-        let detail = if let Some(activity) = activity {
-            let label = crate::i18n::format("member.playing", &[("name", &activity.name)]);
-            let highlights = label.find(&activity.name).map(|start| {
-                (
-                    start..start + activity.name.len(),
-                    gpui::HighlightStyle {
-                        color: Some(Theme::text_secondary().into()),
-                        font_weight: Some(FontWeight::MEDIUM),
-                        ..Default::default()
-                    },
-                )
-            });
-            Some(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(4.0))
-                    .max_w(px(140.0))
-                    .min_w_0()
-                    .child(icon("icons/solar-gamepad-bold.svg", 16.0, tw::green_500()).flex_none())
-                    .child(
-                        div()
-                            .min_w_0()
-                            .truncate()
-                            .text_size(px(11.0))
-                            .text_color(Theme::text_tertiary())
-                            .child(gpui::StyledText::new(label).with_highlights(highlights)),
-                    )
-                    .into_any_element(),
-            )
+        let detail = if let Some(activity) = activity.as_ref() {
+            Some(crate::activity::activity_line(activity, Some(140.0)))
         } else {
             custom.map(|(text, emoji)| {
                 let emoji = emoji.and_then(|emoji| {

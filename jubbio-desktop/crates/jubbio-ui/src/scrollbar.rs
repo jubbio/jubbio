@@ -20,7 +20,7 @@ use crate::theme::Theme;
 use gpui::{
     canvas, div, fill, point, prelude::*, px, size, AnyElement, Bounds, CursorStyle, DispatchPhase,
     HitboxBehavior, ListState, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
-    ScrollHandle, UniformListScrollHandle,
+    ScrollHandle, SharedString, UniformListScrollHandle,
 };
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -28,17 +28,17 @@ use std::collections::HashMap;
 thread_local! {
     /// Whether the mouse was over the scroll area of each scrollbar at the last paint. The thumb is only shown while
     /// it is (web: the thin scrollbar is transparent until its scroll area is hovered).
-    static AREA_HOVER: RefCell<HashMap<&'static str, bool>> = RefCell::new(HashMap::new());
+    static AREA_HOVER: RefCell<HashMap<SharedString, bool>> = RefCell::new(HashMap::new());
 }
 
-fn area_hovered(id: &'static str) -> bool {
+fn area_hovered(id: &SharedString) -> bool {
     AREA_HOVER.with(|map| map.borrow().get(id).copied().unwrap_or(false))
 }
 
 /// Records whether the mouse is over `area` and asks for a frame when that changes (the thumb appears / goes).
-fn track_area(id: &'static str, area: Bounds<gpui::Pixels>, window: &mut gpui::Window) {
+fn track_area(id: SharedString, area: Bounds<gpui::Pixels>, window: &mut gpui::Window) {
     let inside = area.contains(&window.mouse_position());
-    AREA_HOVER.with(|map| map.borrow_mut().insert(id, inside));
+    AREA_HOVER.with(|map| map.borrow_mut().insert(id.clone(), inside));
     let view = window.current_view();
     window.on_mouse_event(move |event: &MouseMoveEvent, phase, _, cx| {
         if phase != DispatchPhase::Bubble {
@@ -46,8 +46,8 @@ fn track_area(id: &'static str, area: Bounds<gpui::Pixels>, window: &mut gpui::W
         }
         let inside = area.contains(&event.position);
         // (read first: `area_hovered` borrows the same map that `insert` needs mutably)
-        if inside != area_hovered(id) {
-            AREA_HOVER.with(|map| map.borrow_mut().insert(id, inside));
+        if inside != area_hovered(&id) {
+            AREA_HOVER.with(|map| map.borrow_mut().insert(id.clone(), inside));
             cx.notify(view);
         }
     });
@@ -64,7 +64,7 @@ const MIN_THUMB: f32 = 24.0;
 
 #[derive(Clone)]
 struct Drag {
-    id: &'static str,
+    id: SharedString,
     target: ScrollTarget,
     start_y: f32,
     start_scrolled: f32,
@@ -238,13 +238,15 @@ impl ScrollMetrics {
 }
 
 /// Place after the scrollable div so the thumb reads its current frame's bounds and clamped offset.
-pub fn div_scrollbar(id: &'static str, handle: &ScrollHandle) -> impl IntoElement {
+pub fn div_scrollbar(id: impl Into<SharedString>, handle: &ScrollHandle) -> impl IntoElement {
+    let id = id.into();
+    let measure_id = id.clone();
     let handle = handle.clone();
     let handle_for_area = handle.clone();
     canvas(
         move |_, window, _| {
             let viewport = handle.bounds();
-            let thumb = Thumb::measure(id, ScrollMetrics::from_div(&handle))?;
+            let thumb = Thumb::measure(&measure_id, ScrollMetrics::from_div(&handle))?;
             let bounds = Bounds::new(
                 point(viewport.right() - px(RIGHT + WIDTH), viewport.top() + px(thumb.y)),
                 size(px(WIDTH), px(thumb.height)),
@@ -255,8 +257,8 @@ pub fn div_scrollbar(id: &'static str, handle: &ScrollHandle) -> impl IntoElemen
         move |_, state, window, _| {
             let Some((thumb, hitbox, target)) = state else { return };
             let hovered = hitbox.is_hovered(window);
-            track_area(id, ScrollTarget::Div(handle_for_area.clone()).viewport(), window);
-            let shown = hovered || thumb.dragging || area_hovered(id);
+            track_area(id.clone(), ScrollTarget::Div(handle_for_area.clone()).viewport(), window);
+            let shown = hovered || thumb.dragging || area_hovered(&id);
             if shown {
                 let color = if hovered || thumb.dragging { Theme::border_strong() } else { Theme::surface_inset() };
                 window.paint_quad(fill(hitbox.bounds, color).corner_radii(px(WIDTH / 2.0)));
@@ -269,9 +271,10 @@ pub fn div_scrollbar(id: &'static str, handle: &ScrollHandle) -> impl IntoElemen
                     cx.notify(view);
                 }
             });
+            let drag_id = id.clone();
             window.on_mouse_event(move |event: &MouseDownEvent, phase, window, cx| {
                 if phase == DispatchPhase::Bubble && event.button == MouseButton::Left && hitbox.is_hovered(window) {
-                    thumb.grab(id, target.clone(), f32::from(event.position.y));
+                    thumb.grab(drag_id.clone(), target.clone(), f32::from(event.position.y));
                     cx.notify(view);
                     cx.stop_propagation();
                 }
@@ -288,20 +291,22 @@ pub fn div_scrollbar(id: &'static str, handle: &ScrollHandle) -> impl IntoElemen
 /// so the thumb's own hover state tracks correctly.
 ///
 /// `target` is the scroll element this scrollbar controls; dragging the thumb writes the mapped
-/// offset back into it. `id` must be a `'static` string so the drag state can key on it.
+/// offset back into it.
 pub fn scrollbar(id: &'static str, metrics: ScrollMetrics, target: ScrollTarget) -> AnyElement {
-    let Some(thumb) = Thumb::measure(id, metrics) else { return div().into_any_element() };
-    let shown = thumb.dragging || area_hovered(id);
+    let key = SharedString::from(id);
+    let Some(thumb) = Thumb::measure(&key, metrics) else { return div().into_any_element() };
+    let shown = thumb.dragging || area_hovered(&key);
     let area = target.clone();
+    let area_key = key.clone();
     div().absolute().top_0().h_full().right(px(RIGHT)).w(px(WIDTH)).when(!shown, |track| track.opacity(0.0)).child(
-        canvas(move |_, _, _| (), move |_, _, window, _| track_area(id, area.viewport(), window)).absolute().size_0(),
+        canvas(move |_, _, _| (), move |_, _, window, _| track_area(area_key, area.viewport(), window)).absolute().size_0(),
     ).child(
         div().id(id).absolute().top(px(thumb.y)).right_0().w(px(WIDTH)).h(px(thumb.height))
             .rounded(px(WIDTH / 2.0)).cursor_pointer()
             .when(thumb.dragging, |s| s.bg(Theme::border_strong()))
             .when(!thumb.dragging, |s| s.bg(Theme::surface_inset()).hover(|s| s.bg(Theme::border_strong())))
             .on_mouse_down(MouseButton::Left, move |event, window, cx| {
-                thumb.grab(id, target.clone(), f32::from(event.position.y));
+                thumb.grab(key.clone(), target.clone(), f32::from(event.position.y));
                 cx.stop_propagation();
                 window.refresh();
             }),
@@ -319,7 +324,7 @@ struct Thumb {
 }
 
 impl Thumb {
-    fn measure(id: &'static str, metrics: ScrollMetrics) -> Option<Self> {
+    fn measure(id: &SharedString, metrics: ScrollMetrics) -> Option<Self> {
         let ScrollMetrics {
             viewport,
             content,
@@ -327,7 +332,7 @@ impl Thumb {
         } = metrics;
         let travel = content - viewport;
         // Whether this scrollbar is the one being dragged right now.
-        let grab = DRAG.with(|drag| drag.borrow().as_ref().filter(|drag| drag.id == id).cloned());
+        let grab = DRAG.with(|drag| drag.borrow().as_ref().filter(|drag| &drag.id == id).cloned());
         let dragging = grab.is_some();
         // Nothing to scroll (or not laid out yet) → no scrollbar, exactly like Slint's `if travel > 0`.
         if viewport <= 0.0 || travel <= 0.5 {
@@ -364,7 +369,7 @@ impl Thumb {
         Some(Self { y: thumb_y, height: thumb, scrolled, travel, free, dragging })
     }
 
-    fn grab(self, id: &'static str, target: ScrollTarget, start_y: f32) {
+    fn grab(self, id: SharedString, target: ScrollTarget, start_y: f32) {
         cancel_drag();
         target.drag_started();
         DRAG.with(|drag| {

@@ -3484,9 +3484,9 @@ impl HomeView {
     /// `floating` matches React: the DM floating layout (`dm_floating`) wraps the header in its own
     /// card like React's `ChannelHeader` (`h-[57px] mx-3 mt-3 rounded-lg border bg-surface-raised`),
     /// while the flush server/`chat_pane` path keeps the edge-to-edge bottom-bordered strip.
-    fn dm_header(&mut self, info: DmHeaderInfo, floating: bool, cx: &mut Context<Self>) -> AnyElement {
+    fn dm_header(&mut self, info: DmHeaderInfo, cx: &mut Context<Self>) -> AnyElement {
         // ---- avatar + presence badge ----
-        let surface = Theme::surface_base();
+        let surface = Theme::surface_raised();
         let face: AnyElement = match info.avatar.as_deref().and_then(|url| self.images.get(url, 32, cx)) {
             Some(picture) => crate::media::picture(picture, "dm-header-avatar".to_owned())
                 .size(px(32.0))
@@ -3734,40 +3734,26 @@ impl HomeView {
         actions = actions.child(self.search_trigger(cx));
         }
 
-        let root = div()
+        div()
+            .h(px(57.0))
             .flex_none()
             .flex()
             .items_center()
             .justify_between()
-            .gap(px(8.0));
-        if floating {
-            // React `ChannelHeader`: h-[57px] mx-3 mt-3 rounded-lg border bg-surface-raised px-3
-            root.h(px(57.0))
-                .mx(px(12.0))
-                .mt(px(12.0))
-                .px(px(12.0))
-                .rounded(px(8.0))
-                .border_1()
-                .border_color(Theme::border_subtle())
-                .bg(Theme::surface_raised())
-                .child(left)
-                .child(actions)
-                .into_any_element()
-        } else {
-            // Flush server/chat_pane strip: full width, bottom border, no margins/radius.
-            root.h(px(56.0))
-                .px(px(16.0))
-                .border_b_1()
-                .border_color(Theme::border_subtle())
-                .child(left)
-                .child(actions)
-                .into_any_element()
-        }
+            .gap(px(8.0))
+            .mx(px(12.0))
+            .mt(px(12.0))
+            .px(px(12.0))
+            .rounded(px(8.0))
+            .bg(surface)
+            .child(left)
+            .child(actions)
+            .into_any_element()
     }
 
     /// One channel header shared by regular chat and the floating voice chat.
     pub(crate) fn channel_chat_header(&mut self, prefix: &'static str, title: String, topic: Option<String>, cx: &mut Context<Self>) -> AnyElement {
-        self.channel_chat_header_with(prefix, title, topic, Vec::new(), cx)
+        self.channel_chat_header_with(prefix, title, topic, Vec::new(), None, cx)
     }
 
     /// `channel_chat_header` with `extra` elements (a forum thread's status badges and subscribe button) between the
@@ -3778,6 +3764,7 @@ impl HomeView {
         title: String,
         topic: Option<String>,
         extra: Vec<AnyElement>,
+        custom_actions: Option<AnyElement>,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         // React `getChannelTypeIcon`: rules get the shield, forums the round chat, every other text channel the hash
@@ -3801,7 +3788,7 @@ impl HomeView {
         let is_forum = open_channel.as_ref().is_some_and(|(kind, _)| kind == "forum");
         let thread_in_panel = is_forum
             && self.server.as_ref().and_then(|state| state.forum.as_ref()).is_some_and(|forum| forum.post.is_some());
-        let actions = self.channel_header_actions(is_forum, thread_in_panel, cx);
+        let actions = custom_actions.or_else(|| self.channel_header_actions(is_forum, thread_in_panel, cx));
         let kind_icon = match open_channel.as_ref().map(|(kind, _)| kind.as_str()) {
             Some("rules") => "icons/solar-shield-bold-duotone.svg",
             Some("forum") => "icons/solar-chat-round-bold-duotone.svg",
@@ -3859,8 +3846,6 @@ impl HomeView {
             .mt(px(12.0))
             .px(px(12.0))
             .rounded(px(8.0))
-            .border_1()
-            .border_color(Theme::border_subtle())
             .bg(Theme::surface_raised())
             .child(
                 div()
@@ -3937,7 +3922,6 @@ impl HomeView {
                     .min_h(px(0.0))
                     .min_w_0()
                     .flex()
-                    // the chat as a floating card: m-3 rounded-lg border bg-surface-raised
                     .child(
                         div()
                             .flex_1()
@@ -3947,8 +3931,6 @@ impl HomeView {
                             .flex_col()
                             .overflow_hidden()
                             .rounded(px(8.0))
-                            .border_1()
-                            .border_color(Theme::border_subtle())
                             .bg(Theme::surface_raised())
                             .child(self.chat_body(items, meta, error, list_state, cx)),
                     )
@@ -4187,6 +4169,7 @@ impl HomeView {
         });
         let composer = div()
             .id("composer-box")
+            .debug_selector(|| "composer-box".into())
             .w_full()
             .min_w_0()
             .track_focus(&focus)
@@ -4196,8 +4179,9 @@ impl HomeView {
             .flex()
             .flex_col()
             .rounded(px(12.0))
+            // GPUI adds the raised gradient to theme borders in dark mode.
             .border_1()
-            .border_color(gpui::transparent_black())
+            .border_color(Theme::border_subtle())
             .bg(Theme::surface_overlay())
             .children(bar)
             .children(self.composer_formatting_toolbar(cx))
@@ -4254,12 +4238,8 @@ impl HomeView {
         (composer, jump_button)
     }
 
-    /// React `DMPage` floating layout: a floating `DMHeader` card (`ChannelHeader`:
-    /// `mx-3 mt-3 rounded-lg border bg-surface-raised`), then a body row holding the chat as a
-    /// rounded, bordered, margined card (`m-3 rounded-lg border bg-surface-raised`) beside the
-    /// `profile` card. The darker `surface_base` of the enclosing shell shows through the gaps.
-    /// Reuses `dm_header`, `chat_body` and the existing `dm_profile_panel` (passed in as `profile`);
-    /// only the composition differs from the flush server layout.
+    /// Floating DM header above a row with the chat and optional profile card.
+    /// The enclosing shell's `surface_base` shows through the gaps between cards.
     #[allow(clippy::too_many_arguments)]
     pub fn dm_floating(
         &mut self,
@@ -4275,7 +4255,7 @@ impl HomeView {
         self.composer
             .update(cx, |input, cx| input.set_placeholder(placeholder, cx));
         let header_copy = header.clone();
-        let header_card = self.dm_header(header, true, cx);
+        let header = self.dm_header(header, cx);
         let call_panel = self.dm_call_panel(cx);
         let body = self.chat_body(items, meta, error, list_state, cx);
         // a call that is fullscreen takes the chat into its own layer, beside the room
@@ -4289,11 +4269,10 @@ impl HomeView {
             // the DM's own header card, with the close key at its far right
             let mut compact = header_copy;
             compact.compact = true;
-            let head = self.dm_header(compact, true, cx);
+            let head = self.dm_header(compact, cx);
             self.voice.panel.fullscreen_chat = Some(crate::voice::panel::floating_chat(head, chat_body));
         }
 
-        // Chat card: rounded-lg (~8px) border + surface_raised bg, m-3 (~12px) margin on all sides.
         let chat_card = div()
             .flex_1()
             .min_w(px(0.0))
@@ -4303,6 +4282,7 @@ impl HomeView {
             .flex_col()
             .overflow_hidden()
             .rounded(px(8.0))
+            .bg(Theme::surface_raised())
             .children(call_panel)
             .child(div().flex_1().min_h(px(0.0)).flex().flex_col().child(body));
 
@@ -4316,7 +4296,7 @@ impl HomeView {
             .flex()
             .flex_col()
             .bg(Theme::surface_base())
-            .child(header_card)
+            .child(header)
             .child(
                 div()
                     .flex_1()

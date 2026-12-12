@@ -171,15 +171,10 @@ impl GatewayStores {
                 }
             }
             // ---- voice ----
-            "voice_user_muted" | "voice_user_unmuted" | "voice_user_deafened" | "voice_user_undeafened" => {
-                if let Some((guild, user)) = guild.zip(user) {
-                    let field = if kind.contains("deaf") { "self_deaf" } else { "self_mute" };
-                    let on = matches!(kind, "voice_user_muted" | "voice_user_deafened");
-                    if let Some(row) = self.voice_states.get_mut(&guild).and_then(|voices| voices.get_mut(&user)) {
-                        row[field] = json!(on);
-                    }
-                }
-            }
+            // Not applied: these come from the media server's track events, which land late and out of order against the
+            // `voice_state_update` that carries the person's own choice, so quick mute/unmute toggles left the old state
+            // behind. The web ignores them too; in the room the LiveKit tracks decide, the gateway row is the fallback.
+            "voice_user_muted" | "voice_user_unmuted" | "voice_user_deafened" | "voice_user_undeafened" => {}
             "voice_quality_changed" | "voice_connection_lost" | "voice_connection_restored" | "voice_volume_changed" => {
                 if let Some((guild, user)) = guild.zip(user) {
                     if let Some(row) = self.voice_states.get_mut(&guild).and_then(|voices| voices.get_mut(&user)) {

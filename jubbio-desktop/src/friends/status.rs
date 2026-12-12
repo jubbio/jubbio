@@ -28,6 +28,9 @@ pub(crate) fn status_line(
                 .is_some_and(|name| !name.is_empty())
                 && activity["type"] != 4
                 && activity["type"] != "custom"
+                // "Playing Spotify" would be wrong: a track is shown by the activity card instead
+                && activity["type"].as_f64() != Some(2.0)
+                && activity["type"] != "listening"
         };
         if let Some(activity) = activities.and_then(|rows| {
             rows.iter()
@@ -111,6 +114,14 @@ mod tests {
         );
     }
 
+    #[test]
+    fn a_listening_activity_never_reads_as_playing() {
+        let live = json!({"activities":[{"type":2.0,"name":"Spotify","details":"Song"}],
+            "custom_status":{"text":"busy"}});
+        let line = status_line(Some(&live), None, None);
+        assert!(!line.activity);
+        assert_eq!(line.text, "busy");
+    }
     #[test]
     fn empty_activities_restore_custom_status_and_offline_hides_games() {
         let live = json!({"status":"offline","activities":[{"type":"playing","name":"Game"}],

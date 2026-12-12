@@ -354,7 +354,7 @@ impl HomeView {
         )
     }
 
-    pub(super) fn sidebar_fuel_bar(&self, guild: &str, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn sidebar_fuel_bar(&self, guild: &str, raised: bool, cx: &mut Context<Self>) -> AnyElement {
         let row = self.stores.guild_fuel.get(guild);
         let tier = row
             .and_then(|row| crate::wire::uint(&row["boost_tier"]))
@@ -442,6 +442,7 @@ impl HomeView {
             )
             .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
             .on_click(cx.listener(move |this, _, _, cx| this.open_guild_fuel(guild.clone(), cx)))
+            .when(raised, |bar| bar.relative().child(crate::ui::raised_edge(8.0)))
             .into_any_element()
     }
 

@@ -60,6 +60,7 @@ fn provider_icon(provider: &ConnectionProvider, size: f32, color: gpui::Rgba) ->
         "kick" => "icons/provider-kick.svg",
         "battlenet" => "icons/provider-battlenet.svg",
         "roblox" => "icons/provider-roblox.svg",
+        "spotify" => "icons/provider-spotify.svg",
         _ => "icons/solar-link-bold-duotone.svg",
     };
     icon(path, size, color).into_any_element()
@@ -77,7 +78,7 @@ fn surface() -> gpui::Div {
 }
 
 impl HomeView {
-    /// Providers and the account's connections (React fetches both, minus the disabled Spotify).
+    /// Providers and the account's connections (React fetches both).
     pub(super) fn settings_fetch_connections(&mut self, session: crate::C, epoch: u64, cx: &mut Context<Self>) {
         if let Some(state) = self.settings.as_mut() {
             state.connections = Some(crate::home::Fetch::Loading);
@@ -97,7 +98,7 @@ impl HomeView {
                     }
                     state.connections = Some(match result {
                         Ok((providers, connections)) => {
-                            state.connections_ui.providers = providers.into_iter().filter(|provider| provider.id != "spotify").collect();
+                            state.connections_ui.providers = providers;
                             crate::home::Fetch::Ready(connections)
                         }
                         Err(error) => crate::home::Fetch::Failed(error.message),

@@ -584,7 +584,8 @@ impl HomeView {
                 div().flex_none().p(px(16.0)).pt(px(0.0))
                     .child(div().max_w(px(768.0)).mx_auto().w_full().flex().items_center().gap(px(12.0))
                         .children(strip)
-                        .child(div().flex_1().min_w_0().rounded(px(12.0)).bg(Theme::surface_overlay()).child(editor)))
+                        // a column like the chat's: in a plain block the box grew to the text's unwrapped width
+                        .child(div().flex_1().min_w_0().flex().flex_col().rounded(px(12.0)).bg(Theme::surface_overlay()).child(editor)))
             );
         let motion = || gpui::Animation::new(std::time::Duration::from_millis(200)).with_easing(gpui::ease_out_quint());
         let scaled = gpui::AnimationExt::with_animation(

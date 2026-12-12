@@ -226,6 +226,9 @@ impl TextInput {
         self
     }
     pub fn is_multiline(&self) -> bool { self.multiline }
+    /// Where the wrapped text was last drawn.
+    #[cfg(test)]
+    pub(crate) fn drawn_text_bounds(&self) -> Option<Bounds<Pixels>> { self.last_multiline_layout.as_ref().map(|layout| layout.bounds()) }
     pub fn with_max_bytes(mut self, max: usize) -> Self { self.max_bytes = Some(max); self }
 
     /// Apply or toggle the raw Markdown delimiters used by the web toolbar.

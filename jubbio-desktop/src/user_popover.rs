@@ -18,7 +18,7 @@ use gpui::{
 };
 
 const CARD_WIDTH: f32 = 320.0;
-const RING: f32 = 3.0;
+const CARD_RADIUS: f32 = 16.0;
 
 pub struct UserPopoverState {
     pub user_id: i64,
@@ -238,7 +238,9 @@ impl HomeView {
         };
         let mobile = person.presence.as_ref().is_some_and(|p| p.mobile_online == Some(true));
         let themed = palette.themed;
-        let inner_width = CARD_WIDTH - RING * 2.0;
+        let frame_width = if themed { 3.0 } else { 1.0 };
+        let inner_radius = CARD_RADIUS - frame_width;
+        let inner_width = CARD_WIDTH - frame_width * 2.0;
         let banner_height = inner_width * 6.0 / 16.0;
 
         // ---- banner ----
@@ -253,14 +255,14 @@ impl HomeView {
             .h(px(banner_height))
             .flex_none()
             .overflow_hidden()
-            .rounded_t(px(13.0))
+            .rounded_t(px(inner_radius))
             .bg(gpui::linear_gradient(
                 135.0,
                 gpui::linear_color_stop(alpha(tw::lime_400(), 0.15), 0.0),
                 gpui::linear_color_stop(Theme::surface_base(), 1.0),
             ))
             .children(banner_picture.map(|picture| {
-                crate::media::picture(picture,format!("user-popover-banner-{}",person.user_id)).absolute().inset_0().size_full().object_fit(ObjectFit::Fill).rounded_t(px(13.0))
+                crate::media::picture(picture,format!("user-popover-banner-{}",person.user_id)).absolute().inset_0().size_full().object_fit(ObjectFit::Fill).rounded_t(px(inner_radius))
             }));
 
         // ---- avatar with the presence ring (size-17 ring-4) ----
@@ -315,7 +317,7 @@ impl HomeView {
             );
 
         // ---- name + handle + the friend buttons ----
-        let buttons = (!is_self && !is_bot).then(|| self.pm_action_buttons(&person, &palette.at(0.35), &friend, cx));
+        let buttons = (!is_self && !is_bot).then(|| self.pm_action_buttons(&person, &palette.at(0.35), &friend, true, cx));
         let ink_palette = palette.at(0.3);
         // React puts the name row `mt-3` below the avatar row; without it the avatar and the
         // display name touch (the 28px spacer row already ends at the avatar's bottom edge).
@@ -464,6 +466,8 @@ impl HomeView {
                         .h(px(ROLE_CHIP))
                         .rounded(px(8.0))
                         .bg(alpha(palette.inset, 0.4))
+                        .border_1()
+                        .border_color(palette.line_soft)
                         .text_size(px(12.0))
                         .font(crate::theme::inter(FontWeight::MEDIUM))
                         .child(div().size(px(8.0)).mr(px(4.0)).rounded_full().flex_none().when_some(*color, |dot, color| dot.bg(color)))
@@ -624,6 +628,9 @@ impl HomeView {
                                     .justify_center()
                                     .rounded_full()
                                     .bg(Theme::accent_primary())
+                                    .border_1()
+                                    .border_color(alpha(Theme::on_accent_button(), 0.22))
+                                    .when(Theme::is_dark(), |button| button.border_raised())
                                     .opacity(if sending { 0.5 } else { 1.0 })
                                     .cursor_pointer()
                                     .child(icon("icons/lucide-send.svg", 12.0, tw::black()))
@@ -666,10 +673,12 @@ impl HomeView {
 
         let card = div()
             .id("user-popover-card")
+            .relative()
             .w(px(CARD_WIDTH))
             .max_h(px(max_height))
-            .p(px(RING))
-            .rounded(px(16.0))
+            .p(px(frame_width))
+            .rounded(px(CARD_RADIUS))
+            .bg(palette.raised)
             .shadow(vec![gpui::BoxShadow {
                 color: alpha(tw::black(), 0.4).into(),
                 offset: point(px(0.0), px(16.0)),
@@ -683,23 +692,16 @@ impl HomeView {
                     gpui::linear_color_stop(palette.bottom, 1.0),
                 ))
             })
-            .when(!themed, |c| {
-                c.bg(gpui::linear_gradient(
-                    315.0,
-                    gpui::linear_color_stop(alpha(Theme::border_strong(), 0.4), 0.0),
-                    gpui::linear_color_stop(alpha(Theme::border_default(), 0.2), 1.0),
-                ))
-            })
             .child(
                 div()
                     .w_full()
                     .overflow_hidden()
-                    .rounded(px(13.0))
+                    .rounded(px(inner_radius))
                     .bg(palette.raised)
                     .child(
                         div()
                             .w_full()
-                            .rounded(px(13.0))
+                            .rounded(px(inner_radius))
                             .when(themed, |c| {
                                 c.bg(gpui::linear_gradient(
                                     180.0,
@@ -709,7 +711,8 @@ impl HomeView {
                             })
                             .child(column),
                     ),
-            );
+            )
+            .child(crate::ui::raised_edge(CARD_RADIUS));
 
         let view = cx.entity();
         let top = y.clamp(16.0, (vh - 200.0).max(16.0));

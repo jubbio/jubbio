@@ -1922,19 +1922,33 @@ impl HomeView {
             && !muted
             && self.me_id().is_some_and(|me| self.voice.is_speaking(&me));
         let voice_hud = self.voice_hud(cx);
+        // React shows what the user is playing or listening to in place of the status text
+        let own_activity = self.me_id().and_then(|id| id.parse::<i64>().ok()).and_then(|id| self.activity_of(id));
+        let profile_hover_bg = crate::theme::mix(Theme::surface_overlay(), Theme::text_primary(), 0.12);
+        let profile_active_bg = crate::theme::mix(Theme::surface_overlay(), Theme::text_primary(), 0.17);
+        let profile_menu_open = self.menu_open && self.user_menu_state.anchor == Some(("sidebar-user-panel", true));
 
-        // React draws the controls as inset keys: 36px squares with a hairline border, red when
-        // toggled, and a darker 20px chevron half glued to the mic.
+        let radius = 6.0;
         let key_bg = crate::theme::mix(Theme::surface_inset(), crate::theme::tw::black(), 0.25);
-        let key_bg_alt = crate::theme::mix(Theme::surface_inset(), crate::theme::tw::black(), 0.15);
-        // React: `border-[color-mix(in_oklab,var(--border-strong),black_10%)]`.
-        let key_border = crate::theme::mix(Theme::border_strong(), crate::theme::tw::black(), 0.1);
-        let red_bg = crate::theme::alpha(Theme::danger(), 0.2);
-        let red_bg_soft = crate::theme::alpha(Theme::danger(), 0.1);
         let hover_bg = crate::theme::alpha(Theme::surface_inset(), 0.6);
-        // `split` is the mic half of the mic+chevron split button: React only borders its outer
-        // edges (`border-y border-l`), so the shared edge never gets two lines.
-        let action = move |id: &'static str, icon: &'static str, active: bool, split: bool| {
+        let key_surface = |key: gpui::Stateful<gpui::Div>, group: &'static str, active: bool| {
+            key.group(group)
+                .relative()
+                .rounded(px(radius))
+                .when(active, |key| {
+                    let (rest, hover) = crate::ui::danger_button::danger_button_fills();
+                    key.bg(rest)
+                        .hover(move |style| style.bg(hover))
+                        .child(crate::ui::raised_edge(radius).tint(crate::theme::tw::red_400()).hover_group(group))
+                })
+                .when(!active, |key| {
+                    key.bg(key_bg)
+                        .hover(move |style| style.bg(hover_bg))
+                        .child(crate::ui::raised_fill(radius))
+                        .child(crate::ui::raised_edge(radius).hover_group(group))
+                })
+        };
+        let action = |id: &'static str, icon: &'static str, active: bool| {
             div()
                 .id(id)
                 .size(px(36.0))
@@ -1942,12 +1956,6 @@ impl HomeView {
                 .flex()
                 .items_center()
                 .justify_center()
-                .rounded(px(6.0))
-                .when(split, |d| d.border_y_1().border_l_1())
-                .when(!split, |d| d.border_1())
-                .border_color(if active { red_bg } else { key_border })
-                .bg(if active { red_bg } else { key_bg })
-                .hover(move |style| style.bg(if active { red_bg } else { hover_bg }))
                 .cursor_pointer()
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .child(crate::ui::icon(
@@ -1970,12 +1978,7 @@ impl HomeView {
             .flex()
             .items_center()
             .justify_center()
-            .rounded_r(px(6.0))
-            .border_y_1()
-            .border_r_1()
-            .border_color(if muted { red_bg } else { key_border })
-            .bg(if muted { red_bg_soft } else { key_bg_alt })
-            .hover(move |style| style.bg(if muted { red_bg } else { hover_bg }))
+            .rounded_r(px(radius))
             .cursor_pointer()
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .on_click(cx.listener(|this, _, window, cx| this.open_voice_device_menu(window, cx)))
@@ -2021,8 +2024,8 @@ impl HomeView {
                         .px(px(6.0))
                         .py(px(4.0))
                         .mx(px(-6.0))
-                        .when(self.menu_open && self.user_menu_state.anchor == Some(("sidebar-user-panel", true)), |d| d.bg(crate::theme::alpha(Theme::surface_inset(), 0.6)))
-                        .hover(|style| style.bg(crate::theme::alpha(Theme::surface_inset(), 0.4)))
+                        .when(profile_menu_open, |d| d.bg(profile_active_bg))
+                        .when(!profile_menu_open, |d| d.hover(move |style| style.bg(profile_hover_bg)))
                         .child(div().relative().flex_none().rounded(px(6.0)).when(speaking, |d| d.shadow(vec![
                             gpui::BoxShadow { color: Theme::accent_primary().into(), offset: gpui::point(px(0.0), px(0.0)), blur_radius: px(0.0), spread_radius: px(2.0) },
                             gpui::BoxShadow { color: crate::theme::alpha(Theme::accent_primary(), 0.6).into(), offset: gpui::point(px(0.0), px(0.0)), blur_radius: px(0.0), spread_radius: px(5.0) },
@@ -2046,14 +2049,16 @@ impl HomeView {
                                         .truncate()
                                         .child(crate::name_style::name(self.me_id().and_then(|id| id.parse::<i64>().ok()), name)),
                                 )
-                                .child(
-                                    div()
+                                .child(match own_activity {
+                                    Some(activity) => crate::activity::activity_line(&activity, None),
+                                    None => div()
                                         .text_size(px(11.0))
                                         .line_height(px(16.0))
                                         .text_color(Theme::text_tertiary())
                                         .truncate()
-                                        .child(SharedString::from(crate::user_menu::status_label(self.status))),
-                                ),
+                                        .child(SharedString::from(crate::user_menu::status_label(self.status)))
+                                        .into_any_element(),
+                                }),
                         ),
                 )
                 .child(
@@ -2063,29 +2068,35 @@ impl HomeView {
                         .items_center()
                         .gap(px(4.0))
                         .child(
-                            div()
-                                .flex_none()
-                                .flex()
-                                .items_center()
+                            // One frame for the microphone and its device menu, with separate hit targets.
+                            key_surface(div().id("user-panel-mic-surface"), "user-panel-mic-surface", muted)
+                                .flex_none().flex().items_center()
                                 .child(
-                                    action("user-panel-mic", if muted { "icons/jubbio-microphone-bold-muted-20.svg" } else { "icons/solar-microphone-bold.svg" }, muted, true)
-                                        .rounded_r(px(0.0))
+                                    action("user-panel-mic", if muted { "icons/jubbio-microphone-bold-muted-20.svg" } else { "icons/solar-microphone-bold.svg" }, muted)
+                                        .rounded_l(px(radius))
                                         .on_click(cx.listener(|this, _, _, cx| this.toggle_self_mute(cx))),
                                 )
                                 .child(chevron),
                         )
                         .child(
-                            action(
+                            key_surface(
+                                action(
+                                    "user-panel-deafen",
+                                    if deafened { "icons/jubbio-headphone-off.svg" } else { "icons/jubbio-headphone.svg" },
+                                    deafened,
+                                ),
                                 "user-panel-deafen",
-                                if deafened { "icons/jubbio-headphone-off.svg" } else { "icons/jubbio-headphone.svg" },
                                 deafened,
-                                false,
                             )
                             .on_click(cx.listener(|this, _, _, cx| this.toggle_self_deaf(cx))),
                         )
                         .child(
-                            action("user-panel-settings", "icons/solar-settings-bold.svg", false, false)
-                                .on_click(cx.listener(|this, _, _, cx| this.open_settings(cx))),
+                            key_surface(
+                                action("user-panel-settings", "icons/solar-settings-bold.svg", false),
+                                "user-panel-settings",
+                                false,
+                            )
+                            .on_click(cx.listener(|this, _, _, cx| this.open_settings(cx))),
                         ),
                 );
         div()

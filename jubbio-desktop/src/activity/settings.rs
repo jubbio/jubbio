@@ -81,7 +81,7 @@ impl HomeView {
     /// The game being played, as the same card profiles show.
     pub(crate) fn game_playing_card(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let (name, image, since) = self.realtime.games.now_playing()?;
-        let activity = super::Activity { name, image, start: Some(since) };
+        let activity = super::Activity { name, image, start: Some(since), listening: None };
         Some(div().mt(px(16.0)).child(self.activity_card("game-settings", &activity, cx)).into_any_element())
     }
 

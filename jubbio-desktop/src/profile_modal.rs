@@ -1014,7 +1014,7 @@ impl HomeView {
                     .into_any_element(),
             )
         } else {
-            Some(self.pm_action_buttons(person, palette, friend, cx))
+            Some(self.pm_action_buttons(person, palette, friend, false, cx))
         };
 
         let mut block = div()
@@ -1098,11 +1098,13 @@ impl HomeView {
         person: &DMParticipant,
         palette: &Palette,
         friend: &FriendState,
+        popover_style: bool,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let id = person.user_id;
         let person = person.clone();
         let busy = self.friends_ui.busy;
+        let raised = popover_style && Theme::is_dark();
         let button = |id_str: &'static str,
                       label: Option<&'static str>,
                       svg: &'static str,
@@ -1125,7 +1127,9 @@ impl HomeView {
                 .cursor_pointer()
                 .when(label.is_none(), |d| d.w(px(28.0)).flex_none())
                 .when(label.is_some(), |d| d.px(px(8.0)))
-                .when_some(border, |d, color| d.border_1().border_color(color));
+                .when_some(border, |d, color| d.border_1().border_color(color))
+                .when(popover_style && border.is_none(), |d| d.border_1().border_color(alpha(ink, 0.22)))
+                .when(raised, |d| d.border_color(alpha(ink, 0.22)).border_raised());
             b = b.child(icon(svg, icon_size, ink));
             if let Some(label) = label {
                 b = b.child(
@@ -1187,7 +1191,8 @@ impl HomeView {
             crate::ui::anchor::anchored(
                 "pm-fa-more",
                 button("pm-fa-more", None, "icons/solar-menu-dots-bold.svg", 16.0, palette.overlay, palette.ink, Some(palette.line), 0.0, 6.0)
-                    .border_l_0()
+                    .when(raised, |d| d.ml(px(-1.0)))
+                    .when(!raised, |d| d.border_l_0())
                     .simple_tooltip("pm-fa-more-tip", crate::i18n::tr("friends.moreOptions")),
             )
             .on_click(cx.listener(move |this, event: &gpui::ClickEvent, window, cx| {

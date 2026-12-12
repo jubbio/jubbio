@@ -5,6 +5,45 @@ pub(crate) struct Activity {
     pub image: Option<String>,
     /// Milliseconds since the epoch, matching PresenceActivity.timestamps.start.
     pub start: Option<i64>,
+    /// Set for a "Listening to Spotify" activity (type 2).
+    pub listening: Option<Listening>,
+}
+
+pub(crate) struct Listening {
+    pub title: String,
+    pub artists: String,
+    /// Only ever an `https://open.spotify.com/...` link.
+    pub url: Option<String>,
+    /// End of the track, milliseconds since the epoch.
+    pub end: Option<i64>,
+}
+
+/// The gateway sends activity types as floats (`2.0`) as well as integers and names.
+fn kind(row: &Value) -> Option<&'static str> {
+    let number = row["type"].as_f64().or_else(|| row["type"].as_str()?.parse().ok());
+    match (row["type"].as_str(), number) {
+        (Some("playing"), _) | (_, Some(0.0)) => Some("playing"),
+        (Some("listening"), _) | (_, Some(2.0)) => Some("listening"),
+        _ => None,
+    }
+}
+
+pub(super) fn is_listening(row: &Value) -> bool {
+    kind(row) == Some("listening")
+}
+
+fn millis(value: &Value) -> Option<i64> {
+    // the gateway's numbers arrive as floats (`1796690658000.0`)
+    value
+        .as_i64()
+        .or_else(|| value.as_f64().map(|value| value as i64))
+        .or_else(|| value.as_str()?.parse().ok())
+        .filter(|value| *value > 0)
+}
+
+pub(crate) fn spotify_url(url: &str) -> Option<String> {
+    let rest = url.strip_prefix("https://open.spotify.com/")?;
+    (!rest.is_empty() && !rest.contains(char::is_whitespace)).then(|| url.to_owned())
 }
 
 impl Activity {
@@ -15,17 +54,20 @@ impl Activity {
         }
         let rows = live["activities"].as_array()?;
         let named = |row: &&Value| row["name"].as_str().is_some_and(|name| !name.trim().is_empty());
+        let track = |row: &&Value| is_listening(row) && row["details"].as_str().is_some_and(|title| !title.trim().is_empty());
         let row = rows
             .iter()
             .filter(named)
-            .find(|row| row["type"] == "playing" || row["type"] == 0 || row["type"] == "0")
-            .or_else(|| rows.iter().find(named))?;
-        // the gateway's numbers arrive as floats (`1796690658000.0`)
-        let start = row["timestamps"]["start"]
-            .as_i64()
-            .or_else(|| row["timestamps"]["start"].as_f64().map(|start| start as i64))
-            .or_else(|| row["timestamps"]["start"].as_str()?.parse().ok())
-            .filter(|start| *start > 0);
+            .find(|row| kind(row) == Some("playing"))
+            .or_else(|| rows.iter().filter(named).find(track))
+            .or_else(|| rows.iter().filter(named).find(|row| !is_listening(row)))?;
+        let listening = is_listening(row).then(|| Listening {
+            title: row["details"].as_str().unwrap_or_default().to_owned(),
+            artists: row["state"].as_str().unwrap_or_default().to_owned(),
+            url: row["url"].as_str().and_then(spotify_url),
+            end: millis(&row["timestamps"]["end"]),
+        });
+        let start = millis(&row["timestamps"]["start"]);
         Some(Self {
             name: row["name"].as_str()?.to_owned(),
             image: row["assets"]["large_image"]
@@ -33,6 +75,7 @@ impl Activity {
                 .filter(|url| !url.trim().is_empty())
                 .map(str::to_owned),
             start,
+            listening,
         })
     }
 }
@@ -62,6 +105,30 @@ mod tests {
         assert_eq!(activity.name, "Game");
         assert_eq!(activity.start, Some(1800000000800));
         assert_eq!(activity.image.as_deref(), Some("https://cdn.example/cover.png"));
+    }
+    #[test]
+    fn a_track_becomes_a_listening_activity_and_a_game_still_wins() {
+        let live = json!({"status":"online","activities":[
+            {"type":2.0,"name":"Spotify","details":"Song","state":"A, B","url":"https://open.spotify.com/track/1",
+             "timestamps":{"start":1800000000000.0,"end":1800000200000.0},"assets":{"large_image":"https://i.scdn.co/image/x"}}
+        ]});
+        let activity = Activity::from_presence(&live).unwrap();
+        let listening = activity.listening.as_ref().unwrap();
+        assert_eq!((listening.title.as_str(), listening.artists.as_str()), ("Song", "A, B"));
+        assert_eq!(listening.url.as_deref(), Some("https://open.spotify.com/track/1"));
+        assert_eq!(listening.end, Some(1800000200000));
+        assert_eq!(activity.start, Some(1800000000000));
+        let both = json!({"status":"online","activities":[
+            {"type":2,"name":"Spotify","details":"Song"}, {"type":0,"name":"Game"}]});
+        let game = Activity::from_presence(&both).unwrap();
+        assert_eq!(game.name, "Game");
+        assert!(game.listening.is_none());
+    }
+    #[test]
+    fn a_listening_activity_without_a_track_or_with_a_foreign_link_is_not_shown_as_one() {
+        assert!(Activity::from_presence(&json!({"status":"online","activities":[{"type":2,"name":"Spotify"}]})).is_none());
+        let live = json!({"status":"online","activities":[{"type":2,"name":"Spotify","details":"Song","url":"https://evil.example/x"}]});
+        assert!(Activity::from_presence(&live).unwrap().listening.unwrap().url.is_none());
     }
     #[test]
     fn a_float_start_still_starts_the_timer() {

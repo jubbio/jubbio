@@ -7,14 +7,15 @@
 //!     .icon("icons/solar-trash-bin-trash-bold-duotone.svg")
 //!     .on_click(cx.listener(|this, _, _, cx| this.confirm_delete(cx)))
 //! ```
-use crate::raised::raised_edge;
+use crate::raised::{raised_edge, raised_tinted_fills};
 use crate::theme::{tw, Theme};
 use crate::icon;
-use gpui::{div, prelude::*, px, App, ClickEvent, ElementId, IntoElement, Rgba, SharedString, Window};
+use gpui::{div, prelude::*, px, App, ClickEvent, ElementId, IntoElement, SharedString, Window};
 use std::rc::Rc;
 
-fn red(alpha: f32) -> Rgba {
-    Rgba { a: alpha, ..tw::red_500() }
+/// Resting and hovered fills for the raised danger style.
+pub fn danger_button_fills() -> (gpui::Background, gpui::Background) {
+    raised_tinted_fills(tw::red_500())
 }
 
 #[derive(IntoElement)]
@@ -50,19 +51,8 @@ impl DangerButton {
 impl RenderOnce for DangerButton {
     fn render(self, _window: &mut Window, _cx: &mut App) -> impl IntoElement {
         let group = SharedString::from(format!("{}-danger", self.id));
-        let dark = Theme::is_dark();
-        let (rest, hover) = if dark {
-            (
-                gpui::linear_gradient(180.0, gpui::linear_color_stop(red(0.14), 0.0), gpui::linear_color_stop(red(0.05), 1.0)),
-                gpui::linear_gradient(180.0, gpui::linear_color_stop(red(0.22), 0.0), gpui::linear_color_stop(red(0.09), 1.0)),
-            )
-        } else {
-            (
-                gpui::linear_gradient(180.0, gpui::linear_color_stop(red(0.10), 0.0), gpui::linear_color_stop(red(0.10), 1.0)),
-                gpui::linear_gradient(180.0, gpui::linear_color_stop(red(0.16), 0.0), gpui::linear_color_stop(red(0.16), 1.0)),
-            )
-        };
-        let (ink, ink_hover) = if dark { (tw::red_400(), tw::red_300()) } else { (tw::red_600(), tw::red_700()) };
+        let (rest, hover) = danger_button_fills();
+        let (ink, ink_hover) = if Theme::is_dark() { (tw::red_400(), tw::red_300()) } else { (tw::red_600(), tw::red_700()) };
         let handler = self.on_click.filter(|_| !self.disabled);
         div()
             .id(self.id)

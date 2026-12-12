@@ -246,6 +246,7 @@ impl HomeView {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let ink = if themed { tw::white() } else { Theme::text_primary() };
+        let in_popover = matches!(surface, StatusSurface::Popover);
         if let Some((input, emoji)) = editor {
             let placeholder = if themed { alpha(ink, 0.5) } else { Theme::text_muted() };
             input.update(cx, |input, _| input.set_colors(ink, placeholder));
@@ -256,6 +257,7 @@ impl HomeView {
                 .rounded(px(16.0))
                 .overflow_hidden()
                 .bg(bubble_bg)
+                .when(in_popover, |d| d.border_1().border_color(Theme::border_subtle()))
                 .child(
                     div()
                         .flex()
@@ -274,6 +276,7 @@ impl HomeView {
                                 .justify_center()
                                 .rounded(px(10.0))
                                 .bg(alpha(Theme::surface_overlay(), 0.5))
+                                .when(in_popover, |d| d.border_1().border_color(Theme::border_subtle()))
                                 .cursor_pointer()
                                 .hover(|s| s.bg(alpha(Theme::surface_overlay(), 0.8)))
                                 .child(crate::ui::anchor::surface_probe(button))
@@ -306,6 +309,9 @@ impl HomeView {
                                 .line_height(px(15.0))
                                 .font(crate::theme::inter(FontWeight::MEDIUM))
                                 .text_color(if themed { alpha(ink, 0.7) } else { Theme::text_secondary() })
+                                .when(in_popover, |d| {
+                                    d.rounded_bl(px(15.0)).border_1().border_color(Theme::border_subtle())
+                                })
                                 .cursor_pointer()
                                 .hover(|s| s.bg(alpha(Theme::surface_overlay(), 0.4)))
                                 .child(SharedString::from(crate::i18n::tr("userProfileMenu.cancel").to_owned()))
@@ -324,6 +330,9 @@ impl HomeView {
                                 .line_height(px(15.0))
                                 .font(crate::theme::inter(FontWeight::SEMIBOLD))
                                 .text_color(Theme::on_accent_button())
+                                .when(in_popover, |d| {
+                                    d.rounded_br(px(15.0)).border_1().border_color(alpha(Theme::on_accent_button(), 0.22))
+                                })
                                 .when(can_save, |d| d.cursor_pointer().hover(|s| s.bg(Theme::accent_primary_hover())))
                                 .when(!can_save, |d| d.opacity(0.4))
                                 .child(SharedString::from(crate::i18n::tr("userProfileMenu.save").to_owned()))
@@ -352,6 +361,7 @@ impl HomeView {
                 .min_h(px(40.0))
                 .rounded(px(16.0))
                 .bg(bubble_bg)
+                .when(in_popover, |d| d.border_1().border_color(Theme::border_subtle()))
                 .children(picture.map(|image| div().mt(px(2.0)).flex_none().child(image)))
                 .child(
                     div()
@@ -372,6 +382,7 @@ impl HomeView {
                         .rounded(px(10.0))
                         .overflow_hidden()
                         .bg(alpha(Theme::surface_inset(), 0.3))
+                        .when(in_popover, |d| d.border_1().border_color(Theme::border_subtle()))
                         .opacity(0.0)
                         .group_hover("status-bubble", |s| s.opacity(1.0))
                         .child(
@@ -414,6 +425,7 @@ impl HomeView {
             .w_full()
             .rounded(px(16.0))
             .bg(bubble_bg)
+            .when(in_popover, |d| d.border_1().border_color(Theme::border_subtle()))
             .cursor_pointer()
             .child(icon("icons/solar-emoji-funny-circle-bold.svg", 16.0, if themed { alpha(ink, 0.6) } else { Theme::text_muted() }))
             .child(

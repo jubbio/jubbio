@@ -345,7 +345,13 @@ impl HomeView {
             mine: me_id.as_deref() == Some(person.user_id.as_str()),
             speaking: self.voice.snapshot.speaking.contains(&person.user_id) || person.speaking,
             // our own tile follows the local state at once; the gateway row only catches up after the round trip
-            muted: if me_id.as_deref() == Some(person.user_id.as_str()) { self.voice.self_mute || self.voice.self_deaf } else { person.self_mute },
+            muted: if me_id.as_deref() == Some(person.user_id.as_str()) { self.voice.self_mute || self.voice.self_deaf } else {
+                // a remote person in the room: their microphone track decides, like the web; the gateway row is the fallback
+                match self.voice.snapshot.mics.get(&person.user_id) {
+                    Some(open) if self.voice.snapshot.phase == super::engine::Phase::Connected => !open || person.self_deaf,
+                    _ => person.self_mute,
+                }
+            },
             deafened: if me_id.as_deref() == Some(person.user_id.as_str()) { self.voice.self_deaf } else { person.self_deaf },
             camera_on: person.video,
             frame: frame(&person.user_id, screen),
@@ -1520,6 +1526,7 @@ impl HomeView {
         let ptt_active = self.voice.ptt_active;
         let collapsed = self.voice.panel.collapsed;
         let view_menu = self.open_menu.as_ref().is_some_and(|menu| matches!(menu.owner, crate::menus::Owner::VoiceView));
+        let dark = Theme::is_dark();
         // size-10 button on `surface-inset` (25 % darker), 1px border
         let button = |id: &'static str| {
             div()
@@ -1532,11 +1539,20 @@ impl HomeView {
                 .rounded(px(8.0))
                 .cursor_pointer()
                 .border_1()
-                .border_color(crate::theme::darker(Theme::border_strong(), 0.10))
+                .border_color(Theme::border_strong())
                 .bg(crate::theme::darker(Theme::surface_inset(), 0.25))
                 .hover(|s| s.bg(alpha(Theme::surface_inset(), 0.6)))
         };
-        let chevron = |id: &'static str, _active: bool| {
+        let tinted_button = |button: gpui::Stateful<gpui::Div>, group: &'static str, fill, edge| {
+            let (rest, hover) = crate::ui::raised::raised_tinted_fills(fill);
+            button.relative()
+                .group(group)
+                .border_color(gpui::transparent_black())
+                .bg(rest)
+                .hover(move |s| s.bg(hover))
+                .child(crate::ui::raised_edge(8.0).tint(edge).hover_group(group))
+        };
+        let chevron = |id: &'static str| {
             div()
                 .id(id)
                 .absolute()
@@ -1545,7 +1561,8 @@ impl HomeView {
                 .size(px(18.0))
                 .rounded_full()
                 .border_1()
-                .border_color(crate::theme::darker(Theme::border_strong(), 0.10))
+                .border_color(Theme::border_strong())
+                .when(dark, |d| d.border_color(alpha(tw::white(), gpui::RAISED_TOP)).border_raised())
                 .bg(Theme::surface_raised())
                 .shadow_md()
                 .flex_none()
@@ -1560,49 +1577,50 @@ impl HomeView {
                 .child(icon("icons/lucide-chevron-down.svg", 12.0, Theme::text_secondary()))
         };
         let mic = {
-            let (bg, border, color) = if ptt && ptt_active {
-                (Some(Theme::accent_subtle()), alpha(Theme::accent_primary(), 0.5), Theme::accent_primary_text())
+            let transmitting = ptt && ptt_active;
+            let color = if transmitting {
+                Theme::accent_primary_text()
             } else if muted {
-                (Some(alpha(tw::red_500(), 0.2)), alpha(tw::red_500(), 0.2), tw::red_400())
+                Theme::danger()
             } else {
-                (None, alpha(Theme::border_strong(), 0.9), Theme::text_secondary())
+                Theme::text_secondary()
             };
-            let mut mic = button("voice-bar-mic").child(icon(
-                if muted { "icons/jubbio-microphone-bold-muted-26.svg" } else { "icons/solar-microphone-bold.svg" },
-                26.0,
-                color,
-            ));
-            if let Some(bg) = bg {
-                mic = mic.bg(bg).border_color(border);
-            }
-            mic.when(ptt, |d| d.opacity(if ptt_active { 1.0 } else { 0.5 }))
+            button("voice-bar-mic")
+                .child(icon(
+                    if muted { "icons/jubbio-microphone-bold-muted-26.svg" } else { "icons/solar-microphone-bold.svg" },
+                    26.0,
+                    color,
+                ))
+                .when(transmitting, |mic| {
+                    mic.bg(Theme::accent_subtle())
+                        .border_color(alpha(Theme::accent_primary(), 0.5))
+                        .when(dark, |d| d.border_raised())
+                })
+                .when(muted && !transmitting, |mic| {
+                    tinted_button(mic, "voice-bar-mic", tw::red_500(), tw::red_400())
+                })
+                .when(ptt, |d| d.opacity(if ptt_active { 1.0 } else { 0.5 }))
                 .when(!ptt, |d| d.on_click(cx.listener(|this, _, _, cx| this.toggle_self_mute(cx))))
         };
         let mic = mic.simple_tooltip("voice-mic-tip", tr("voice.microphone"));
-        let camera_button = {
-            let mut b = button("voice-bar-camera").child(icon(
+        let camera_button = button("voice-bar-camera")
+            .child(icon(
                 "icons/solar-webcam-bold.svg",
                 26.0,
                 if camera { tw::yellow_400() } else { Theme::text_secondary() },
-            ));
-            if camera {
-                b = b.bg(alpha(tw::yellow_500(), 0.2)).border_color(alpha(tw::yellow_500(), 0.2));
-            }
-            b.on_click(cx.listener(|this, _, _, cx| this.toggle_voice_video(false, cx)))
-        };
-        let camera_button = camera_button.simple_tooltip("voice-camera-tip", tr("voice.screenShare.camera"));
-        let screen_button = {
-            let mut b = button("voice-bar-screen").child(icon(
+            ))
+            .when(camera, |button| tinted_button(button, "voice-bar-camera", tw::yellow_500(), tw::yellow_400()))
+            .on_click(cx.listener(|this, _, _, cx| this.toggle_voice_video(false, cx)))
+            .simple_tooltip("voice-camera-tip", tr("voice.screenShare.camera"));
+        let screen_button = button("voice-bar-screen")
+            .child(icon(
                 "icons/solar-screencast-bold.svg",
                 24.0,
                 if screen { tw::green_400() } else { Theme::text_secondary() },
-            ));
-            if screen {
-                b = b.bg(alpha(tw::green_500(), 0.2)).border_color(alpha(tw::green_500(), 0.2));
-            }
-            b.on_click(cx.listener(|this, _, _, cx| this.toggle_voice_video(true, cx)))
-        };
-        let screen_button = screen_button.simple_tooltip("voice-share-tip", tr("voice.screenShare.title"));
+            ))
+            .when(screen, |button| tinted_button(button, "voice-bar-screen", tw::green_500(), tw::green_400()))
+            .on_click(cx.listener(|this, _, _, cx| this.toggle_voice_video(true, cx)))
+            .simple_tooltip("voice-share-tip", tr("voice.screenShare.title"));
         let sounds = button("voice-bar-soundboard")
             .child(icon("icons/solar-soundwave-bold-duotone.svg", 24.0, Theme::text_secondary()))
             .when(self.voice.soundboard_open, |d| d.bg(alpha(Theme::surface_inset(), 0.6)))
@@ -1621,6 +1639,9 @@ impl HomeView {
             .justify_center()
             .rounded(px(8.0))
             .cursor_pointer()
+            .border_1()
+            .border_color(if dark { alpha(tw::white(), 0.24) } else { alpha(tw::red_900(), 0.30) })
+            .when(dark, |d| d.border_raised())
             .bg(tw::red_500())
             .hover(|s| s.bg(tw::red_600()))
             .child(icon("icons/solar-call-cancel-bold.svg", 24.0, tw::white()))
@@ -1633,6 +1654,7 @@ impl HomeView {
         let leave = if !self.voice.watch.is_empty() {
             div()
                 .id("voice-bar-leave-split")
+                .relative()
                 .flex()
                 .items_center()
                 .child(
@@ -1667,6 +1689,7 @@ impl HomeView {
                         .child(icon("icons/lucide-chevron-down.svg", 16.0, tw::red_100()))
                         .on_click(cx.listener(|this, _, window, cx| this.open_voice_leave_menu(window, cx))),
                 )
+                .child(crate::ui::raised_edge(8.0))
                 .into_any_element()
         } else {
             leave.into_any_element()
@@ -1732,13 +1755,13 @@ impl HomeView {
                     .relative()
                     .flex()
                     .child(mic)
-                    .child(chevron("voice-device-menu", !muted).on_click(cx.listener(|this, _, window, cx| {
+                    .child(chevron("voice-device-menu").on_click(cx.listener(|this, _, window, cx| {
                         this.open_voice_device_menu(window, cx)
                     }))),
             )
             .child(
                 div().relative().flex().child(camera_button).child(
-                    chevron("voice-bar-camera-menu", camera).on_click(cx.listener(|this, _, window, cx| this.open_voice_camera_menu(window, cx))),
+                    chevron("voice-bar-camera-menu").on_click(cx.listener(|this, _, window, cx| this.open_voice_camera_menu(window, cx))),
                 ),
             )
             .children(super::SOUNDBOARD_ENABLED.then(|| sounds))
@@ -1750,7 +1773,7 @@ impl HomeView {
             }))
             .child(
                 div().relative().flex().child(screen_button).child(
-                    chevron("voice-bar-screen-menu", screen).on_click(cx.listener(|this, _, window, cx| this.open_voice_stream_menu(window, cx))),
+                    chevron("voice-bar-screen-menu").on_click(cx.listener(|this, _, window, cx| this.open_voice_stream_menu(window, cx))),
                 ),
             )
             .child(view_button)

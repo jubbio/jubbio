@@ -17,16 +17,54 @@ pub(super) fn names() -> Result<Vec<String>, ()> {
     if !output.status.success() {
         return Err(());
     }
-    Ok(String::from_utf8_lossy(&output.stdout)
+    Ok(process_names(&String::from_utf8_lossy(&output.stdout), cfg!(target_os = "macos")))
+}
+
+#[cfg(any(not(windows), test))]
+fn process_names(output: &str, macos: bool) -> Vec<String> {
+    const MACOS_SYSTEM_LIBRARY: &str = "/System/Library/";
+    output
         .lines()
         .skip(1)
-        .map(|line| {
+        .filter_map(|line| {
             let line = line.trim();
-            // macOS prints the whole path
-            if cfg!(target_os = "macos") { line.rsplit('/').next().unwrap_or(line) } else { line }.to_owned()
+            if macos {
+                // Check the path before taking the basename: iCloud's bird shares its name with a game.
+                if line.get(..MACOS_SYSTEM_LIBRARY.len()).is_some_and(|prefix| prefix.eq_ignore_ascii_case(MACOS_SYSTEM_LIBRARY)) {
+                    return None;
+                }
+                Some(line.rsplit('/').next().unwrap_or(line))
+            } else {
+                Some(line)
+            }
         })
         .filter(|name| !name.is_empty())
-        .collect())
+        .map(str::to_owned)
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::process_names;
+
+    #[test]
+    fn macos_icloud_bird_cannot_match_avenger_bird() {
+        let output = "COMM\n/System/Library/PrivateFrameworks/iCloudDriveCore.framework/Versions/A/Support/bird\n";
+
+        assert!(process_names(output, true).is_empty());
+    }
+
+    #[test]
+    fn macos_keeps_bird_from_a_game_bundle() {
+        let output = "COMM\n/Applications/Avenger Bird.app/Contents/MacOS/Bird\n";
+
+        assert_eq!(process_names(output, true), ["Bird"]);
+    }
+
+    #[test]
+    fn linux_keeps_the_process_name() {
+        assert_eq!(process_names("COMMAND\nBird.x86_64\n", false), ["Bird.x86_64"]);
+    }
 }
 
 #[cfg(windows)]

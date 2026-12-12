@@ -380,6 +380,7 @@ impl<T: 'static> PermissionManager<T> {
             .p(px(8.0))
             .rounded(px(8.0))
             .border_1()
+            .when(active && Theme::is_dark(), |d| d.border_raised())
             .border_color(if active {
                 alpha(Theme::accent_primary(), 0.4)
             } else {

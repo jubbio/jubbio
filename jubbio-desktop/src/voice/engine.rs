@@ -184,6 +184,9 @@ pub struct Snapshot {
     pub picker_camera_error: Option<(String, &'static str)>,
     /// LiveKit identities (user ids) currently speaking.
     pub speaking: std::collections::BTreeSet<String>,
+    /// Remote participants in the room: identity -> a published, unmuted microphone track is there
+    /// (the web's `resolveParticipantVoiceStatus` reads the room; the gateway row is only its fallback).
+    pub mics: BTreeMap<String, bool>,
     pub quality: BTreeMap<String, Quality>,
     /// Enabled cameras and screen shares, including tracks not currently viewed.
     pub media: std::collections::BTreeSet<(String, bool)>,
@@ -485,7 +488,18 @@ fn sync_participants(room: &Room, state: &watch::Sender<Snapshot>) {
         s.speaking = speaking;
         s.quality = quality;
         s.media = participant_media(room);
+        s.mics = participant_mics(room);
     });
+}
+
+fn participant_mics(room: &Room) -> BTreeMap<String, bool> {
+    room.remote_participants()
+        .values()
+        .map(|participant| {
+            let open = participant.track_publications().values().any(|publication| publication.source() == TrackSource::Microphone && !publication.is_muted());
+            (participant.identity().to_string(), open)
+        })
+        .collect()
 }
 
 fn participant_media(room: &Room) -> std::collections::BTreeSet<(String, bool)> {
@@ -982,7 +996,9 @@ async fn session(
                     }
                     Command::Audio { muted, deaf } => {
                         config.muted = muted; config.deaf = deaf;
-                        state.send_modify(|s| s.error = None);
+                        // An unmute drops the lock of an earlier failure at once: the UI follows `forced_mute` back to muted
+                        // on every snapshot, and publishing the microphone below takes long enough for it to undo the click.
+                        state.send_modify(|s| { s.error = None; if !muted { s.forced_mute = false; } });
                         if config.speak && !mic_published {
                             mic_published = publish_microphone(&room, mic.as_ref(), mic_bitrate).await;
                             if !mic_published {

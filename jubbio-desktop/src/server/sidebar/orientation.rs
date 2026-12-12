@@ -3,6 +3,7 @@ use crate::rest::onboarding::{
     self, OnboardingData, OnboardingTaskCompletion, RecordOnboardingActivityActivity,
     RecordOnboardingActivityActivityKind, RespondOnboardingData,
 };
+use crate::server::{CHANNEL_ICON_SIZE, CHANNEL_ROW, CHANNEL_ROW_HORIZONTAL_PADDING, CHANNEL_ROW_RADIUS, CHANNEL_TILE};
 use crate::ui::Switch;
 
 mod channels_page;
@@ -67,6 +68,14 @@ impl HomeView {
                     .px(px(8.0))
                     .py(px(6.0))
                     .rounded_sm()
+                    .when(!guide, |el| {
+                        el.relative()
+                            .flex_none()
+                            .h(px(CHANNEL_ROW))
+                            .px(px(CHANNEL_ROW_HORIZONTAL_PADDING))
+                            .py(px(4.0))
+                            .rounded(px(CHANNEL_ROW_RADIUS))
+                    })
                     .cursor_pointer()
                     .text_sm()
                     .font_weight(FontWeight::MEDIUM)
@@ -76,6 +85,9 @@ impl HomeView {
                         Theme::text_tertiary()
                     })
                     .when(active, |el| el.bg(alpha(Theme::surface_overlay(), 0.8)))
+                    .when(active && !guide, |el| {
+                        el.child(crate::ui::raised_edge(CHANNEL_ROW_RADIUS).active())
+                    })
                     .when(!active, |el| {
                         el.hover(|s| {
                             s.bg(alpha(Theme::surface_overlay(), 0.5))
@@ -84,14 +96,14 @@ impl HomeView {
                     })
                     .child(
                         div()
-                            .size(px(32.0))
+                            .size(px(if guide { 32.0 } else { CHANNEL_TILE }))
                             .flex_none()
                             .flex()
                             .items_center()
                             .justify_center()
                             .rounded_sm()
                             .bg(alpha(Theme::surface_inset(), 0.5))
-                            .child(crate::ui::icon(icon, 16.0, Theme::text_tertiary())),
+                            .child(crate::ui::icon(icon, CHANNEL_ICON_SIZE, Theme::text_tertiary())),
                     )
                     .child(div().flex_1().min_w_0().truncate().child(tr(key)))
                     .when_some(progress, |el, text| {

@@ -193,6 +193,7 @@ impl HomeView {
         // React shows no member/search side panel next to a stream.
         let is_stream = self.stream_native_visible_scope();
         let is_app = self.open_app_scope().is_some();
+        let app_topic = is_app.then(|| open_topic.clone()).flatten();
         let is_voice = self.open_voice_scope().is_some();
         let floating_chat = is_voice || self.app_uses_floating_chat();
         let side_panel = if is_stream || floating_chat { None } else { self.channel_side_panel(cx) };
@@ -211,7 +212,7 @@ impl HomeView {
             self.chat_pane("#", open_name, placeholder, side_panel, items, meta, error, list_state, cx)
         };
         let content = if is_stream { self.stream_pane(content, &stream_name, window, cx) } else { content };
-        let content = if is_app { self.app_pane(content, &stream_name, cx) } else { content };
+        let content = if is_app { self.app_pane(content, &stream_name, app_topic, cx) } else { content };
         let content = if is_voice { self.voice_pane(content, &stream_name, cx) } else { content };
         (sidebar, content)
     }
@@ -952,12 +953,16 @@ impl HomeView {
     }
 }
 
-/// Channel type icon (`ChannelTypeIcons.icon`).
 /// Side of a channel row's leading tile: the picture of a channel with an avatar and the icon tile of one without share it.
 const CHANNEL_TILE: f32 = 24.0;
+const CHANNEL_ICON_SIZE: f32 = 16.0;
+/// Keep the tile centered 22px from the left edge of the row.
+const CHANNEL_ROW_HORIZONTAL_PADDING: f32 = 22.0 - CHANNEL_TILE / 2.0;
 /// Height of a channel row: the tile sits the same distance from the top, bottom and left.
 const CHANNEL_ROW: f32 = 40.0;
+const CHANNEL_ROW_RADIUS: f32 = 6.0;
 
+/// Channel type icon (`ChannelTypeIcons.icon`).
 pub(crate) fn channel_icon(channel: &Channel) -> &'static str {
     match channel.channel_type.as_str() {
         "voice" | "announcement" => "icons/solar-volume-loud-bold-duotone.svg",
@@ -1041,7 +1046,7 @@ impl HomeView {
             Some(picture) => crate::media::picture(picture, format!("channel-avatar-{}", channel.id)).size(px(CHANNEL_TILE)).object_fit(gpui::ObjectFit::Cover).rounded(px(4.0)).into_any_element(),
             None => crate::ui::icon(
                 channel_icon(channel),
-                16.0,
+                CHANNEL_ICON_SIZE,
                 if live { tw::red_400() } else if unread && !selected { Theme::text_primary() } else { Theme::text_tertiary() },
             )
             .into_any_element(),
@@ -1068,7 +1073,7 @@ impl HomeView {
         } else {
             SharedString::from(channel.name.clone()).into_any_element()
         };
-        let label = div().min_w_0().truncate().text_size(px(14.0)).line_height(px(18.0))
+        let label = div().min_w_0().truncate().text_size(px(13.0)).line_height(px(18.0))
             .font(crate::theme::inter(FontWeight::MEDIUM))
             .text_color(if strong { Theme::text_primary() } else { Theme::text_tertiary() })
             .child(name_content);
@@ -1092,15 +1097,17 @@ impl HomeView {
             .ml(px(12.0))
             .flex_none()
             .h(px(CHANNEL_ROW))
-            // the tile's icon keeps its centre 22px from the left edge whatever the tile size
-            .px(px(22.0 - CHANNEL_TILE / 2.0))
+            .px(px(CHANNEL_ROW_HORIZONTAL_PADDING))
             .py(px(4.0))
             .flex()
             .items_center()
             .gap(px(12.0))
-            .rounded(px(4.0))
+            .rounded(px(CHANNEL_ROW_RADIUS))
             .cursor_pointer()
-            .when(!live && (selected || in_this_voice), |row| row.bg(alpha(Theme::surface_overlay(), 0.8)).child(crate::ui::raised_edge(4.0).active()))
+            .when(!live && (selected || in_this_voice), |row| {
+                row.bg(alpha(Theme::surface_overlay(), 0.8))
+                    .child(crate::ui::raised_edge(CHANNEL_ROW_RADIUS).active())
+            })
             .when(!live && !selected && !in_this_voice, |row| row.hover(|style| style.bg(alpha(Theme::surface_overlay(), 0.5))))
             .when(live, |row| row.bg(gpui::linear_gradient(
                 90.0,
@@ -1116,7 +1123,7 @@ impl HomeView {
                     .items_center()
                     .justify_center()
                     .rounded(px(4.0))
-                    .bg(alpha(Theme::surface_inset(), 0.5))
+                    .when(avatar_url.is_none(), |tile| tile.bg(alpha(Theme::surface_inset(), 0.5)))
                     .child(tile)
                     .when(avatar_url.is_some(), |tile| tile.child(
                         div().absolute().right(px(-6.0)).bottom(px(-6.0)).size(px(16.0))
@@ -1367,7 +1374,7 @@ impl HomeView {
             .filter(|count| *count > 0)
             .map(|count| format!("{count} {}", crate::i18n::tr("server.members")));
         let card_h = if has_banner { 172.0 } else { 72.0 };
-        let fuel_bar = self.sidebar_fuel_bar(&guild.id, cx);
+        let fuel_bar = self.sidebar_fuel_bar(&guild.id, has_banner, cx);
         let pending = self.sidebar_pending_applications(&guild.id);
 
         let face = match avatar {
@@ -1400,8 +1407,9 @@ impl HomeView {
             .my(px(10.0))
             .p(px(8.0))
             .rounded(px(12.0))
-            .border_1()
-            .border_color(alpha(Theme::border_strong(), 0.5))
+            .when(!has_banner, |card| {
+                card.border_1().border_flat().border_color(alpha(Theme::border_strong(), 0.5))
+            })
             .child(
                 div()
                     .id("server-header-inner")
@@ -1422,14 +1430,14 @@ impl HomeView {
                                 .left_0()
                                 .w_full()
                                 .h(px(120.0))
-                                .rounded_t(px(8.0))
+                                .rounded(px(8.0))
                                 .bg(gpui::linear_gradient(
                                     135.0,
                                     gpui::linear_color_stop(alpha(Theme::accent_primary(), 0.2), 0.0),
                                     gpui::linear_color_stop(Theme::surface_inset(), 1.0),
                                 ))
                                 .children(banner.map(|picture| {
-                                    crate::media::picture(picture, format!("channel-sidebar-banner-{}", guild.id)).absolute().inset_0().size_full().object_fit(gpui::ObjectFit::Cover).rounded_t(px(8.0))
+                                    crate::media::picture(picture, format!("channel-sidebar-banner-{}", guild.id)).absolute().inset_0().size_full().object_fit(gpui::ObjectFit::Cover).rounded(px(8.0))
                                 }))
                                 .child(
                                     div()
@@ -1443,7 +1451,8 @@ impl HomeView {
                                         .rounded(px(6.0))
                                         .bg(alpha(tw::black(), 0.2))
                                         .child(crate::ui::icon("icons/solar-menu-dots-bold.svg", 16.0, tw::white())),
-                                ),
+                                )
+                                .child(crate::ui::raised_edge(8.0)),
                         )
                     })
                     // avatar (overlaps the banner by 20px)

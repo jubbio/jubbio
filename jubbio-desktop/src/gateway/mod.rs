@@ -331,6 +331,8 @@ pub fn presence_payload(state: &str, activities: Option<&Value>) -> Value {
     data.insert("state".to_string(), Value::String(state.to_string()));
     if let Some(activities) = activities {
         data.insert("activities".to_string(), activities.clone());
+        // this client owns games (0); the Spotify track is set by the server, other types by other clients
+        data.insert("replace_types".to_string(), json!([0]));
     }
     dispatch_payload("update_status", Value::Object(data))
 }

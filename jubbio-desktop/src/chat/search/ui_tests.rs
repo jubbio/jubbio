@@ -165,3 +165,29 @@ fn attachment_preview_opens_rename_and_preserves_the_extension(cx: &mut TestAppC
         assert!(view.message_ui.attachment_preview.is_some());
     });
 }
+
+#[gpui::test]
+fn attachment_preview_composer_wraps_long_text_inside_its_column(cx: &mut TestAppContext) {
+    let (view, cx) = search_fixture(cx);
+    // the window of the report: a pasted picture, then a long message typed under it
+    cx.simulate_resize(size(px(1283.0), px(775.0)));
+    view.update(cx, |view, cx| {
+        view.composer_attachments.insert("qa-lobby".into(), vec![std::path::PathBuf::from("pasted.png")]);
+        view.message_ui.attachment_preview = Some(("qa-lobby".into(), 0));
+        cx.notify();
+    });
+    cx.update(|window, cx| {
+        window.draw(cx).clear();
+        view.update(cx, |view, cx| view.composer.read(cx).focus(window));
+        window.draw(cx).clear();
+    });
+    for word in "bu sorun uzun zamandır devam ediyor çokça çözüm denedik ama hiçbiri işe yaramadı ".repeat(3).split_inclusive(' ') {
+        cx.simulate_input(word);
+        cx.update(|window, cx| window.draw(cx).clear());
+    }
+    let composer = cx.debug_bounds("composer-box").unwrap();
+    let text = view.update(cx, |view, cx| view.composer.read(cx).drawn_text_bounds()).unwrap();
+    assert!(composer.size.width <= px(768.5), "composer is {:?} wide", composer.size.width);
+    assert!(text.right() <= composer.right(), "text {text:?} runs past the composer {composer:?}");
+    assert!(text.size.height >= px(40.0), "text did not wrap: {text:?}");
+}

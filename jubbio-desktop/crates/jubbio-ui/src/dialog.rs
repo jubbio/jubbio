@@ -11,7 +11,7 @@ use super::{icon, spinner};
 use crate::theme::{alpha, tw, Theme};
 use gpui::{
     deferred, div, prelude::*, px, Animation, AnimationExt, AnyElement, App,
-    BoxShadow, ClickEvent, ElementId, FontWeight, IntoElement, MouseButton, ParentElement, SharedString, Window,
+    BoxShadow, ClickEvent, ElementId, FontWeight, IntoElement, MouseButton, ParentElement, ScrollHandle, SharedString, Window,
 };
 use std::rc::Rc;
 use std::time::Duration;
@@ -30,6 +30,8 @@ pub struct Dialog {
     dismiss_on_click: bool,
     radius: Option<f32>,
     on_dismiss: Option<Rc<dyn Fn(&mut Window, &mut App)>>,
+    header: Option<AnyElement>,
+    footer: Option<AnyElement>,
     children: Vec<AnyElement>,
     foreground: Vec<AnyElement>,
 }
@@ -47,6 +49,8 @@ impl Dialog {
             dismiss_on_click: false,
             radius: None,
             on_dismiss: None,
+            header: None,
+            footer: None,
             children: Vec::new(),
             foreground: Vec::new(),
         }
@@ -80,6 +84,18 @@ impl Dialog {
     }
     pub fn corner_radius(mut self, radius: f32) -> Self {
         self.radius = Some(radius);
+        self
+    }
+
+    /// Keep the header visible above the scrolling children.
+    pub fn header(mut self, element: impl IntoElement) -> Self {
+        self.header = Some(element.into_any_element());
+        self
+    }
+
+    /// Keep the footer visible below the scrolling children.
+    pub fn footer(mut self, element: impl IntoElement) -> Self {
+        self.footer = Some(element.into_any_element());
         self
     }
 
@@ -151,17 +167,24 @@ impl RenderOnce for Dialog {
         let bare = self.bare;
         let close_dismiss = dismiss.clone();
 
-        // The card: auth style = gradient ring around a translucent surface.
-        let content = div().relative().w_full().flex().flex_col();
-        let content = if bare {
-            content.children(self.children)
-        } else {
-            content
-                .overflow_hidden()
-                .rounded(px(self.radius.unwrap_or(if plain { PLAIN_RADIUS } else { RADIUS })))
-                .when(!plain, |c| c.bg(Theme::surface_raised()))
-                .children(self.children)
-        };
+        let scroll = window.use_keyed_state(ElementId::from((self.id.clone(), "body-scroll")), cx, |_, _| ScrollHandle::new())
+            .read(cx).clone();
+        let scroll_id = SharedString::from(format!("dialog-scrollbar-{}", self.id));
+        let scroll_body = div().relative().min_h_0().w_full().flex().flex_col()
+            .child(
+                div().id("dialog-scroll-body").min_h_0().w_full().overflow_y_scroll().track_scroll(&scroll)
+                    .child(div().w_full().flex_none().flex().flex_col().children(self.children)),
+            )
+            .child(crate::scrollbar::div_scrollbar(scroll_id, &scroll));
+        let content = div().w_full().min_h_0().flex().flex_col()
+            .when(!bare, |c| {
+                c.overflow_hidden()
+                    .rounded(px(self.radius.unwrap_or(if plain { PLAIN_RADIUS } else { RADIUS })))
+                    .when(!plain, |c| c.bg(Theme::surface_raised()))
+            })
+            .children(self.header.map(|header| div().flex_none().child(header)))
+            .child(scroll_body)
+            .children(self.footer.map(|footer| div().flex_none().child(footer)));
 
         let frame = div()
             .id(self.id.clone())
@@ -178,6 +201,9 @@ impl RenderOnce for Dialog {
             .relative()
             .w_full()
             .max_w(px(self.max_w))
+            .max_h(gpui::relative(1.0))
+            .flex()
+            .flex_col()
             .rounded(px(if bare {
                 0.0
             } else {
@@ -244,7 +270,8 @@ impl RenderOnce for Dialog {
                 .flex()
                 .items_center()
                 .justify_center()
-                .p(px(16.0))
+                .px(px(16.0))
+                .py(px(32.0))
                 // A deferred draw leaves the root's text style behind: restate Inter so the card
                 // and everything inside it inherits the family again (system font otherwise).
                 .font(crate::theme::inter(FontWeight::NORMAL))
@@ -263,6 +290,85 @@ impl RenderOnce for Dialog {
         // modal (e.g. the friends "unfriend" confirm) must sit over it, not under. Below
         // context menus (250) and the tooltip (300).
         .with_priority(priority)
+    }
+}
+
+#[cfg(test)]
+mod scroll_tests {
+    use super::*;
+    use gpui::{canvas, point, Bounds, Context, Pixels, ScrollDelta, ScrollWheelEvent, TestAppContext};
+    use std::cell::Cell;
+
+    #[derive(Default)]
+    struct Geometry {
+        header: Cell<Bounds<Pixels>>,
+        tail: Cell<Bounds<Pixels>>,
+        footer: Cell<Bounds<Pixels>>,
+    }
+
+    struct Fixture {
+        geometry: Rc<Geometry>,
+        pinned: bool,
+    }
+
+    impl Render for Fixture {
+        fn render(&mut self, window: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            let probe = |field: fn(&Geometry) -> &Cell<Bounds<Pixels>>| {
+                let geometry = self.geometry.clone();
+                canvas(move |bounds, _, _| field(&geometry).set(bounds), |_, _, _, _| ())
+                    .w_full().h(px(40.0)).flex_none()
+            };
+            let header = probe(|g| &g.header);
+            let tail = probe(|g| &g.tail);
+            let footer = probe(|g| &g.footer);
+            let overflow = div().h(window.viewport_size().height * 2.0);
+            let dialog = Dialog::new("scroll-test");
+            let dialog = if self.pinned {
+                dialog.header(header).child(overflow).child(tail).footer(footer)
+            } else {
+                dialog.bare().child(header).child(overflow).child(tail).child(footer)
+            };
+            div().size_full().child(dialog)
+        }
+    }
+
+    fn scroll_to_end(cx: &mut TestAppContext, pinned: bool) {
+        let geometry = Rc::new(Geometry::default());
+        let (_, cx) = cx.add_window_view(|_, _| Fixture { geometry: geometry.clone(), pinned });
+        let height = cx.update(|window, app| {
+            window.draw(app).clear();
+            window.viewport_size().height
+        });
+        let header = geometry.header.get();
+        let footer = geometry.footer.get();
+        assert!(header.top() >= px(32.0));
+        assert!(geometry.tail.get().bottom() > height);
+
+        cx.simulate_event(ScrollWheelEvent {
+            position: point(header.center().x, height / 2.0),
+            delta: ScrollDelta::Pixels(point(px(0.0), -height * 3.0)),
+            ..Default::default()
+        });
+        cx.update(|window, app| window.draw(app).clear());
+
+        assert!(geometry.tail.get().bottom() <= height - px(32.0));
+        assert!(geometry.footer.get().bottom() <= height - px(32.0));
+        if pinned {
+            assert_eq!(geometry.header.get(), header);
+            assert_eq!(geometry.footer.get(), footer);
+        } else {
+            assert!(geometry.header.get().top() < header.top());
+        }
+    }
+
+    #[gpui::test]
+    fn bare_dialog_scrolls_all_content_inside_the_viewport(cx: &mut TestAppContext) {
+        scroll_to_end(cx, false);
+    }
+
+    #[gpui::test]
+    fn sectioned_dialog_scrolls_its_body_with_header_and_footer_fixed(cx: &mut TestAppContext) {
+        scroll_to_end(cx, true);
     }
 }
 

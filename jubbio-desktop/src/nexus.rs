@@ -21,6 +21,8 @@ use gpui::{
 
 const MAX_CONTENT_W: f32 = 1024.0; // React `max-w-5xl` (64rem).
 const NEXUS_ICON: &str = "icons/nexus.png";
+const HUD_TOP: f32 = 24.0;
+const HUD_HEIGHT: f32 = 44.0;
 
 pub(crate) mod checkout;
 pub(crate) mod hero;
@@ -928,14 +930,15 @@ impl HomeView {
     /// The top HUD: fixed badge, optional back pill and the gift-code button (React
     /// `NexusContent` fixed header). Rendered above the scrolling column so it never scrolls.
     fn nexus_hud(&self, back: Option<(SharedString, NexusView)>, cx: &mut Context<Self>) -> AnyElement {
+        let icon_size = HUD_HEIGHT / 2.0;
         let badge = div()
             .absolute()
-            .top(px(24.0))
+            .top(px(HUD_TOP))
             .left(px(24.0))
             .flex()
             .items_center()
             .gap(px(10.0))
-            .h(px(44.0))
+            .h(px(HUD_HEIGHT))
             .pl(px(10.0))
             .pr(px(16.0))
             .rounded_full()
@@ -944,11 +947,11 @@ impl HomeView {
             .border_color(alpha(tw::white(), 0.1))
             .child(
                 div()
-                    .size(px(28.0))
+                    .size(px(icon_size))
                     .flex_none()
                     .overflow_hidden()
                     .rounded_full()
-                    .child(img(NEXUS_ICON).size(px(28.0))),
+                    .child(img(NEXUS_ICON).size(px(icon_size))),
             )
             .child(
                 div()
@@ -962,12 +965,12 @@ impl HomeView {
             div()
                 .id("nexus-back")
                 .absolute()
-                .top(px(24.0))
+                .top(px(HUD_TOP))
                 .left(px(208.0))
                 .flex()
                 .items_center()
                 .gap(px(6.0))
-                .h(px(40.0))
+                .h(px(HUD_HEIGHT))
                 .px(px(12.0))
                 .rounded_full()
                 .bg(alpha(tw::black(), 0.4))
@@ -981,7 +984,7 @@ impl HomeView {
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.nexus_set_view(target.clone(), cx);
                 }))
-                .child(icon("icons/lucide-arrow-left.svg", 14.0, alpha(tw::white(), 0.7)))
+                .child(icon("icons/lucide-arrow-left.svg", icon_size, alpha(tw::white(), 0.7)))
                 .child(label)
         });
 
@@ -998,9 +1001,9 @@ impl HomeView {
         let gift_button = div()
             .id("nexus-gift-toggle")
             .absolute()
-            .top(px(24.0))
+            .top(px(HUD_TOP))
             .right(px(24.0))
-            .size(px(40.0))
+            .size(px(HUD_HEIGHT))
             .flex()
             .items_center()
             .justify_center()
@@ -1022,7 +1025,7 @@ impl HomeView {
                     cx.notify();
                 }
             }))
-            .child(icon("icons/solar-gift-bold-duotone.svg", 18.0, gift_ink));
+            .child(icon("icons/solar-gift-bold-duotone.svg", icon_size, gift_ink));
 
         div()
             .absolute()
@@ -1150,28 +1153,18 @@ impl HomeView {
         let panel = div()
             .id("nexus-gift-panel")
             .absolute()
-            .top(px(72.0))
+            .top(px(HUD_TOP + HUD_HEIGHT + 8.0))
             .right(px(24.0))
             .w(px(320.0))
-            .p(px(1.0))
             .rounded(px(12.0))
-            .bg(linear_gradient(
-                135.0,
-                linear_color_stop(alpha(tw::white(), 0.08), 0.0),
-                linear_color_stop(alpha(tw::white(), 0.03), 1.0),
-            ))
+            .bg(tw::black())
+            .border_1()
+            .border_raised()
+            .border_color(tw::gray_700())
             // Swallow clicks so they do not reach the dimmer behind the panel.
             .on_click(cx.listener(|_this, _, _, _cx| {}))
-            .child(
-                div()
-                    .rounded(px(11.0))
-                    .bg(alpha(tw::black(), 0.8))
-                    .border_1()
-                    .border_color(alpha(tw::white(), 0.06))
-                    .overflow_hidden()
-                    .child(header)
-                    .child(body),
-            );
+            .child(header)
+            .child(body);
 
         Some(div().absolute().inset_0().child(dimmer).child(panel).into_any_element())
     }
@@ -1599,13 +1592,19 @@ impl HomeView {
                 .items_center()
                 .justify_center()
                 .rounded(px(8.0))
+                .border_1()
                 .text_size(px(12.0))
+                .when(can_extend && !disabled, |b| b.font(crate::theme::inter(FontWeight::SEMIBOLD)))
                 .text_center();
             if is_popular {
-                b = b.bg(Theme::accent_primary()).text_color(Theme::text_on_accent());
+                b = b
+                    .bg(Theme::accent_primary())
+                    .border_color(alpha(Theme::text_on_accent(), 0.18))
+                    .text_color(Theme::text_on_accent());
             } else {
                 b = b
                     .bg(alpha(Theme::surface_overlay(), 0.6))
+                    .border_color(Theme::border_subtle())
                     .text_color(Theme::text_primary());
             }
             if disabled {
@@ -1645,6 +1644,8 @@ impl HomeView {
                 .justify_center()
                 .rounded(px(8.0))
                 .bg(alpha(Theme::surface_overlay(), 0.6))
+                .border_1()
+                .border_color(Theme::border_subtle())
                 .text_color(Theme::text_muted());
             if disabled {
                 b = b.opacity(0.4);
@@ -1679,22 +1680,24 @@ impl HomeView {
             tr("subscription.packages.unavailable")
         };
 
-        let mut card = div()
+        let dark = Theme::is_dark();
+        let card = div()
             .flex()
             .flex_col()
             .size_full()
             .rounded(px(16.0))
             .p(px(20.0))
             .bg(Theme::surface_raised())
-            // React uses `ring-1` (1px outline, no layout shift): keep a transparent border and
-            // tint it for the highlighted / hovered card.
             .border_1()
-            .border_color(alpha(tw::white(), 0.0));
-        if highlighted {
-            card = card.border_color(alpha(Theme::accent_primary(), 0.20));
-        } else {
-            card = card.hover(|s| s.border_color(alpha(Theme::accent_primary(), 0.10)));
-        }
+            .border_color(if highlighted {
+                alpha(Theme::accent_primary(), if dark { 0.36 } else { 0.20 })
+            } else {
+                Theme::border_default()
+            })
+            .when(highlighted && dark, |card| card.border_raised())
+            .when(!highlighted, |card| {
+                card.hover(|s| s.border_color(alpha(Theme::accent_primary(), 0.18)))
+            });
         card.child(header)
             .child(price_block)
             .child(
@@ -1760,6 +1763,7 @@ impl HomeView {
 
         let border = Theme::border_default();
         let accent = Theme::accent_primary();
+        let dark = Theme::is_dark();
         let col_w = 170.0;
 
         let title = match highlighted {
@@ -2063,7 +2067,8 @@ impl HomeView {
                         .w(px(col_w))
                         .rounded(px(16.0))
                         .border_1()
-                        .border_color(alpha(accent, 0.25))
+                        .when(dark, |column| column.border_raised())
+                        .border_color(alpha(accent, if dark { 0.44 } else { 0.25 }))
                         .bg(linear_gradient(
                             180.0,
                             linear_color_stop(alpha(accent, 0.10), 0.0),

@@ -761,14 +761,17 @@ impl HomeView {
         let guild=index.and_then(|index|self.data()?.guilds.get(index));
         let live=guild.is_some_and(|g|g.is_live==Some(true));
         let timeout=guild.is_some_and(|g|self.stores.member_timeouts.get(&g.id).is_some_and(|t|t.until>chrono::Utc::now().timestamp().max(0) as u64));
-        // A full-page view (discover/store/feed/tasks/home dashboard) takes over the body; while
-        // one is open the Home tile must NOT look active even though no server is selected.
-        let other_page_open = !matches!(
+        // Feed and Nexus are opened from the Home sidebar.
+        let in_home = matches!(
             self.active_route(),
-            crate::navigation::Route::Friends | crate::navigation::Route::Dm(_)
+            crate::navigation::Route::Friends
+                | crate::navigation::Route::Dm(_)
+                | crate::navigation::Route::Feed
+                | crate::navigation::Route::Nexus
         );
-        let active =
-            self.selected == index && self.server.is_some() == index.is_some() && !(index.is_none() && other_page_open);
+        let active = self.selected == index
+            && self.server.is_some() == index.is_some()
+            && (index.is_some() || in_home);
         // The corner radius never changes with the active state; only the pill/badge does.
         let radius = 12.0;
         let pill = if active {

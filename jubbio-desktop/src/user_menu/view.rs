@@ -100,20 +100,9 @@ impl HomeView {
             .into_any_element()
         };
         let current = STATUSES.iter().find(|s| s.0 == self.status).unwrap_or(&STATUSES[3]);
-        let trigger = |id: &'static str, title, description, image: AnyElement, sub: Submenu| {
+        let action_row = |id: &'static str, title, description, image: AnyElement, active| {
             row(id, title, Some(description), style)
-                .bg(
-                    if self.user_menu_state.sub == Some(sub)
-                        || (self.user_menu_state.keyboard
-                            && self.user_menu_state.menu_focus == if sub == Submenu::Status { 0 } else { 2 })
-                    {
-                        style.hover
-                    } else {
-                        key_bg
-                    },
-                )
-                .border_1()
-                .border_color(key_line)
+                .when(active, |r| r.bg(style.hover))
                 .child(
                     div()
                         .absolute()
@@ -123,6 +112,15 @@ impl HomeView {
                         .child(image),
                 )
                 .pl(px(48.0))
+        };
+        let trigger = |id: &'static str, title, description, image: AnyElement, sub: Submenu| {
+            let active = self.user_menu_state.sub == Some(sub)
+                || (self.user_menu_state.keyboard
+                    && self.user_menu_state.menu_focus == if sub == Submenu::Status { 0 } else { 2 });
+            action_row(id, title, description, image, active)
+                .when(sub == Submenu::Status, |r| {
+                    r.when(!active, |r| r.bg(key_bg)).border_1().border_color(key_line)
+                })
                 .child(anchor::probe(id))
                 .on_hover(cx.listener(move |this, over, window, cx| {
                     this.submenu_hover(Some(sub), *over, cx);
@@ -150,38 +148,19 @@ impl HomeView {
                     cx.notify();
                 }))
         };
-        let mut actions = div()
-            .p(px(10.0))
-            .flex()
-            .flex_col()
-            .gap(px(10.0))
-            .flex_none()
-            .child(trigger(
-                "self-status-trigger",
-                tr(current.2),
-                tr(current.3),
-                status_image(self.status, 24.0).into_any_element(),
-                Submenu::Status,
-            ));
-        let settings = row(
+        let presence = trigger(
+            "self-status-trigger",
+            tr(current.2),
+            tr(current.3),
+            status_image(self.status, 24.0).into_any_element(),
+            Submenu::Status,
+        );
+        let settings = action_row(
             "self-settings",
             tr("userProfileMenu.userSettings"),
-            Some(tr("userProfileMenu.userSettingsDesc")),
-            style,
-        )
-        .rounded(px(0.0))
-        .when(
+            tr("userProfileMenu.userSettingsDesc"),
+            icon("icons/solar-settings-bold-duotone.svg", 24.0, soft).into_any_element(),
             self.user_menu_state.keyboard && self.user_menu_state.sub.is_none() && self.user_menu_state.menu_focus == 1,
-            |r| r.bg(style.hover),
-        )
-        .pl(px(48.0))
-        .child(
-            div()
-                .absolute()
-                .left(px(12.0))
-                .top(gpui::relative(0.5))
-                .mt(px(-12.0))
-                .child(icon("icons/solar-settings-bold-duotone.svg", 24.0, soft)),
         )
         .on_hover(cx.listener(|this, over, window, cx| {
             if *over {
@@ -202,20 +181,25 @@ impl HomeView {
             tr("userProfileMenu.switchAccountDesc"),
             account_picture,
             Submenu::Accounts,
-        )
-        .rounded(px(0.0))
-        .border_0();
-        actions = actions.child(
-            div()
-                .rounded(px(6.0))
-                .overflow_hidden()
-                .border_1()
-                .border_color(key_line)
-                .bg(key_bg)
-                .child(settings)
-                .child(separator(line).mx(px(12.0)))
-                .child(accounts),
         );
+        let actions = div()
+            .p(px(10.0))
+            .flex()
+            .flex_col()
+            .gap(px(10.0))
+            .flex_none()
+            .child(presence)
+            .child(
+                div()
+                    .rounded(px(6.0))
+                    .overflow_hidden()
+                    .border_1()
+                    .border_color(key_line)
+                    .bg(key_bg)
+                    .child(settings.rounded(px(0.0)).rounded_t(px(5.0)))
+                    .child(separator(line).mx(px(12.0)))
+                    .child(accounts.rounded(px(0.0)).rounded_b(px(5.0))),
+            );
         let logout = if self.menu_confirm {
             row("self-logout-confirm", tr("userProfileMenu.areYouSure"), None, style)
             .bg(alpha(tw::red_500(), 0.1))

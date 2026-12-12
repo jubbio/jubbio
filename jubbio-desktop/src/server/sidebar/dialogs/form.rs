@@ -403,7 +403,9 @@ impl HomeView {
         let main = Dialog::new("channel-sidebar-dialog")
             .max_width(if create_channel { 512.0 } else { 448.0 })
             .on_dismiss(on_dismiss)
-            .child(div().flex().flex_col().child(header).child(body).child(footer));
+            .header(header)
+            .child(body)
+            .footer(footer);
         Some(main.into_any_element())
     }
 

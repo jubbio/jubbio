@@ -138,7 +138,7 @@ fn sync_chat(player: &mut Player) {
         sync_popup(player.owner, chat.hwnd, true);
         return;
     }
-    let Some(hwnd) = create_popup(player.owner, rect, Some(clip), corners) else {
+    let Some(hwnd) = create_popup(player.owner, rect, Some(clip), corners, true) else {
         return;
     };
     match WebViewBuilder::new()
@@ -837,7 +837,7 @@ fn apply(hwnd: isize, source: &str, rect: (f32, f32, f32, f32)) {
             sync_chat(player);
             return;
         }
-        let Some(popup) = create_popup(hwnd, rect, CLIP.with(|c| *c.borrow()), player_corners(source)) else {
+        let Some(popup) = create_popup(hwnd, rect, CLIP.with(|c| *c.borrow()), player_corners(source), true) else {
             eprintln!("video player: the popup window could not be created");
             return;
         };
@@ -1203,7 +1203,7 @@ unsafe extern "system" fn popup_proc(
 
 /// The popup over `rect` of `owner`; its handle, or `None` when Windows refused.
 #[cfg(windows)]
-fn create_popup(owner: isize, rect: (f32, f32, f32, f32), clip: Option<Frame>, corners: Corners) -> Option<isize> {
+fn create_popup(owner: isize, rect: Frame, clip: Option<Frame>, corners: Corners, visible: bool) -> Option<isize> {
     use windows_sys::Win32::Foundation::HWND;
     use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
     use windows_sys::Win32::UI::WindowsAndMessaging::{
@@ -1224,7 +1224,7 @@ fn create_popup(owner: isize, rect: (f32, f32, f32, f32), clip: Option<Frame>, c
             WS_EX_TOOLWINDOW,
             class.as_ptr(),
             std::ptr::null(),
-            WS_POPUP | WS_VISIBLE,
+            WS_POPUP | if visible { WS_VISIBLE } else { 0 },
             x,
             y,
             w,
