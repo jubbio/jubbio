@@ -186,8 +186,12 @@ impl RenderOnce for Dialog {
             .child(scroll_body)
             .children(self.footer.map(|footer| div().flex_none().child(footer)));
 
+        // A definite width: with `w_full` + `max_w` the card's height was measured before the text wrapped, so every
+        // wrapped line was missing from it and the last rows (usually the buttons) ended up scrolled out of sight.
+        let width = self.max_w.min(f32::from(window.viewport_size().width) - 32.0).max(0.0);
         let frame = div()
             .id(self.id.clone())
+            .debug_selector(|| "dialog-card".into())
             .track_focus(&trap)
             // Escape closes the dialog (one that cannot be dismissed stays)
             .on_key_down(move |event, window, cx| {
@@ -199,8 +203,8 @@ impl RenderOnce for Dialog {
                 }
             })
             .relative()
-            .w_full()
-            .max_w(px(self.max_w))
+            .w(px(width))
+            .max_w_full()
             .max_h(gpui::relative(1.0))
             .flex()
             .flex_col()

@@ -60,6 +60,7 @@ pub(crate) struct RealtimeState {
     guild: Option<String>,
     channel: Option<(String, String)>,
     dm: Option<String>,
+    marker_channel: Option<String>,
 }
 impl Default for RealtimeState {
     fn default() -> Self {
@@ -82,6 +83,7 @@ impl Default for RealtimeState {
             guild: None,
             channel: None,
             dm: None,
+            marker_channel: None,
         }
     }
 }
@@ -495,6 +497,10 @@ impl HomeView {
         self.unread.clear(&channel);
         self.inbox_clear_channel(&channel);
         self.realtime.message_receipts.mark_read(&channel);
+        // The unread divider of the next visit starts here; the gateway's echo of our own ACK may be late or missing.
+        self.stores.set_read(&channel, &serde_json::json!({
+            "guild_id": guild, "last_read_message_id": message, "unread_count": 0, "mention_count": 0,
+        }));
         let Some(session) = self.data().map(|data| data.session.clone()) else {
             return;
         };
@@ -511,6 +517,44 @@ impl HomeView {
             let _ = work.await;
         })
         .detach();
+    }
+
+    /// React `useAcknowledgeChannel` runs again when the window becomes visible: what arrived while it was away is
+    /// read once the reader is back and the newest message is on screen.
+    pub(crate) fn acknowledge_open_channel(&mut self, cx: &mut Context<Self>) {
+        let Some((guild, channel)) = self.open_scope() else { return };
+        if !self.viewing_message_channel(&channel) {
+            return;
+        }
+        let (rows, list, around_history) = match (&self.server, &self.dm) {
+            (Some(state), _) => (&state.messages, &state.messages_list, state.pagination.around_history),
+            (None, Some(state)) => (&state.messages, &state.messages_list, state.pagination.around_history),
+            (None, None) => return,
+        };
+        let Fetch::Ready(rows) = rows else { return };
+        if around_history || !list.is_at_bottom(gpui::px(4.0)) {
+            return;
+        }
+        let Some(latest) = rows.iter()
+            .filter(|row| !row.ephemeral && !row.deferred && row.flags & 64 == 0)
+            .filter_map(|row| row.id.parse::<u64>().ok())
+            .max()
+        else { return };
+        let read = self.stores.reads.get(&channel).and_then(|read| read.last_read.as_deref())
+            .and_then(|id| id.parse::<u64>().ok());
+        if self.unread.channel(&channel).unread > 0 || read.is_none_or(|read| read < latest) {
+            self.acknowledge(guild, channel, latest.to_string(), cx);
+        }
+    }
+
+    /// React `useAppEvents`: leaving a channel forgets its unread divider.
+    pub(crate) fn drop_left_message_marker(&mut self) {
+        let open = self.open_scope().map(|(_, channel)| channel);
+        if self.realtime.marker_channel != open {
+            if let Some(left) = std::mem::replace(&mut self.realtime.marker_channel, open) {
+                self.stores.clear_new_message_marker(&left);
+            }
+        }
     }
 
     fn scroll_down(&self) {
@@ -1190,6 +1234,7 @@ impl HomeView {
                         if let Some(channel) = data["channel_id"].as_str() {
                             self.inbox_clear_channel(channel);
                             changed |= self.unread.clear(channel);
+                            self.stores.set_read(channel, &data);
                         }
                     }
                 }

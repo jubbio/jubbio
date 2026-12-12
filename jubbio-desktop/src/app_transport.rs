@@ -4,7 +4,7 @@
 //! The room transport (commands, snapshots, deltas) is the app's own: it runs inside the iframe.
 use crate::video::app_host::{emit, Event};
 use serde_json::{json, Value};
-use std::net::TcpStream;
+use std::net::{TcpStream, ToSocketAddrs};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender};
 use std::sync::Arc;
@@ -75,13 +75,26 @@ fn credentials(session: u64, stop: &AtomicBool, answers: &Receiver<Credentials>)
     None
 }
 
-fn connect(endpoint: &str) -> Result<WebSocket<MaybeTlsStream<TcpStream>>, String> {
+fn connect(endpoint: &str, timeout: Duration) -> Result<WebSocket<MaybeTlsStream<TcpStream>>, String> {
     let url = reqwest::Url::parse(endpoint).map_err(|error| error.to_string())?;
     if !url.username().is_empty() || url.password().is_some() || url.query().is_some() || url.fragment().is_some() || !matches!(url.scheme(), "ws" | "wss") {
         return Err("Invalid app transport".into());
     }
     let request = endpoint.into_client_request().map_err(|error| error.to_string())?;
-    let (mut socket, _) = tungstenite::connect(request).map_err(|error| error.to_string())?;
+    let deadline = Instant::now() + timeout;
+    let host = url.host_str().ok_or("Missing app transport host")?.trim_matches(['[', ']']);
+    let port = url.port_or_known_default().ok_or("Missing app transport port")?;
+    let addrs: Vec<_> = (host, port).to_socket_addrs().map_err(|error| error.to_string())?.collect();
+    let stream = crate::gateway::connect_first(&addrs, deadline).ok_or("App transport TCP connection failed")?;
+    let handshake_timeout = deadline.saturating_duration_since(Instant::now());
+    if handshake_timeout.is_zero() {
+        return Err("App transport connection timed out".into());
+    }
+    stream.set_nodelay(true).map_err(|error| error.to_string())?;
+    stream.set_read_timeout(Some(handshake_timeout)).map_err(|error| error.to_string())?;
+    stream.set_write_timeout(Some(handshake_timeout)).map_err(|error| error.to_string())?;
+    let (mut socket, _) = tungstenite::client_tls_with_config(request, stream, None, None)
+        .map_err(|error| error.to_string())?;
     let stream = match socket.get_mut() {
         MaybeTlsStream::Plain(stream) => stream,
         MaybeTlsStream::Rustls(stream) => &mut stream.sock,
@@ -148,7 +161,7 @@ fn connection(
     ticket: &str,
     attempt: &mut u32,
 ) -> Ended {
-    let Ok(mut socket) = connect(endpoint) else { return Ended::Reconnect };
+    let Ok(mut socket) = connect(endpoint, Duration::from_secs(5)) else { return Ended::Reconnect };
     let joined = Instant::now();
     let mut ready = false;
     let mut last_message = Instant::now();
@@ -266,5 +279,30 @@ fn connection(
         if !matches!(kind, "heartbeat_ack" | "command_result") {
             emit(Event::Channel { session, name: kind.to_owned(), data: data["data"].clone() });
         }
+    }
+}
+
+
+#[cfg(test)]
+mod connect_tests {
+    use super::*;
+    use std::net::TcpListener;
+
+    #[test]
+    fn app_event_socket_does_not_wait_forever_for_handshake() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let endpoint = format!("ws://{}/events", listener.local_addr().unwrap());
+        let (release, receive) = std::sync::mpsc::channel();
+        let server = std::thread::spawn(move || {
+            let (_stream, _) = listener.accept().unwrap();
+            let _ = receive.recv_timeout(Duration::from_secs(3));
+        });
+        let start = Instant::now();
+        let result = connect(&endpoint, Duration::from_millis(200));
+        let elapsed = start.elapsed();
+        let _ = release.send(());
+        server.join().unwrap();
+        assert!(result.is_err());
+        assert!(elapsed < Duration::from_secs(2), "{elapsed:?}");
     }
 }

@@ -119,15 +119,23 @@ pub(super) fn start(pool: Arc<Pool>, job: Job) {
     if let Err(error) = std::thread::Builder::new()
         .name("image-animation".into())
         .spawn(move || {
-            let bootstrap = (|| -> Result<Option<_>, String> {
+            let bootstrap = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| -> Result<Option<_>, String> {
                 let download = pool.downloads.get(&pool, &job.url).map_err(|e| e.to_string())?;
-                let Some(mut decoder) = frames(&download)? else {
-                    return Ok(None);
-                };
-                let Some(first) = decoder.next() else { return Ok(None) };
                 let mut target = None;
-                let first = fitted_frame(first.map_err(|e| e.to_string())?, &job, &mut target)
-                    .ok_or("invalid animation frame")?;
+                let (decoder, first) = match (|| {
+                    let Some(mut decoder) = frames(&download)? else { return Ok(None) };
+                    let Some(first) = decoder.next() else { return Ok(None) };
+                    let first = fitted_frame(first.map_err(|e| e.to_string())?, &job, &mut target)
+                        .ok_or("invalid animation frame")?;
+                    Ok::<_, String>(Some((decoder, first)))
+                })() {
+                    Ok(Some(value)) => value,
+                    Ok(None) => return Ok(None),
+                    Err(error) => {
+                        pool.downloads.invalidate(&pool, &job.url, &download);
+                        return Err(error);
+                    }
+                };
                 let poster = first.clone();
                 let shared = Arc::new(Shared {
                     buffer: Mutex::new(Buffer::new(packet(first))),
@@ -142,7 +150,10 @@ pub(super) fn start(pool: Arc<Pool>, job: Job) {
                     stream: Some(player),
                 });
                 Ok(Some((download, decoder, shared, target)))
-            })();
+            })).unwrap_or_else(|_| {
+                crate::diagnostics::record("Animation decoder panicked before the first frame");
+                Err("animation decoder panicked".into())
+            });
             let (download, mut decoder, shared, mut target) = match bootstrap {
                 Ok(Some(value)) => value,
                 result => {

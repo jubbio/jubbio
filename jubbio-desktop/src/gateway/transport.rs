@@ -64,7 +64,7 @@ pub(super) struct Transport {
 }
 
 /// Connects to every resolved address in parallel and returns the first socket that opens.
-fn connect_first(addrs: &[std::net::SocketAddr], deadline: std::time::Instant) -> Option<TcpStream> {
+pub(crate) fn connect_first(addrs: &[std::net::SocketAddr], deadline: std::time::Instant) -> Option<TcpStream> {
     let (sender, receiver) = std::sync::mpsc::channel();
     for addr in addrs {
         let sender = sender.clone();

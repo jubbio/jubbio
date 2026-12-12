@@ -31,10 +31,32 @@ typedef void (*CameraDevice)(void *, const char *, const char *);
 }
 @end
 
+// A discovery session only returns the kinds it is asked for: list every kind of camera, built-in
+// first. The availability checks are for the compiler; the app itself needs macOS 13.
+static NSArray<AVCaptureDevice *> *jubbio_cameras(void) API_AVAILABLE(macos(10.15)) {
+    NSMutableArray<AVCaptureDeviceType> *types =
+        [NSMutableArray arrayWithObject:AVCaptureDeviceTypeBuiltInWideAngleCamera];
+    if (@available(macOS 14.0, *)) {
+        // USB and virtual cameras, and an iPhone used as one
+        [types addObject:AVCaptureDeviceTypeExternal];
+        [types addObject:AVCaptureDeviceTypeContinuityCamera];
+    } else {
+        [types addObject:AVCaptureDeviceTypeExternalUnknown];
+    }
+    if (@available(macOS 13.0, *)) {
+        [types addObject:AVCaptureDeviceTypeDeskViewCamera];
+    }
+    return [AVCaptureDeviceDiscoverySession discoverySessionWithDeviceTypes:types
+                                                                  mediaType:AVMediaTypeVideo
+                                                                   position:AVCaptureDevicePositionUnspecified].devices;
+}
+
 void jubbio_camera_list(CameraDevice device, void *context) {
     @autoreleasepool {
-        for (AVCaptureDevice *camera in [AVCaptureDevice devicesWithMediaType:AVMediaTypeVideo]) {
-            device(context, camera.uniqueID.UTF8String, camera.localizedName.UTF8String);
+        if (@available(macOS 10.15, *)) {
+            for (AVCaptureDevice *camera in jubbio_cameras()) {
+                device(context, camera.uniqueID.UTF8String, camera.localizedName.UTF8String);
+            }
         }
     }
 }

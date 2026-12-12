@@ -70,19 +70,40 @@ fn wait_for_code(listener: TcpListener, state: &str, cancelled: &AtomicBool) -> 
         if cancelled.load(Ordering::Relaxed) {
             return Err("cancelled".into());
         }
+        if Instant::now() >= deadline {
+            return Err("timeout".into());
+        }
         match listener.accept() {
             Ok((mut stream, _)) => {
                 let _ = stream.set_nonblocking(false);
-                let _ = stream.set_read_timeout(Some(Duration::from_secs(1)));
                 let _ = stream.set_write_timeout(Some(Duration::from_secs(1)));
+                let request_deadline = deadline.min(Instant::now() + Duration::from_secs(1));
                 let mut buf = [0u8; 4096];
-                let n = stream.read(&mut buf).unwrap_or(0);
+                let mut used = 0;
+                let line = loop {
+                    let remaining = request_deadline.saturating_duration_since(Instant::now());
+                    if cancelled.load(Ordering::Relaxed) || remaining.is_zero() || used == buf.len() ||
+                        stream.set_read_timeout(Some(remaining)).is_err() {
+                        break None;
+                    }
+                    match stream.read(&mut buf[used..]) {
+                        Ok(0) | Err(_) => break None,
+                        Ok(count) => used += count,
+                    }
+                    if let Some(end) = buf[..used].iter().position(|&byte| byte == b'\n') {
+                        break std::str::from_utf8(&buf[..end]).ok();
+                    }
+                };
                 if cancelled.load(Ordering::Relaxed) {
                     return Err("cancelled".into());
                 }
-                let request = String::from_utf8_lossy(&buf[..n]).to_string();
-                let target = request.split_whitespace().nth(1).unwrap_or("/").to_string();
-                let (path, query) = target.split_once('?').unwrap_or((target.as_str(), ""));
+                let mut words = line.unwrap_or_default().split_whitespace();
+                let (Some("GET"), Some(target), Some("HTTP/1.0" | "HTTP/1.1")) =
+                    (words.next(), words.next(), words.next()) else {
+                    respond(&mut stream, 400, "Bad Request", None);
+                    continue;
+                };
+                let (path, query) = target.split_once('?').unwrap_or((target, ""));
                 if path != "/" && path != "/callback" {
                     respond(&mut stream, 404, "Not Found", None);
                     continue;
@@ -95,21 +116,23 @@ fn wait_for_code(listener: TcpListener, state: &str, cancelled: &AtomicBool) -> 
                 let get = |k: &str| params.iter().find(|(key, _)| key == k).map(|(_, v)| v.clone());
                 if get("state").as_deref() != Some(state) {
                     respond(&mut stream, 400, "State mismatch", None);
-                    return Err("state mismatch".into());
+                    continue;
                 }
-                let error = get("error");
+                let error = get("error").filter(|value| !value.is_empty());
+                let code = get("code").filter(|value| !value.is_empty());
+                if error.is_none() && code.is_none() {
+                    respond(&mut stream, 400, "Missing code", None);
+                    continue;
+                }
                 let status = if error.is_some() { "error" } else { "success" };
                 respond(&mut stream, 302, "Found", Some(&format!("https://jubbio.com/auth/success?status={status}")));
-                return match (error, get("code")) {
+                return match (error, code) {
                     (Some(e), _) => Err(e),
                     (None, Some(code)) => Ok(code),
                     _ => Err("missing code".into()),
                 };
             }
             Err(ref e) if e.kind() == std::io::ErrorKind::WouldBlock => {
-                if Instant::now() > deadline {
-                    return Err("timeout".into());
-                }
                 std::thread::sleep(Duration::from_millis(100));
             }
             Err(e) => return Err(e.to_string()),
@@ -178,4 +201,36 @@ fn dec(s: &str) -> String {
         i += 1;
     }
     String::from_utf8_lossy(&out).to_string()
+}
+
+
+#[cfg(test)]
+mod callback_tests {
+    use super::*;
+    use std::net::{Shutdown, TcpStream};
+
+    #[test]
+    fn incomplete_callbacks_do_not_end_sign_in() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let cancelled = Arc::new(AtomicBool::new(false));
+        let worker = std::thread::spawn({
+            let cancelled = cancelled.clone();
+            move || wait_for_code(listener, "expected", &cancelled)
+        });
+        let send = |request: &str| {
+            let mut stream = TcpStream::connect(addr).unwrap();
+            stream.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+            stream.write_all(request.as_bytes()).unwrap();
+            stream.shutdown(Shutdown::Write).unwrap();
+            let mut response = String::new();
+            stream.read_to_string(&mut response).unwrap();
+            response
+        };
+        assert!(send("").starts_with("HTTP/1.1 400"));
+        assert!(send("GET /?code=ignored HTTP/1.1\r\n\r\n").starts_with("HTTP/1.1 400"));
+        assert!(send("GET /?state=expected&code=accepted HTTP/1.1\r\n\r\n").starts_with("HTTP/1.1 302"));
+        cancelled.store(true, Ordering::Relaxed);
+        assert_eq!(worker.join().unwrap(), Ok("accepted".into()));
+    }
 }

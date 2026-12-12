@@ -14,6 +14,7 @@
 #![allow(dead_code)]
 
 mod transport;
+pub(crate) use transport::connect_first;
 
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicBool, Ordering};

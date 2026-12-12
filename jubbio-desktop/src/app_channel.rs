@@ -287,8 +287,8 @@ impl HomeView {
             .child(gpui::canvas(move |bounds, _, _| measure.set(Some(bounds)), |_, _, _, _| {}).absolute().inset_0())
             // overlaid on the area, so it stays centred (a flow child collapses to the top)
             .children((!loaded).then(|| div().absolute().inset_0().flex().child(app_loading())))
-            // the app host exists on Windows only
-            .children((!cfg!(windows)).then(|| {
+            // Wayland is the one place without an app host (`app_host.rs`)
+            .children(app_host_missing().then(|| {
                 div()
                     .absolute()
                     .inset_0()
@@ -506,4 +506,9 @@ fn app_loading() -> AnyElement {
         .child(crate::ui::spinner("app-channel-loading", 32.0, Theme::accent_primary()))
         .child(div().text_size(px(14.0)).text_color(Theme::text_muted()).child(crate::i18n::tr("appChannel.opening")))
         .into_any_element()
+}
+
+/// A Wayland window cannot have a foreign view laid over it.
+fn app_host_missing() -> bool {
+    cfg!(all(unix, not(target_os = "macos"))) && std::env::var_os("WAYLAND_DISPLAY").is_some_and(|value| !value.is_empty())
 }

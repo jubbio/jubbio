@@ -18,6 +18,9 @@ use dialogs::Operation;
 pub(crate) use dialogs::SidebarDialog;
 pub(crate) use orientation::OrientationPanel;
 
+/// The faces of the typing indicator in a channel row (`size-4 -space-x-1.5`).
+const TYPING_AVATAR: f32 = 16.0;
+const TYPING_STEP: f32 = 10.0;
 const PLUS: &str = "icons/lucide-plus.svg";
 const CHECK: &str = "icons/lucide-check-check.svg";
 const EDIT: &str = "icons/solar-pen-bold-duotone.svg";
@@ -504,22 +507,29 @@ impl HomeView {
                     .or_else(|| row["username"].as_str())
                     .unwrap_or("?");
                 div()
-                    .flex_none()
-                    .when(index != 0, |el| el.ml(px(-6.0)))
-                    .child(self.avatar(row["avatar_url"].as_str(), name, 16.0, 8.0, cx))
+                    .absolute()
+                    .top_0()
+                    .left(px(index as f32 * TYPING_STEP))
+                    .child(self.avatar(row["avatar_url"].as_str(), name, TYPING_AVATAR, 8.0, cx))
             })
             .collect::<Vec<_>>();
         if avatars.is_empty() {
             return None;
         }
+        // The overlapping faces are placed by hand in a box of their exact width: with negative margins the layout
+        // measures the stack narrower than it draws, and the faces spill out of the channel row.
+        let stack = TYPING_AVATAR + (avatars.len() - 1) as f32 * TYPING_STEP;
+        let selector = format!("sidebar-typing-{channel}");
         Some(
             div()
+                .debug_selector(move || selector.clone())
                 .flex_none()
                 .flex()
                 .items_center()
                 .gap(px(4.0))
                 .child(
                     div()
+                        .flex_none()
                         .flex()
                         .items_center()
                         .gap(px(2.0))
@@ -527,7 +537,7 @@ impl HomeView {
                         .child(dot())
                         .child(dot()),
                 )
-                .child(div().flex().items_center().children(avatars))
+                .child(div().relative().flex_none().w(px(stack)).h(px(TYPING_AVATAR)).children(avatars))
                 .into_any_element(),
         )
     }

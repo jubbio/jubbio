@@ -162,10 +162,50 @@ pub struct AuthUi {
 }
 
 enum Next {
-    Home(Result<HomeData, RestoreError>),
+    Home(Result<HomeData, RestoreError>, Option<NewsletterOptIn>),
     Otp { id: String, ttl: i64, email: String },
     TwoFa { user: i64, method: String, login_ticket: String },
     Failed(ApiError),
+}
+
+struct NewsletterOptIn {
+    api: Api,
+    access_token: String,
+    email: String,
+    user_id: i64,
+}
+
+impl NewsletterOptIn {
+    fn submit(self) -> bool {
+        if !retry_newsletter(|| self.api.marketing_consent(&self.access_token)) {
+            crate::diagnostics::record("Could not record newsletter consent after sign-up");
+            return false;
+        }
+        if !retry_newsletter(|| self.api.marketing_subscribe(&self.access_token, &self.email)) {
+            crate::diagnostics::record("Could not subscribe to the newsletter after sign-up");
+            return false;
+        }
+        true
+    }
+}
+
+fn retry_newsletter(mut request: impl FnMut() -> Result<(), ApiError>) -> bool {
+    for backoff in [Some(Duration::from_millis(500)), Some(Duration::from_secs(1)), None] {
+        let error = match request() {
+            Ok(()) => return true,
+            Err(error) => error,
+        };
+        let Some(backoff) = backoff else { return false };
+        if !matches!(error.status, None | Some(429 | 500..=599)) {
+            return false;
+        }
+        let delay = error.retry_after.unwrap_or(backoff);
+        if delay > Duration::from_secs(10) {
+            return false;
+        }
+        std::thread::sleep(delay);
+    }
+    false
 }
 
 fn open(api: Api, auth: crate::api::AuthResponse, email: &str, consent: bool) -> Next {
@@ -173,12 +213,14 @@ fn open(api: Api, auth: crate::api::AuthResponse, email: &str, consent: bool) ->
         Ok(me) => me,
         Err(error) => return Next::Failed(error),
     };
-    if consent {
-        let _ = api.marketing_consent(&auth.access_token);
-        let _ = api.marketing_subscribe(&auth.access_token, email);
-    }
+    let newsletter = consent.then(|| NewsletterOptIn {
+        api: api.clone(),
+        access_token: auth.access_token.clone(),
+        email: email.to_owned(),
+        user_id: me.id,
+    });
     let session = session::from_auth(api, auth, &me, email);
-    Next::Home(load_data(session, me))
+    Next::Home(load_data(session, me), newsletter)
 }
 
 fn run_login(email: &str, password: &str) -> Next {
@@ -715,7 +757,7 @@ impl HomeView {
 
     fn auth_next(&mut self, next: Next, cx: &mut Context<Self>) {
         match next {
-            Next::Home(result) => {
+            Next::Home(result, newsletter) => {
                 self.auth.otp = None;
                 self.auth.tfa = None;
                 self.auth.gbirth = None;
@@ -723,6 +765,19 @@ impl HomeView {
                 self.auth.cancel_google();
                 self.auth.busy = false;
                 self.begin(gpui::Task::ready(result), cx);
+                if let Some(newsletter) = newsletter {
+                    let user_id = newsletter.user_id;
+                    let result = cx.background_executor().spawn(async move { newsletter.submit() });
+                    cx.spawn(async move |this, cx| {
+                        if !result.await {
+                            let _ = this.update(cx, |this, cx| {
+                                if matches!(&this.load, crate::home::Load::Ready(data) if data.me.id == user_id) {
+                                    this.toast(ToastKind::Warning, crate::i18n::tr("footer.newsletter.subscribeError"), "", cx);
+                                }
+                            });
+                        }
+                    }).detach();
+                }
             }
             Next::Otp { id, ttl: secs, email } => {
                 self.auth.busy = false;
@@ -833,7 +888,7 @@ impl HomeView {
         self.auth_bg(
             move || run_login(&account.email, &password),
             move |this, next, cx| {
-                if matches!(next, Next::Home(_)) {
+                if matches!(next, Next::Home(..)) {
                     this.auth.expired.remove(&id);
                 }
                 this.auth_next(next, cx)
@@ -856,7 +911,7 @@ impl HomeView {
                 match result {
                     Ok(data) => {
                         store::activate_account(&data.session.base(), data.me.id);
-                        this.auth_next(Next::Home(Ok(data)), cx);
+                        this.auth_next(Next::Home(Ok(data), None), cx);
                     }
                     Err(error) => {
                         this.auth.busy = false;
@@ -1369,5 +1424,36 @@ mod tests {
         cx.simulate_keystrokes("shift-tab");
         cx.simulate_event(gpui::KeyUpEvent { keystroke: gpui::Keystroke::parse("enter").unwrap() });
         cx.update(|_, app| assert!(home.read(app).auth.step == Step::Accounts));
+    }
+}
+
+
+#[cfg(test)]
+mod newsletter_tests {
+    use super::*;
+
+    #[test]
+    fn retries_temporary_failures_but_not_an_invalid_request() {
+        let mut attempts = 0;
+        assert!(retry_newsletter(|| {
+            attempts += 1;
+            if attempts == 1 {
+                let mut error = ApiError::local("temporary");
+                error.status = Some(503);
+                Err(error)
+            } else {
+                Ok(())
+            }
+        }));
+        assert_eq!(attempts, 2);
+
+        let mut attempts = 0;
+        assert!(!retry_newsletter(|| {
+            attempts += 1;
+            let mut error = ApiError::local("permanent");
+            error.status = Some(400);
+            Err(error)
+        }));
+        assert_eq!(attempts, 1);
     }
 }

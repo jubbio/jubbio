@@ -214,15 +214,22 @@ fn worker(pool: Arc<Pool>) {
             }
         };
         if job.animated { stream::start(pool.clone(), job); continue; }
-        let frames = load_still(&pool, &job.url, job.max_side, job.aspect).map(|frame| vec![frame]);
-        let retryable = frames.is_none();
-        pool.done.lock().unwrap().push(Done {
-            key: job.key,
-            frames,
-            animated: job.animated,
-            retryable,
-            stream: None,
-        });
+        let done = finish_still_job(&job, || load_still(&pool, &job.url, job.max_side, job.aspect));
+        pool.done.lock().unwrap().push(done);
+    }
+}
+
+fn finish_still_job(job: &Job, decode: impl FnOnce() -> Option<image::Frame>) -> Done {
+    let frame = std::panic::catch_unwind(std::panic::AssertUnwindSafe(decode)).unwrap_or_else(|_| {
+        crate::diagnostics::record("Image decoder panicked");
+        None
+    });
+    Done {
+        key: job.key.clone(),
+        retryable: frame.is_none(),
+        frames: frame.map(|frame| vec![frame]),
+        animated: false,
+        stream: None,
     }
 }
 
@@ -233,12 +240,12 @@ fn cache_file(pool: &Pool, url: &str) -> Option<PathBuf> {
 }
 
 /// The bytes of `url`: from the disk cache, or downloaded and stored.
-fn bytes_of(pool: &Pool, url: &str) -> Option<Vec<u8>> {
+fn bytes_of(pool: &Pool, url: &str) -> Option<(Arc<progressive::Download>, Vec<u8>)> {
     let download = pool.downloads.get(pool, url).ok()?;
     let mut bytes = Vec::new();
     // one more byte than allowed: a longer body is refused instead of filling the memory
     download.reader().take(MAX_IMAGE_BYTES + 1).read_to_end(&mut bytes).ok()?;
-    (bytes.len() as u64 <= MAX_IMAGE_BYTES).then_some(bytes)
+    (bytes.len() as u64 <= MAX_IMAGE_BYTES).then_some((download, bytes))
 }
 
 /// The most a picture (or an SVG) fetched from the network may be.
@@ -279,7 +286,7 @@ pub(crate) fn rasterize_svg(bytes: &[u8], max_side: u32) -> Option<image::RgbaIm
 
 /// The first frame, decoded and fitted.
 fn load_still(pool: &Pool, url: &str, max_side: u32, aspect: Option<(u32, u32)>) -> Option<image::Frame> {
-    let Some(bytes) = bytes_of(pool, url) else {
+    let Some((download, bytes)) = bytes_of(pool, url) else {
         trace_failure("download", url);
         return None;
     };
@@ -290,6 +297,7 @@ fn load_still(pool: &Pool, url: &str, max_side: u32, aspect: Option<(u32, u32)>)
         Err(_) => match rasterize_svg(&bytes, max_side) {
             Some(img) => image::DynamicImage::ImageRgba8(img),
             None => {
+                pool.downloads.invalidate(pool, url, &download);
                 trace_failure("decode", url);
                 return None;
             }
@@ -707,6 +715,54 @@ fn trace_failure(stage: &str, url: &str) {
 #[cfg(test)]
 mod still_cache_tests {
     use super::*;
+
+    #[test]
+    fn decoder_panic_completes_the_job_and_the_next_one_can_run() {
+        let job = Job {
+            key: "image".into(), url: String::new(), max_side: 16, animated: false, aspect: None,
+        };
+        let done = finish_still_job(&job, || panic!("synthetic decoder panic"));
+        assert_eq!(done.key, job.key);
+        assert!(done.retryable);
+        assert!(done.frames.is_none());
+        let done = finish_still_job(&job, || Some(image::Frame::new(image::RgbaImage::new(1, 1))));
+        assert!(!done.retryable);
+        assert_eq!(done.frames.unwrap().len(), 1);
+    }
+
+    #[test]
+    fn a_corrupt_disk_entry_is_replaced_on_the_next_image_request() {
+        use std::net::TcpListener;
+        let dir = std::env::temp_dir().join(format!("jubbio-image-cache-{:032x}", rand::random::<u128>()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/image", listener.local_addr().unwrap());
+        let pool = Pool {
+            jobs: Default::default(), wake: Condvar::new(), done: Default::default(),
+            client: reqwest::blocking::Client::builder().no_proxy().timeout(Duration::from_secs(2)).build().unwrap(),
+            directory: Some(dir.clone()), downloads: Default::default(),
+        };
+        let file = cache_file(&pool, &url).unwrap();
+        std::fs::write(&file, b"not an image").unwrap();
+        assert!(load_still(&pool, &url, 16, None).is_none());
+        assert!(!file.exists());
+
+        let server = std::thread::spawn(move || {
+            use std::io::Write;
+            let mut bytes = std::io::Cursor::new(Vec::new());
+            image::DynamicImage::new_rgba8(1, 1).write_to(&mut bytes, image::ImageFormat::Png).unwrap();
+            let body = bytes.into_inner();
+            let (mut socket, _) = listener.accept().unwrap();
+            socket.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+            let mut request = [0; 1024];
+            let _ = socket.read(&mut request);
+            write!(socket, "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len()).unwrap();
+            socket.write_all(&body).unwrap();
+        });
+        assert!(load_still(&pool, &url, 16, None).is_some());
+        server.join().unwrap();
+        std::fs::remove_dir_all(dir).unwrap();
+    }
 
     #[test]
     fn byte_budget_evicts_oldest_idle_image_and_keeps_live_images() {

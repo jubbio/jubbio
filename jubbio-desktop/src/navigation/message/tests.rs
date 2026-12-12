@@ -969,3 +969,46 @@ fn inbox_resolves_an_unloaded_forum_topic_before_jumping_to_its_message(cx: &mut
     assert!(server.saw("/api/v1/guilds/qa-guild/channels/qa-thread/messages?limit=50&around=900"));
     assert!(!server.saw("/api/v1/guilds/qa-guild/channels/qa-forum/messages?limit=50&around=900"));
 }
+
+#[gpui::test]
+fn three_people_typing_stay_inside_the_channel_row(cx: &mut TestAppContext) {
+    let server = MockServer::new();
+    let (view, cx) = fixture(cx, &server);
+    view.update(cx, |view, cx| {
+        view.status = 2;
+        for id in ["7", "8", "9"] {
+            view.stores.users.insert(id.into(), json!({"id": id, "username": format!("user{id}")}));
+            view.typing.entry("qa-chat".into()).or_default().insert(id.into(), std::time::Instant::now());
+        }
+        cx.notify();
+    });
+    cx.run_until_parked();
+    cx.update(|window, cx| window.draw(cx).clear());
+    let row = cx.debug_bounds("sidebar-channel-qa-chat").unwrap();
+    let typing = cx.debug_bounds("sidebar-typing-qa-chat").unwrap();
+    assert!(typing.right() <= row.right(), "typing {typing:?} leaves the row {row:?}");
+    // three dots and their gaps (13), the gap to the faces (4) and the overlapping faces (36)
+    assert_eq!(typing.size.width, gpui::px(53.0));
+}
+
+#[gpui::test]
+fn reading_a_channel_moves_the_read_marker_and_leaving_it_drops_the_divider(cx: &mut TestAppContext) {
+    let server = MockServer::new();
+    let (view, cx) = dm_sidebar_fixture(cx, &server);
+    view.update(cx, |view, cx| {
+        view.stores.set_read("42", &json!({"last_read_message_id":"10"}));
+        view.acknowledge(None, "42".into(), "90".into(), cx);
+        assert_eq!(view.stores.reads["42"].last_read.as_deref(), Some("90"));
+        // a new message after that reading: the divider of the next visit starts after what was read
+        view.unread.message("42", None, false);
+        assert_eq!(view.unread_marker_context("42"), Some(Some(90)));
+
+        view.open_dm_by_user(0, cx);
+        view.stores.mark_new_messages("42", "95");
+        view.drop_left_message_marker();
+        assert!(view.stores.new_message_markers.contains_key("42"));
+        view.dm = None;
+        view.drop_left_message_marker();
+        assert!(!view.stores.new_message_markers.contains_key("42"));
+    });
+}

@@ -5,7 +5,9 @@
 //! `Application::on_open_urls`; those are pushed into the same queue.
 
 use crate::home::HomeView;
-use std::io::Write;
+use std::fs::{self, File, OpenOptions};
+use std::io::{self, Write};
+use std::path::Path;
 use std::sync::Mutex;
 
 static PENDING: Mutex<Vec<String>> = Mutex::new(Vec::new());
@@ -91,23 +93,52 @@ fn queue_file() -> Option<std::path::PathBuf> {
     Some(crate::platform::prefs_dir()?.join("pending-urls"))
 }
 
+// Lock a separate file so replacing or removing the queue never drops the shared lock.
+fn queue_lock(path: &Path) -> io::Result<File> {
+    OpenOptions::new().create(true).truncate(false).read(true).write(true)
+        .open(path.with_extension("lock"))
+}
+
+fn append_link(path: &Path, url: &str) -> io::Result<()> {
+    let lock = queue_lock(path)?;
+    lock.lock()?;
+    let mut queue = OpenOptions::new().create(true).append(true).open(path)?;
+    writeln!(queue, "{url}")
+}
+
+fn take_queued_links(path: &Path) -> io::Result<Vec<String>> {
+    let lock = queue_lock(path)?;
+    if !matches!(lock.try_lock(), Ok(())) {
+        // The UI will poll again. Never block it on a second process.
+        return Ok(Vec::new());
+    }
+    let text = match fs::read_to_string(path) {
+        Ok(text) => text,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(error) => return Err(error),
+    };
+    fs::remove_file(path)?;
+    Ok(text.lines().map(str::trim).filter(|line| !line.is_empty()).map(str::to_owned).collect())
+}
+
 /// A second process appends its argument; the running one drains the file.
 pub fn queue_for_running_instance(url: &str) {
     let Some(path) = queue_file() else { return };
     if let Some(parent) = path.parent() {
-        let _ = std::fs::create_dir_all(parent);
+        let _ = fs::create_dir_all(parent);
     }
-    if let Ok(mut file) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
-        let _ = writeln!(file, "{url}");
+    if append_link(&path, url).is_err() {
+        crate::diagnostics::record("Could not queue a link for the running instance");
     }
 }
 
 pub fn drain_file() {
     let Some(path) = queue_file() else { return };
-    let Ok(text) = std::fs::read_to_string(&path) else { return };
-    let _ = std::fs::remove_file(&path);
-    for line in text.lines().map(str::trim).filter(|line| !line.is_empty()) {
-        push(line.to_owned());
+    if !path.exists() {
+        return;
+    }
+    if let Ok(links) = take_queued_links(&path) {
+        PENDING.lock().unwrap().extend(links);
     }
 }
 
@@ -250,6 +281,37 @@ pub fn drain_and_apply(home: &mut HomeView, cx: &mut gpui::Context<HomeView>) ->
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn queue_preserves_links_when_a_writer_overlaps_the_reader() {
+        let dir = std::env::temp_dir().join(format!("jubbio-links-{:032x}", rand::random::<u128>()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("pending-urls");
+        let lock = super::queue_lock(&path).unwrap();
+        lock.lock().unwrap();
+        std::fs::write(&path, "jubbio://invite/first\n").unwrap();
+        assert!(super::take_queued_links(&path).unwrap().is_empty());
+        drop(lock);
+        let writing = std::thread::spawn({
+            let path = path.clone();
+            move || {
+                for i in 0..100 {
+                    super::append_link(&path, &format!("jubbio://invite/{i}")).unwrap();
+                }
+            }
+        });
+        let mut links = Vec::new();
+        while !writing.is_finished() {
+            links.extend(super::take_queued_links(&path).unwrap());
+            std::thread::yield_now();
+        }
+        writing.join().unwrap();
+        links.extend(super::take_queued_links(&path).unwrap());
+        let expected = std::iter::once("jubbio://invite/first".to_owned())
+            .chain((0..100).map(|i| format!("jubbio://invite/{i}"))).collect::<Vec<_>>();
+        assert_eq!(links, expected);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
     use super::{parse, DeepLink};
 
     #[test]

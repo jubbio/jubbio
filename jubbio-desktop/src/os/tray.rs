@@ -5,16 +5,16 @@
 #[cfg(windows)]
 mod imp {
     use crate::os::{autostart, window_state};
-    use std::sync::atomic::{AtomicIsize, Ordering};
+    use std::sync::atomic::{AtomicIsize, AtomicU32, Ordering};
     use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
     use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
     use windows_sys::Win32::UI::Shell::{
-        Shell_NotifyIconW, NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD,
+        Shell_NotifyIconW, NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD, NIM_MODIFY,
         NOTIFYICONDATAW,
     };
     use windows_sys::Win32::UI::WindowsAndMessaging::{
         AppendMenuW, CreateIconFromResourceEx, CreatePopupMenu, CreateWindowExW, DefWindowProcW,
-        DestroyMenu, DispatchMessageW, FindWindowW, GetCursorPos, GetMessageW, LoadIconW, RegisterClassW,
+        DestroyMenu, DispatchMessageW, FindWindowW, GetCursorPos, GetMessageW, LoadIconW, RegisterClassW, RegisterWindowMessageW,
         SetForegroundWindow, ShowWindow, TrackPopupMenu, TranslateMessage, IDI_APPLICATION, MF_CHECKED,
         MF_GRAYED, MF_SEPARATOR, MF_STRING, MSG, SW_HIDE, SW_RESTORE, TPM_RETURNCMD, TPM_RIGHTBUTTON, WM_APP, WM_CLOSE,
         WM_LBUTTONUP, WM_RBUTTONUP, WNDCLASSW,
@@ -22,6 +22,7 @@ mod imp {
 
     const CALLBACK: u32 = WM_APP + 1;
     const NIN_SELECT: u32 = 1024;
+    static TASKBAR_CREATED: AtomicU32 = AtomicU32::new(0);
     static MAIN: AtomicIsize = AtomicIsize::new(0);
     static TRAY: AtomicIsize = AtomicIsize::new(0);
     static ICON: AtomicIsize = AtomicIsize::new(0);
@@ -134,6 +135,14 @@ mod imp {
         data
     }
 
+    fn register_icon(hwnd: HWND) {
+        let data = base(hwnd);
+        let installed = unsafe {
+            Shell_NotifyIconW(NIM_ADD, &data) != 0 || Shell_NotifyIconW(NIM_MODIFY, &data) != 0
+        };
+        INSTALLED.store(installed, Ordering::SeqCst);
+    }
+
     fn menu(hwnd: HWND) {
         let checked = if autostart::enabled() { MF_CHECKED } else { 0 };
         let show = wide(&crate::i18n::tr("tray.show"));
@@ -200,6 +209,10 @@ mod imp {
         wparam: WPARAM,
         lparam: LPARAM,
     ) -> LRESULT {
+        if message != 0 && message == TASKBAR_CREATED.load(Ordering::SeqCst) {
+            register_icon(hwnd);
+            return 0;
+        }
         if message == CALLBACK {
             match lparam as u32 {
                 WM_LBUTTONUP | NIN_SELECT => restore_main_window(),
@@ -217,6 +230,7 @@ mod imp {
             .name("jubbio-tray".into())
             .spawn(|| unsafe {
                 let instance = GetModuleHandleW(std::ptr::null());
+                TASKBAR_CREATED.store(RegisterWindowMessageW(wide("TaskbarCreated").as_ptr()), Ordering::SeqCst);
                 let class = wide("JubbioTray");
                 let window_class = WNDCLASSW {
                     lpfnWndProc: Some(procedure),
@@ -235,7 +249,8 @@ mod imp {
                     0,
                     0,
                     0,
-                    -3isize as HWND,
+                    // Explorer only broadcasts TaskbarCreated to top-level windows.
+                    std::ptr::null_mut(),
                     std::ptr::null_mut(),
                     instance,
                     std::ptr::null(),
@@ -246,10 +261,7 @@ mod imp {
                 TRAY.store(hwnd as isize, Ordering::SeqCst);
                 let icon = load_icon();
                 ICON.store(icon, Ordering::SeqCst);
-                let data = base(hwnd);
-                if Shell_NotifyIconW(NIM_ADD, &data) != 0 {
-                    INSTALLED.store(true, Ordering::SeqCst);
-                }
+                register_icon(hwnd);
 
                 let mut message = MSG::default();
                 while GetMessageW(&mut message, std::ptr::null_mut(), 0, 0) > 0 {

@@ -181,6 +181,14 @@ fn page_html(session: u64) -> Option<String> {
     ))
 }
 
+/// What the view may navigate to on macOS and Linux. Their engines ask for every frame, the app's own iframe
+/// included (WebView2 asks only for the top page), so web addresses have to pass. The sandbox of the iframe keeps
+/// it from moving the host page, and a call to the client still needs the secret of that page.
+#[cfg(any(not(windows), test))]
+fn frame_may_load(target: &str) -> bool {
+    ["https://", "about:", "blob:", "data:"].iter().any(|scheme| target.starts_with(scheme))
+}
+
 // ---------------------------------------------------------------------------
 // Windows: the view on the shared video host thread
 // ---------------------------------------------------------------------------
@@ -486,7 +494,7 @@ pub(crate) use other::AppCmd;
 
 #[cfg(not(windows))]
 mod other {
-    use super::{accept, note, page_html, trace};
+    use super::{accept, frame_may_load, note, page_html, trace};
     use crate::video::{bounds, Frame};
     use gpui::{Bounds, Pixels, Window};
     use serde_json::Value;
@@ -541,8 +549,8 @@ mod other {
             .unwrap_or_default()
     }
 
-    /// The view of `session`, configured like the Windows one: the host page is the only page that may navigate it or
-    /// call the client, and the apps inside it get no device permission.
+    /// The view of `session`, configured like the Windows one: only the host page may call the client, and the apps
+    /// inside it get no device permission.
     pub(super) fn builder<'a>(session: u64, rect: Frame) -> WebViewBuilder<'a> {
         let background = BACKGROUND.load(std::sync::atomic::Ordering::Relaxed);
         WebViewBuilder::new()
@@ -551,7 +559,7 @@ mod other {
             .with_custom_protocol("jubbioapp".into(), |_id, request| serve(&request))
             .with_bounds(bounds((0.0, 0.0, rect.2, rect.3)))
             .with_navigation_handler(|target| {
-                let allowed = target.starts_with(&format!("jubbioapp://{HOST}/")) || target == "about:blank";
+                let allowed = target.starts_with(&format!("jubbioapp://{HOST}/")) || frame_may_load(&target);
                 if !allowed {
                     note(format!("blocked navigation to {target}"));
                 }
@@ -857,6 +865,14 @@ mod tests {
         assert!(constant_time_eq(b"abc", b"abc"));
         assert!(!constant_time_eq(b"abc", b"abd"));
         assert!(!constant_time_eq(b"abc", b"ab"));
+    }
+
+    #[test]
+    fn the_app_frame_may_load_its_address() {
+        assert!(frame_may_load("https://app.example.com/index.html"));
+        assert!(frame_may_load("about:blank"));
+        assert!(!frame_may_load("file:///etc/passwd"));
+        assert!(!frame_may_load("jubbio://invite/x"));
     }
 
     #[test]

@@ -1515,7 +1515,7 @@ impl HomeView {
         cx.notify();
     }
 
-    fn unread_marker_context(&self, channel: &str) -> Option<Option<u64>> {
+    pub(crate) fn unread_marker_context(&self, channel: &str) -> Option<Option<u64>> {
         if self.unread.channel(channel).unread == 0 { return None; }
         let last_read = self.stores.reads.get(channel).and_then(|read| read.last_read.as_deref())
             .or_else(|| self.data()?.dms.iter().find(|dm| dm.channel_id == channel)?.last_read_message_id.as_deref());
@@ -2872,6 +2872,7 @@ impl HomeView {
         if self.overlay.main_active != window.is_window_active() {
             self.overlay_main_active(window.is_window_active(), cx);
         }
+        self.drop_left_message_marker();
         if self.realtime.activation.is_none() {
             self.realtime.activation = Some(cx.observe_window_activation(window, |this, window, cx| {
                 this.set_toasts_active(window.is_window_active(), cx);
@@ -2884,6 +2885,7 @@ impl HomeView {
                     if let Some(gateway) = &this.gateway {
                         gateway.probe();
                     }
+                    this.acknowledge_open_channel(cx);
                 }
             }));
         }

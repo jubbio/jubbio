@@ -332,3 +332,34 @@ impl RenderOnce for ConfirmDialog {
         dialog.child(footer)
     }
 }
+
+#[cfg(test)]
+mod height_tests {
+    use super::*;
+    use gpui::{Context, Render, TestAppContext};
+
+    struct Fixture;
+
+    impl Render for Fixture {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            div().size_full().child(
+                ConfirmDialog::new("height", "Delete Message", "Delete", "Cancel")
+                    .icon("icons/lucide-x.svg")
+                    .subtitle("This cannot be undone")
+                    .description("Are you sure you want to delete this message? It will be permanently removed and this applies to every member of the channel.")
+                    .body(div().text_size(px(12.0)).child("You can hold Shift and click the delete button to remove a message quickly, without opening this dialog."))
+                    .danger(),
+            )
+        }
+    }
+
+    // Wrapped lines must be part of the card's height, or the buttons end up in a scroll area.
+    #[gpui::test]
+    fn a_dialog_with_wrapping_text_is_tall_enough_for_its_buttons(cx: &mut TestAppContext) {
+        let (_, cx) = cx.add_window_view(|_, _| Fixture);
+        cx.update(|window, app| window.draw(app).clear());
+        let card = cx.debug_bounds("dialog-card").unwrap();
+        let button = cx.debug_bounds("height-confirm").unwrap();
+        assert!(button.bottom() <= card.bottom(), "button {button:?} is cut off by the card {card:?}");
+    }
+}

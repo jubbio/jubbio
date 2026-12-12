@@ -149,7 +149,11 @@ impl Api {
         format!("{}{}", self.base, path)
     }
 
-    fn send(&self, mut req: RequestBuilder) -> Result<Value, ApiError> {
+    fn send(&self, req: RequestBuilder) -> Result<Value, ApiError> {
+        self.send_with_feedback(req, Some(crate::api_feedback::Owner::Scope(self.feedback_epoch)))
+    }
+
+    fn send_with_feedback(&self, mut req: RequestBuilder, feedback: Option<crate::api_feedback::Owner>) -> Result<Value, ApiError> {
         if let Some(id) = crate::store::installation_id() {
             req = req.header("X-Installation-ID", id);
         }
@@ -158,7 +162,7 @@ impl Api {
         let method = request.method().as_str().to_owned();
         let path = request.url().path().to_owned();
         let resp = self.client.execute(request).map_err(network)?;
-        read_json(resp, crate::api_feedback::Owner::Scope(self.feedback_epoch), &method, &path)
+        read_json(resp, feedback, &method, &path)
     }
 
     fn post(&self, path: &str, body: &Value) -> Result<Value, ApiError> {
@@ -315,24 +319,29 @@ impl Api {
     /// `PUT /api/v1/auth/privacy/consent` (authenticated)
     pub fn marketing_consent(&self, access_token: &str) -> Result<(), ApiError> {
         let body = json!({ "consentType": "marketing", "granted": true, "purpose": crate::i18n::tr("auth.email") });
-        self.send(
+        self.send_with_feedback(
             self.client
                 .put(self.url("/api/v1/auth/privacy/consent"))
                 .bearer_auth(access_token)
                 .json(&body),
+            None,
         )
         .map(|_| ())
     }
 
     /// `POST /api/v1/marketing/subscribe`
     pub fn marketing_subscribe(&self, access_token: &str, email: &str) -> Result<(), ApiError> {
-        self.send(
+        match self.send_with_feedback(
             self.client
                 .post(self.url("/api/v1/marketing/subscribe"))
                 .bearer_auth(access_token)
                 .json(&json!({ "email": email })),
-        )
-        .map(|_| ())
+            None,
+        ) {
+            // This endpoint returns 409 when the email is already subscribed.
+            Ok(_) | Err(ApiError { status: Some(409), .. }) => Ok(()),
+            Err(error) => Err(error),
+        }
     }
 }
 
@@ -351,10 +360,12 @@ fn from_value<T: for<'de> Deserialize<'de>>(v: Value) -> Result<T, ApiError> {
 }
 
 /// Reads the body. Non-2xx responses become `ApiError` with the server's message and code.
-fn read_json(resp: Response, owner: crate::api_feedback::Owner, method: &str, path: &str) -> Result<Value, ApiError> {
+fn read_json(resp: Response, owner: Option<crate::api_feedback::Owner>, method: &str, path: &str) -> Result<Value, ApiError> {
     let status = resp.status();
     let text = resp.text().map_err(network)?;
-    crate::api_feedback::response(owner, method, path, status.as_u16(), text.as_bytes(), Default::default());
+    if let Some(owner) = owner {
+        crate::api_feedback::response(owner, method, path, status.as_u16(), text.as_bytes(), Default::default());
+    }
     let body: Value = serde_json::from_str(&text).unwrap_or(Value::Null);
     if status.is_success() {
         return Ok(body);

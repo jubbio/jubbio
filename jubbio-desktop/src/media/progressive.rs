@@ -17,6 +17,7 @@ struct State {
     file: File,
     len: u64,
     complete: bool,
+    invalidated: bool,
     error: Option<String>,
 }
 pub(super) struct Download {
@@ -44,6 +45,21 @@ impl Drop for Download {
     }
 }
 impl Downloads {
+    pub fn invalidate(&self, pool: &Pool, url: &str, failed: &Arc<Download>) {
+        let Ok(mut entries) = self.0.lock() else { return };
+        let current = entries.get(url).and_then(Weak::upgrade);
+        if !current.as_ref().is_some_and(|download| Arc::ptr_eq(download, failed)) {
+            return;
+        }
+        // Hold the download state too, so an in-progress failure cannot publish later.
+        let Ok(mut state) = failed.state.lock() else { return };
+        state.invalidated = true;
+        if let Some(path) = cache_file(pool, url) {
+            let _ = std::fs::remove_file(path);
+        }
+        entries.remove(url);
+    }
+
     pub fn get(&self, pool: &Pool, url: &str) -> io::Result<Arc<Download>> {
         let mut entries = self.0.lock().map_err(|_| io::Error::other("image download lock"))?;
         if let Some(download) = entries.get(url).and_then(Weak::upgrade) {
@@ -62,6 +78,7 @@ impl Downloads {
                     file,
                     len,
                     complete: true,
+                    invalidated: false,
                     error: None,
                 }),
                 changed: Condvar::new(),
@@ -87,6 +104,7 @@ impl Downloads {
                 file,
                 len: 0,
                 complete: false,
+                invalidated: false,
                 error: None,
             }),
             changed: Condvar::new(),
@@ -120,7 +138,7 @@ impl Downloads {
                     }
                     let mut state = target.state.lock().map_err(|_| "image cache lock")?;
                     state.file.flush().map_err(|e| e.to_string())?;
-                    if let Some(cached) = cached {
+                    if let Some(cached) = cached.filter(|_| !state.invalidated) {
                         if std::fs::rename(&path, &cached).is_ok() {
                             if let Some(directory) = cached.parent() {
                                 super::disk::stored(directory, state.len);
@@ -235,6 +253,7 @@ mod tests {
                 file,
                 len: bytes.len() as u64,
                 complete: false,
+                invalidated: false,
                 error: None,
             }),
             changed: Condvar::new(),

@@ -149,7 +149,7 @@ pub fn start() -> (Hook, UnboundedReceiver<Event>) {
 #[cfg(windows)]
 mod platform {
     use super::*;
-    use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+    use std::sync::atomic::{AtomicU32, Ordering};
     use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
     use windows_sys::Win32::UI::Input::KeyboardAndMouse::GetAsyncKeyState;
     use windows_sys::Win32::UI::WindowsAndMessaging::{
@@ -163,50 +163,66 @@ mod platform {
     /// How often a held push-to-talk key is checked against the keyboard.
     const WATCH_MS: u32 = 100;
 
-    /// The virtual key holding push-to-talk open, and whether Windows ever reported it as down.
     static PTT_KEY: AtomicU32 = AtomicU32::new(0);
-    static PTT_SEEN: AtomicBool = AtomicBool::new(false);
 
     fn physically_down(vk: u32) -> bool {
         unsafe { GetAsyncKeyState(vk as i32) < 0 }
     }
 
-    /// A release can be missed (lock screen, secure desktop, an elevated window): forget the
-    /// modifiers Windows no longer reports as held. Only ever clears, the events do the pressing.
-    fn forget_released(inner: &Inner, down: impl Fn(u32) -> bool) {
-        let families: [(&AtomicBool, &[u32]); 4] =
-            [(&inner.shift, &[0x10]), (&inner.ctrl, &[0x11]), (&inner.alt, &[0x12]), (&inner.meta, &[0x5B, 0x5C])];
-        for (held, keys) in families {
-            if held.load(Ordering::SeqCst) && !keys.iter().any(|vk| down(*vk)) {
-                held.store(false, Ordering::SeqCst);
-            }
+    /// Correct missed releases and retain the opposite side when both modifiers are held.
+    /// The current hook event precedes the asynchronous key state update.
+    fn sync_modifiers(inner: &Inner, event: Option<(u32, bool)>, down: impl Fn(u32) -> bool) {
+        let families = [
+            (&inner.shift, 0x10, [0xA0, 0xA1]),
+            (&inner.ctrl, 0x11, [0xA2, 0xA3]),
+            (&inner.alt, 0x12, [0xA4, 0xA5]),
+            (&inner.meta, 0, [0x5B, 0x5C]),
+        ];
+        for (held, generic, sides) in families {
+            let active = match event {
+                Some((vk, pressed)) if vk == generic => pressed,
+                _ => sides.into_iter().any(|side| match event {
+                    Some((vk, pressed)) if vk == side => pressed,
+                    _ => down(side),
+                }),
+            };
+            held.store(active, Ordering::SeqCst);
         }
     }
 
     fn press_ptt(inner: &Inner, vk: u32) {
         if !inner.ptt_active.swap(true, Ordering::SeqCst) {
             PTT_KEY.store(vk, Ordering::SeqCst);
-            PTT_SEEN.store(false, Ordering::SeqCst);
             inner.send(Event::Ptt(true));
         }
     }
 
-    /// Closes push-to-talk when its key is up although no release arrived. A key that never showed
-    /// as down (another program's hook swallows it) is left to the release event.
-    fn watch_ptt(inner: &Inner, down: impl Fn(u32) -> bool) {
-        if !inner.ptt_active.load(Ordering::SeqCst) {
-            return;
-        }
-        if down(PTT_KEY.load(Ordering::SeqCst)) {
-            PTT_SEEN.store(true, Ordering::SeqCst);
-        } else if PTT_SEEN.load(Ordering::SeqCst) && inner.ptt_active.swap(false, Ordering::SeqCst) {
+    fn release_ptt(inner: &Inner) {
+        if inner.ptt_active.swap(false, Ordering::SeqCst) {
             inner.send(Event::Ptt(false));
+        }
+    }
+
+    fn ptt_modifiers_held(inner: &Inner, combo: &Combo) -> bool {
+        (!combo.ctrl || inner.ctrl.load(Ordering::SeqCst))
+            && (!combo.shift || inner.shift.load(Ordering::SeqCst))
+            && (!combo.alt || inner.alt.load(Ordering::SeqCst))
+            && (!combo.meta || inner.meta.load(Ordering::SeqCst))
+    }
+
+    fn watch_keys(inner: &Inner, down: impl Fn(u32) -> bool) {
+        sync_modifiers(inner, None, &down);
+        if inner.ptt_active.load(Ordering::SeqCst)
+            && (!down(PTT_KEY.load(Ordering::SeqCst))
+                || !inner.filters().ptt_combo().is_some_and(|combo| ptt_modifiers_held(inner, &combo)))
+        {
+            release_ptt(inner);
         }
     }
 
     unsafe extern "system" fn watch(_: HWND, _: u32, _: usize, _: u32) {
         if let Some(inner) = STATE.get() {
-            watch_ptt(inner, physically_down);
+            watch_keys(inner, physically_down);
         }
     }
 
@@ -235,16 +251,6 @@ mod platform {
             && modifiers_held_match(combo, inner)
     }
 
-    fn track_modifier(vk: u32, pressed: bool, inner: &Inner) {
-        match vk {
-            0xA0 | 0xA1 | 0x10 => inner.shift.store(pressed, Ordering::SeqCst),
-            0xA2 | 0xA3 | 0x11 => inner.ctrl.store(pressed, Ordering::SeqCst),
-            0xA4 | 0xA5 | 0x12 => inner.alt.store(pressed, Ordering::SeqCst),
-            0x5B | 0x5C => inner.meta.store(pressed, Ordering::SeqCst),
-            _ => {}
-        }
-    }
-
     unsafe extern "system" fn keyboard(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
         if code < HC_ACTION {
             return CallNextHookEx(std::ptr::null_mut(), code, wparam, lparam);
@@ -255,9 +261,7 @@ mod platform {
         let event = unsafe { &*(lparam as *const KBDLLHOOKSTRUCT) };
         let vk = event.vkCode;
         let message = wparam as u32;
-        // the event's own key is not in the async state yet: it is applied right after
-        forget_released(inner, physically_down);
-        track_modifier(vk, down(message), inner);
+        sync_modifiers(inner, Some((vk, down(message))), physically_down);
         let filters = inner.filters();
         // extended keys (numpad divide) share scan codes with the typing block
         let physical = (event.flags & 0x01 == 0).then(|| typing_code(event.scanCode)).flatten();
@@ -284,16 +288,10 @@ mod platform {
                     }
                 }
             } else if up(message) && inner.ptt_active.load(Ordering::SeqCst) {
-                let released = filters.ptt_combo().is_some_and(|combo| {
-                    combo.key == key
-                        || (combo.ctrl && matches!(vk, 0xA2 | 0xA3 | 0x11))
-                        || (combo.meta && matches!(vk, 0x5B | 0x5C))
-                        || (combo.shift && matches!(vk, 0xA0 | 0xA1 | 0x10))
-                        || (combo.alt && matches!(vk, 0xA4 | 0xA5 | 0x12))
-                });
-                if released {
-                    inner.ptt_active.store(false, Ordering::SeqCst);
-                    inner.send(Event::Ptt(false));
+                if vk == PTT_KEY.load(Ordering::SeqCst)
+                    || !filters.ptt_combo().is_some_and(|combo| ptt_modifiers_held(inner, &combo))
+                {
+                    release_ptt(inner);
                 }
             }
         }
@@ -321,7 +319,7 @@ mod platform {
             _ => return CallNextHookEx(std::ptr::null_mut(), code, wparam, lparam),
         };
         let pressed = matches!(message, WM_LBUTTONDOWN | WM_MBUTTONDOWN | WM_RBUTTONDOWN | WM_XBUTTONDOWN);
-        forget_released(inner, physically_down);
+        sync_modifiers(inner, None, physically_down);
         let filters = inner.filters();
         let matches = |combo: &Combo| combo.mouse && combo.key == button && {
             let ctrl = inner.ctrl.load(Ordering::SeqCst);
@@ -350,8 +348,7 @@ mod platform {
                 .ptt_combo()
                 .is_some_and(|combo| combo.mouse && combo.key == button)
         {
-            inner.ptt_active.store(false, Ordering::SeqCst);
-            inner.send(Event::Ptt(false));
+            release_ptt(inner);
         }
         CallNextHookEx(std::ptr::null_mut(), code, wparam, lparam)
     }
@@ -509,18 +506,23 @@ mod platform {
         #[test]
         fn a_missed_release_does_not_stick() {
             let (inner, mut events) = inner();
-            // Win was released on the lock screen, Ctrl is really held
-            forget_released(&inner, |vk| vk == 0x11);
+            // Win was released on the lock screen. Releasing left Ctrl leaves right Ctrl held.
+            sync_modifiers(&inner, Some((0xA2, false)), |vk| matches!(vk, 0xA2 | 0xA3));
             assert!(!inner.meta.load(Ordering::SeqCst) && inner.ctrl.load(Ordering::SeqCst));
 
+            inner.filters.lock().unwrap().ptt = Some("Ctrl+KeyV".into());
             press_ptt(&inner, 0x56);
-            // never seen as down: left to the release event
-            watch_ptt(&inner, |_| false);
-            assert!(inner.ptt_active.load(Ordering::SeqCst));
-            watch_ptt(&inner, |vk| vk == 0x56);
-            watch_ptt(&inner, |_| false);
+            // The key is already up at the first poll, so no down poll can be required.
+            watch_keys(&inner, |vk| vk == 0xA3);
             assert_eq!(events.try_recv().ok(), Some(Event::Ptt(true)));
             assert_eq!(events.try_recv().ok(), Some(Event::Ptt(false)));
+            assert!(!inner.ptt_active.load(Ordering::SeqCst));
+
+            press_ptt(&inner, 0x56);
+            watch_keys(&inner, |vk| matches!(vk, 0xA3 | 0x56));
+            assert!(inner.ptt_active.load(Ordering::SeqCst));
+            // A missed modifier release also ends the chord while V is still down.
+            watch_keys(&inner, |vk| vk == 0x56);
             assert!(!inner.ptt_active.load(Ordering::SeqCst));
         }
     }

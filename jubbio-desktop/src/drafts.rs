@@ -7,6 +7,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(default)]
 pub(crate) struct ForumDraft {
     pub title: String,
     pub content: String,
@@ -55,11 +56,29 @@ impl DraftWrite {
 
 impl Drafts {
     pub fn load(path: Option<PathBuf>) -> Self {
-        let data = path
-            .as_ref()
-            .and_then(|path| std::fs::read(path).ok())
-            .and_then(|bytes| serde_json::from_slice(&bytes).ok())
-            .unwrap_or_default();
+        let mut path = path;
+        let mut data = DraftData::default();
+        if let Some(file) = path.as_ref() {
+            match std::fs::read(file) {
+                Ok(bytes) => match serde_json::from_slice(&bytes) {
+                    Ok(saved) => data = saved,
+                    Err(_) => {
+                        let backup = file.with_extension(format!("corrupt-{:032x}.json", rand::random::<u128>()));
+                        if std::fs::rename(file, &backup).is_ok() {
+                            crate::diagnostics::record("Preserved unreadable local drafts in a backup");
+                        } else {
+                            crate::diagnostics::record("Could not back up local drafts; saving is disabled");
+                            path = None;
+                        }
+                    }
+                },
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                Err(_) => {
+                    crate::diagnostics::record("Could not read local drafts; saving is disabled");
+                    path = None;
+                }
+            }
+        }
         Self {
             path,
             data,
@@ -209,6 +228,49 @@ mod tests {
 
         std::fs::remove_file(path).unwrap();
         std::fs::remove_dir(dir).unwrap();
+    }
+
+    #[test]
+    fn legacy_forum_drafts_keep_the_other_channels() {
+        let dir = std::env::temp_dir().join(format!("jubbio-drafts-legacy-{:032x}", rand::random::<u128>()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("drafts.json");
+        std::fs::write(&path, r#"{"messages":{"dm":"saved"},"forum_posts":{"forum":{"title":"topic"}}}"#).unwrap();
+        let mut drafts = Drafts::load(Some(path.clone()));
+        assert_eq!(drafts.forum_post("forum").unwrap().content, "");
+        drafts.set_message("other", "new draft");
+        drafts.flush();
+        assert_eq!(Drafts::load(Some(path.clone())).message("dm"), "saved");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn an_unreadable_draft_path_is_not_replaced() {
+        let path = std::env::temp_dir().join(format!("jubbio-drafts-unreadable-{:032x}", rand::random::<u128>()));
+        std::fs::create_dir(&path).unwrap();
+        let mut drafts = Drafts::load(Some(path.clone()));
+        drafts.set_message("dm", "new");
+        assert!(drafts.pending_write().is_none());
+        drafts.flush();
+        assert!(path.is_dir());
+        std::fs::remove_dir(path).unwrap();
+    }
+
+    #[test]
+    fn a_corrupt_draft_file_is_preserved_before_new_saves() {
+        let dir = std::env::temp_dir().join(format!("jubbio-drafts-corrupt-{:032x}", rand::random::<u128>()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("drafts.json");
+        let original = b"{malformed";
+        std::fs::write(&path, original).unwrap();
+        let mut drafts = Drafts::load(Some(path.clone()));
+        drafts.set_message("dm", "new");
+        drafts.flush();
+        let backup = std::fs::read_dir(&dir).unwrap().map(|entry| entry.unwrap().path())
+            .find(|file| file != &path).unwrap();
+        assert_eq!(std::fs::read(backup).unwrap(), original);
+        assert_eq!(Drafts::load(Some(path)).message("dm"), "new");
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
