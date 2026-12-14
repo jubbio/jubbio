@@ -14,7 +14,7 @@ use wry::raw_window_handle::{
 };
 use wry::{WebView, WebViewBuilder, WebViewExtMacOS};
 
-struct Parent(isize);
+pub(super) struct Parent(isize);
 
 impl HasWindowHandle for Parent {
     fn window_handle(&self) -> Result<WindowHandle<'_>, HandleError> {
@@ -48,10 +48,10 @@ define_class!(
     }
 );
 
-struct Surface(Retained<MediaClipView>);
+pub(super) struct Surface(Retained<MediaClipView>);
 
 impl Surface {
-    fn new(parent: isize) -> Self {
+    pub(super) fn new(parent: isize) -> Self {
         let mtm = MainThreadMarker::new().expect("media host requires the AppKit main thread");
         let parent = unsafe { &*(parent as *const NSView) };
         let allocated = MediaClipView::alloc(mtm).set_ivars(RefCell::new(Vec::new()));
@@ -63,11 +63,11 @@ impl Surface {
         Self(view)
     }
 
-    fn parent(&self) -> Parent {
+    pub(super) fn parent(&self) -> Parent {
         Parent(Retained::as_ptr(&self.0) as isize)
     }
 
-    fn layout(&self, rect: Frame, clip: Option<Frame>, cuts: &[Frame]) {
+    pub(super) fn layout(&self, rect: Frame, clip: Option<Frame>, cuts: &[Frame]) {
         let (x, y, width, height) = rect;
         let Some(parent) = (unsafe { self.0.superview() }) else { return };
         let y = if parent.isFlipped() { y } else { parent.bounds().size.height as f32 - y - height };
@@ -100,7 +100,7 @@ impl Surface {
         self.set_hidden(hidden);
     }
 
-    fn set_hidden(&self, hidden: bool) {
+    pub(super) fn set_hidden(&self, hidden: bool) {
         if self.0.isHidden() == hidden {
             return;
         }
@@ -143,7 +143,7 @@ fn ns_rect(x: f32, y: f32, width: f32, height: f32) -> NSRect {
     NSRect::new(NSPoint::new(x.into(), y.into()), NSSize::new(width.into(), height.into()))
 }
 
-fn child_bounds(rect: Frame) -> wry::Rect {
+pub(super) fn child_bounds(rect: Frame) -> wry::Rect {
     bounds((0.0, 0.0, rect.2, rect.3))
 }
 

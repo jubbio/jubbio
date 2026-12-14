@@ -150,6 +150,12 @@ pub struct MessageQuery {
     pub around: Option<String>,
 }
 
+impl MessageQuery {
+    pub fn history_page() -> Self {
+        Self { limit: Some(30), ..Self::default() }
+    }
+}
+
 /// Query for `GET /api/v1/users/@me/mentions`. `limit` defaults to 25 like `inbox.ts`.
 #[derive(Debug, Clone, Default)]
 pub struct MentionsQuery {
@@ -590,6 +596,7 @@ pub struct DMLastMessage {
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(default)]
 pub struct DMChannel {
+    pub notification_settings: Option<crate::rest::services::dm::notifications::DMNotificationSettings>,
     #[serde(deserialize_with = "de_id")]
     pub id: String,
     #[serde(deserialize_with = "de_id")]

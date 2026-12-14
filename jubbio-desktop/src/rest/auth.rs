@@ -1342,7 +1342,7 @@ pub fn login(api: &AppApi, data: &LoginData) -> Result<AuthAPILoginResponse, Api
     response.json()
 }
 
-/// `POST /api/v1/auth/login/2fa`
+/// `POST /api/v1/auth/2fa/verify-login`
 pub fn complete_two_fa_login(
     api: &AppApi,
     user_id: i64,
@@ -1350,14 +1350,24 @@ pub fn complete_two_fa_login(
     method: &AuthAPIComplete2FALoginMethod,
     login_ticket: &str,
 ) -> Result<AuthResponse, ApiError> {
-    verify_two_fa_login(api, user_id, code, login_ticket)
+    api.execute_args_body(
+        "auth.AuthAPI.complete2FALogin#1",
+        &serde_json::json!({"userId": user_id, "code": code, "method": method, "loginTicket": login_ticket}),
+        Target::Gateway,
+        None,
+    )?
+    .json()
 }
 
 /// `POST /api/v1/auth/2fa/verify-login`
 pub fn verify_two_fa_login(api: &AppApi, user_id: i64, code: &str, login_ticket: &str) -> Result<AuthResponse, ApiError> {
-    api.request_json(reqwest::Method::POST, "/api/v1/auth/2fa/verify-login", &serde_json::json!({
-        "userId": user_id, "code": code, "login_ticket": login_ticket
-    }))
+    api.execute_args_body(
+        "auth.AuthAPI.verify2FALogin#1",
+        &serde_json::json!({"userId": user_id, "code": code, "loginTicket": login_ticket}),
+        Target::Gateway,
+        None,
+    )?
+    .json()
 }
 
 /// `GET /api/v1/auth/me`

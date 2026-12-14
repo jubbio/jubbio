@@ -45,21 +45,24 @@ impl gpui::ImageStream for VideoPlayback {
 #[derive(Debug)]
 pub(super) struct VideoImage {
     buffer: BoxVideoBuffer,
+    bt709: bool,
 }
 
 impl VideoImage {
-    pub fn new(buffer: BoxVideoBuffer) -> Self {
+    pub fn new(buffer: BoxVideoBuffer, bt709: bool) -> Self {
         // to_i420() copies an already-I420 buffer in this SDK. Retain it instead.
         let buffer = if buffer.as_i420().is_some() {
             buffer
         } else {
             Box::new(buffer.to_i420())
         };
-        Self { buffer }
+        Self { buffer, bt709 }
     }
 }
 
 impl gpui::PlanarImage for VideoImage {
+    fn bt709(&self) -> bool { self.bt709 }
+
     fn dimensions(&self) -> (u32, u32) {
         (self.buffer.width(), self.buffer.height())
     }

@@ -280,6 +280,8 @@ pub fn layer(window: &Window) -> Option<AnyElement> {
         bubble
     } else {
         let mut bubble = div()
+            .relative()
+            .child(crate::occluder::rounded_probe(6.0))
             .w(px(width))
             .px(px(PADDING_X))
             .flex()

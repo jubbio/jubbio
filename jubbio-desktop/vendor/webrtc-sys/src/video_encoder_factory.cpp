@@ -425,6 +425,7 @@ VideoEncoderFactory::InternalFactory::GetSupportedFormats() const {
       const bool codec_listed =
           std::any_of(formats.begin(), formats.end(),
                       [&](const webrtc::SdpVideoFormat& existing) {
+                        if (format.name == "H264") return existing.IsSameCodec(format);
                         return IsSameCodecName(existing.name, format.name);
                       });
       if (!codec_listed) {
@@ -523,6 +524,7 @@ VideoEncoderFactory::InternalFactory::GetImplementations() const {
       const bool codec_implemented = std::any_of(
           formats.begin(), formats.begin() + real_format_count,
           [&](const webrtc::SdpVideoFormat& existing) {
+            if (format.name == "H264") return existing.IsSameCodec(format);
             return IsSameCodecName(existing.name, format.name);
           });
       if (!codec_implemented) {

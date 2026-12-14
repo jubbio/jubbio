@@ -1474,7 +1474,12 @@ fn windows_clipboard_paths() -> Vec<std::path::PathBuf> {    use std::{ffi::OsSt
     }
 }
 pub(crate) fn read_attachment(path: &std::path::Path, filename: Option<&str>) -> Result<crate::rest::Upload, crate::app_api::ApiError> {
-    let bytes = std::fs::read(path).map_err(|error| crate::app_api::ApiError::local(error.to_string()))?;
+    let mut upload = attachment_metadata(path, filename);
+    upload.bytes = std::fs::read(path).map_err(|error| crate::app_api::ApiError::local(error.to_string()))?;
+    Ok(upload)
+}
+
+fn attachment_metadata(path: &std::path::Path, filename: Option<&str>) -> crate::rest::Upload {
     let file_name = filename.map(str::to_owned).unwrap_or_else(|| path.file_name().unwrap_or_default().to_string_lossy().into_owned());
     let extension = path
         .extension()
@@ -1499,11 +1504,11 @@ pub(crate) fn read_attachment(path: &std::path::Path, filename: Option<&str>) ->
         _ => "application/octet-stream",
     }
     .to_owned();
-    Ok(crate::rest::Upload {
+    crate::rest::Upload {
         file_name,
         content_type,
-        bytes,
-    })
+        bytes: Vec::new(),
+    }
 }
 
 pub(crate) fn send_files(
@@ -1516,16 +1521,24 @@ pub(crate) fn send_files(
     options: SendAttachmentOptions,
 ) -> Result<serde_json::Value, crate::app_api::ApiError> {
     let direct_state = options.direct.unwrap_or_default();
-    let mut files = if direct_state.get().is_some() { None } else { Some(paths
-        .into_iter()
-        .map(|path| read_attachment(&path, options.filenames.get(&path).map(String::as_str)))
-        .collect::<Result<Vec<_>, crate::app_api::ApiError>>()?) };
-    if files.as_ref().is_some_and(|files| files.iter().map(|file| file.bytes.len() as u64).sum::<u64>() > 80 * 1024 * 1024) {
-        let files = files.take().unwrap_or_default();
-        direct_state.get_or_init(|| DirectSend {
-            coordinator: crate::rest::direct_uploads::UploadCoordinator::new(api.clone()),
-            files: files.into_iter().map(crate::rest::direct_uploads::UploadFile::new).collect(),
-        });
+    let mut files = None;
+    if direct_state.get().is_none() {
+        let total = paths.iter().try_fold(0u64, |sum, path| {
+            path.metadata().map(|meta| sum.saturating_add(meta.len()))
+        }).map_err(|error| crate::app_api::ApiError::local(error.to_string()))?;
+        let filename = |path: &std::path::Path| options.filenames.get(path).map(String::as_str);
+        if total > 80 * 1024 * 1024 {
+            let uploads = paths.iter().map(|path| {
+                crate::rest::direct_uploads::UploadFile::from_disk(attachment_metadata(path, filename(path)), path)
+            }).collect::<Result<Vec<_>, _>>()?;
+            direct_state.get_or_init(|| DirectSend {
+                coordinator: crate::rest::direct_uploads::UploadCoordinator::new(api.clone()),
+                files: uploads,
+            });
+        } else {
+            files = Some(paths.iter().map(|path| read_attachment(path, filename(path)))
+                .collect::<Result<Vec<_>, _>>()?);
+        }
     }
     let progress = options.progress.unwrap_or_else(|| std::sync::Arc::new(|_| {}));
     let direct = direct_state.get().map(|state| state.coordinator.prepare(
@@ -1533,7 +1546,7 @@ pub(crate) fn send_files(
     )).transpose()?.flatten();
     let batch = direct.as_ref().map(|prepared| &prepared.batch);
     if files.is_none() && batch.is_none() {
-        files = direct_state.get().map(|state| state.files.iter().map(|file| file.upload().clone()).collect());
+        return Err(crate::app_api::ApiError::local(crate::i18n::tr("uploads.failed")));
     }
     // the files travel inside the message request itself: follow that body for the ring
     let counted = files.is_some().then(|| api.with_upload_progress(progress.clone()));

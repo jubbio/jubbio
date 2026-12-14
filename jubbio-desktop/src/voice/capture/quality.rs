@@ -1,4 +1,4 @@
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct VideoLimits {
     pub width: u32,
     pub height: u32,
@@ -48,14 +48,35 @@ impl OutputQuality {
     }
 
     pub fn change(&self, track: &livekit::prelude::LocalVideoTrack, limits: VideoLimits) -> Result<(), String> {
-        track
-            .set_encoding_limits(u64::from(limits.bitrate) * 1000, f64::from(limits.fps))
-            .map_err(|e| e.to_string())?;
+        self.change_with(limits, || {
+            track.set_encoding_limits(u64::from(limits.bitrate) * 1000, f64::from(limits.fps))
+                .map_err(|e| e.to_string())
+        })
+    }
+
+    fn change_with(&self, limits: VideoLimits, mut update_sender: impl FnMut() -> Result<(), String>) -> Result<(), String> {
+        let previous = self.0.lock().unwrap().0;
+        if previous == limits { return Ok(()); }
+        // Resolution is applied by the capture worker. Only touch the sender
+        // for changes to the two fields its set_encoding_limits API controls.
+        if (previous.bitrate, previous.fps) != (limits.bitrate, limits.fps) {
+            if let Err(error) = update_sender() {
+                // Concurrent layer updates can invalidate the WebRTC parameter
+                // transaction. The SDK fetches fresh parameters on each call.
+                if !error.contains("getParameters()") && !error.contains("transactionId") {
+                    return Err(error);
+                }
+                update_sender()?;
+            }
+        }
         *self.0.lock().unwrap() = (limits, std::time::Instant::now());
         Ok(())
     }
 
     pub fn fps(&self) -> u32 { self.0.lock().unwrap().0.fps }
+
+    #[cfg(windows)]
+    pub fn current(&self) -> VideoLimits { self.0.lock().unwrap().0 }
 
     pub fn next_frame(&self, input_fps: u32) -> Option<VideoLimits> {
         let mut state = self.0.lock().unwrap();
@@ -72,5 +93,43 @@ impl OutputQuality {
             }
         }
         Some(*limits)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn unchanged_or_size_only_updates_leave_the_sender_alone() {
+        let initial = VideoLimits::default();
+        let output = OutputQuality::new(initial);
+        output.change_with(initial, || panic!("already configured")).unwrap();
+        let smaller = VideoLimits { width: 640, height: 360, ..initial };
+        output.change_with(smaller, || panic!("size-only change")).unwrap();
+        assert_eq!(output.0.lock().unwrap().0, smaller);
+    }
+
+    #[test]
+    fn stale_sender_transaction_is_refreshed_once_without_masking_failures() {
+        let initial = VideoLimits::default();
+        let output = OutputQuality::new(initial);
+        let next = VideoLimits { fps: 60, ..initial };
+        let mut calls = 0;
+        output.change_with(next, || {
+            calls += 1;
+            if calls == 1 { Err("InvalidState: getParameters() has never been called".into()) } else { Ok(()) }
+        }).unwrap();
+        assert_eq!(calls, 2);
+        for (message, expected) in [("transactionId mismatch", 2), ("no video sender", 1)] {
+            let mut attempts = 0;
+            let failure = output.change_with(initial, || {
+                attempts += 1;
+                Err(message.to_owned())
+            });
+            assert_eq!(failure.unwrap_err(), message);
+            assert_eq!(attempts, expected);
+            assert_eq!(output.0.lock().unwrap().0, next);
+        }
     }
 }

@@ -30,6 +30,7 @@ use gpui::{div, prelude::*, px, AnyElement, Context, Entity, FontWeight, MouseBu
 
 /// The server rejects guild names longer than 64 characters (`MaxGuildNameLength`).
 const SERVER_NAME_MAX: usize = 64;
+const DIALOG_WIDTH: f32 = 448.0;
 
 /// Which step of the add-server flow is showing (React `ModalStep`).
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -533,7 +534,7 @@ impl HomeView {
         Some(
             Dialog::new("create-server")
                 .plain()
-                .max_width(448.0)
+                .max_width(DIALOG_WIDTH)
                 .on_dismiss(move |_, cx| {
                     dismiss.update(cx, |view, cx| view.close_create_server(cx));
                 })
@@ -616,6 +617,7 @@ impl HomeView {
 
         let template_row = div()
             .id("cs-choice-template")
+            .debug_selector(|| "cs-choice-template".into())
             .mt(px(12.0))
             .w_full()
             .flex()
@@ -644,6 +646,8 @@ impl HomeView {
             )
             .child(
                 div()
+                    .flex_1()
+                    .min_w_0()
                     .flex()
                     .flex_col()
                     .gap(px(2.0))
@@ -672,8 +676,12 @@ impl HomeView {
             .child(create_card)
             .child(join_card);
 
+        // Give Taffy the width before it measures the wrapping labels. The plain
+        // dialog has 16px viewport gutters and a 1px border on each side.
+        let frame_width = DIALOG_WIDTH.min(self.viewport_w - 32.0);
         div()
-            .w_full()
+            .w(px((frame_width - 2.0).max(0.0)))
+            .max_w_full()
             .min_w_0()
             .flex()
             .flex_col()
@@ -706,6 +714,7 @@ impl HomeView {
     ) -> AnyElement {
         div()
             .id(id)
+            .debug_selector(|| id.into())
             .flex_1()
             .min_w_0()
             .flex()
@@ -1472,4 +1481,64 @@ fn source_pill(
         )
         .on_click(on_click)
         .into_any_element()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::home::Fetch;
+    use gpui::{size, Modifiers, TestAppContext};
+
+    #[gpui::test]
+    fn choices_fit_and_open_their_steps_on_discover_and_store(cx: &mut TestAppContext) {
+        cx.update(jubbio_ui::init);
+        let (view, cx) = cx.add_window_view(|_, cx| {
+            let mut view = HomeView::create(cx, false);
+            view.bench_start("shell".into(), cx);
+            view.bench = None;
+            view
+        });
+        for (store, width) in [(false, 1275.0), (true, 432.0)] {
+            cx.simulate_resize(size(px(width), px(775.0)));
+            view.update(cx, |view, cx| {
+                // Ignore the offline requests so the pages keep rendering cards behind the dialog.
+                if store {
+                    view.open_store(cx);
+                    let page = view.store.as_mut().unwrap();
+                    page.epoch += 1;
+                    page.apps = Fetch::Ready(vec![Default::default()]);
+                } else {
+                    view.open_discover(cx);
+                    let page = view.discover.as_mut().unwrap();
+                    page.epoch += 1;
+                    page.guilds = Fetch::Ready(vec![Default::default()]);
+                }
+                view.open_create_server(cx);
+            });
+            cx.update(|window, cx| window.draw(cx).clear());
+            let dialog = cx.debug_bounds("dialog-card").unwrap();
+            let create = cx.debug_bounds("cs-choice-create").unwrap();
+            let join = cx.debug_bounds("cs-choice-join").unwrap();
+            let template = cx.debug_bounds("cs-choice-template").unwrap();
+            assert_eq!(create.size, join.size);
+            assert_eq!(create.left(), template.left());
+            assert_eq!(join.right(), template.right());
+            assert!(dialog.left() < create.left() && create.right() < join.left() && join.right() < dialog.right());
+            assert!(create.bottom() < template.top() && template.bottom() < dialog.bottom());
+
+            for (choice, step) in [
+                (create, CreateServerStep::Create),
+                (join, CreateServerStep::Join),
+                (template, CreateServerStep::Template),
+            ] {
+                cx.simulate_click(choice.center(), Modifiers::none());
+                view.update(cx, |view, cx| {
+                    assert!(view.create_server.as_ref().is_some_and(|state| state.step == step));
+                    view.create_server_goto(CreateServerStep::Choose, cx);
+                });
+                cx.update(|window, cx| window.draw(cx).clear());
+            }
+            view.update(cx, HomeView::close_create_server);
+        }
+    }
 }

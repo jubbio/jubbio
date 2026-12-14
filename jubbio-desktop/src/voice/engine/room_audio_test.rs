@@ -1,5 +1,5 @@
-//! Run the two ignored probes in separate processes against a loopback LiveKit
-//! server on port 17880 with distinct, locally issued tokens for the same room.
+//! LiveKit on port 17880 with distinct local tokens. The PTT test uses two
+//! synthetic clients in one process. Run the device probes separately.
 use super::*;
 use livekit::webrtc::{
     audio_frame::AudioFrame,
@@ -19,6 +19,117 @@ async fn connect(variable: &str) -> (Room, mpsc::UnboundedReceiver<RoomEvent>) {
     .await
     .expect("local room connection timed out")
     .expect("connect to local room")
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "requires tools/gpu-share/loopback.ps1 -Media ptt"]
+async fn room_ptt_duplex() {
+    async fn subscribe(events: &mut mpsc::UnboundedReceiver<RoomEvent>) -> RtcAudioTrack {
+        loop {
+            if let RoomEvent::TrackSubscribed {
+                track: RemoteTrack::Audio(track),
+                ..
+            } = events.recv().await.unwrap()
+            {
+                return track.rtc_track();
+            }
+        }
+    }
+    let (local, mut local_events) = connect("JUBBIO_TEST_PUBLISH_TOKEN").await;
+    let (peer, mut peer_events) = connect("JUBBIO_TEST_SUBSCRIBE_TOKEN").await;
+    let source = || NativeAudioSource::new(AudioSourceOptions::default(), 48000, 1, 0);
+    let (talk, continuous) = (source(), source());
+    let mic = LocalAudioTrack::create_audio_track("ptt", RtcAudioSource::Native(talk.clone()));
+    let other = LocalAudioTrack::create_audio_track("peer", RtcAudioSource::Native(continuous.clone()));
+    mic.mute();
+    assert!(publish_microphone(&local, Some(&mic), 64_000).await);
+    assert!(publish_microphone(&peer, Some(&other), 64_000).await);
+    let (incoming, outbound) = tokio::time::timeout(Duration::from_secs(10), async {
+        tokio::join!(subscribe(&mut local_events), subscribe(&mut peer_events))
+    })
+    .await
+    .unwrap();
+    let mut heard = NativeAudioStream::new(incoming.clone(), 48000, 1);
+    let mut sent = NativeAudioStream::new(outbound, 48000, 1);
+    let mut gates = ImmediateAudio {
+        mic: Some(mic.rtc_track()),
+        ..Default::default()
+    };
+    gates.remote.insert("peer".into(), incoming);
+    let feed = tokio::spawn(async move {
+        let mut tone = AudioFrame::new(48000, 1, 480);
+        for (i, sample) in tone.data.to_mut().iter_mut().enumerate() {
+            *sample = (5000. * (std::f64::consts::TAU * i as f64 / 48.).sin()) as i16;
+        }
+        let mut tick = tokio::time::interval(Duration::from_millis(10));
+        loop {
+            tick.tick().await;
+            continuous.capture_frame(&tone).await.unwrap();
+            talk.capture_frame(&tone).await.unwrap();
+        }
+    });
+    // Subscription can precede media. Press PTT during actual incoming speech.
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while !heard.next().await.unwrap().data.iter().any(|s| s.unsigned_abs() > 500) {}
+    })
+    .await
+    .expect("peer did not start speaking");
+    // Drain both receivers through each toggle. Allow the outbound jitter
+    // buffer to drain, but count incoming gaps even at the exact key edge.
+    let mut gap = 0;
+    let mut longest = 0;
+    let mut frames = 0;
+    for step in 0..13 {
+        let held = step % 2 == 1;
+        gates.ptt_held = held;
+        gates.apply_ptt(&mic, true);
+        assert_eq!(mic.is_enabled(), held);
+        assert!(gates.remote["peer"].enabled());
+        let start = tokio::time::Instant::now();
+        let end = start + Duration::from_millis(500);
+        let mut audible = 0;
+        let before = frames;
+        loop {
+            tokio::select! {
+                _ = tokio::time::sleep_until(end) => break,
+                frame = heard.next() => {
+                    let frame = frame.unwrap();
+                    if step == 0 { continue; }
+                    frames += 1;
+                    if frame.data.iter().any(|s| s.unsigned_abs() > 500) {
+                        gap = 0;
+                    } else {
+                        gap += 1;
+                        longest = longest.max(gap);
+                    }
+                }
+                frame = sent.next() => {
+                    let frame = frame.unwrap();
+                    if start.elapsed() >= Duration::from_millis(250)
+                        && frame.data.iter().any(|s| s.unsigned_abs() > 500) {
+                        audible += 1;
+                    }
+                }
+            }
+        }
+        if step > 0 {
+            assert!(frames - before >= 40, "incoming audio stalled on transition {step}");
+        }
+        if held {
+            assert!(audible >= 10, "no outbound speech on press {step}");
+        } else {
+            assert_eq!(audible, 0, "microphone still transmitting after release {step}");
+        }
+    }
+    eprintln!(
+        "PTT cycles=6 incoming_frames={frames} longest_silent_ms={}",
+        longest * 10
+    );
+    assert!(frames >= 570 && longest <= 2);
+    feed.abort();
+    let _ = feed.await;
+    local.close().await.unwrap();
+    peer.close().await.unwrap();
 }
 
 #[tokio::test]

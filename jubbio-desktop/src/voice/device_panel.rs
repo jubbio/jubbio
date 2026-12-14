@@ -10,6 +10,10 @@ use gpui::{Context, SharedString, Window};
 impl HomeView {
     /// Opens the device menu above the microphone chevron (React `side="top" align="center"`).
     pub(crate) fn open_voice_device_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.open_voice_device_menu_at("voice-device-menu", window, cx);
+    }
+
+    pub(super) fn open_voice_device_menu_at(&mut self, key: &'static str, window: &mut Window, cx: &mut Context<Self>) {
         if self
             .open_menu
             .as_ref()
@@ -19,12 +23,15 @@ impl HomeView {
             cx.notify();
             return;
         }
-        let Some(anchor) = crate::ui::anchor::bounds("voice-device-menu") else { return };
+        let Some(anchor) = crate::ui::anchor::bounds(key) else { return };
         self.refresh_voice_devices(cx);
         let entries = self.voice_device_menu_entries();
         self.show_menu(Owner::VoiceQuick, entries, Vec::new(), anchor.origin, window, cx);
         if let Some(open) = &self.open_menu {
-            open.menu.update(cx, |menu, _| menu.place_above(anchor, 8.0, window));
+            open.menu.update(cx, |menu, _| {
+                menu.set_toggle_trigger(anchor);
+                menu.place_above(anchor, 8.0, window);
+            });
         }
     }
 

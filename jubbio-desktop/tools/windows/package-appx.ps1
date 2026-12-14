@@ -46,6 +46,8 @@ Copy-Item (Join-Path $source 'Assets\*.png') (Join-Path $stage 'Assets')
 $manifest = [IO.File]::ReadAllText((Join-Path $source 'AppxManifest.xml.in')).Replace('@VERSION@', "$version.0")
 [IO.File]::WriteAllText((Join-Path $stage 'AppxManifest.xml'), $manifest)
 Copy-Item $Exe (Join-Path $stage 'Jubbio.exe')
+# The Store install directory cannot create a link when sharing starts.
+Copy-Item $Exe (Join-Path $stage 'JubbioShare.exe')
 Copy-Item (Join-Path $root 'THIRD_PARTY_NOTICES.md') $stage
 Copy-Item (Join-Path $root 'vendor\nnnoiseless\COPYING') (Join-Path $stage 'RNNoise-COPYING.txt')
 

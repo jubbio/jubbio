@@ -2082,6 +2082,9 @@ impl SessionInner {
                 producible.iter().any(|codec| mime_type == format!("video/{}", codec.as_str()))
             };
             let requested_mime_type = format!("video/{}", options.video_codec.as_str());
+            let screen_passthrough = cfg!(windows)
+                && options.source == TrackSource::Screenshare
+                && options.video_encoder == crate::options::VideoEncoderBackend::PreEncoded;
 
             let mut matched = Vec::new();
             let mut partial_matched = Vec::new();
@@ -2091,6 +2094,16 @@ impl SessionInner {
                 let mime_type = codec.mime_type.to_lowercase();
                 if mime_type == requested_mime_type {
                     if let Some(sdp_fmtp_line) = codec.sdp_fmtp_line.as_ref() {
+                        if cfg!(windows) && mime_type == "video/h264"
+                            && sdp_fmtp_line.contains("profile-level-id=64001f")
+                        {
+                            // The raw camera backend cannot produce this extra
+                            // passthrough format. Keep Baseline in the offer.
+                            if screen_passthrough && sdp_fmtp_line.contains("packetization-mode=1") {
+                                matched.insert(0, codec);
+                            }
+                            continue;
+                        }
                         // for h264 codecs that have sdpFmtpLine available, use only if the
                         // profile-level-id is 42e01f for cross-browser compatibility
                         if sdp_fmtp_line.contains("profile-level-id=42e01f") {

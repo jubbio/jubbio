@@ -13,7 +13,7 @@ use std::time::Duration;
 pub enum Mode {
     #[default]
     Hidden,
-    /// Shown over the game while the main window is not in front: the participants, no clicks.
+    /// Click-through participants over a game or the fullscreen social room.
     Passive,
     /// Opened by the shortcut: the widgets can be moved and the controls used.
     Interactive,
@@ -50,6 +50,7 @@ pub struct State {
     /// Set by the shortcut, cleared by the shortcut, the close button and Escape.
     pub interactive: bool,
     pub main_active: bool,
+    social_fullscreen: bool,
     /// The main window's native handle (Windows): the tick compares it with the window that has the system focus.
     #[cfg_attr(not(windows), allow(dead_code))]
     pub(crate) main_hwnd: Option<usize>,
@@ -62,21 +63,21 @@ pub struct State {
 
 impl Default for State {
     fn default() -> Self {
-        Self { chat_messages: Default::default(), chat_lease: None, card: None, prefs: Prefs::default(), positions: Positions::default(), mode: Mode::Hidden, interactive: false, main_active: true, main_hwnd: None, window: None, opening: false, timer: None,
+        Self { chat_messages: Default::default(), chat_lease: None, card: None, prefs: Prefs::default(), positions: Positions::default(), mode: Mode::Hidden, interactive: false, main_active: true, social_fullscreen: false, main_hwnd: None, window: None, opening: false, timer: None,
             #[cfg(target_os = "macos")]
             shortcut_monitor: None,
         }
     }
 }
 
-/// What the state asks for: the passive overlay shows while the preference is on and the main window is not in front, for the
-/// people of the voice channel the user is in, or for the chat widget (which needs no voice channel; the web needs one).
-pub fn wanted(prefs: &Prefs, interactive: bool, main_active: bool, connected: bool, has_participants: bool, has_chat: bool) -> Mode {
+/// While focused, only a fullscreen social room needs the participant widget.
+/// Passive chat remains exclusive to other applications.
+fn wanted(prefs: &Prefs, interactive: bool, main_active: bool, social_fullscreen: bool, has_participants: bool, has_chat: bool) -> Mode {
     if !prefs.enabled {
         Mode::Hidden
     } else if interactive {
         Mode::Interactive
-    } else if ((connected && has_participants) || has_chat) && !main_active {
+    } else if (has_participants && (!main_active || social_fullscreen)) || (has_chat && !main_active) {
         Mode::Passive
     } else {
         Mode::Hidden
@@ -114,18 +115,6 @@ impl HomeView {
                     if this.overlay_chat_tick() {
                         cx.notify();
                     }
-                    // the activation events are not enough (the window can stay "in front" for the overlay while another program has the
-                    // focus): the system's own answer decides
-                    #[cfg(windows)]
-                    if let Some(hwnd) = this.overlay.main_hwnd {
-                        let in_front = super::win::foreground() == hwnd;
-                        if in_front != this.overlay.main_active {
-                            if crate::gateway::event_logging() {
-                                eprintln!("OVERLAY: the main window is {} (from the system focus)", if in_front { "in front" } else { "not in front" });
-                            }
-                            this.overlay.main_active = in_front;
-                        }
-                    }
                     this.overlay_apply(cx);
                 }).is_err() {
                     break;
@@ -160,8 +149,28 @@ impl HomeView {
     }
 
     pub(crate) fn overlay_main_active(&mut self, active: bool, cx: &mut Context<Self>) {
-        self.overlay.main_active = active;
+        // On Windows the next sample in overlay_apply resolves deactivation
+        // against the owner. Keep focus during the gap between two HWNDs.
+        if active || self.overlay.main_hwnd.is_none() {
+            self.overlay.main_active = active;
+        }
         self.overlay_apply(cx);
+    }
+
+    pub(crate) fn overlay_sync_social(&mut self, cx: &mut Context<Self>) {
+        let fullscreen = self.voice.social.is_some() && self.voice.panel.fullscreen;
+        if self.overlay.social_fullscreen != fullscreen {
+            self.overlay.social_fullscreen = fullscreen;
+            self.overlay_apply(cx);
+        }
+    }
+
+    pub(super) fn overlay_app_active(&self) -> bool {
+        #[cfg(all(unix, not(target_os = "macos")))]
+        if crate::video::app_host::linux::active() {
+            return true;
+        }
+        self.overlay.main_active
     }
 
     pub(crate) fn overlay_shortcut_combo(&self) -> Option<String> {
@@ -185,29 +194,38 @@ impl HomeView {
         true
     }
 
-    /// The participants of the voice channel the user is in.
-    pub(crate) fn overlay_connected(&self) -> Option<(String, String)> {
+    pub(super) fn overlay_participants(&self) -> Vec<crate::voice::VoiceParticipant> {
         if !matches!(self.voice.status, VoiceStatus::Joined | VoiceStatus::Reconnecting) {
-            return None;
+            return Vec::new();
         }
-        let guild = self.voice.guild_id.clone()?;
-        let channel = self.voice.channel_id.clone()?;
+        let (Some(guild), Some(channel)) = (self.voice.guild_id.as_deref(), self.voice.channel_id.as_deref()) else {
+            return Vec::new();
+        };
         if guild.starts_with("dm-call-") {
-            return None;
+            return if self.overlay.social_fullscreen { self.dm_call_people(channel) } else { Vec::new() };
         }
-        Some((guild, channel))
+        self.voice_participants(guild, channel)
     }
 
     fn overlay_apply(&mut self, cx: &mut Context<Self>) {
-        let connection = self.overlay_connected();
-        let has_participants = connection.as_ref().is_some_and(|(guild, channel)| !self.voice_participants(guild, channel).is_empty());
+        // Recheck on the existing timer as well as on activation. Owned popups
+        // can lose focus to another program without a second GPUI event.
+        #[cfg(windows)]
+        if let Some(active) = self.overlay.main_hwnd.and_then(super::win::main_in_front) {
+            if active != self.overlay.main_active {
+                self.overlay.main_active = active;
+                cx.notify();
+            }
+        }
+        let active = self.overlay_app_active();
+        let has_participants = (!active || self.overlay.social_fullscreen) && !self.overlay_participants().is_empty();
         let has_chat = self.overlay.prefs.chat.enabled && self.overlay.prefs.chat.channel_id.is_some();
-        let mode = wanted(&self.overlay.prefs, self.overlay.interactive, self.overlay.main_active, connection.is_some(), has_participants, has_chat);
+        let mode = wanted(&self.overlay.prefs, self.overlay.interactive, active, self.overlay.social_fullscreen, has_participants, has_chat);
         if self.overlay.opening || (mode == self.overlay.mode && (mode == Mode::Hidden) == self.overlay.window.is_none()) {
             return;
         }
         if crate::gateway::event_logging() {
-            eprintln!("OVERLAY: {:?} -> {mode:?} (interactive {}, main in front {}, voice {}, people {has_participants}, chat widget {has_chat}, window {})", self.overlay.mode, self.overlay.interactive, self.overlay.main_active, connection.is_some(), self.overlay.window.is_some());
+            eprintln!("OVERLAY: {:?} -> {mode:?} (interactive {}, main in front {}, fullscreen room {}, people {has_participants}, chat widget {has_chat}, window {})", self.overlay.mode, self.overlay.interactive, active, self.overlay.social_fullscreen, self.overlay.window.is_some());
         }
         self.overlay.mode = mode;
         let existing = self.overlay.window;
@@ -253,9 +271,11 @@ impl HomeView {
                             if crate::gateway::event_logging() {
                                 eprintln!("OVERLAY: the window is open");
                             }
-                            let _ = this.update(cx, |this, _| {
+                            let _ = this.update(cx, |this, cx| {
                                 this.overlay.window = Some(window);
                                 this.overlay.opening = false;
+                                // The room can exit fullscreen while the overlay is opening.
+                                this.overlay_apply(cx);
                             });
                             window
                         }
@@ -303,18 +323,22 @@ mod tests {
     }
 
     #[test]
-    fn the_passive_overlay_needs_the_preference_a_voice_channel_with_people_and_a_main_window_that_is_not_in_front() {
+    fn passive_participants_only_override_focus_in_fullscreen_social_rooms() {
+        assert_eq!(wanted(&prefs(true), false, true, false, true, false), Mode::Hidden);
+        assert_eq!(wanted(&prefs(true), false, true, true, true, false), Mode::Passive);
+        assert_eq!(wanted(&prefs(true), false, true, true, false, true), Mode::Hidden);
+        assert_eq!(wanted(&prefs(false), false, true, true, true, true), Mode::Hidden);
+        assert_eq!(wanted(&prefs(true), false, false, false, true, false), Mode::Passive);
+        assert_eq!(wanted(&prefs(true), false, false, false, false, false), Mode::Hidden);
+    }
+
+    #[test]
+    fn chat_and_explicit_shortcuts_keep_their_own_visibility_rules() {
         assert_eq!(wanted(&prefs(false), true, false, true, true, false), Mode::Hidden);
-        assert_eq!(wanted(&prefs(true), false, false, true, true, false), Mode::Passive);
-        assert_eq!(wanted(&prefs(true), false, true, true, true, false), Mode::Hidden);
-        assert_eq!(wanted(&prefs(true), false, false, false, true, false), Mode::Hidden);
-        assert_eq!(wanted(&prefs(true), false, false, true, false, false), Mode::Hidden);
-        // a chat widget alone is enough, in a voice channel or not
-        assert_eq!(wanted(&prefs(true), false, false, true, false, true), Mode::Passive);
         assert_eq!(wanted(&prefs(true), false, false, false, false, true), Mode::Passive);
         assert_eq!(wanted(&prefs(true), false, true, false, false, true), Mode::Hidden);
-        // the shortcut opens it even when nobody is in a channel
         assert_eq!(wanted(&prefs(true), true, true, false, false, false), Mode::Interactive);
+        assert_eq!(wanted(&prefs(true), true, true, true, true, false), Mode::Interactive);
     }
 }
 

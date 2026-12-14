@@ -465,6 +465,21 @@ impl LocalParticipant {
                 }
             }
             LocalTrack::Audio(_audio_track) => {
+                // Without a stereo announcement the SFU negotiates mono Opus
+                // even when the process loopback supplies two independent channels.
+                #[cfg(not(target_arch = "wasm32"))]
+                if options.source == crate::track::TrackSource::ScreenshareAudio
+                    && _audio_track.rtc_source().num_channels() == 2
+                {
+                    req.audio_features.push(proto::AudioTrackFeature::TfStereo as i32);
+                    #[allow(deprecated)]
+                    {
+                        req.stereo = true;
+                    }
+                }
+                if !options.dtx {
+                    req.audio_features.push(proto::AudioTrackFeature::TfNoDtx as i32);
+                }
                 // Setup audio encoding
                 let audio_encoding =
                     options.audio_encoding.as_ref().unwrap_or(&options::audio::MUSIC.encoding);

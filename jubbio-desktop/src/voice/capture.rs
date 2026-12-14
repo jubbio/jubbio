@@ -1,4 +1,4 @@
-//! Native camera/desktop capture feeding LiveKit's I420 source. No WebView is involved.
+//! Native camera/desktop capture feeding LiveKit's raw or pre-encoded source.
 use livekit::webrtc::{
     desktop_capturer::{DesktopCaptureSourceType, DesktopCapturer, DesktopCapturerOptions},
     native::yuv_helper,
@@ -13,6 +13,8 @@ use std::time::{Duration, Instant};
 
 #[cfg(target_os = "macos")]
 mod macos;
+#[cfg(windows)]
+pub(super) mod gpu;
 #[cfg(all(target_os = "linux", feature = "flatpak"))]
 mod portal;
 
@@ -36,14 +38,61 @@ impl CaptureClock {
 }
 
 /// Pace against absolute deadlines, so conversion/capture time does not accumulate as FPS drift.
-struct FramePacer { next: Instant, period: Duration }
+struct FramePacer {
+    next: Instant,
+    period: Duration,
+    #[cfg(windows)]
+    timer: Option<std::os::windows::io::OwnedHandle>,
+}
 impl FramePacer {
-    fn new(fps: u32) -> Self { Self { next: Instant::now(), period: Duration::from_secs_f64(1.0 / fps.max(1) as f64) } }
+    fn new(fps: u32) -> Self {
+        Self {
+            next: Instant::now(),
+            period: Duration::from_secs_f64(1.0 / fps.max(1) as f64),
+            #[cfg(windows)]
+            timer: None,
+        }
+    }
+
+    #[cfg(windows)]
+    fn enable_screen_timer(&mut self) {
+        use std::os::windows::io::FromRawHandle;
+        use windows_sys::Win32::System::Threading::{
+            CreateWaitableTimerExW, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, TIMER_ALL_ACCESS,
+        };
+        // Only this worker waits on the handle. No change to global timer resolution.
+        let handle = unsafe {
+            CreateWaitableTimerExW(std::ptr::null(), std::ptr::null(), CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, TIMER_ALL_ACCESS)
+        };
+        if !handle.is_null() {
+            self.timer = Some(unsafe { std::os::windows::io::OwnedHandle::from_raw_handle(handle) });
+        }
+    }
+
     fn wait(&mut self) {
         self.next += self.period;
         let now = Instant::now();
         if self.next < now { self.next = now; }
-        std::thread::park_timeout(self.next.saturating_duration_since(now));
+        #[cfg(windows)]
+        let remaining = self.next.saturating_duration_since(now);
+        // Keep longer waits interruptible via unpark when stopping a low-FPS share.
+        #[cfg(windows)]
+        if !remaining.is_zero() && remaining <= Duration::from_millis(34) {
+            use std::os::windows::io::AsRawHandle;
+            use windows_sys::Win32::System::Threading::{SetWaitableTimer, WaitForSingleObject};
+            if let Some(timer) = &self.timer {
+                let due = -((remaining.as_nanos() / 100).max(1) as i64);
+                let handle = timer.as_raw_handle();
+                unsafe {
+                    if SetWaitableTimer(handle, &due, 0, None, std::ptr::null(), 0) != 0 {
+                        if WaitForSingleObject(handle, 40) != windows_sys::Win32::Foundation::WAIT_FAILED {
+                            return;
+                        }
+                    }
+                }
+            }
+        }
+        std::thread::park_timeout(self.next.saturating_duration_since(Instant::now()));
     }
     #[cfg(any(not(target_os = "macos"), test))]
     fn accept_captured(&mut self, now: Instant) -> bool {
@@ -239,9 +288,56 @@ pub struct Capture {
     worker: Option<std::thread::JoinHandle<()>>,
     source: NativeVideoSource,
     #[cfg(windows)]
+    gpu: Option<(Arc<gpu::Control>, livekit::prelude::LocalVideoTrack)>,
+    #[cfg(windows)]
     camera_cancel: nokhwa_bindings_windows::wmf::ReadCancellation,
 }
 impl Capture {
+    #[cfg(windows)]
+    pub(crate) fn uses_gpu(&self) -> bool {
+        self.gpu.is_some()
+    }
+    #[cfg(windows)]
+    pub(crate) fn gpu_sample(&self) -> Option<gpu::EncoderSample> {
+        let control = &self.gpu.as_ref()?.0;
+        *control.sample.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    #[cfg(all(windows, test))]
+    pub fn gpu_reset_test(&self, trigger: bool) -> u32 {
+        let control = &self.gpu.as_ref().unwrap().0;
+        if trigger { control.reset.store(1, Ordering::Release); }
+        control.reset.load(Ordering::Acquire)
+    }
+
+    pub fn retry_raw(&self) -> bool {
+        #[cfg(windows)]
+        if let Some((control, _)) = &self.gpu {
+            return control.retry_raw.load(Ordering::Acquire);
+        }
+        false
+    }
+
+    pub fn preview_mode(&self, viewing: bool, thumbnail: bool) {
+        #[cfg(windows)]
+        if let Some((control, _)) = &self.gpu {
+            let mode = if viewing { 2 } else { u32::from(thumbnail) };
+            control.preview.store(mode, Ordering::Release);
+        }
+        #[cfg(not(windows))]
+        let _ = (viewing, thumbnail);
+    }
+
+    pub fn local_track<'a>(&'a self, published: &'a livekit::prelude::LocalVideoTrack) -> &'a livekit::prelude::LocalVideoTrack {
+        #[cfg(windows)]
+        if let Some((_, preview)) = &self.gpu { return preview; }
+        published
+    }
+
+    #[cfg(windows)]
+    pub fn request_key(&self) {
+        if let Some((control, _)) = &self.gpu { control.request_key.store(true, Ordering::Release); }
+    }
     pub fn set_limits(&self, track: &livekit::prelude::LocalVideoTrack, limits: VideoLimits) -> Result<(), String> { self.live.output.change(track, limits) }
     pub fn source(&self) -> RtcVideoSource {
         RtcVideoSource::Native(self.source.clone())
@@ -300,11 +396,16 @@ pub async fn start(selection: Source, limits: VideoLimits) -> Result<Capture, St
     start_with_limits(selection, limits, limits).await
 }
 
+#[cfg(target_os = "macos")]
+pub(super) async fn screen_access() -> bool {
+    tokio::task::spawn_blocking(macos::request_screen_access).await.unwrap_or(false)
+}
+
 pub async fn start_with_limits(selection: Source, limits: VideoLimits, output: VideoLimits) -> Result<Capture, StartError> {
     #[cfg(target_os = "macos")]
     {
         let granted = if selection.screen() {
-            tokio::task::spawn_blocking(macos::request_screen_access).await.unwrap_or(false)
+            screen_access().await
         } else {
             macos::request_camera_access().await
         };
@@ -395,6 +496,8 @@ pub async fn start_with_limits(selection: Source, limits: VideoLimits, output: V
                     }
                 }
                 Source::Screen { id, window, .. } => {
+                    #[cfg(windows)]
+                    pacer.enable_screen_timer();
                     let mut options = DesktopCapturerOptions::new(if window {
                         DesktopCaptureSourceType::Window
                     } else {
@@ -449,6 +552,8 @@ pub async fn start_with_limits(selection: Source, limits: VideoLimits, output: V
         stop,
         worker: Some(worker),
         source,
+        #[cfg(windows)]
+        gpu: None,
         #[cfg(windows)]
         camera_cancel,
     };
@@ -608,6 +713,19 @@ fn convert_pixels(pixels: &[u8], w: u32, h: u32, stride: u32, format: PixelForma
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(windows)]
+    #[test]
+    fn screen_timer_can_be_replaced_and_dropped_during_capture() {
+        for _ in 0..10 {
+            let mut pacer = FramePacer::new(60);
+            assert!(pacer.timer.is_none());
+            pacer.enable_screen_timer();
+            pacer.enable_screen_timer();
+            pacer.wait();
+            assert!(Instant::now() + Duration::from_millis(1) >= pacer.next);
+        }
+    }
 
     #[test]
     fn faster_camera_drops_surplus_frames_without_catching_up_after_a_stall() {

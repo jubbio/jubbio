@@ -112,6 +112,7 @@ pub struct Select {
     min_width: Option<f32>,
     on_change: Option<Rc<dyn Fn(&SharedString, &mut Window, &mut App)>>,
     on_open: Option<Rc<dyn Fn(&mut Window, &mut App)>>,
+    popup_bounds: Option<Rc<std::cell::Cell<Option<Bounds<Pixels>>>>>,
     hints_in_field: bool,
     look: Look,
     header: Option<gpui::AnyElement>,
@@ -149,6 +150,7 @@ impl Select {
             height: None,
             min_width: None,
             on_open: None,
+            popup_bounds: None,
             hints_in_field: false,
             look: Look::Field,
             header: None,
@@ -219,6 +221,12 @@ impl Select {
     /// Shown in the open list when there are no options.
     pub fn empty_text(mut self, text: impl Into<SharedString>) -> Self {
         self.empty = Some(text.into());
+        self
+    }
+
+    /// Share the deferred list's bounds with a parent that dismisses on outside presses.
+    pub fn popup_bounds(mut self, bounds: Rc<std::cell::Cell<Option<Bounds<Pixels>>>>) -> Self {
+        self.popup_bounds = Some(bounds);
         self
     }
 
@@ -334,6 +342,9 @@ impl RenderOnce for Select {
         let open_up = below < 220.0 && above > below;
         let max_h = if open_up { above } else { below }.max(120.0).min(320.0);
 
+        if let Some(bounds) = &self.popup_bounds {
+            bounds.set(None);
+        }
         let content = open.then(|| {
             let close_state = state.clone();
             let no_options = self.options.is_empty();
@@ -396,7 +407,14 @@ impl RenderOnce for Select {
                     .child(
                         div()
                             .id("select-content")
+                            .debug_selector(|| "select-content".into())
                             .occlude()
+                            .when_some(self.popup_bounds, |popup, bounds| {
+                                popup.child(canvas(
+                                    move |rect, _, _| bounds.set(Some(rect.dilate(px(1.0)))),
+                                    |_, _, _, _| {},
+                                ).absolute().inset_0())
+                            })
                             .w_full()
                             .min_w(px(128.0))
                             .max_h(px(max_h))

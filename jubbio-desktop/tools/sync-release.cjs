@@ -12,7 +12,7 @@ if (!output || !fs.existsSync(path.join(output, 'Cargo.toml')) || !fs.existsSync
   throw new Error('Usage (from the monorepo): node tools/sync-release.cjs <release-repo>/jubbio-desktop')
 }
 
-const skipDir = /(^|\/)(target|release|\.git|node_modules|\.github)(\/|$)/
+const skipDir = /(^|\/)(target|release|\.git|node_modules|\.github|__pycache__)(\/|$)/
 const skipFile = /(^|\/)(AYARLAR_|PARITY_|PERFORMANS_|REST_KULLANIMI_|GUVENLIK_)[^/]*\.md$|\.(pem|p12|pfx|key|exe|appx|msix|pdb|log)$|(^|\/)\.env|credentials\.json$/i
 // maintained in the release repository itself
 const keep = new Set(['build.rs', 'tools/export-desktop.cjs', 'tools/export-task-art.cjs'])
@@ -21,6 +21,8 @@ const walk = (dir, prefix = '') => fs.readdirSync(dir, { withFileTypes: true }).
   const relative = prefix ? `${prefix}/${entry.name}` : entry.name
   if (skipDir.test(relative)) return []
   if (entry.isDirectory()) return walk(path.join(dir, entry.name), relative)
+  // of the screen share tooling only what the export ships; the measurement reports stay private
+  if (/^tools\/gpu-share\/(?!loopback\.ps1$|speech_quality\.py$)/.test(relative)) return []
   return entry.isFile() && !skipFile.test(relative) ? [relative] : []
 })
 const content = file => (fs.existsSync(file) ? fs.readFileSync(file).toString('latin1').replace(/\r\n/g, '\n') : null)

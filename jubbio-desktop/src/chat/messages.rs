@@ -3362,7 +3362,7 @@ impl HomeView {
         let target = message_id.clone();
         self.run_in_background(
             move |api| {
-                let query = crate::app_api::MessageQuery { around: Some(target), limit: Some(50), ..Default::default() };
+                let query = crate::app_api::MessageQuery { around: Some(target), ..crate::app_api::MessageQuery::history_page() };
                 match guild {
                     Some(guild) => api.list_messages(&guild, &channel, &query),
                     None => api.list_dm_messages(&channel, &query),
@@ -3705,6 +3705,9 @@ impl HomeView {
                 })),
                 cx,
             ));
+        }
+        if !compact {
+            actions = actions.child(self.dm_notification_trigger(info.channel_id.clone(), cx));
         }
         actions = actions.child(self.pins_trigger(cx));
         // Profile-panel toggle (React `onToggleUserProfile`). Flips `HomeView::dm_profile_open`,

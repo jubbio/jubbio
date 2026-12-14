@@ -152,6 +152,9 @@ fn attachment_preview_opens_rename_and_preserves_the_extension(cx: &mut TestAppC
         cx.notify();
     });
     cx.update(|window, cx| window.draw(cx).clear());
+    // the preview scales in over 200ms of real time; until then the buttons are not where they will end up
+    std::thread::sleep(std::time::Duration::from_millis(250));
+    cx.update(|window, cx| window.draw(cx).clear());
     let button = cx.debug_bounds("attachment-preview-rename").unwrap();
     cx.simulate_click(button.center(), Modifiers::none());
     cx.update(|window, cx| window.draw(cx).clear());

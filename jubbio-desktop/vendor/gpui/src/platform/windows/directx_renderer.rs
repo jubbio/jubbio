@@ -652,7 +652,7 @@ impl DirectXRenderer {
                 opacity: surface.opacity,
                 mirrored: planar.mirrored as u32,
                 grayscale: surface.grayscale as u32,
-                pad: 0,
+                bt709: planar.image.bt709() as u32,
             }])?;
             // t1 holds instance data; chroma textures use t2/t3 to avoid that binding.
             unsafe {
@@ -1085,7 +1085,7 @@ struct VideoSurfaceParams {
     opacity: f32,
     mirrored: u32,
     grayscale: u32,
-    pad: u32,
+    bt709: u32,
 }
 
 #[derive(Default)]
@@ -1590,22 +1590,24 @@ mod video_surface_tests {
             device.CreateTexture2D(&D3D11_TEXTURE2D_DESC { Usage: D3D11_USAGE_STAGING, BindFlags: 0, CPUAccessFlags: D3D11_CPU_ACCESS_READ.0 as u32, ..desc }, None, Some(&mut staging))?;
             context.OMSetRenderTargets(Some(&[output_view.clone()]), None);
         }
-        // Left half red, right half green; deliberately use a padded luma stride.
-        let y = [81u8, 81, 145, 145, 0, 0].repeat(4);
-        let u = [90u8, 54].repeat(2);
-        let v = [240u8, 34].repeat(2);
-        let planes = [(&y[..], 6), (&u[..], 2), (&v[..], 2)];
         let bounds = Bounds::new(point(ScaledPixels(0.0), ScaledPixels(0.0)), size(ScaledPixels(16.0), ScaledPixels(16.0)));
         let mask = Bounds::new(point(ScaledPixels(2.0), ScaledPixels(0.0)), size(ScaledPixels(12.0), ScaledPixels(16.0)));
         let viewport = [D3D11_VIEWPORT { Width: 16.0, Height: 16.0, MaxDepth: 1.0, ..Default::default() }];
-        for mirrored in [false, true] {
+        for (bt709, mirrored) in [(0, false), (0, true), (1, false), (1, true)] {
+            // Limited-range red and green references with padded luma.
+            let (y, u, v) = if bt709 == 1 {
+                ([63u8, 63, 173, 173, 0, 0].repeat(4), [102u8, 42].repeat(2), [240u8, 26].repeat(2))
+            } else {
+                ([81u8, 81, 145, 145, 0, 0].repeat(4), [90u8, 54].repeat(2), [240u8, 34].repeat(2))
+            };
+            let planes = [(&y[..], 6), (&u[..], 2), (&v[..], 2)];
             // Repeated create/use/drop exercises GPU-resource teardown without a window or driver dependency.
             for _ in 0..4 {
                 let textures = VideoTextures::new(&device, 4, 4)?;
                 for (i, (bytes, stride)) in planes.iter().enumerate() {
                     unsafe { context.UpdateSubresource(textures.textures[i].as_ref().unwrap(), 0, None, bytes.as_ptr().cast(), *stride, 0); }
                 }
-                pipeline.update_buffer(&device, &context, &[VideoSurfaceParams { bounds, content_mask: mask, corner_radii: Corners::default(), opacity: 1.0, mirrored: mirrored as u32, grayscale: 0, pad: 0 }])?;
+                pipeline.update_buffer(&device, &context, &[VideoSurfaceParams { bounds, content_mask: mask, corner_radii: Corners::default(), opacity: 1.0, mirrored: mirrored as u32, grayscale: 0, bt709 }])?;
                 unsafe {
                     context.ClearRenderTargetView(output_view.as_ref().unwrap(), &[0.0; 4]);
                     context.PSSetShaderResources(2, Some(&textures.views[1..]));

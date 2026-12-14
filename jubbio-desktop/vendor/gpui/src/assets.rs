@@ -54,6 +54,8 @@ pub struct RenderImage {
 /// Immutable I420 planes. The producer retains the decoded buffer until the last paint releases it.
 /// BGRA is requested only by renderers without a planar pipeline or explicit pixel consumers.
 pub trait PlanarImage: Send + Sync + fmt::Debug {
+    /// Limited-range BT.709 screen content. Legacy camera sources use BT.601.
+    fn bt709(&self) -> bool { false }
     /// Width and height of the luma plane.
     fn dimensions(&self) -> (u32, u32);
     /// Y, U and V planes, with their row strides in bytes.
@@ -127,6 +129,11 @@ impl RenderImage {
     }
 
     pub(crate) fn planar(&self) -> Option<&PlanarFrame> { self.planar.as_ref() }
+
+    /// Borrow the original I420 planes for consumers that can avoid a BGRA conversion.
+    pub fn planar_image(&self) -> Option<&dyn PlanarImage> {
+        self.planar.as_ref().map(|frame| frame.image.as_ref())
+    }
 
     /// Attach a weak playback source; the caller owns its lifetime.
     pub fn with_stream(mut self,stream:std::sync::Weak<dyn ImageStream>)->Self {self.stream=Some(stream);self}

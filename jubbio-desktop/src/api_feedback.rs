@@ -86,6 +86,7 @@ fn auth_endpoint(path: &str) -> bool {
         "/auth/google",
         "/auth/register",
         "/auth/verify/otp",
+        "/auth/2fa/verify-login",
         "/auth/forgot-password",
         "/auth/reset-password",
     ]
@@ -291,6 +292,7 @@ mod tests {
     fn auth_failures_and_expected_challenges_are_distinguished() {
         let body = json!({"message":"Şifre hatalı"});
         assert!(check("POST", "/api/v1/auth/login", 401, body.clone()).is_some());
+        assert!(check("POST", "/api/v1/auth/2fa/verify-login", 401, body.clone()).is_some());
         assert!(check("GET", "/api/v1/auth/me", 401, body.clone()).is_none());
         assert!(check(
             "POST",

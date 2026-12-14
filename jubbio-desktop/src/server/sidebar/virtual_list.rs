@@ -93,7 +93,8 @@ impl HomeView {
         let active_forum = state.forum.as_ref().map(|forum| forum.channel.as_str());
         let unread_revision = (summary.is_some() || !state.collapsed_categories.is_empty())
             .then(|| (self.unread.sidebar_revision(), self.forum_unread.sidebar_revision));
-        let voices = self.stores.voice_states.get(guild);
+        let roster = self.guild_voice_roster(guild);
+        let voices = roster.as_deref();
         let bottom = if self.nav_vertical() && self.voice.status != crate::voice::VoiceStatus::Idle {
             208.0
         } else {

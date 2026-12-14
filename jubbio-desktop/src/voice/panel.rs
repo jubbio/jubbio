@@ -151,6 +151,29 @@ pub(crate) fn floating_room_card(body: AnyElement) -> gpui::Div {
 
 const IDLE: Duration = Duration::from_secs(3);
 
+/// Match the web room loader during native WebView creation and bundle startup.
+/// Clip the popup, keeping it running so the page can render its first frame.
+fn social_startup(dm: bool) -> AnyElement {
+    use gpui::{rgb, Animation, AnimationExt};
+    let preview = super::social::preview_image(dm).map(|image| {
+        img(image).w(px(340.)).h(px(170.)).max_w(gpui::relative(0.78))
+            .object_fit(ObjectFit::Cover).rounded(px(18.)).shadow_lg().mb(px(14.))
+    });
+    let stripe = div().absolute().h_full().w(px(52.)).rounded_full().bg(rgb(0xe5c4a3));
+    div().absolute().inset_0().overflow_hidden()
+        .flex().flex_col().items_center().justify_center().gap(px(5.))
+        .bg(linear_gradient(180., linear_color_stop(rgb(0x2c2729), 0.), linear_color_stop(rgb(0x1d1c21), 1.)))
+        .child(jubbio_ui::occluder::probe())
+        .children(preview)
+        .child(div().text_size(px(21.)).line_height(px(29.)).font_weight(FontWeight::SEMIBOLD)
+            .text_color(rgb(0xf6efe6)).child(tr(if dm { "socialRoom.cinema" } else { "socialRoom.lounge" })))
+        .child(div().text_size(px(13.)).line_height(px(18.)).text_color(rgb(0xc9c1bb)).child(tr("socialRoom.sceneLoading")))
+        .child(div().relative().mt(px(12.)).h(px(3.)).w(px(112.)).rounded_full().overflow_hidden()
+            .bg(alpha(tw::white(), 0.086))
+            .child(stripe.with_animation("voice-room-start", Animation::new(Duration::from_secs(1)).repeat(),
+                |stripe, t| stripe.left(px(t * 164. - 52.)))))
+        .into_any_element()
+}
 
 impl HomeView {
     /// `(guild id, channel id, name)` of the open server channel when it is a voice channel.
@@ -233,10 +256,11 @@ impl HomeView {
         if !self.voice.media_open {
             return;
         }
-        let here = self
-            .open_voice_scope()
-            .is_some_and(|(_, channel, _)| self.voice_on_this_channel(&channel))
-            || self.voice.panel.fullscreen
+        let in_room = self.voice.panel.fullscreen
+            || self.open_voice_scope().is_some_and(|(_, channel, _)| self.voice_on_this_channel(&channel))
+            || self.dm_call_channel().is_some_and(|id| self.open_scope().is_some_and(|(guild, channel)| guild.is_none() && channel == id));
+        if !in_room { self.close_social(); }
+        let here = in_room
             // the floating widget shows the room's picture, so the pictures keep coming while it is on screen
             || self.voice_widget_visible();
         if !here {
@@ -265,6 +289,15 @@ impl HomeView {
             engine.send(engine::Command::View(true));
         }
         self.start_voice_previews(cx);
+    }
+
+    pub(super) fn toggle_own_screen_preview(&mut self) {
+        let view = &mut self.voice.panel.view;
+        view.hide_screen_preview = !view.hide_screen_preview;
+        view.save();
+        if let Some(engine) = &self.voice.engine {
+            engine.send(engine::Command::ShowOwnScreen(!view.hide_screen_preview));
+        }
     }
 
     /// The tracks of the room, in the order of `activeTracks`.
@@ -555,7 +588,74 @@ impl HomeView {
     }
 
     /// The conference: grid or focus layout, the overlays and the control bar.
+    fn social_conference(&mut self, guild: &str, channel: &str, name: &str, fullscreen: bool, cx: &mut Context<Self>) -> AnyElement {
+        use serde_json::json;
+        let dm = guild.starts_with("dm-call-");
+        let people = if dm { self.dm_call_people(channel) } else { self.voice_participants(guild, channel) };
+        let snapshot = &self.voice.snapshot;
+        let me = if snapshot.identity.is_empty() { self.me_id().unwrap_or_else(|| "preview-0".into()) } else { snapshot.identity.clone() };
+        let member = |id: &str, mic: bool| {
+            let person = people.iter().find(|p| p.user_id == id);
+            let name = person.map(|p| p.name.as_str()).filter(|n| !n.is_empty()).or_else(|| {
+                self.data().filter(|_| id == me).map(|data| data.me.display_name.as_deref().unwrap_or(&data.me.username))
+            }).unwrap_or(id);
+            let avatar = person.and_then(|p| p.avatar_url.as_deref());
+            json!({
+                "identity":id, "name":name,
+                "metadata":json!({"userId":id,"display_name":name,"avatar_url":avatar}).to_string(),
+                "isSpeaking":snapshot.speaking.contains(id), "isMicrophoneEnabled":mic,
+                "screen":snapshot.media.contains(&(id.to_owned(), true))
+            })
+        };
+        let peers: Vec<_> = snapshot.mics.iter().filter(|(id,_)| **id != me).map(|(id, mic)| member(id,*mic)).collect();
+        let manage = dm || {
+            let access = self.resolved_guild_access(guild);
+            access.owner || crate::permissions::has(access.bits, crate::permissions::ADMINISTRATOR | crate::permissions::MANAGE_CHANNELS)
+        };
+        let preview = cfg!(debug_assertions) && guild == "preview";
+        let state = json!({
+            "type":"state", "local":member(&me,!self.voice.self_mute && !self.voice.self_deaf),
+            "peers":peers, "guildId":guild, "channelId":channel, "channelName":name, "isDM":dm,
+            "language":crate::i18n::language(), "dark":Theme::is_dark(),
+            "blocked":self.stores.blocked_users.keys().collect::<Vec<_>>(),
+            "manage":manage || preview, "lights":!dm && self.message_channel_permission(crate::permissions::MANAGE_CHANNELS),
+            "metadata":json!({"cinema_lights_off":snapshot.cinema_lights_off}).to_string(),
+            "connected":snapshot.phase == engine::Phase::Connected || preview, "generation":snapshot.reconnect_generation,
+            "deafened":self.voice.self_deaf,"chat":self.voice.panel.chat_open,"fullscreen":fullscreen,
+            "watching":self.voice.watch
+        });
+        let view = self.voice.social.as_mut().unwrap();
+        let loading = view.loading();
+        let session = view.update(state, snapshot);
+        let show_bar = !loading && (view.hud_visible || view.bar_hovered || self.voice_bar_menu_open());
+        let visible = preview || (self.native_surface_clear()
+            && !self.watch_dialog_open()
+            && self.voice.picker.is_none()
+            && !self.voice.camera_preview
+            && self.voice.blocked.is_none());
+        // Fill the viewport. The bar registers only its own hit area for the native child window.
+        div().relative().flex_1().min_w_0().h_full().flex().flex_col().bg(Theme::surface_base())
+            .child(gpui::canvas(|_,_,_| (), move |area,_,window,_| {
+                crate::video::app_host::place(window, session, area, visible);
+            }).w_full().flex_1().min_h_0())
+            .children(loading.then(|| social_startup(dm)))
+            .children(show_bar.then(|| self.voice_control_bar(false, cx)))
+            .into_any_element()
+    }
+
+    pub(crate) fn social_window_actions(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(view) = self.voice.social.as_mut() else { return };
+        let together = std::mem::take(&mut view.together);
+        if std::mem::take(&mut view.fullscreen) {
+            self.set_voice_fullscreen(!self.voice.panel.fullscreen, window);
+        }
+        if together { self.open_watch_together(window, cx); }
+    }
+
     pub(crate) fn voice_conference(&mut self, guild: &str, channel: &str, name: &str, fullscreen: bool, cx: &mut Context<Self>) -> AnyElement {
+        if self.voice.social.is_some() {
+            return self.social_conference(guild, channel, name, fullscreen, cx);
+        }
         if self.voice.panel.last_move.is_none() {
             self.voice_panel_touch(cx);
         }
@@ -1477,17 +1577,7 @@ impl HomeView {
                 alpha(tw::white(), 0.9),
             ))
             .on_click(cx.listener(|this, _, window, cx| {
-                if this.voice.panel.fullscreen {
-                    this.voice.panel.fullscreen = false;
-                } else {
-                    this.voice.panel.fullscreen = true;
-                    // an app that is fullscreen already stays as it is when the room view ends
-                    if !window.is_fullscreen() {
-                        this.voice.panel.window_fullscreen = true;
-                        window.toggle_fullscreen();
-                    }
-                }
-                this.voice_sync_window_fullscreen(window);
+                this.set_voice_fullscreen(!this.voice.panel.fullscreen, window);
                 cx.notify();
             }));
         let top_fade = div()
@@ -1519,6 +1609,12 @@ impl HomeView {
     // --- the floating control bar ---------------------------------------------------------------------------------
 
     fn voice_control_bar(&mut self, has_carousel: bool, cx: &mut Context<Self>) -> AnyElement {
+        use gpui::rgb;
+        use crate::menus::Owner;
+        let social = self.voice.social.is_some();
+        let ink = if social { rgb(0xf3ece6) } else { Theme::text_secondary() };
+        let radius = if social { 12.0 } else { 8.0 };
+        let shade = |top, base| linear_gradient(180., linear_color_stop(rgb(top), 0.), linear_color_stop(rgb(base), 1.));
         let muted = self.voice.self_mute || self.voice.self_deaf;
         let camera = self.voice.camera_active();
         let screen = self.voice.screen_active();
@@ -1537,12 +1633,17 @@ impl HomeView {
                 .flex()
                 .items_center()
                 .justify_center()
-                .rounded(px(8.0))
+                .rounded(px(radius))
                 .cursor_pointer()
                 .border_1()
                 .border_color(Theme::border_strong())
                 .bg(crate::theme::darker(Theme::surface_inset(), 0.25))
-                .when(!tinted, |d| d.hover(|s| s.bg(alpha(Theme::surface_inset(), 0.6))))
+                .when(!tinted && !social, |d| d.hover(|s| s.bg(alpha(Theme::surface_inset(), 0.6))))
+                .when(!tinted && social, |d| d.relative().group(id)
+                    .border_color(gpui::transparent_black())
+                    .bg(shade(0x423c3e, 0x302b30))
+                    .child(crate::ui::raised_edge(radius).tint(rgb(0xffebd7)).hover_group(id))
+                    .hover(|s| s.bg(rgb(0x504649))))
         };
         let tinted_button = |button: gpui::Stateful<gpui::Div>, group: &'static str, fill, edge| {
             let (rest, hover) = crate::ui::raised::raised_tinted_fills(fill);
@@ -1551,9 +1652,12 @@ impl HomeView {
                 .border_color(gpui::transparent_black())
                 .bg(rest)
                 .hover(move |s| s.bg(hover))
-                .child(crate::ui::raised_edge(8.0).tint(edge).hover_group(group))
+                .child(crate::ui::raised_edge(radius).tint(edge).hover_group(group))
         };
         let chevron = |id: &'static str| {
+            let expanded = self.open_menu.as_ref().is_some_and(|m| matches!((&m.owner, id),
+                (Owner::VoiceQuick, "voice-bar-device-menu") | (Owner::VoiceCamera, "voice-bar-camera-menu")
+                | (Owner::VoiceStream, "voice-bar-screen-menu")));
             div()
                 .id(id)
                 .absolute()
@@ -1565,6 +1669,8 @@ impl HomeView {
                 .border_color(Theme::border_strong())
                 .when(dark, |d| d.border_color(alpha(tw::white(), gpui::RAISED_TOP)).border_raised())
                 .bg(Theme::surface_raised())
+                .when(social, |d| d.bg(if expanded { rgb(0x655249) } else { rgb(0x282328) })
+                    .border_color(alpha(rgb(0xffefdc), 0.16)).hover(|s| s.bg(rgb(0x594b47))))
                 .shadow_md()
                 .flex_none()
                 .flex()
@@ -1575,7 +1681,7 @@ impl HomeView {
                 .occlude()
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .child(crate::ui::anchor::probe(id))
-                .child(icon("icons/lucide-chevron-down.svg", 12.0, Theme::text_secondary()))
+                .child(icon(if expanded { "icons/lucide-chevron-up.svg" } else { "icons/lucide-chevron-down.svg" }, 12.0, ink))
         };
         let mic = {
             let transmitting = ptt && ptt_active;
@@ -1584,7 +1690,7 @@ impl HomeView {
             } else if muted {
                 Theme::danger()
             } else {
-                Theme::text_secondary()
+                ink
             };
             button("voice-bar-mic", muted && !transmitting)
                 .child(icon(
@@ -1608,7 +1714,7 @@ impl HomeView {
             .child(icon(
                 "icons/solar-webcam-bold.svg",
                 26.0,
-                if camera { tw::yellow_400() } else { Theme::text_secondary() },
+                if camera { tw::yellow_400() } else { ink },
             ))
             .when(camera, |button| tinted_button(button, "voice-bar-camera", tw::yellow_500(), tw::yellow_400()))
             .on_click(cx.listener(|this, _, _, cx| this.toggle_voice_video(false, cx)))
@@ -1617,7 +1723,7 @@ impl HomeView {
             .child(icon(
                 "icons/solar-screencast-bold.svg",
                 24.0,
-                if screen { tw::green_400() } else { Theme::text_secondary() },
+                if screen { tw::green_400() } else { ink },
             ))
             .when(screen, |button| tinted_button(button, "voice-bar-screen", tw::green_500(), tw::green_400()))
             .on_click(cx.listener(|this, _, _, cx| this.toggle_voice_video(true, cx)))
@@ -1628,8 +1734,8 @@ impl HomeView {
             .on_click(cx.listener(|this, _, _, cx| this.toggle_voice_soundboard(cx)));
         let view_button = button("voice-bar-view", false)
             .child(crate::ui::anchor::probe("voice-bar-view"))
-            .when(view_menu, |d| d.bg(alpha(Theme::surface_inset(), 0.6)))
-            .child(icon("icons/solar-menu-dots-bold.svg", 24.0, Theme::text_secondary()))
+            .when(view_menu, |d| d.bg(if social { rgb(0x604e46) } else { alpha(Theme::surface_inset(), 0.6) }))
+            .child(icon("icons/solar-menu-dots-bold.svg", 24.0, ink))
             .on_click(cx.listener(|this, _, window, cx| this.open_voice_view_menu(window, cx)));
         let leave = div()
             .id("voice-bar-leave")
@@ -1638,12 +1744,13 @@ impl HomeView {
             .flex()
             .items_center()
             .justify_center()
-            .rounded(px(8.0))
+            .rounded(px(radius))
             .cursor_pointer()
             .border_1()
             .border_color(if dark { alpha(tw::white(), 0.24) } else { alpha(tw::red_900(), 0.30) })
             .when(dark, |d| d.border_raised())
             .bg(tw::red_500())
+            .when(social, |d| d.bg(shade(0xda6456, 0xb54140)).border_color(alpha(rgb(0xffd7bc), 0.25)).border_raised())
             .hover(|s| s.bg(tw::red_600()))
             .child(icon("icons/solar-call-cancel-bold.svg", 24.0, tw::white()))
             .on_click(cx.listener(|this, _, _, cx| {
@@ -1739,6 +1846,8 @@ impl HomeView {
         });
         let group = div()
             .id("voice-control-group")
+            .relative()
+            .when(social, |d| d.child(jubbio_ui::occluder::rounded_probe(16.0)))
             .flex()
             .items_center()
             .gap(px(4.0))
@@ -1747,6 +1856,7 @@ impl HomeView {
             .border_1()
             .border_color(alpha(Theme::surface_inset(), 0.5))
             .bg(crate::theme::darker(Theme::surface_overlay(), 0.10))
+            .when(social, |d| d.bg(shade(0x30292c, 0x211d23)).border_color(alpha(rgb(0xfff2df), 0.13)).border_raised())
             .shadow_lg()
             .occlude()
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
@@ -1756,8 +1866,8 @@ impl HomeView {
                     .relative()
                     .flex()
                     .child(mic)
-                    .child(chevron("voice-device-menu").on_click(cx.listener(|this, _, window, cx| {
-                        this.open_voice_device_menu(window, cx)
+                    .child(chevron("voice-bar-device-menu").on_click(cx.listener(|this, _, window, cx| {
+                        this.open_voice_device_menu_at("voice-bar-device-menu", window, cx)
                     }))),
             )
             .child(
@@ -1765,18 +1875,26 @@ impl HomeView {
                     chevron("voice-bar-camera-menu").on_click(cx.listener(|this, _, window, cx| this.open_voice_camera_menu(window, cx))),
                 ),
             )
-            .children(super::SOUNDBOARD_ENABLED.then(|| sounds))
-            .children(self.voice_watch_available().then(|| {
-                button("voice-bar-watch-together", false)
-                    .child(icon("icons/solar-monitor-bold.svg", 24.0, Theme::text_secondary()))
-                    .simple_tooltip("voice-watch-together-tip", "Birlikte izle")
-                    .on_click(cx.listener(|this, _, window, cx| this.open_watch_together(window, cx)))
-            }))
             .child(
                 div().relative().flex().child(screen_button).child(
                     chevron("voice-bar-screen-menu").on_click(cx.listener(|this, _, window, cx| this.open_voice_stream_menu(window, cx))),
                 ),
             )
+            .child(
+                button("voice-bar-social", social)
+                    .child(icon("icons/solar-box-minimalistic-bold-duotone.svg", 24.0,
+                        if social { tw::green_400() } else { Theme::text_secondary() }))
+                    .when(social, |button| tinted_button(button, "voice-bar-social", tw::green_500(), tw::green_400()))
+                    .simple_tooltip("voice-social-tip", self.social_toggle_label())
+                    .on_click(cx.listener(|this, _, window, cx| this.toggle_social(window, cx))),
+            )
+            .children(super::SOUNDBOARD_ENABLED.then(|| sounds))
+            .children(self.voice_watch_available().then(|| {
+                button("voice-bar-watch-together", false)
+                    .child(icon("icons/solar-monitor-bold.svg", 24.0, ink))
+                    .simple_tooltip("voice-watch-together-tip", "Birlikte izle")
+                    .on_click(cx.listener(|this, _, window, cx| this.open_watch_together(window, cx)))
+            }))
             .child(view_button)
             .child(div().w(px(1.0)).h(px(28.0)).mx(px(2.0)).bg(Theme::border_strong()))
             .child(leave);
@@ -1791,6 +1909,12 @@ impl HomeView {
             .child(
                 div()
                     .id("voice-control-bar")
+                    .when(social, |bar| bar.on_hover(cx.listener(|this, hovered: &bool, _, cx| {
+                        if let Some(view) = this.voice.social.as_mut() {
+                            view.bar_hovered = *hovered;
+                            if !view.hud_visible { cx.notify(); }
+                        }
+                    })))
                     .relative()
                     .flex()
                     .flex_col()
@@ -1814,7 +1938,10 @@ impl HomeView {
         let entries = self.voice_view_entries();
         self.show_menu(crate::menus::Owner::VoiceView, entries, Vec::new(), anchor.origin, window, cx);
         if let Some(open) = &self.open_menu {
-            open.menu.update(cx, |menu, _| menu.place_above_end(anchor, 8.0, window));
+            open.menu.update(cx, |menu, _| {
+                menu.set_toggle_trigger(anchor);
+                menu.place_above_end(anchor, 8.0, window);
+            });
         }
     }
 
@@ -1845,7 +1972,7 @@ impl HomeView {
             "view-speakers" => view.prioritize_speakers = !view.prioritize_speakers,
             "view-sounds" => view.participant_sounds = !view.participant_sounds,
             "view-mirror" => view.mirror_camera = !view.mirror_camera,
-            "view-hidepreview" => view.hide_screen_preview = !view.hide_screen_preview,
+            "view-hidepreview" => self.toggle_own_screen_preview(),
             "view-settings" => {
                 self.open_settings(cx);
                 self.settings_select_tab(crate::user_settings::Tab::Voice, cx);
@@ -1853,7 +1980,7 @@ impl HomeView {
             }
             _ => return,
         }
-        self.voice.panel.view.save();
+        if action != "view-hidepreview" { self.voice.panel.view.save(); }
         let entries = self.voice_view_entries();
         menu.update(cx, |menu, cx| menu.refresh_entries(entries, cx));
         cx.notify();
@@ -1885,10 +2012,19 @@ impl HomeView {
         if !self.voice.panel.fullscreen {
             return false;
         }
-        self.voice.panel.fullscreen = false;
-        self.voice_sync_window_fullscreen(window);
+        self.set_voice_fullscreen(false, window);
         cx.notify();
         true
+    }
+
+    /// Only restore the native window when this call took it fullscreen.
+    pub(super) fn set_voice_fullscreen(&mut self, fullscreen: bool, window: &mut Window) {
+        self.voice.panel.fullscreen = fullscreen;
+        if fullscreen && !window.is_fullscreen() && !self.voice.panel.window_fullscreen {
+            self.voice.panel.window_fullscreen = true;
+            window.toggle_fullscreen();
+        }
+        self.voice_sync_window_fullscreen(window);
     }
 
     /// Whatever ended the room's fullscreen view, the window leaves the fullscreen the room view put it in.
@@ -1900,4 +2036,32 @@ impl HomeView {
             }
         }
     }
+}
+
+#[cfg(test)]
+#[gpui::test]
+fn room_fullscreen_restores_only_the_window_it_expanded(cx: &mut gpui::TestAppContext) {
+    cx.update(jubbio_ui::init);
+    cx.add_empty_window().update(|window, cx| {
+        let home = cx.new(|cx| HomeView::create(cx, false));
+        home.update(cx, |home, cx| {
+            assert!(!window.is_fullscreen());
+            home.set_voice_fullscreen(true, window);
+            home.set_voice_fullscreen(true, window);
+            assert!(window.is_fullscreen() && home.voice.panel.fullscreen);
+            assert!(home.voice_escape(window, cx));
+            assert!(!window.is_fullscreen() && !home.voice.panel.fullscreen);
+
+            // A close request from the web view is handled on the next render.
+            home.set_voice_fullscreen(true, window);
+            home.voice.panel.fullscreen = false;
+            home.voice_sync_window_fullscreen(window);
+            assert!(!window.is_fullscreen());
+
+            window.toggle_fullscreen();
+            home.set_voice_fullscreen(true, window);
+            assert!(home.voice_escape(window, cx));
+            assert!(window.is_fullscreen() && !home.voice.panel.fullscreen);
+        });
+    });
 }

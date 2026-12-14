@@ -61,6 +61,7 @@ type Frame = (f32, f32, f32, f32);
 #[derive(Clone, Copy, PartialEq)]
 enum Corners {
     All,
+    Square,
     Top,
     Panel(u8),
     /// Fully rounded ends (the audio pill).
@@ -1342,12 +1343,17 @@ fn round_popup(owner: isize, popup: isize, w: i32, h: i32, clip: Option<Frame>, 
         let scale = GetDpiForWindow(owner as HWND).max(96) as f32 / 96.0;
         let radius = match corners {
             Corners::All => CORNER,
+            Corners::Square => 0.0,
             Corners::Pill => h as f32 / scale / 2.0,
             Corners::Panel(radius) => f32::from(radius),
             Corners::Top => 16.0,
         };
         let diameter = (radius * 2.0 * scale).round() as i32;
-        let region = CreateRoundRectRgn(0, 0, w + 1, h + 1, diameter, diameter);
+        let region = if corners == Corners::Square {
+            CreateRectRgn(0, 0, w, h)
+        } else {
+            CreateRoundRectRgn(0, 0, w + 1, h + 1, diameter, diameter)
+        };
         if corners == Corners::Top {
             let square = CreateRectRgn(0, h - diameter / 2, w + 1, h + 1);
             CombineRgn(region, region, square, RGN_OR);

@@ -159,7 +159,7 @@ impl WidgetState {
 
 impl HomeView {
     /// Whether the call's own page is on screen (`isViewingVoiceChannel`).
-    fn voice_room_on_screen(&self) -> bool {
+    pub(super) fn voice_room_on_screen(&self) -> bool {
         let Some(channel) = self.voice.channel_id.as_deref() else { return false };
         if let Some(dm_channel) = self.dm_call_channel() {
             return self.server.is_none()

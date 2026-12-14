@@ -983,7 +983,7 @@ impl OverlayView {
     fn passive_chat(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let (messages, saved, chat) = {
             let home = self.home.read(cx);
-            if !home.overlay.prefs.chat.enabled || home.overlay.prefs.chat.channel_id.is_none() {
+            if home.overlay_app_active() || !home.overlay.prefs.chat.enabled || home.overlay.prefs.chat.channel_id.is_none() {
                 return None;
             }
             (home.overlay.chat_messages.iter().cloned().collect::<Vec<_>>(), home.overlay.positions.chat, home.overlay.prefs.chat.clone())
@@ -1122,9 +1122,9 @@ impl OverlayView {
 impl Render for OverlayView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let home = self.home.clone();
-        let (mode, saved, connection, self_mute, camera, screen) = {
+        let (mode, saved, participants, self_mute, camera, screen) = {
             let home = home.read(cx);
-            (home.overlay.mode, home.overlay.positions.participants, home.overlay_connected(), home.voice.self_mute, home.voice.camera_active(), home.voice.screen_active())
+            (home.overlay.mode, home.overlay.positions.participants, home.overlay_participants(), home.voice.self_mute, home.voice.camera_active(), home.voice.screen_active())
         };
         let interactive = mode == Mode::Interactive;
         if interactive {
@@ -1137,7 +1137,6 @@ impl Render for OverlayView {
             self.modal = None;
             self.chat_open = false;
         }
-        let participants = connection.as_ref().map(|(guild, channel)| home.read(cx).voice_participants(guild, channel)).unwrap_or_default();
         let connected = !participants.is_empty();
 
         let mut list = div().flex().flex_col().gap(px(if interactive { 8.0 } else { 4.0 }));

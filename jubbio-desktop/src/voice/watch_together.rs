@@ -9,6 +9,10 @@ use gpui::{div, prelude::*, px, AnyElement, Context, Entity};
 use std::{sync::Mutex, time::Instant};
 
 pub(super) const ENABLED: bool = false;
+pub(super) fn enabled_in(guild: &str, social: bool) -> bool {
+    !guild.starts_with("dm-call-")
+        && ((ENABLED && (cfg!(debug_assertions) || guild == PILOT_GUILD)) || (social && guild == PILOT_GUILD))
+}
 pub(super) const TOPIC: &str = "jubbio.watch.v1";
 const PILOT_GUILD: &str = "568556917736087552";
 const MAX_POSITION: i64 = 172_799;
@@ -190,12 +194,12 @@ impl HomeView {
     }
 
     pub(crate) fn voice_watch_available(&self) -> bool {
-        ENABLED && self.voice.status == super::VoiceStatus::Joined
-            && self
-                .voice
-                .guild_id
-                .as_deref()
-                .is_some_and(|guild| !guild.starts_with("dm-call-") && (cfg!(debug_assertions) || guild == PILOT_GUILD))
+        self.voice.status == super::VoiceStatus::Joined
+            && self.voice.guild_id.as_deref().is_some_and(|guild| enabled_in(guild, self.voice.social.is_some()))
+    }
+
+    pub(super) fn watch_dialog_open(&self) -> bool {
+        self.voice.watch_together.input.is_some()
     }
 
     pub(crate) fn open_watch_together(&mut self, window: &mut gpui::Window, cx: &mut Context<Self>) {

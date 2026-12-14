@@ -210,6 +210,7 @@ pub enum MenuEvent {
 
 pub struct Menu {
     entries: Vec<MenuEntry>,
+    toggle_trigger: Option<gpui::Bounds<Pixels>>,
     snap_right: Option<Pixels>,
     position: Point<Pixels>,
     width: f32,
@@ -288,6 +289,7 @@ impl Menu {
         let position = snapped.map_or(position, |(corner, _)| corner);
         let menu = cx.new(|cx| Menu {
             entries,
+            toggle_trigger: None,
             snap_right,
             position,
             width: 224.0,
@@ -313,6 +315,12 @@ impl Menu {
         // right aligned under its trigger: keep the right edge when the width changes
         if let Some(right) = self.snap_right { self.position.x = right - px(self.width); }
     }
+    /// Let the opener handle its own second click. Otherwise mouse-down
+    /// dismisses the panel and the subsequent click immediately reopens it.
+    pub fn set_toggle_trigger(&mut self, trigger: gpui::Bounds<Pixels>) {
+        self.toggle_trigger = Some(trigger);
+    }
+
     /// Align above the trigger with an exact gap, retaining the panel's window collision handling.
     pub fn place_above(&mut self, trigger: gpui::Bounds<Pixels>, gap: f32, window: &Window) {
         let quick = if self.quick.is_empty() { 0.0 } else { QUICK_HEIGHT };
@@ -914,6 +922,11 @@ impl Render for Menu {
                         .track_focus(&self.focus)
                         .on_key_down(cx.listener(Self::key_down))
                         .on_mouse_down_out(cx.listener(move |this, event: &gpui::MouseDownEvent, window, cx| {
+                            if event.button == gpui::MouseButton::Left
+                                && this.toggle_trigger.is_some_and(|bounds| bounds.contains(&event.position))
+                            {
+                                return;
+                            }
                             // The absolute submenu lies outside the main panel's hitbox.
                             if submenu_bounds.as_ref().and_then(|bounds| bounds.get())
                                 .is_some_and(|bounds| bounds.contains(&event.position))
@@ -1008,6 +1021,22 @@ mod tests {
             visual.simulate_click(bounds.center(), Modifiers::none());
             visual.update(|_, app| assert_eq!(view.read(app).events, ["voice_input:headset", "closed"]));
         }
+    }
+
+    #[gpui::test]
+    fn toggle_trigger_keeps_menu_until_click_handler(cx: &mut TestAppContext) {
+        let (view, visual) = cx.add_window_view(|window, cx| MenuFixture::new(40.0, window, cx));
+        visual.simulate_resize(size(px(900.0), px(500.0)));
+        let trigger = gpui::Bounds::new(point(px(400.), px(400.)), size(px(40.), px(40.)));
+        visual.update(|_, app| {
+            let menu = view.read(app).menu.clone().unwrap();
+            menu.update(app, |menu, _| menu.set_toggle_trigger(trigger));
+        });
+        draw(visual);
+        visual.simulate_click(trigger.center(), Modifiers::none());
+        visual.update(|_, app| assert!(view.read(app).events.is_empty()));
+        visual.simulate_click(point(px(550.), px(420.)), Modifiers::none());
+        visual.update(|_, app| assert_eq!(view.read(app).events, ["closed"]));
     }
 
     #[gpui::test]

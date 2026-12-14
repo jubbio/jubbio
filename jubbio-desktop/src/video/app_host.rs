@@ -195,8 +195,10 @@ fn frame_may_load(target: &str) -> bool {
 
 #[cfg(windows)]
 pub(super) use imp::{follow_owner, run, AppCmd};
+#[cfg(all(test, windows))]
+pub(crate) use imp::open_projection_test;
 #[cfg(windows)]
-pub(crate) use imp::{close, eval, finish_frame, park, place, reply, reply_void};
+pub(crate) use imp::{close, eval, finish_frame, park, place, projection, reply, reply_void};
 
 #[cfg(windows)]
 mod imp {
@@ -210,6 +212,7 @@ mod imp {
     use std::cell::RefCell;
     use wry::http::Response;
     use wry::{WebView, WebViewBuilder};
+    use crate::voice::social::projection::{Event as ProjectionEvent, Projection};
 
     const HOST: &str = "jubbioapp.localhost";
 
@@ -218,15 +221,18 @@ mod imp {
         Park,
         Close,
         Eval(u64, String),
+        Projection(u64, ProjectionEvent),
     }
 
     struct AppView {
         session: u64,
+        projection: Option<Projection>,
         view: WebView,
         hwnd: isize,
         owner: isize,
         rect: Frame,
         cuts: Vec<Frame>,
+        corners: Corners,
         visible: bool,
     }
 
@@ -294,20 +300,7 @@ mod imp {
             f32::from(area.size.width),
             f32::from(area.size.height),
         );
-        let cuts: Vec<Frame> = jubbio_ui::occluder::rects()
-            .into_iter()
-            .filter_map(|overlay| {
-                let shared = overlay.intersect(&area);
-                (shared.size.width > gpui::px(0.0) && shared.size.height > gpui::px(0.0)).then(|| {
-                    (
-                        f32::from(shared.left() - area.left()),
-                        f32::from(shared.top() - area.top()),
-                        f32::from(shared.size.width),
-                        f32::from(shared.size.height),
-                    )
-                })
-            })
-            .collect();
+        let cuts = crate::video::overlay_cuts(area, false);
         let unchanged = LAST.with(|last| last.borrow().as_ref().is_some_and(|(s, r, c, v)| *s == session && *r == rect && *c == cuts && *v == visible));
         if unchanged {
             return;
@@ -315,6 +308,14 @@ mod imp {
         use wry::raw_window_handle::{HasWindowHandle, RawWindowHandle};
         let Ok(handle) = HasWindowHandle::window_handle(window) else { return };
         let RawWindowHandle::Win32(win) = handle.as_raw() else { return };
+        #[cfg(debug_assertions)]
+        if crate::bench::requested().is_some() && crate::video::app_host::trace_enabled() {
+            let over_control = cuts.iter().any(|&(x, y, w, h)| {
+                (x..x + w).contains(&(rect.2 / 2.)) && (y..y + h).contains(&(rect.3 - 50.))
+            });
+            let covered = cuts.contains(&(0., 0., rect.2, rect.3));
+            trace(format!("viewport={rect:?} native_fullscreen={} cuts={} covered={covered} control_hit={over_control}", window.is_fullscreen(), cuts.len()));
+        }
         LAST.with(|last| *last.borrow_mut() = Some((session, rect, cuts.clone(), visible)));
         let _ = crate::video::host().send(Cmd::App(AppCmd::Show { owner: win.hwnd.get(), session, rect, cuts, visible }));
     }
@@ -363,6 +364,22 @@ mod imp {
         eval(session, script);
     }
 
+    #[cfg(test)]
+    pub(crate) fn open_projection_test(session: u64) {
+        // The test creates its own off-screen popup on the real host thread.
+        for visible in [false, true] {
+            let _ = crate::video::host().send(Cmd::App(AppCmd::Show {
+                owner: 0, session, rect: (-16000., 0., 1600., 900.), cuts: vec![], visible,
+            }));
+        }
+    }
+
+    pub(crate) fn projection(session: u64, event: ProjectionEvent) {
+        if let Some(tx) = crate::video::COMMANDS.get() {
+            let _ = tx.send(Cmd::App(AppCmd::Projection(session, event)));
+        }
+    }
+
     pub(crate) fn run(command: AppCmd) {
         match command {
             AppCmd::Show { owner, session, rect, cuts, visible } => show(owner, session, rect, cuts, visible),
@@ -374,6 +391,11 @@ mod imp {
                 }
             }),
             AppCmd::Close => close_now(),
+            AppCmd::Projection(session, event) => APP.with(|slot| {
+                if let Some(app) = slot.borrow_mut().as_mut().filter(|app| app.session == session) {
+                    crate::voice::social::project(session, event, &app.view, &mut app.projection, app.visible);
+                }
+            }),
             AppCmd::Eval(session, script) => APP.with(|slot| {
                 if let Some(app) = slot.borrow().as_ref().filter(|app| app.session == session) {
                     if let Err(error) = app.view.evaluate_script(&script) {
@@ -404,10 +426,15 @@ mod imp {
             if app.visible != visible {
                 let _ = app.view.set_visible(visible);
                 app.visible = visible;
+                if visible && app.projection.is_some() {
+                    projection(session, ProjectionEvent::Frame);
+                }
             }
             if app.rect != rect || app.cuts != cuts {
-                with_cuts(&cuts, || move_popup(app.owner, app.hwnd, rect, None, Corners::All));
-                let _ = app.view.set_bounds(bounds((0.0, 0.0, rect.2, rect.3)));
+                with_cuts(&cuts, || move_popup(app.owner, app.hwnd, rect, None, app.corners));
+                if app.rect.2 != rect.2 || app.rect.3 != rect.3 {
+                    let _ = app.view.set_bounds(bounds((0.0, 0.0, rect.2, rect.3)));
+                }
                 app.rect = rect;
                 app.cuts = cuts.clone();
             }
@@ -418,14 +445,20 @@ mod imp {
             return;
         }
         // A loading app must stay behind the GPUI spinner from the moment its window is created.
-        let popup = with_cuts(&cuts, || create_popup(owner, rect, None, Corners::All, visible));
+        let social = crate::voice::social::builder(session);
+        let corners = if social.is_some() { Corners::Square } else { Corners::All };
+        let popup = with_cuts(&cuts, || create_popup(owner, rect, None, corners, visible));
         let Some(popup) = popup else {
             note("the popup window could not be created");
             return;
         };
         use wry::WebViewBuilderExtWindows;
         let background = BACKGROUND.load(std::sync::atomic::Ordering::Relaxed);
-        let built = WebViewBuilder::new()
+        let builder = if let Some(builder) = social {
+            builder.with_visible(visible).with_https_scheme(true)
+                .with_bounds(bounds((0.0, 0.0, rect.2, rect.3)))
+        } else {
+            WebViewBuilder::new()
             .with_visible(visible)
             .with_background_color(((background >> 24) as u8, (background >> 16) as u8, (background >> 8) as u8, 255))
             .with_https_scheme(true)
@@ -455,12 +488,13 @@ mod imp {
                 accept(session, request.body());
             })
             .with_url(&url(session))
-            .build_as_child(&Hwnd(popup));
+        };
+        let built = builder.build_as_child(&Hwnd(popup));
         match built {
             Ok(view) => APP.with(|slot| {
                 note(format!("view built for session {session} ({:.0}x{:.0}, visible: {visible})", rect.2, rect.3));
                 *slot.borrow_mut() =
-                    Some(AppView { session, view, hwnd: popup, owner, rect, cuts, visible });
+                    Some(AppView { session, projection: None, view, hwnd: popup, owner, rect, cuts, corners, visible });
             }),
             Err(error) => {
                 destroy_popup(popup);
@@ -473,7 +507,7 @@ mod imp {
     pub(crate) fn follow_owner() {
         APP.with(|slot| {
             if let Some(app) = slot.borrow().as_ref() {
-                with_cuts(&app.cuts, || move_popup(app.owner, app.hwnd, app.rect, None, Corners::All));
+                with_cuts(&app.cuts, || move_popup(app.owner, app.hwnd, app.rect, None, app.corners));
                 sync_popup(app.owner, app.hwnd, app.visible);
             }
         });
@@ -507,14 +541,14 @@ mod other {
 
     #[cfg(all(unix, not(target_os = "macos")))]
     pub(crate) enum AppCmd {
-        Show { origin: (f32, f32), session: u64, rect: Frame, visible: bool },
+        Show { origin: (f32, f32), session: u64, rect: Frame, cuts: Vec<Frame>, visible: bool },
         Park,
         Close,
         Eval(u64, String),
     }
 
     thread_local! {
-        static LAST: RefCell<Option<(u64, Frame, bool)>> = const { RefCell::new(None) };
+        static LAST: RefCell<Option<(u64, Frame, Vec<Frame>, bool)>> = const { RefCell::new(None) };
         /// `place` ran in this frame: a frame without it hides the view (the channel page is not painted).
         static PLACED: Cell<bool> = const { Cell::new(false) };
     }
@@ -552,6 +586,9 @@ mod other {
     /// The view of `session`, configured like the Windows one: only the host page may call the client, and the apps
     /// inside it get no device permission.
     pub(super) fn builder<'a>(session: u64, rect: Frame) -> WebViewBuilder<'a> {
+        if let Some(builder) = crate::voice::social::builder(session) {
+            return builder.with_bounds(bounds((0.0, 0.0, rect.2, rect.3)));
+        }
         let background = BACKGROUND.load(std::sync::atomic::Ordering::Relaxed);
         WebViewBuilder::new()
             .with_background_color(((background >> 24) as u8, (background >> 16) as u8, (background >> 8) as u8, 255))
@@ -595,13 +632,8 @@ mod other {
             f32::from(area.size.width),
             f32::from(area.size.height),
         );
-        // A menu or popover over the app cannot be cut out of the view: the app hides while one is open.
-        let covered = jubbio_ui::occluder::rects().into_iter().any(|overlay| {
-            let shared = overlay.intersect(&area);
-            shared.size.width > gpui::px(0.0) && shared.size.height > gpui::px(0.0)
-        });
-        let visible = visible && !covered;
-        if LAST.with(|last| last.borrow().as_ref().is_some_and(|(s, r, v)| *s == session && *r == rect && *v == visible)) {
+        let cuts = crate::video::overlay_cuts(area, false);
+        if LAST.with(|last| last.borrow().as_ref().is_some_and(|(s, r, c, v)| *s == session && *r == rect && *c == cuts && *v == visible)) {
             return;
         }
         use wry::raw_window_handle::{HasWindowHandle, RawWindowHandle};
@@ -609,8 +641,8 @@ mod other {
         #[cfg(target_os = "macos")]
         {
             let RawWindowHandle::AppKit(app) = handle.as_raw() else { return };
-            LAST.with(|last| *last.borrow_mut() = Some((session, rect, visible)));
-            super::mac::show(app.ns_view.as_ptr() as isize, session, rect, visible);
+            LAST.with(|last| *last.borrow_mut() = Some((session, rect, cuts.clone(), visible)));
+            super::mac::show(app.ns_view.as_ptr() as isize, session, rect, &cuts, visible);
         }
         #[cfg(all(unix, not(target_os = "macos")))]
         {
@@ -618,8 +650,8 @@ mod other {
                 return;
             }
             let origin = window.bounds().origin;
-            LAST.with(|last| *last.borrow_mut() = Some((session, rect, visible)));
-            crate::video::linux::send_app(AppCmd::Show { origin: (f32::from(origin.x), f32::from(origin.y)), session, rect, visible });
+            LAST.with(|last| *last.borrow_mut() = Some((session, rect, cuts.clone(), visible)));
+            crate::video::linux::send_app(AppCmd::Show { origin: (f32::from(origin.x), f32::from(origin.y)), session, rect, cuts, visible });
         }
     }
 
@@ -681,24 +713,13 @@ mod other {
 mod mac {
     use super::other::builder;
     use super::{note, trace};
-    use crate::video::{bounds, Frame};
+    use crate::video::{macos::{child_bounds, Surface}, Frame};
     use std::cell::RefCell;
-    use std::ptr::NonNull;
-    use wry::raw_window_handle::{AppKitWindowHandle, HandleError, HasWindowHandle, RawWindowHandle, WindowHandle};
     use wry::WebView;
-
-    struct Parent(isize);
-
-    impl HasWindowHandle for Parent {
-        fn window_handle(&self) -> Result<WindowHandle<'_>, HandleError> {
-            let view = NonNull::new(self.0 as *mut std::ffi::c_void).ok_or(HandleError::Unavailable)?;
-            // the GPUI window outlives every view built for it
-            Ok(unsafe { WindowHandle::borrow_raw(RawWindowHandle::AppKit(AppKitWindowHandle::new(view))) })
-        }
-    }
 
     struct AppView {
         session: u64,
+        surface: Surface,
         view: WebView,
         rect: Frame,
         visible: bool,
@@ -708,15 +729,20 @@ mod mac {
         static APP: RefCell<Option<AppView>> = const { RefCell::new(None) };
     }
 
-    pub(super) fn show(parent: isize, session: u64, rect: Frame, visible: bool) {
+    pub(super) fn show(parent: isize, session: u64, rect: Frame, cuts: &[Frame], visible: bool) {
         if APP.with(|slot| slot.borrow().as_ref().is_some_and(|app| app.session != session)) {
             close();
         }
         let existing = APP.with(|slot| {
             let mut slot = slot.borrow_mut();
             let Some(app) = slot.as_mut() else { return false };
+            if visible {
+                app.surface.layout(rect, None, cuts);
+            } else {
+                app.surface.set_hidden(true);
+            }
             if app.rect != rect {
-                let _ = app.view.set_bounds(bounds(rect));
+                let _ = app.view.set_bounds(child_bounds(rect));
                 app.rect = rect;
             }
             if app.visible != visible {
@@ -728,13 +754,19 @@ mod mac {
         if existing {
             return;
         }
-        match builder(session, rect).with_bounds(bounds(rect)).build_as_child(&Parent(parent)) {
+        let surface = Surface::new(parent);
+        if visible {
+            surface.layout(rect, None, cuts);
+        } else {
+            surface.set_hidden(true);
+        }
+        match builder(session, rect).build_as_child(&surface.parent()) {
             Ok(view) => {
                 note(format!("view built for session {session} ({:.0}x{:.0}, visible: {visible})", rect.2, rect.3));
                 if !visible {
                     let _ = view.set_visible(false);
                 }
-                APP.with(|slot| *slot.borrow_mut() = Some(AppView { session, view, rect, visible }));
+                APP.with(|slot| *slot.borrow_mut() = Some(AppView { session, surface, view, rect, visible }));
             }
             Err(error) => note(format!("the view could not be built: {error}")),
         }
@@ -744,6 +776,7 @@ mod mac {
         APP.with(|slot| {
             if let Some(app) = slot.borrow_mut().as_mut() {
                 app.visible = false;
+                app.surface.set_hidden(true);
                 let _ = app.view.set_visible(false);
             }
         });
@@ -768,10 +801,17 @@ mod mac {
 pub(crate) mod linux {
     use super::other::builder;
     use super::{note, trace, AppCmd};
-    use crate::video::{linux::{host_window, position}, Frame};
+    use crate::video::{linux::{host_window, position, shape}, Frame};
     use gtk::prelude::*;
     use std::cell::RefCell;
+    use std::sync::atomic::{AtomicBool, Ordering};
     use wry::{WebView, WebViewBuilderExtUnix};
+
+    static ACTIVE: AtomicBool = AtomicBool::new(false);
+
+    pub(crate) fn active() -> bool {
+        ACTIVE.load(Ordering::Relaxed)
+    }
 
     struct AppView {
         session: u64,
@@ -779,6 +819,7 @@ pub(crate) mod linux {
         window: gtk::Window,
         rect: Frame,
         origin: (f32, f32),
+        cuts: Vec<Frame>,
         visible: bool,
     }
 
@@ -789,10 +830,11 @@ pub(crate) mod linux {
     /// Runs on the GTK thread of the video player.
     pub(crate) fn run(command: AppCmd) {
         match command {
-            AppCmd::Show { origin, session, rect, visible } => show(origin, session, rect, visible),
+            AppCmd::Show { origin, session, rect, cuts, visible } => show(origin, session, rect, cuts, visible),
             AppCmd::Park => APP.with(|slot| {
                 if let Some(app) = slot.borrow_mut().as_mut() {
                     app.visible = false;
+                    ACTIVE.store(false, Ordering::Relaxed);
                     app.window.hide();
                 }
             }),
@@ -810,6 +852,7 @@ pub(crate) mod linux {
     pub(crate) fn close() {
         APP.with(|slot| {
             if let Some(app) = slot.borrow_mut().take() {
+                ACTIVE.store(false, Ordering::Relaxed);
                 app.window.close();
             }
         });
@@ -819,12 +862,14 @@ pub(crate) mod linux {
         if app.visible {
             app.window.show_all();
             position(&app.window, app.origin, app.rect);
+            shape(&app.window, app.rect, app.rect, &app.cuts);
         } else {
+            ACTIVE.store(false, Ordering::Relaxed);
             app.window.hide();
         }
     }
 
-    fn show(origin: (f32, f32), session: u64, rect: Frame, visible: bool) {
+    fn show(origin: (f32, f32), session: u64, rect: Frame, cuts: Vec<Frame>, visible: bool) {
         if APP.with(|slot| slot.borrow().as_ref().is_some_and(|app| app.session != session)) {
             close();
         }
@@ -834,6 +879,7 @@ pub(crate) mod linux {
             app.rect = rect;
             app.origin = origin;
             app.visible = visible;
+            app.cuts = cuts.clone();
             layout(app);
             true
         });
@@ -841,10 +887,13 @@ pub(crate) mod linux {
             return;
         }
         let (window, container) = host_window(true);
+        window.connect_is_active_notify(|window| {
+            ACTIVE.store(window.is_active() && window.is_visible(), Ordering::Relaxed);
+        });
         match builder(session, rect).build_gtk(&container) {
             Ok(view) => {
                 note(format!("view built for session {session} ({:.0}x{:.0}, visible: {visible})", rect.2, rect.3));
-                let app = AppView { session, view, window, rect, origin, visible };
+                let app = AppView { session, view, window, rect, origin, cuts, visible };
                 layout(&app);
                 APP.with(|slot| *slot.borrow_mut() = Some(app));
             }

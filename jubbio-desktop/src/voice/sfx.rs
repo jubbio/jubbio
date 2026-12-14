@@ -35,8 +35,12 @@ impl Player {
 }
 
 pub fn effect(effect: super::sounds::Effect) {
+    if let Some(bytes) = crate::embedded_asset(effect.asset()) { play_voice_effect(bytes); }
+}
+
+pub(super) fn play_voice_effect(bytes: &'static [u8]) {
     static VOICE: OnceLock<Player> = OnceLock::new();
-    if let Some(bytes) = crate::embedded_asset(effect.asset()) { VOICE.get_or_init(Player::new).play(bytes, 50.0); }
+    VOICE.get_or_init(Player::new).play(bytes, 50.0);
 }
 
 /// Same asset and burst limit as the web notification group, separate from call and voice effects.
@@ -171,6 +175,16 @@ fn wav(bytes: &[u8]) -> Option<(Vec<f32>, u32, usize)> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn room_transitions_are_playable() {
+        for entering in [true, false] {
+            let bytes = crate::voice::social::transition_sound(entering).expect("bundled room sound");
+            let (samples, rate, channels) = super::wav(bytes).expect("decodes");
+            assert_eq!((rate, channels), (48_000, 2));
+            assert!(samples.iter().any(|s| s.abs() > 0.01));
+        }
+    }
+
     #[test]
     fn bundled_effects_decode_without_clipping() {
         for name in ["sounds/notification.wav", "sounds/call_sound.wav", "sounds/pttactive.wav", "sounds/pttreleased.wav", "sounds/join.wav", "sounds/leave.wav", "sounds/mic_on.wav", "sounds/mic_off.wav", "sounds/deafen_on.wav", "sounds/deafen_off.wav", "sounds/cam_on.wav", "sounds/cam_off.wav", "sounds/share_on.wav", "sounds/share_off.wav"] {

@@ -387,6 +387,7 @@ pub struct GetDMChannelsOpts {
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct DMChannel {
+    pub notification_settings: Option<crate::rest::services::dm::notifications::DMNotificationSettings>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",

@@ -3,6 +3,8 @@
 //! last message; a custom status is never shown in the list, matching React `DMItem`), time, and
 //! the unread badge or the hover arrow.
 pub(crate) mod menu;
+mod notifications;
+pub(crate) use notifications::direct_mention;
 use crate::app_api::DMChannel;
 use crate::home::{dm_title, HomeView};
 use crate::theme::{alpha, mix, tw, Theme};
@@ -211,6 +213,7 @@ pub(crate) struct Dm {
     blocked: bool,
     bot: bool,
     pinned: bool,
+    notification_icon: Option<&'static str>,
     subtitle: String,
     /// A game the participant is playing (React DMItem `userActivity`): drawn as the gamepad +
     /// italic row instead of the last-message subtitle. Custom status is never shown in the list.
@@ -280,6 +283,7 @@ impl HomeView {
             mobile_online: presence.is_some_and(|p| p.mobile_online == Some(true)),
             blocked: blocked_by_me || blocking_me,
             bot: person.is_some_and(|p| p.is_bot == Some(true)),
+            notification_icon: notifications::indicator(dm.notification_settings.unwrap_or_default()),
             pinned: dm.pinned_at.as_ref().is_some_and(|value| !value.is_empty()),
             subtitle,
             activity: activity.is_some(),
@@ -554,6 +558,9 @@ impl HomeView {
                                 .child(SharedString::from(crate::i18n::tr("userDetailsPopover.app"))),
                         ),
                 )
+            })
+            .when_some(dm.notification_icon, |row, path| {
+                row.child(icon(path, 14.0 * k, Theme::text_secondary()))
             })
             .when(dm.pinned, |row| {
                 row.child(icon("icons/solar-pin-bold-duotone.svg", 16.0 * k, Theme::text_secondary()))

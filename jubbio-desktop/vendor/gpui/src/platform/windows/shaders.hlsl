@@ -1205,8 +1205,7 @@ float4 polychrome_sprite_fragment(PolychromeSpriteFragmentInput input): SV_Targe
     return color;
 }
 
-// I420 video uses three reusable R8 textures. Match libyuv's limited-range BT.601
-// conversion, including its 128/255 chroma centre; ordinary images keep their BGRA path.
+// Both limited-range I420 matrices use the 128/255 chroma centre.
 struct VideoSurfaceParams {
     Bounds bounds;
     Bounds content_mask;
@@ -1214,7 +1213,7 @@ struct VideoSurfaceParams {
     float opacity;
     uint mirrored;
     uint grayscale;
-    uint pad;
+    uint bt709;
 };
 StructuredBuffer<VideoSurfaceParams> video_surfaces: register(t1);
 Texture2D<float> t_video_u: register(t2);
@@ -1236,7 +1235,9 @@ float4 video_surface_fragment(PolychromeSpriteFragmentInput input): SV_Target {
     float y = max(0.0, t_sprite.Sample(s_sprite, input.tile_position).r - 16.0 / 255.0) * (255.0 / 219.0);
     float u = t_video_u.Sample(s_sprite, input.tile_position) - 128.0 / 255.0;
     float v = t_video_v.Sample(s_sprite, input.tile_position) - 128.0 / 255.0;
-    float3 rgb = saturate(float3(y + 1.596027 * v, y - 0.391762 * u - 0.812968 * v, y + 2.017232 * u));
+    float3 rgb = saturate(surface.bt709 != 0u
+        ? float3(y + 1.792741 * v, y - 0.213249 * u - 0.532909 * v, y + 2.112402 * u)
+        : float3(y + 1.596027 * v, y - 0.391762 * u - 0.812968 * v, y + 2.017232 * u));
     if (surface.grayscale != 0u) { rgb = dot(rgb, GRAYSCALE_FACTORS); }
     float distance = quad_sdf(input.position.xy, surface.bounds, surface.corner_radii);
     return float4(rgb, surface.opacity * saturate(0.5 - distance));

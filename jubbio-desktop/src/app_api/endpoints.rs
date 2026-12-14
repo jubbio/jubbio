@@ -212,10 +212,23 @@ impl AppApi {
         channel_id: &str,
         query: &MessageQuery,
     ) -> Result<MessagesPage, ApiError> {
-        self.get(
+        self.history_page(
             &format!("/api/v1/guilds/{guild_id}/channels/{channel_id}/messages"),
-            message_query_params(query),
+            query,
         )
+    }
+
+    fn history_page(&self, path: &str, query: &MessageQuery) -> Result<MessagesPage, ApiError> {
+        let text = self.exec(self.request(Method::GET, path).query(&message_query_params(query)))?;
+        serde_json::from_str(&text).map_err(|err| {
+            // Serde error text can include private message contents. Keep only the category and position.
+            crate::diagnostics::record(&format!(
+                "history decode category={:?} line={} column={}", err.classify(), err.line(), err.column()
+            ));
+            let mut error = ApiError::local(crate::i18n::tr("chat.historyLoadFailed"));
+            error.code = Some("HISTORY_DECODE".into());
+            error
+        })
     }
 
     /// `POST /api/v1/guilds/{guild_id}/channels/{channel_id}/messages` (JSON body, no attachments).
@@ -639,10 +652,7 @@ impl AppApi {
 
     /// `GET /api/v1/dm/{channel_id}/messages?limit&before&after&around`
     pub fn list_dm_messages(&self, channel_id: &str, query: &MessageQuery) -> Result<MessagesPage, ApiError> {
-        self.get(
-            &format!("/api/v1/dm/{channel_id}/messages"),
-            message_query_params(query),
-        )
+        self.history_page(&format!("/api/v1/dm/{channel_id}/messages"), query)
     }
 
     /// `POST /api/v1/messages/dm` (creates or reuses the 1:1 DM and sends the message).

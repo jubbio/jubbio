@@ -49,6 +49,7 @@ pub mod ffi {
         fn media_type(self: &RtpTransceiver) -> MediaType;
         fn mid(self: &RtpTransceiver) -> Result<String>;
         fn sender(self: &RtpTransceiver) -> SharedPtr<RtpSender>;
+        #[rust_name = "native_receiver"]
         fn receiver(self: &RtpTransceiver) -> SharedPtr<RtpReceiver>;
         fn stopped(self: &RtpTransceiver) -> bool;
         fn stopping(self: &RtpTransceiver) -> bool;
@@ -77,3 +78,41 @@ pub mod ffi {
 }
 
 impl_thread_safety!(ffi::RtpTransceiver, Send + Sync);
+
+// libwebrtc 0.4 does not expose SetJitterBufferMinimumDelay. Scope the hint
+// to one synchronous receiver lookup without retaining a track or relying on
+// the private layout of libwebrtc's Rust wrappers.
+thread_local! {
+    static AUDIO_DELAY: std::cell::Cell<Option<Option<std::time::Duration>>> =
+        const { std::cell::Cell::new(None) };
+}
+
+/// Apply a minimum to the next audio receiver looked up by `resolve`.
+/// None restores native adaptive buffering. The closure must not be async.
+pub fn set_audio_minimum_delay(delay: Option<std::time::Duration>, resolve: impl FnOnce()) -> bool {
+    struct Restore(Option<Option<std::time::Duration>>);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            AUDIO_DELAY.set(self.0);
+        }
+    }
+    let _restore = Restore(AUDIO_DELAY.replace(Some(delay)));
+    resolve();
+    AUDIO_DELAY.get().is_none()
+}
+
+impl ffi::RtpTransceiver {
+    pub fn receiver(&self) -> cxx::SharedPtr<crate::rtp_receiver::ffi::RtpReceiver> {
+        let receiver = self.native_receiver();
+        if AUDIO_DELAY.get().is_some() && !receiver.is_null()
+            && receiver.media_type() == crate::webrtc::ffi::MediaType::Audio
+        {
+            if let Some(delay) = AUDIO_DELAY.take() {
+                receiver.set_jitter_buffer_minimum_delay(
+                    delay.is_some(), delay.unwrap_or_default().as_secs_f64(),
+                );
+            }
+        }
+        receiver
+    }
+}

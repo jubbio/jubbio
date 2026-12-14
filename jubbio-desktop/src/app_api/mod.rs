@@ -111,7 +111,7 @@ impl AppApi {
         self.run(request)
     }
 
-    fn get<T: DeserializeOwned>(&self, path: &str, query: Vec<(&str, String)>) -> Result<T, ApiError> {
+    pub(crate) fn get<T: DeserializeOwned>(&self, path: &str, query: Vec<(&str, String)>) -> Result<T, ApiError> {
         self.run(self.request(Method::GET, path).query(&query))
     }
 
@@ -230,7 +230,11 @@ impl AppApi {
 }
 
 fn network(e: reqwest::Error) -> ApiError {
-    ApiError::local(crate::i18n::format("auth.networkError", &[("e", &(e).to_string())]))
+    let mut error = ApiError::local(crate::i18n::format("auth.networkError", &[("e", &(e).to_string())]));
+    if e.is_timeout() || e.is_connect() || e.is_body() || (e.is_request() && !e.is_builder()) {
+        error.code = Some("CLIENT_TRANSPORT_ERROR".into());
+    }
+    error
 }
 
 /// Same error mapping as `crate::api::read_json`: 429 gets a fixed message, otherwise `message` or `error`.

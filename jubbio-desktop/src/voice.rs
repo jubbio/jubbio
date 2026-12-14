@@ -13,6 +13,8 @@ mod dshow;
 pub(crate) mod devices;
 mod device_panel;
 mod engine;
+pub(crate) use engine::run_screen_publisher;
+pub(crate) mod social;
 mod exchange;
 pub(crate) mod mic_test;
 mod modals;
@@ -55,13 +57,38 @@ impl QualitySetting {
         Self { width: 1280, height: 720, fps: 30, bitrate: 1500 },
         Self { width: 1920, height: 1080, fps: 30, bitrate: 3000 },
     ];
-    /// Web `screenShareQualityPresets`: text, balanced, high, gaming.
-    pub const SCREEN: [Self; 4] = [
+    /// Preserve the first four indices already stored in voice-quality.json.
+    pub const SCREEN: [Self; 6] = [
         Self { width: 1280, height: 720, fps: 5, bitrate: 1500 },
         Self { width: 1280, height: 720, fps: 30, bitrate: 3000 },
-        Self { width: 1280, height: 720, fps: 30, bitrate: 3000 },
-        Self { width: 1920, height: 1080, fps: 60, bitrate: 8000 },
+        Self { width: 1280, height: 720, fps: 60, bitrate: 3750 },
+        Self { width: 1920, height: 1080, fps: 60, bitrate: 12000 },
+        Self { width: 2560, height: 1440, fps: 60, bitrate: 12000 },
+        Self { width: 3840, height: 2160, fps: 60, bitrate: 20000 },
     ];
+
+    fn presets(screen: bool) -> &'static [Self] {
+        if screen { &Self::SCREEN } else { &Self::CAMERA }
+    }
+
+    fn saved_screen(stored: Option<quality_prefs::Stored>) -> Self {
+        match stored {
+            Some(quality_prefs::Stored::Preset(i)) => Self::SCREEN.get(i).copied().unwrap_or(Self::SCREEN[1]),
+            Some(quality_prefs::Stored::Custom { height, fps }) => {
+                let height = height.clamp(2, 2160);
+                let fps = fps.clamp(1, 60);
+                Self { width: height * 16 / 9, height, fps, bitrate: modals::calculate_bitrate(height.into(), fps.into()).min(20000) as u32 }
+            }
+            None => Self::SCREEN[1],
+        }
+    }
+
+    // Match the selected cap, not the temporary resolution reached under congestion.
+    fn screen_preset(height: u32, fps: u32, stored: Option<quality_prefs::Stored>) -> Option<usize> {
+        if stored == Some(quality_prefs::Stored::Custom { height, fps }) { return None; }
+        Self::SCREEN.iter().position(|p| (p.height, p.fps) == (height, fps))
+    }
+
     pub fn limits(self) -> Option<capture::VideoLimits> {
         Some(capture::VideoLimits::new(
             i64::from(self.width),
@@ -230,6 +257,7 @@ pub enum VoiceStatus {
 }
 #[derive(Default)]
 pub struct VoiceUi {
+    pub(crate) social: Option<social::Session>,
     watch_together: watch_together::WatchTogether,
     /// When the room connected (the session timer of the user panel).
     pub connected_at: Option<std::time::Instant>,
@@ -587,6 +615,8 @@ impl HomeView {
                 gateway.send_raw_op(crate::gateway::OP_VOICE_STATE_UPDATE, json!({"guild_id":guild,"channel_id":null,"self_mute":self.voice.self_mute,"self_deaf":self.voice.self_deaf}));
             }
         }
+        self.voice.panel.fullscreen = false;
+        self.voice.social = None;
         self.voice.engine = None;
         self.voice.updates = None;
         self.voice.timeout = None;
@@ -744,6 +774,7 @@ impl HomeView {
             self.voice.prefs.output_device.clone(),
         );
         self.voice.link = Some((endpoint.clone(), encrypted));
+        self.voice.screen_setting = QualitySetting::saved_screen(quality_prefs::load(true));
         let engine = engine::Engine::start(engine::Config {
             url: endpoint,
             token,
@@ -757,6 +788,7 @@ impl HomeView {
             stream: self.voice.can_stream,
             encrypted,
             preview: !self.voice.preview_disabled,
+            show_own_screen: !self.voice.panel.view.hide_screen_preview,
             camera: self.voice.camera_setting.limits(),
             screen: self.voice.screen_setting.limits(),
             input_device: self.voice.prefs.input_device.clone(),
@@ -766,12 +798,14 @@ impl HomeView {
             input_sensitivity: self.voice.prefs.input_sensitivity,
             input_volume: self.voice.prefs.input_volume,
             push_to_talk: self.voice.ptt_mode(),
-            ptt_active: false,
             audio_bitrate: self.voice.audio_bitrate,
         });
         let mut updates = engine.updates.clone();
         if self.voice.media_open {
             engine.send(engine::Command::View(true));
+        }
+        if let Some(social) = &self.voice.social {
+            engine.send(engine::Command::Social(Some(social.sink())));
         }
         self.voice.engine = Some(engine);
         self.voice.updates = Some(cx.spawn(async move |this, cx| {
@@ -1201,12 +1235,24 @@ impl HomeView {
         if self.voice.status != VoiceStatus::Joined {
             return;
         }
-        let presets = if screen { QualitySetting::SCREEN } else { QualitySetting::CAMERA };
+        let presets = QualitySetting::presets(screen);
         self.voice.quality = Some(screen);
-        // `getStoredScreenShareQuality` / the custom key: a saved custom value wins, else the saved preset, else balanced.
-        match quality_prefs::load(screen) {
+        let stored = quality_prefs::load(screen);
+        if screen {
+            let selection = self.voice.snapshot.screen_limits.map(|l| QualitySetting {
+                width: l.width, height: l.height, fps: l.fps, bitrate: l.bitrate,
+            }).unwrap_or_else(|| QualitySetting::saved_screen(stored));
+            let preset = QualitySetting::screen_preset(selection.height, selection.fps, stored);
+            self.voice.quality_draft = selection;
+            self.voice.quality_custom = preset.is_none();
+            self.voice.quality_preset = preset.unwrap_or(1);
+            self.fetch_voice_policy(cx);
+            cx.notify();
+            return;
+        }
+        match stored {
             Some(quality_prefs::Stored::Custom { height, fps }) => {
-                let mut draft = if screen { self.voice.screen_setting } else { self.voice.camera_setting };
+                let mut draft = self.voice.camera_setting;
                 draft.height = height;
                 draft.fps = fps;
                 self.voice.quality_draft = draft;
@@ -1240,7 +1286,7 @@ impl HomeView {
         let guild = self.voice.guild_id.clone();
         if !self.guard_voice_moderation(action, guild.as_deref(), cx) { return; }
         let (max_height, max_fps, max_kbps) = self.voice_policy_caps(screen);
-        let presets = if screen { QualitySetting::SCREEN } else { QualitySetting::CAMERA };
+        let presets = QualitySetting::presets(screen);
         let draft = self.voice.quality_draft;
         let mut settings;
         if self.voice.quality_custom {
@@ -1487,6 +1533,7 @@ impl HomeView {
         if !self.voice_moderation_allowed("voice.speak", guild.as_deref()) { return; }
         if self.voice.status != VoiceStatus::Joined
             || !self.voice.ptt_mode()
+            || self.voice.self_deaf
             || self.voice.snapshot.server_muted
         {
             return;
@@ -2092,8 +2139,34 @@ impl HomeView {
         }));
     }
 
+    /// Fill gaps in the gateway roster only while connected. Never persist these
+    /// rows: leaving the room or a LiveKit disconnect must remove them immediately.
+    pub(crate) fn guild_voice_roster(&self, guild: &str) -> Option<std::borrow::Cow<'_, std::collections::HashMap<String, serde_json::Value>>> {
+        let mut roster = self.stores.voice_states.get(guild).map(std::borrow::Cow::Borrowed);
+        let voice = &self.voice;
+        if voice.guild_id.as_deref() != Some(guild) || voice.status != VoiceStatus::Joined
+            || voice.snapshot.phase != engine::Phase::Connected || guild.starts_with("dm-call-") {
+            return roster;
+        }
+        let Some(channel) = &voice.channel_id else { return roster };
+        for (id, name) in &voice.snapshot.remote_names {
+            if roster.as_ref().is_some_and(|rows| rows.contains_key(id)) {
+                continue;
+            }
+            let rows = roster.get_or_insert_with(|| std::borrow::Cow::Owned(Default::default())).to_mut();
+            rows.insert(id.clone(), serde_json::json!({
+                "user_id": id, "channel_id": channel, "display_name": name,
+                "self_mute": voice.snapshot.mics.get(id) == Some(&false),
+                "is_speaking": voice.snapshot.speaking.contains(id),
+                "is_streaming": voice.snapshot.media.contains(&(id.clone(), true)),
+                "is_video_enabled": voice.snapshot.media.contains(&(id.clone(), false)),
+            }));
+        }
+        roster
+    }
+
     pub(crate) fn voice_participants(&self, guild: &str, channel: &str) -> Vec<VoiceParticipant> {
-        let Some(states) = self.stores.voice_states.get(guild) else {
+        let Some(states) = self.guild_voice_roster(guild) else {
             return Vec::new();
         };
         let mut out: Vec<_> = states
@@ -2278,7 +2351,25 @@ mod tests {
     }
 
     #[test]
+    fn screen_dialog_uses_live_limits_ahead_of_an_old_preference() {
+        use quality_prefs::Stored;
+        assert_eq!(QualitySetting::screen_preset(720, 5, Some(Stored::Preset(3))), Some(0));
+        assert_eq!(QualitySetting::screen_preset(720, 60, Some(Stored::Preset(3))), Some(2));
+        assert_eq!(QualitySetting::screen_preset(720, 30, Some(Stored::Custom { height: 720, fps: 30 })), None);
+        for (index, p) in QualitySetting::SCREEN.iter().enumerate() {
+            let saved = QualitySetting::saved_screen(Some(Stored::Preset(index)));
+            assert_eq!((saved.height, saved.fps), (p.height, p.fps));
+        }
+        assert_eq!(QualitySetting::SCREEN[4].height, 1440);
+        assert_eq!(QualitySetting::SCREEN[5].height, 2160);
+        assert_eq!(QualitySetting::saved_screen(None).fps, 30);
+    }
+
+    #[test]
     fn quality_presets_are_sixteen_by_nine_and_fit_the_encoder() {
+        assert_eq!(modals::calculate_bitrate(1080, 60), 12_000);
+        assert_eq!(modals::calculate_bitrate(1080, 30), 5_000);
+        assert_eq!(modals::calculate_bitrate(720, 60), 3_750);
         for preset in QualitySetting::CAMERA.into_iter().chain(QualitySetting::SCREEN) {
             assert_eq!(preset.width * 9, preset.height * 16);
             let limits = preset.limits().expect("preset has limits");

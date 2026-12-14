@@ -37,7 +37,6 @@ const WORDS: &[&str] = &[
 
 #[test]
 fn central_contract_matches_current_react_source_and_has_real_wrappers() {
-    use crate::app_api::react::ClientKind;
     use std::{collections::HashMap, fs, path::Path};
     fn visit(path: &Path, calls: &mut HashMap<String, usize>) {
         for entry in fs::read_dir(path).unwrap() {
@@ -69,30 +68,99 @@ fn central_contract_matches_current_react_source_and_has_real_wrappers() {
     let root = native.parent().unwrap();
     let mut calls = HashMap::new();
     visit(&native.join("src/rest"), &mut calls);
-    let mut checked = 0;
+    // The site list is reviewed alongside the contract. Check every registered ID,
+    // including instance requests, so that additions and removals cannot cancel out.
+    let registered: HashSet<_> = SITES.iter().copied().collect();
+    let implemented: HashSet<_> = calls.keys().map(String::as_str).collect();
+    assert_eq!(implemented, registered, "REST wrappers differ from the registered sites");
     for endpoint in &contract().unwrap().requests {
-        if endpoint.file.to_lowercase().contains("instance")
-            || matches!(endpoint.client, ClientKind::Instance | ClientKind::InstanceHealth)
-        {
-            continue;
+        let path = root.join(&endpoint.file);
+        assert!(path.is_file(), "missing React source: {}", endpoint.file);
+        if !endpoint.request_source.is_empty() {
+            let source = fs::read_to_string(path).unwrap().replace("\r\n", "\n");
+            assert!(
+                source.contains(&endpoint.request_source.replace("\r\n", "\n")),
+                "outdated React contract: {}",
+                endpoint.id
+            );
         }
-        let source = fs::read_to_string(root.join(&endpoint.file))
-            .unwrap()
-            .replace("\r\n", "\n");
-        assert!(
-            source.contains(&endpoint.request_source.replace("\r\n", "\n")),
-            "outdated React contract: {}",
-            endpoint.id
-        );
         assert_eq!(
             calls.get(&endpoint.id),
             Some(&1),
             "missing or duplicate callable wrapper: {}",
             endpoint.id
         );
-        checked += 1;
     }
-    assert_eq!(checked, 635, "review newly added or removed call sites");
+}
+
+#[test]
+fn two_fa_login_sends_the_challenge_ticket_without_the_current_accounts_token() {
+    use super::auth::{complete_two_fa_login, verify_two_fa_login, AuthAPIComplete2FALoginMethod as Method};
+    for (method, name) in [
+        (None, None),
+        (Some(Method::App), Some("app")),
+        (Some(Method::Email), Some("email")),
+        (Some(Method::Backup), Some("backup")),
+    ] {
+        let code = if name == Some("backup") { "01234567" } else { "012345" };
+        let (api, server) = mock_response(
+            json!({"access_token":"new-access", "refresh_token":"new-refresh"}),
+            move |request, headers, body| {
+                assert!(request.starts_with("POST /api/v1/auth/2fa/verify-login "));
+                let headers = headers.to_lowercase();
+                assert!(headers.contains("x-client-type: desktop"));
+                assert!(!headers.contains("authorization:"));
+                let mut expected = json!({"userId":42, "code":code, "login_ticket":"challenge-ticket"});
+                if let Some(name) = name {
+                    expected["method"] = json!(name);
+                }
+                assert_eq!(serde_json::from_slice::<Value>(&body).unwrap(), expected);
+            },
+        );
+        let response = match method {
+            Some(method) => complete_two_fa_login(&api, 42, code, &method, "challenge-ticket"),
+            None => verify_two_fa_login(&api, 42, code, "challenge-ticket"),
+        }
+        .unwrap();
+        assert_eq!(response.access_token, "new-access");
+        assert_eq!(response.refresh_token.as_deref(), Some("new-refresh"));
+        server.join().unwrap();
+    }
+}
+
+#[test]
+fn dm_pin_toggle_uses_the_same_validated_request_for_both_directions() {
+    for pinned in [true, false] {
+        let timestamp = "2026-11-10T15:00:00Z";
+        let channel = json!({"pinned_at": pinned.then_some(timestamp)});
+        let (api, server) = mock_response(
+            json!({"success":true, "pin":{"channel_id":"77","pinned_at":(!pinned).then_some(timestamp),"pin_updated_at":timestamp}}),
+            move |request, _, body| {
+                assert!(request.starts_with("PATCH /api/v1/users/@me/channels/77/pin "));
+                assert_eq!(serde_json::from_slice::<Value>(&body).unwrap(), json!({"pinned":!pinned}));
+            },
+        );
+        super::services::dm::pins::toggle_dm_pin(&api, "77", Some(&channel)).unwrap();
+        server.join().unwrap();
+    }
+}
+
+#[test]
+fn dm_notification_endpoint_uses_owner_route_and_only_the_requested_field() {
+    use super::services::dm::notifications::{update_dm_notifications, DMNotificationPatch};
+    let (api, server) = mock_response(
+        json!({"user_id":"1","channel_id":"123456789012345678","notification_settings":{
+            "notification_level":1,"muted":true,"mute_until":0,"calls_muted":false,"updated_at":23
+        }}),
+        |request, _, body| {
+            assert!(request.starts_with("PATCH /api/v1/users/@me/channels/123456789012345678/notification-settings "));
+            assert_eq!(serde_json::from_slice::<Value>(&body).unwrap(), json!({"mute_duration_seconds":-1}));
+        },
+    );
+    let result = update_dm_notifications(&api, 1, "123456789012345678", DMNotificationPatch::MuteDurationSeconds(-1)).unwrap();
+    assert!(result.notification_settings.muted);
+    assert_eq!(result.notification_settings.notification_level, 1);
+    server.join().unwrap();
 }
 
 #[test]
@@ -295,6 +363,7 @@ fn upload_initialization_uses_backend_request_and_session_dtos() {
         None,
         "42",
         &UploadInitRequest {
+            proxy: false,
             filename: "a.txt".into(),
             content_type: "text/plain".into(),
             size: 4,

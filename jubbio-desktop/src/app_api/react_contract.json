@@ -817,24 +817,32 @@
     {
       "id": "auth.AuthAPI.complete2FALogin#1",
       "file": "src/api/auth.ts",
-      "line": 363,
+      "line": 352,
       "client": "gateway",
       "method": "POST",
       "routes": [
         [
-          "/api/v1/auth/login/2fa"
+          "/api/v1/auth/2fa/verify-login"
         ]
       ],
-      "url": "`/api/v1/auth/login/2fa`",
+      "url": "`/api/v1/auth/2fa/verify-login`",
       "parameters": [
         "userId: number",
         "code: string",
-        "method: 'app' | 'email' | 'backup'"
+        "method: 'app' | 'email' | 'backup'",
+        "loginTicket: string"
       ],
-      "body": "{\n      userId,\n      code,\n      method,\n    }",
+      "body": "{\n      login_ticket: loginTicket,\n      userId,\n      code,\n      method,\n    }",
       "body_template": {
         "kind": "object",
         "entries": [
+          {
+            "key": "login_ticket",
+            "value": {
+              "kind": "binding",
+              "field": "loginTicket"
+            }
+          },
           {
             "key": "userId",
             "value": {
@@ -863,12 +871,13 @@
         "field": "getAuthHeaders()"
       },
       "config": "{\n      headers: getAuthHeaders(),\n    }",
-      "returns": "Promise<AuthResponse>"
+      "returns": "Promise<AuthResponse>",
+      "request_source": "axios.post(`/api/v1/auth/2fa/verify-login`, {\n      login_ticket: loginTicket,\n      userId,\n      code,\n      method,\n    }, {\n      headers: getAuthHeaders(),\n    })"
     },
     {
       "id": "auth.AuthAPI.verify2FALogin#1",
       "file": "src/api/auth.ts",
-      "line": 381,
+      "line": 366,
       "client": "gateway",
       "method": "POST",
       "routes": [
@@ -879,12 +888,20 @@
       "url": "`/api/v1/auth/2fa/verify-login`",
       "parameters": [
         "userId: number",
-        "code: string"
+        "code: string",
+        "loginTicket: string"
       ],
-      "body": "{\n      userId,\n      code,\n    }",
+      "body": "{\n      login_ticket: loginTicket,\n      userId,\n      code,\n    }",
       "body_template": {
         "kind": "object",
         "entries": [
+          {
+            "key": "login_ticket",
+            "value": {
+              "kind": "binding",
+              "field": "loginTicket"
+            }
+          },
           {
             "key": "userId",
             "value": {
@@ -906,7 +923,8 @@
         "field": "getAuthHeaders()"
       },
       "config": "{\n      headers: getAuthHeaders(),\n    }",
-      "returns": "Promise<AuthResponse>"
+      "returns": "Promise<AuthResponse>",
+      "request_source": "axios.post(`/api/v1/auth/2fa/verify-login`, {\n      login_ticket: loginTicket,\n      userId,\n      code,\n    }, {\n      headers: getAuthHeaders(),\n    })"
     },
     {
       "id": "auth.AuthAPI.getMe#1",
@@ -4434,7 +4452,7 @@
     {
       "id": "directUploads.supported#1",
       "file": "src/api/directUploads.ts",
-      "line": 26,
+      "line": 30,
       "client": "gateway_or_instance",
       "method": "GET",
       "routes": [
@@ -4447,13 +4465,27 @@
         "api: AxiosInstance",
         "kind: 'message' | 'forum'"
       ],
-      "config": "{ _skipToast: true } as any",
+      "config": "{ _skipToast: true, _skip429Handler: true }",
       "returns": "Promise<boolean>"
+    },
+    {
+      "id": "directUploads.putProxyPart#1",
+      "file": "src/api/directUploads.ts",
+      "line": 118,
+      "client": "gateway_or_instance",
+      "method": "PUT",
+      "routes": [
+        ["/api/v1/uploads/", {"field":"id"}, "/parts/", {"field":"part.number"}]
+      ],
+      "url": "`/api/v1/uploads/${id}/parts/${part.number}`",
+      "parameters": ["api: AxiosInstance", "id: string", "part: Part", "file: File", "signal: AbortSignal", "progress: (loaded: number) => void"],
+      "config": "{ _skipToast: true, _skip429Handler: true }",
+      "returns": "Promise<void>"
     },
     {
       "id": "directUploads.putPart#1",
       "file": "src/api/directUploads.ts",
-      "line": 72,
+      "line": 149,
       "client": "signed_upload",
       "method": "PUT",
       "routes": [
@@ -4467,6 +4499,7 @@
       "parameters": [
         "part: Part",
         "file: File",
+        "signal: AbortSignal",
         "progress: (loaded: number) => void"
       ],
       "returns": "Promise<void>"
@@ -4474,7 +4507,7 @@
     {
       "id": "directUploads.prepareDirectUploads#1",
       "file": "src/api/directUploads.ts",
-      "line": 116,
+      "line": 216,
       "client": "gateway_or_instance",
       "method": "GET",
       "routes": [
@@ -4493,13 +4526,13 @@
         "api: AxiosInstance = axios",
         "kind: 'message' | 'forum' = 'message'"
       ],
-      "config": "{ _skipToast: true } as any",
+      "config": "{ _skipToast: true, _skip429Handler: true }",
       "returns": "Promise<Batch | null>"
     },
     {
       "id": "directUploads.prepareDirectUploads#2",
       "file": "src/api/directUploads.ts",
-      "line": 124,
+      "line": 232,
       "client": "gateway_or_instance",
       "method": "POST",
       "routes": [
@@ -4518,7 +4551,7 @@
         "api: AxiosInstance = axios",
         "kind: 'message' | 'forum' = 'message'"
       ],
-      "body": "{\n            ...metadata[index],\n            size: file.size,\n            content_type: file.type || 'application/octet-stream',\n          }",
+      "body": "{\n            ...metadata[index],\n            size: file.size,\n            content_type: file.type || 'application/octet-stream',\n            proxy: mode === 'proxy',\n          }",
       "body_template": {
         "kind": "object",
         "entries": [
@@ -4544,13 +4577,13 @@
           }
         ]
       },
-      "config": "{ _skipToast: true } as any",
+      "config": "{ _skipToast: true, _skip429Handler: true }",
       "returns": "Promise<Batch | null>"
     },
     {
       "id": "directUploads.prepareDirectUploads.worker#1",
       "file": "src/api/directUploads.ts",
-      "line": 170,
+      "line": 272,
       "client": "gateway_or_instance",
       "method": "GET",
       "routes": [
@@ -4569,13 +4602,13 @@
         "api: AxiosInstance = axios",
         "kind: 'message' | 'forum' = 'message'"
       ],
-      "config": "{ _skipToast: true } as any",
+      "config": "{ _skipToast: true, _skip429Handler: true }",
       "returns": "Promise<Batch | null>"
     },
     {
       "id": "directUploads.prepareDirectUploads#3",
       "file": "src/api/directUploads.ts",
-      "line": 189,
+      "line": 295,
       "client": "gateway_or_instance",
       "method": "POST",
       "routes": [
@@ -4600,13 +4633,13 @@
         "kind": "literal",
         "value": {}
       },
-      "config": "{ _skipToast: true } as any",
+      "config": "{ _skipToast: true, _skip429Handler: true }",
       "returns": "Promise<Batch | null>"
     },
     {
       "id": "directUploads.cancelDirectUpload#1",
       "file": "src/api/directUploads.ts",
-      "line": 212,
+      "line": 337,
       "client": "gateway_or_instance",
       "method": "DELETE",
       "routes": [
@@ -4622,7 +4655,7 @@
         "file: File",
         "api: AxiosInstance = axios"
       ],
-      "config": "{ _skipToast: true } as any",
+      "config": "{ _skipToast: true, _skip429Handler: true }",
       "returns": "void"
     },
     {
@@ -17017,6 +17050,34 @@
       ],
       "url": "`/api/v1/federation/instances/${deleteTarget.id}`",
       "parameters": []
+    },
+    {
+      "id": "src/services/dm/notifications.ts.updateDMNotifications#1",
+      "file": "src/services/dm/notifications.ts",
+      "line": 33,
+      "client": "gateway",
+      "method": "PATCH",
+      "routes": [
+        [
+          "/api/v1/users/@me/channels/",
+          {
+            "field": "channelId"
+          },
+          "/notification-settings"
+        ]
+      ],
+      "url": "`/api/v1/users/@me/channels/${channelId}/notification-settings`",
+      "parameters": [
+        "channelId: string",
+        "patch: DMNotificationPatch"
+      ],
+      "body": "patch",
+      "body_template": {
+        "kind": "binding",
+        "field": "patch"
+      },
+      "returns": "Promise<void>",
+      "request_source": "axios.patch(`/api/v1/users/@me/channels/${channelId}/notification-settings`, patch)"
     },
     {
       "id": "src/services/dm/pins.ts.toggleDMPin#1",

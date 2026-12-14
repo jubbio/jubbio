@@ -131,9 +131,11 @@ impl HomeView {
                 );
         }
         // the kit's Select: its list opens right under the field
+        let filter_bounds = std::rc::Rc::new(std::cell::Cell::new(None));
         let filter = (!bookmarks).then(|| {
             let view = cx.entity();
             div()
+                .debug_selector(|| "inbox-filter".into())
                 .w_full()
                 .px(px(16.0))
                 .pt(px(8.0))
@@ -142,6 +144,7 @@ impl HomeView {
                 .border_color(Theme::border_default())
                 .child(
                     crate::ui::Select::new("inbox-filter", Some(SharedString::from(self.inbox.filter)))
+                        .popup_bounds(filter_bounds.clone())
                         .full_width()
                         .height(48.0)
                         .option("all", crate::i18n::tr("inbox.all"))
@@ -298,6 +301,9 @@ impl HomeView {
                 .width(px(width))
                 .bare()
                 .on_dismiss(move |window, cx| {
+                    if filter_bounds.get().is_some_and(|bounds| bounds.contains(&window.mouse_position())) {
+                        return;
+                    }
                     let on_trigger = crate::ui::anchor::bounds("inbox-button")
                         .is_some_and(|bounds| bounds.contains(&window.mouse_position()));
                     view.update(cx, |this, cx| {
@@ -310,6 +316,7 @@ impl HomeView {
                 })
                 .child(
                     div()
+                        .debug_selector(|| "inbox-panel".into())
                         .w_full()
                         .rounded(px(12.0))
                         .border_1()

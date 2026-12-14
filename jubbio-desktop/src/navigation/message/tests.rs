@@ -271,6 +271,43 @@ fn desktop_notifications_render_the_chat_message_preview(cx: &mut TestAppContext
 }
 
 #[gpui::test]
+fn dm_muting_keeps_unreads_and_call_state_without_alerts(cx: &mut TestAppContext) {
+    let server = MockServer::new();
+    let (view, cx) = dm_sidebar_fixture(cx, &server);
+    view.update(cx, |view, cx| {
+        view.set_toasts_active(true, cx);
+        let me = view.data().unwrap().me.id;
+        let update = |owner: i64, version: i64, muted: bool| crate::gateway::parse_event(
+            "dm_notification_settings_updated", json!({
+                "user_id": owner.to_string(), "channel_id": "42",
+                "notification_settings": {"notification_level": 1, "muted": muted, "mute_until": 0,
+                    "calls_muted": false, "updated_at": version}
+            }));
+        view.apply(vec![update(me, 20, true), update(me, 10, false), update(me + 1, 30, false)], cx);
+        assert!(view.dm_notification_settings("42").muted);
+        view.apply(vec![
+            crate::gateway::parse_event("message_created", json!({
+                "channel_id":"42", "message_id":"903", "content":"hello", "user_id":"9"
+            })),
+            crate::gateway::parse_event("notification:mention", json!({
+                "type":"dm", "channel_id":"42", "message_id":"903", "has_mention":true,
+                "author":{"id":"9", "username":"friend"}, "message":{"id":"903", "content":"hello"}
+            })),
+            crate::gateway::parse_event("call_incoming", json!({
+                "channel_id":"42", "call_id":"8", "initiator_id":"9", "call_type":"dm"
+            })),
+        ], cx);
+        assert_eq!(view.unread.channel("42").unread, 1);
+        assert!(view.call.incoming.is_none());
+        assert!(view.data().unwrap().dms[0].active_call.is_some());
+        view.apply(vec![update(me, 21, false)], cx);
+        assert!(!view.dm_notification_settings("42").muted);
+        assert_eq!(view.dm_notification_settings("42").notification_level, 1);
+    });
+    cx.update(|_, cx| assert!(!cx.windows().into_iter().any(|w| w.downcast::<jubbio_ui::DesktopNotificationPopup>().is_some())));
+}
+
+#[gpui::test]
 fn message_notifications_are_suppressed_only_for_the_visible_focused_dm(cx: &mut TestAppContext) {
     let server = MockServer::new();
     let (view, cx) = dm_sidebar_fixture(cx, &server);
@@ -663,6 +700,36 @@ fn losing_guild_membership_preserves_another_open_guild_and_clears_the_active_on
 }
 
 #[gpui::test]
+fn inbox_filter_accepts_clicks_below_the_panel(cx: &mut TestAppContext) {
+    let server = MockServer::new();
+    let (view, cx) = fixture(cx, &server);
+    // The popover anchors to the inbox button painted in the preceding frame.
+    cx.update(|window, cx| window.draw(cx).clear());
+    view.update(cx, |view, cx| {
+        view.inbox.open = true;
+        view.inbox.filter = "mention";
+        cx.notify();
+    });
+    cx.update(|window, cx| window.draw(cx).clear());
+    let filter = cx.debug_bounds("inbox-filter").unwrap();
+    cx.simulate_click(filter.center(), Modifiers::none());
+    cx.update(|window, cx| window.draw(cx).clear());
+    let panel = cx.debug_bounds("inbox-panel").unwrap();
+    let list = cx.debug_bounds("select-content").unwrap();
+    let last = gpui::point(list.center().x, list.bottom() - px(16.0));
+    assert!(!panel.contains(&last));
+    cx.simulate_click(last, Modifiers::none());
+    view.update(cx, |view, _| {
+        assert!(view.inbox.open);
+        assert_eq!(view.inbox.filter, "app");
+    });
+    cx.update(|window, cx| window.draw(cx).clear());
+    // The same point must now dismiss the inbox since the list has closed.
+    cx.simulate_click(last, Modifiers::none());
+    view.update(cx, |view, _| assert!(!view.inbox.open));
+}
+
+#[gpui::test]
 fn inbox_jumps_across_guilds_and_loads_the_old_message(cx: &mut TestAppContext) {
     let server = MockServer::new();
     let (view, cx) = fixture(cx, &server);
@@ -678,7 +745,7 @@ fn inbox_jumps_across_guilds_and_loads_the_old_message(cx: &mut TestAppContext) 
         assert!(!view.inbox.open);
     });
     settle(&view, cx, Some("qa-other"), "qa-chat");
-    assert!(server.saw("/api/v1/guilds/qa-other/channels/qa-chat/messages?limit=50&around=900"));
+    assert!(server.saw("/api/v1/guilds/qa-other/channels/qa-chat/messages?limit=30&around=900"));
 }
 
 #[gpui::test]
@@ -687,7 +754,7 @@ fn inbox_jumps_to_a_dm_from_a_guild(cx: &mut TestAppContext) {
     let (view, cx) = fixture(cx, &server);
     view.update(cx, |view, cx| view.inbox_jump(inbox_item(None, "100"), cx));
     settle(&view, cx, None, "100");
-    assert!(server.saw("/api/v1/dm/100/messages?limit=50&around=900"));
+    assert!(server.saw("/api/v1/dm/100/messages?limit=30&around=900"));
 }
 
 #[gpui::test]
@@ -702,7 +769,7 @@ fn unavailable_destination_does_not_jump_in_the_previous_channel(cx: &mut TestAp
         assert_eq!(view.open_scope(), Some((Some("qa-guild".into()), "qa-lobby".into())));
         assert!(view.server.as_ref().unwrap().pagination.jump.is_none());
     });
-    assert!(!server.saw("/api/v1/guilds/qa-guild/channels/qa-lobby/messages?limit=50&around=900"));
+    assert!(!server.saw("/api/v1/guilds/qa-guild/channels/qa-lobby/messages?limit=30&around=900"));
 }
 
 #[gpui::test]
@@ -716,7 +783,7 @@ fn moderation_history_opens_the_target_even_when_no_channel_is_open(cx: &mut Tes
         assert!(view.message_ui.moderation.is_none());
     });
     settle(&view, cx, Some("qa-guild"), "qa-chat");
-    assert!(server.saw("/api/v1/guilds/qa-guild/channels/qa-chat/messages?limit=50&around=900"));
+    assert!(server.saw("/api/v1/guilds/qa-guild/channels/qa-chat/messages?limit=30&around=900"));
 }
 
 #[gpui::test]
@@ -730,7 +797,7 @@ fn pinned_message_jump_loads_history_outside_the_visible_page(cx: &mut TestAppCo
         assert!(!view.message_pins.open);
     });
     settle(&view, cx, Some("qa-guild"), "qa-lobby");
-    assert!(server.saw("/api/v1/guilds/qa-guild/channels/qa-lobby/messages?limit=50&around=900"));
+    assert!(server.saw("/api/v1/guilds/qa-guild/channels/qa-lobby/messages?limit=30&around=900"));
 }
 
 #[gpui::test]
@@ -966,8 +1033,8 @@ fn inbox_resolves_an_unloaded_forum_topic_before_jumping_to_its_message(cx: &mut
         assert_eq!(forum.post.as_ref().unwrap().id, "qa-post");
     });
     assert!(server.saw("/api/v1/channels/qa-guild/qa-forum/forum/read-states?before=800"));
-    assert!(server.saw("/api/v1/guilds/qa-guild/channels/qa-thread/messages?limit=50&around=900"));
-    assert!(!server.saw("/api/v1/guilds/qa-guild/channels/qa-forum/messages?limit=50&around=900"));
+    assert!(server.saw("/api/v1/guilds/qa-guild/channels/qa-thread/messages?limit=30&around=900"));
+    assert!(!server.saw("/api/v1/guilds/qa-guild/channels/qa-forum/messages?limit=30&around=900"));
 }
 
 #[gpui::test]

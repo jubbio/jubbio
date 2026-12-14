@@ -40,7 +40,7 @@ class VoiceActivityGate extends AudioWorkletProcessor {
     if (!this.enabled || db >= this.threshold - (this.hold > 0 ? 3 : 0)) this.hold = sampleRate * 0.2;
     else this.hold = Math.max(0, this.hold - input[0].length);
     const target = !this.enabled || this.hold > 0 ? 1 : 0;
-    const smoothing = Math.exp(-1 / (sampleRate * (target ? 0.005 : 0.04)));
+    const smoothing = Math.exp(-1 / (sampleRate * (target ? 0.0015 : 0.04)));
     for (let i = 0; i < output[0].length; i++) {
       this.gain = target + (this.gain - target) * smoothing;
       for (let ch = 0; ch < output.length; ch++) output[ch][i] = (input[ch] ?? input[0])[i] * this.gain;

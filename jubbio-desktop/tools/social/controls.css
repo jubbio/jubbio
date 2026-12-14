@@ -1,0 +1,46 @@
+/* GPUI registers Inter with its own text system. The WebView needs the
+   same files in its document, including on machines without Inter installed. */
+@font-face {
+  font-family: Inter;
+  src: url('../../assets/fonts/inter/Inter-Variable.ttf') format('truetype');
+  font-weight: 100 900;
+  font-display: swap;
+}
+@font-face {
+  font-family: Inter;
+  src: url('../../assets/fonts/inter/Inter-Variable-Italic.ttf') format('truetype');
+  font-style: italic;
+  font-weight: 100 900;
+  font-display: swap;
+}
+:root {
+  --room-canvas-font: var(--font-sans);
+  font-variant-numeric: tabular-nums;
+}
+
+/* The native call controls are centered, 54px high and 24px from the
+   bottom. Reserve up to 184px either side of center (including Watch).
+   Query the scene, not the window: navigation and chat can consume space. */
+#root .rh-dock { bottom: 29px; }
+#root .rh-dock .rh-emotes .rh-key { display: inline-flex; }
+
+@container room (max-width: 1100px) {
+  #root .rh-dock { gap: 6px; }
+  #root .rh-dock .rh-hotkey { width: 56px; padding: 0; gap: 5px; }
+  #root .rh-dock .rh-key { min-width: 19px; padding-inline: 3px; }
+}
+
+@container room (max-width: 925px) {
+  #root .rh-dock .rh-hotkey { width: 44px; }
+  #root .rh-dock .rh-key { display: none; }
+}
+
+@container room (max-width: 840px) {
+  #root .rh-dock { bottom: 90px; }
+  #root .rh-notice { bottom: 146px; }
+}
+
+@container room (max-width: 560px) {
+  #root .rh-dock { inset-inline: 0; width: max-content; margin-inline: auto; }
+  #root .rh-dock .rh-hotkey { width: 40px; }
+}

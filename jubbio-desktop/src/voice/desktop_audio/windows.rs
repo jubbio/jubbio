@@ -1,22 +1,22 @@
-//! Windows: the process-loopback capture that leaves this app's own process tree out (Windows 10 2004 and later).
+//! Windows process loopback for both displays and windows. Leave the voice application out of the mix.
 use super::{CHANNELS, CHUNK, SAMPLE_RATE};
-use std::ffi::c_void;
+use std::os::windows::io::{FromRawHandle, OwnedHandle};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use windows::core::{implement, Interface, Result as WinResult, HRESULT};
-use windows::Win32::Foundation::{CloseHandle, HANDLE, WAIT_OBJECT_0};
+use windows::Win32::Foundation::{HANDLE, WAIT_OBJECT_0, WAIT_TIMEOUT};
 use windows::Win32::Media::Audio::{
     ActivateAudioInterfaceAsync, IActivateAudioInterfaceAsyncOperation, IActivateAudioInterfaceCompletionHandler,
-    IActivateAudioInterfaceCompletionHandler_Impl, IAudioCaptureClient, IAudioClient, AUDCLNT_BUFFERFLAGS_SILENT,
-    AUDCLNT_SHAREMODE_SHARED, AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM, AUDCLNT_STREAMFLAGS_EVENTCALLBACK, AUDCLNT_STREAMFLAGS_LOOPBACK,
+    IActivateAudioInterfaceCompletionHandler_Impl, IAudioCaptureClient, IAudioClient,
+    AUDCLNT_BUFFERFLAGS_DATA_DISCONTINUITY, AUDCLNT_BUFFERFLAGS_SILENT, AUDCLNT_SHAREMODE_SHARED,
+    AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM, AUDCLNT_STREAMFLAGS_EVENTCALLBACK, AUDCLNT_STREAMFLAGS_LOOPBACK,
     AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY, AUDIOCLIENT_ACTIVATION_PARAMS, AUDIOCLIENT_ACTIVATION_PARAMS_0,
-    AUDIOCLIENT_ACTIVATION_TYPE_PROCESS_LOOPBACK, AUDIOCLIENT_PROCESS_LOOPBACK_PARAMS, PROCESS_LOOPBACK_MODE_EXCLUDE_TARGET_PROCESS_TREE,
-    VIRTUAL_AUDIO_DEVICE_PROCESS_LOOPBACK, WAVEFORMATEX,
+    AUDIOCLIENT_ACTIVATION_TYPE_PROCESS_LOOPBACK, AUDIOCLIENT_PROCESS_LOOPBACK_PARAMS,
+    PROCESS_LOOPBACK_MODE_EXCLUDE_TARGET_PROCESS_TREE, VIRTUAL_AUDIO_DEVICE_PROCESS_LOOPBACK, WAVEFORMATEX,
 };
-use windows::Win32::System::Com::{CoInitializeEx, IAgileObject, COINIT_MULTITHREADED};
-use windows::Win32::System::Threading::{CreateEventW, GetCurrentProcessId, WaitForSingleObject};
-
+use windows::Win32::System::Com::{CoInitializeEx, CoUninitialize, IAgileObject, COINIT_MULTITHREADED};
+use windows::Win32::System::Threading::{CreateEventW, WaitForSingleObject};
 
 /// The part of a `PROPVARIANT` the activation needs: a blob with the loopback parameters (`VT_BLOB`).
 #[repr(C)]
@@ -38,7 +38,9 @@ impl IActivateAudioInterfaceCompletionHandler_Impl for Completion {
             let mut unknown: Option<windows::core::IUnknown> = None;
             unsafe { operation.GetActivateResult(&mut hr, &mut unknown)? };
             hr.ok()?;
-            unknown.ok_or_else(|| windows::core::Error::from(HRESULT(-2147467261)))?.cast::<IAudioClient>()
+            unknown
+                .ok_or_else(|| windows::core::Error::from(HRESULT(-2147467261)))?
+                .cast::<IAudioClient>()
         })();
         let _ = self.0.send(result);
         Ok(())
@@ -62,24 +64,56 @@ impl Drop for DesktopAudio {
     }
 }
 
+fn desktop_mix(voice_pid: u32) -> AUDIOCLIENT_PROCESS_LOOPBACK_PARAMS {
+    AUDIOCLIENT_PROCESS_LOOPBACK_PARAMS {
+        TargetProcessId: voice_pid,
+        ProcessLoopbackMode: PROCESS_LOOPBACK_MODE_EXCLUDE_TARGET_PROCESS_TREE,
+    }
+}
+
 impl DesktopAudio {
-    /// Starts the capture; `None` when this Windows has no process loopback (before Windows 10 2004) or it fails.
     pub fn start(chunks: super::Chunks) -> Option<Self> {
+        Self::excluding(chunks, std::process::id())
+    }
+
+    pub(crate) fn excluding(chunks: super::Chunks, voice_pid: u32) -> Option<Self> {
+        if voice_pid == 0 {
+            return None;
+        }
         let stop = Arc::new(AtomicBool::new(false));
         let (ready_tx, ready_rx) = std::sync::mpsc::channel::<bool>();
         let thread_stop = stop.clone();
         let thread = std::thread::Builder::new()
             .name("jubbio-desktop-audio".into())
             .spawn(move || {
-                let outcome = unsafe { capture(&thread_stop, &chunks, &ready_tx) };
-                if let Err(error) = outcome {
-                    eprintln!("voice: desktop audio capture failed: {error}");
-                    let _ = ready_tx.send(false);
+                // A device change can invalidate the loopback client. Reopen
+                // on the same worker and keep the existing LiveKit publication.
+                let mut ready = Some(ready_tx);
+                for attempt in 0..3 {
+                    if thread_stop.load(Ordering::Acquire) {
+                        break;
+                    }
+                    match unsafe { capture(&thread_stop, &chunks, &mut ready, voice_pid) } {
+                        Ok(()) => break,
+                        Err(error) => {
+                            eprintln!("voice: desktop audio capture failed: {error}");
+                            if let Some(tx) = ready.take() {
+                                let _ = tx.send(false);
+                                break;
+                            }
+                            if attempt < 2 {
+                                std::thread::sleep(Duration::from_millis(100));
+                            }
+                        }
+                    }
                 }
             })
             .ok()?;
         match ready_rx.recv_timeout(Duration::from_secs(4)) {
-            Ok(true) => Some(Self { stop, thread: Some(thread) }),
+            Ok(true) => Some(Self {
+                stop,
+                thread: Some(thread),
+            }),
             _ => {
                 stop.store(true, Ordering::Release);
                 let _ = thread.join();
@@ -89,21 +123,75 @@ impl DesktopAudio {
     }
 }
 
+// Collect a WASAPI wake-up before publishing. After a scheduler stall, keep
+// only the newest complete 10 ms blocks, with their relative sample times.
+const BLOCK: usize = CHUNK * CHANNELS as usize;
+
+#[derive(Default)]
+struct Packets {
+    pcm: Vec<i16>,
+}
+
+impl Packets {
+    fn append(&mut self, data: Option<&[i16]>, count: usize, discontinuity: bool) {
+        if discontinuity {
+            self.pcm.clear();
+        }
+        let excess = (self.pcm.len() + count) / BLOCK;
+        let skip = excess.saturating_sub(super::CHUNK_LIMIT) * BLOCK;
+        let old = skip.min(self.pcm.len());
+        self.pcm.drain(..old);
+        let offset = skip - old;
+        if let Some(data) = data {
+            self.pcm.extend_from_slice(&data[offset..]);
+        } else {
+            self.pcm.resize(self.pcm.len() + count - offset, 0);
+        }
+    }
+
+    fn flush(&mut self, chunks: &super::Chunks, now: Instant) -> Result<(), ()> {
+        let complete = self.pcm.len() / BLOCK * BLOCK;
+        for (i, block) in self.pcm[..complete].chunks_exact(BLOCK).enumerate() {
+            let behind = self.pcm.len() - (i + 1) * BLOCK;
+            let age = Duration::from_secs_f64(behind as f64 / f64::from(SAMPLE_RATE * CHANNELS));
+            chunks.send_at(now - age, block.to_vec())?;
+        }
+        self.pcm.drain(..complete);
+        Ok(())
+    }
+}
+
+struct ComApartment;
+impl Drop for ComApartment {
+    fn drop(&mut self) {
+        unsafe {
+            CoUninitialize();
+        }
+    }
+}
+
+struct Running<'a>(&'a IAudioClient);
+impl Drop for Running<'_> {
+    fn drop(&mut self) {
+        let _ = unsafe { self.0.Stop() };
+    }
+}
+
 unsafe fn capture(
     stop: &AtomicBool,
     chunks: &super::Chunks,
-    ready: &std::sync::mpsc::Sender<bool>,
+    ready: &mut Option<std::sync::mpsc::Sender<bool>>,
+    voice_pid: u32,
 ) -> WinResult<()> {
-    let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+    CoInitializeEx(None, COINIT_MULTITHREADED).ok()?;
+    let _com = ComApartment;
+    let event: HANDLE = CreateEventW(None, false, false, None)?;
+    let _event = OwnedHandle::from_raw_handle(event.0 as _);
 
-    // everything except this process tree
     let mut params = AUDIOCLIENT_ACTIVATION_PARAMS {
         ActivationType: AUDIOCLIENT_ACTIVATION_TYPE_PROCESS_LOOPBACK,
         Anonymous: AUDIOCLIENT_ACTIVATION_PARAMS_0 {
-            ProcessLoopbackParams: AUDIOCLIENT_PROCESS_LOOPBACK_PARAMS {
-                TargetProcessId: GetCurrentProcessId(),
-                ProcessLoopbackMode: PROCESS_LOOPBACK_MODE_EXCLUDE_TARGET_PROCESS_TREE,
-            },
+            ProcessLoopbackParams: desktop_mix(voice_pid),
         },
     };
     let variant = BlobVariant {
@@ -120,9 +208,17 @@ unsafe fn capture(
         Some(&variant as *const BlobVariant as *const windows::core::PROPVARIANT),
         &handler,
     )?;
-    let client = rx
-        .recv_timeout(Duration::from_secs(3))
-        .map_err(|_| windows::core::Error::from(HRESULT(-2147483638)))??;
+    let deadline = Instant::now() + Duration::from_secs(3);
+    let client = loop {
+        if stop.load(Ordering::Acquire) {
+            return Ok(());
+        }
+        match rx.recv_timeout(Duration::from_millis(50)) {
+            Ok(client) => break client?,
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) if Instant::now() < deadline => continue,
+            Err(_) => return Err(windows::core::Error::from(HRESULT(-2147483638))),
+        }
+    };
 
     let format = WAVEFORMATEX {
         wFormatTag: 1, // WAVE_FORMAT_PCM
@@ -135,24 +231,37 @@ unsafe fn capture(
     };
     client.Initialize(
         AUDCLNT_SHAREMODE_SHARED,
-        AUDCLNT_STREAMFLAGS_LOOPBACK | AUDCLNT_STREAMFLAGS_EVENTCALLBACK | AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM | AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY,
+        AUDCLNT_STREAMFLAGS_LOOPBACK
+            | AUDCLNT_STREAMFLAGS_EVENTCALLBACK
+            | AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM
+            | AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY,
         2_000_000,
         0,
         &format,
         None,
     )?;
-    let event: HANDLE = CreateEventW(None, false, false, None)?;
     client.SetEventHandle(event)?;
     let reader: IAudioCaptureClient = client.GetService()?;
     client.Start()?;
-    let _ = ready.send(true);
+    let _running = Running(&client);
+    if let Some(tx) = ready.take() {
+        let _ = tx.send(true);
+    }
 
-    let mut pending: Vec<i16> = Vec::with_capacity(CHUNK * CHANNELS as usize * 4);
+    let mut pending = Packets::default();
     while !stop.load(Ordering::Acquire) {
-        if WaitForSingleObject(event, 100) != WAIT_OBJECT_0 {
-            continue;
+        match WaitForSingleObject(event, 50) {
+            WAIT_OBJECT_0 => {}
+            WAIT_TIMEOUT => {
+                // Detect a device invalidation even when it stopped signalling.
+                if reader.GetNextPacketSize()? == 0 {
+                    pending.pcm.clear();
+                    continue;
+                }
+            }
+            _ => return Err(windows::core::Error::from_win32()),
         }
-        loop {
+        while !stop.load(Ordering::Acquire) {
             let available = reader.GetNextPacketSize()?;
             if available == 0 {
                 break;
@@ -161,31 +270,65 @@ unsafe fn capture(
             let (mut frames, mut flags) = (0u32, 0u32);
             reader.GetBuffer(&mut data, &mut frames, &mut flags, None, None)?;
             let samples = frames as usize * CHANNELS as usize;
-            if flags & (AUDCLNT_BUFFERFLAGS_SILENT.0 as u32) != 0 || data.is_null() {
-                pending.extend(std::iter::repeat(0i16).take(samples));
+            let pcm = if flags & (AUDCLNT_BUFFERFLAGS_SILENT.0 as u32) != 0 || data.is_null() {
+                None
             } else {
-                pending.extend_from_slice(std::slice::from_raw_parts(data as *const i16, samples));
-            }
+                Some(std::slice::from_raw_parts(data as *const i16, samples))
+            };
+            pending.append(
+                pcm,
+                samples,
+                flags & AUDCLNT_BUFFERFLAGS_DATA_DISCONTINUITY.0 as u32 != 0,
+            );
             reader.ReleaseBuffer(frames)?;
-            while pending.len() >= CHUNK * CHANNELS as usize {
-                let rest = pending.split_off(CHUNK * CHANNELS as usize);
-                let chunk = std::mem::replace(&mut pending, rest);
-                if chunks.send(chunk).is_err() {
-                    let _ = client.Stop();
-                    let _ = CloseHandle(event);
-                    return Ok(());
-                }
-            }
+        }
+        if pending.flush(chunks, Instant::now()).is_err() {
+            break;
         }
     }
-    let _ = client.Stop();
-    let _ = CloseHandle(event);
-    let _: *mut c_void = std::ptr::null_mut();
     Ok(())
 }
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+
+    #[test]
+    fn desktop_mix_excludes_the_voice_parent_even_in_a_worker() {
+        let parent = std::process::id().saturating_add(10);
+        let mix = desktop_mix(parent);
+        assert_eq!(mix.TargetProcessId, parent);
+        assert_eq!(
+            mix.ProcessLoopbackMode,
+            PROCESS_LOOPBACK_MODE_EXCLUDE_TARGET_PROCESS_TREE
+        );
+    }
+
+    #[test]
+    fn burst_keeps_fresh_blocks_and_partial_tail_with_correct_timing() {
+        let (chunks, received) = super::super::channel();
+        let mut buffer = Packets::default();
+        let data: Vec<i16> = (0..10).flat_map(|i| std::iter::repeat(i).take(BLOCK)).collect();
+        buffer.append(Some(&data[..BLOCK / 2]), BLOCK / 2, false);
+        buffer.append(Some(&data[BLOCK / 2..]), data.len() - BLOCK / 2, false);
+        buffer.append(None, BLOCK / 2, false);
+        let now = Instant::now();
+        buffer.flush(&chunks, now).unwrap();
+        for i in 6..10 {
+            let (t, body) = received.try_recv().unwrap();
+            assert_eq!(body, vec![i as i16; BLOCK]);
+            assert_eq!(now.duration_since(t), Duration::from_millis(5 + (9 - i) * 10));
+        }
+        assert_eq!(buffer.pcm, vec![0; BLOCK / 2]);
+        buffer.append(Some(&[3; BLOCK]), BLOCK, true);
+        buffer.flush(&chunks, now).unwrap();
+        assert_eq!(received.try_recv().unwrap().1, vec![3; BLOCK]);
+        assert!(buffer.pcm.is_empty());
+        drop(received);
+        buffer.append(None, BLOCK, false);
+        assert!(buffer.flush(&chunks, now).is_err());
+    }
+
     /// Run by hand: starts the process-loopback capture for two seconds and reports what arrived.
     #[test]
     #[ignore]

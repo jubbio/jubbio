@@ -473,8 +473,8 @@ impl HomeView {
     pub(crate) fn voice_quality_modal(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let screen = self.voice.quality?;
         let (max_height, max_fps, max_kbps) = self.voice_policy_caps(screen);
-        let presets = if screen { QualitySetting::SCREEN } else { QualitySetting::CAMERA };
-        let names = if screen { SCREEN_PRESETS } else { CAMERA_PRESETS };
+        let presets = QualitySetting::presets(screen);
+        let names = if screen { &SCREEN_PRESETS[..] } else { &CAMERA_PRESETS[..] };
         let draft = self.voice.quality_draft;
         let custom = self.voice.quality_custom;
         let selected_preset = self.voice.quality_preset.min(presets.len() - 1);
@@ -496,7 +496,7 @@ impl HomeView {
             (format!("{height}p"), fps, kbps, max_kbps.max(3000))
         };
 
-        let mut rows = div().flex().flex_col().gap(px(2.0)).rounded(px(12.0)).bg(alpha(Theme::surface_base(), 0.8)).p(px(4.0));
+        let mut rows = div().flex().flex_col().flex_none().gap(px(2.0)).rounded(px(12.0)).bg(alpha(Theme::surface_base(), 0.8)).p(px(4.0));
         for (index, preset) in presets.iter().copied().enumerate() {
             let locked = i64::from(preset.height) > max_height || i64::from(preset.fps) > max_fps;
             rows = rows.child(
@@ -533,8 +533,12 @@ impl HomeView {
         );
 
         let mut body = div()
+            .id("voice-quality-options")
+            .max_h(px((self.voice.panel.viewport.1 - 200.).clamp(260., 570.)))
+            .overflow_y_scroll()
             .flex()
             .flex_col()
+            .min_h_0()
             .gap(px(16.0))
             .px(px(20.0))
             .pb(px(20.0))
@@ -546,7 +550,7 @@ impl HomeView {
             );
         } else {
             let (height_labels, height_values): (&[&'static str], &[i64]) = if screen {
-                (&["480p", "720p", "1080p", "1440p", "4K"], &[480, 720, 1080, 1440, 2160])
+                (&["480p", "720p", "1080p", "2K", "4K"], &[480, 720, 1080, 1440, 2160])
             } else {
                 (&["360p", "480p", "720p", "1080p"], &[360, 480, 720, 1080])
             };
@@ -654,7 +658,7 @@ impl HomeView {
             }
             row
         };
-        let muted = alpha(tw::white(), 0.5);
+        let muted = Theme::text_tertiary();
         let fmt_kbps = |kbps: f32| if kbps >= 1000.0 { format!("{:.1} Mbps", kbps / 1000.0) } else { format!("{} kbps", kbps.round() as i64) };
         let dash = || "—".to_owned();
 
@@ -687,10 +691,11 @@ impl HomeView {
                 .flex_1()
                 .min_w_0()
                 .rounded(px(12.0))
-                .bg(alpha(tw::white(), 0.05))
+                .border_1().border_color(alpha(line, 0.16))
+                .bg(alpha(line, 0.055))
                 .p(px(10.0))
                 .child(div().text_size(px(11.0)).line_height(px(16.0)).font(crate::theme::inter(gpui::FontWeight::MEDIUM)).text_color(muted).child(SharedString::from(key)))
-                .child(div().text_size(px(14.0)).line_height(px(20.0)).font(crate::theme::tabular(crate::theme::inter(gpui::FontWeight::BOLD))).text_color(tw::white()).child(SharedString::from(value)))
+                .child(div().text_size(px(14.0)).line_height(px(20.0)).font(crate::theme::tabular(crate::theme::inter(gpui::FontWeight::BOLD))).text_color(Theme::text_primary()).child(SharedString::from(value)))
                 .child(spark(data, line))
         };
         let row = |key: String, value: String| {
@@ -702,7 +707,7 @@ impl HomeView {
                 .text_size(px(12.0))
                 .line_height(px(16.0))
                 .child(div().text_color(muted).child(SharedString::from(key)))
-                .child(div().min_w_0().truncate().font(crate::theme::tabular(crate::theme::inter(gpui::FontWeight::SEMIBOLD))).text_color(tw::white()).child(SharedString::from(value)))
+                .child(div().min_w_0().truncate().font(crate::theme::tabular(crate::theme::inter(gpui::FontWeight::SEMIBOLD))).text_color(Theme::text_primary()).child(SharedString::from(value)))
         };
         let heading = |text: String, color: gpui::Rgba| {
             div().text_size(px(11.0)).line_height(px(16.0)).font(crate::theme::inter(gpui::FontWeight::SEMIBOLD)).text_color(color).child(SharedString::from(text.to_uppercase()))
@@ -713,15 +718,15 @@ impl HomeView {
             .items_center()
             .justify_between()
             .child(
-                div()
-                    .child(heading(crate::i18n::tr("voice.stats.connection").to_owned(), alpha(tw::white(), 0.45)))
+                div().flex().items_center().gap(px(10.0))
+                    .child(div().text_size(px(15.0)).font(crate::theme::inter(gpui::FontWeight::SEMIBOLD)).child(tr("voice.stats.connection")))
                     .child(
                         div()
                             .flex()
                             .items_center()
-                            .gap(px(8.0))
-                            .text_size(px(16.0))
-                            .line_height(px(24.0))
+                            .gap(px(6.0)).px(px(9.0)).py(px(3.0)).rounded_full().bg(alpha(color, 0.11))
+                            .text_size(px(12.0))
+                            .line_height(px(18.0))
                             .font(crate::theme::inter(gpui::FontWeight::BOLD))
                             .text_color(color)
                             .child(bars_row(color))
@@ -737,8 +742,8 @@ impl HomeView {
                     .justify_center()
                     .rounded_full()
                     .cursor_pointer()
-                    .hover(|style| style.bg(alpha(tw::white(), 0.1)))
-                    .child(crate::ui::icon("icons/lucide-x.svg", 20.0, alpha(tw::white(), 0.6)))
+                    .hover(|style| style.bg(Theme::border_subtle()))
+                    .child(crate::ui::icon("icons/lucide-x.svg", 20.0, Theme::text_secondary()))
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.voice.stats_open = false;
                         cx.notify();
@@ -758,13 +763,13 @@ impl HomeView {
                         "RTT".into(),
                         stats.rtt_ms.map(|rtt| format!("{rtt} ms")).unwrap_or_else(dash),
                         history.rtt.clone(),
-                        gpui::rgb(0x60a5fa),
+                        Theme::accent_primary(),
                     ))
                     .child(card(
                         crate::i18n::tr("voice.stats.packetLoss").to_owned(),
                         format!("{worst_loss:.1}%"),
                         history.loss.clone(),
-                        gpui::rgb(0xf87171),
+                        if worst_loss > 2.0 { Theme::status_warning() } else { tw::green_400() },
                     )),
             )
             .child(
@@ -781,20 +786,18 @@ impl HomeView {
                         crate::i18n::tr("voice.stats.upload").to_owned(),
                         fmt_kbps(stats.outbound_kbps),
                         history.up.clone(),
-                        gpui::rgb(0xfacc15),
+                        Theme::accent_primary(),
                     )),
             );
 
         let rows = div()
             .flex()
             .flex_col()
-            .gap(px(6.0))
+            .gap(px(8.0)).p(px(12.0)).rounded(px(12.0)).bg(Theme::surface_inset())
             .child(row(tr("voice.stats.microphoneBitrate").to_string(), stats.mic_kbps.map(|kbps| format!("{kbps:.1} kbps")).unwrap_or_else(dash)))
-            // the room's audio bitrate cap comes with the web's token metadata, which the native join does not carry
-            .child(row(tr("voice.stats.channelBitrate").to_string(), dash()))
-            .child(
-                div().text_size(px(11.0)).line_height(px(17.0)).text_color(alpha(tw::white(), 0.4)).child(tr("voice.stats.bitrateHint")),
-            )
+            .children(stats.mic_limit_kbps.map(|value| row(tr("voice.stats.channelBitrate").to_string(), format!("{value} kbps"))))
+            .children(stats.desktop_kbps.map(|value| row(tr("voice.streamAudio").to_string(), fmt_kbps(value))))
+            .child(div().w_full().h(px(1.0)).bg(Theme::border_subtle()))
             .child(row(
                 crate::i18n::tr("voice.stats.transport").to_owned(),
                 if stats.transport.is_empty() { dash() } else { stats.transport.clone() },
@@ -813,7 +816,7 @@ impl HomeView {
         if !stats.videos.is_empty() {
             let mut list = div().flex().flex_col().gap(px(8.0));
             for video in &stats.videos {
-                let mut tags = div().flex().flex_wrap().gap_x(px(12.0)).gap_y(px(2.0)).text_size(px(12.0)).line_height(px(16.0)).text_color(alpha(tw::white(), 0.55));
+                let mut tags = div().flex().flex_wrap().gap_x(px(12.0)).gap_y(px(2.0)).text_size(px(12.0)).line_height(px(16.0)).text_color(Theme::text_secondary());
                 tags = tags
                     .child(SharedString::from(video.codec.clone()))
                     .child(SharedString::from(format!("{} {:.1}%", crate::i18n::tr("voice.stats.packetLoss"), video.loss_pct)))
@@ -824,6 +827,18 @@ impl HomeView {
                 if let Some(ms) = video.processing_ms {
                     tags = tags.child(SharedString::from(format!("{} {:.1} ms", if video.inbound { "decode" } else { "encode" }, ms)));
                 }
+                #[cfg(windows)]
+                if let Some(gpu) = video.gpu {
+                    tags = tags.child(SharedString::from(format!(
+                        "{} {} / {}",
+                        crate::i18n::tr("voice.stats.videoTarget"),
+                        fmt_kbps(gpu.target_kbps as f32),
+                        fmt_kbps(gpu.ceiling_kbps as f32),
+                    )));
+                    if gpu.recent_drops > 0 {
+                        tags = tags.child(SharedString::from(format!("drop {} / {:.1}s", gpu.recent_drops, gpu.seconds)));
+                    }
+                }
                 if video.frames_dropped > 0 {
                     tags = tags.child(SharedString::from(format!("drop {}", video.frames_dropped)));
                 }
@@ -832,17 +847,18 @@ impl HomeView {
                 }
                 if let Some(limit) = &video.limitation {
                     tags = tags.child(
-                        div().font(crate::theme::inter(gpui::FontWeight::SEMIBOLD)).text_color(tw::orange_400()).child(SharedString::from(format!("limit: {limit}"))),
+                        div().font(crate::theme::inter(gpui::FontWeight::SEMIBOLD)).text_color(tw::orange_400()).child(SharedString::from(format!("{} · {limit}", tr("voice.stats.diagnosis")))),
                     );
                 }
                 list = list.child(
                     div()
                         .flex()
                         .flex_col()
-                        .gap(px(4.0))
+                        .gap(px(8.0))
                         .rounded(px(12.0))
-                        .bg(alpha(tw::white(), 0.05))
-                        .p(px(10.0))
+                        .border_1().border_color(Theme::border_subtle())
+                        .bg(Theme::surface_inset())
+                        .p(px(12.0))
                         .text_size(px(12.0))
                         .line_height(px(16.0))
                         .child(
@@ -851,7 +867,7 @@ impl HomeView {
                                 .items_center()
                                 .justify_between()
                                 .font(crate::theme::inter(gpui::FontWeight::SEMIBOLD))
-                                .text_color(tw::white())
+                                .text_color(Theme::text_primary())
                                 .child(
                                     div()
                                         .flex()
@@ -864,14 +880,14 @@ impl HomeView {
                                         ))
                                         .child(SharedString::from(format!("{} · {} fps", video.resolution, video.fps))),
                                 )
-                                .child(SharedString::from(fmt_kbps(video.kbps))),
+                                .child(div().px(px(8.0)).py(px(3.0)).rounded_full().bg(Theme::accent_subtle()).text_color(Theme::accent_primary()).child(SharedString::from(fmt_kbps(video.kbps)))),
                         )
                         .child(tags),
                 );
             }
             video_block = Some(
                 div()
-                    .child(div().mb(px(8.0)).child(heading(crate::i18n::tr("voice.stats.videoStreams").to_owned(), alpha(tw::white(), 0.45))))
+                    .child(div().mb(px(8.0)).child(heading(crate::i18n::tr("voice.stats.videoStreams").to_owned(), Theme::text_tertiary())))
                     .child(list),
             );
         }
@@ -891,8 +907,11 @@ impl HomeView {
             if stats.transport.starts_with("TCP") || stats.transport.contains("relay") {
                 hints.push(crate::i18n::tr("voice.stats.hintRelay"));
             }
+            if stats.videos.iter().any(|v| v.limitation.as_deref() == Some("bitrate")) {
+                hints.push(crate::i18n::tr("voice.stats.hintVideoBudget"));
+            }
             if stats.videos.iter().any(|v| v.limitation.as_deref() == Some("bandwidth")) {
-                hints.push(crate::i18n::tr("voice.stats.hintBandwidth"));
+                hints.push(crate::i18n::tr("voice.stats.hintNetworkRate"));
             }
             if stats.videos.iter().any(|v| v.limitation.as_deref() == Some("cpu")) {
                 hints.push(crate::i18n::tr("voice.stats.hintCpu"));
@@ -909,23 +928,23 @@ impl HomeView {
                 .rounded(px(12.0))
                 .border_1()
                 .border_color(alpha(tw::orange_400(), 0.2))
-                .bg(alpha(gpui::rgb(0xf97316), 0.1))
+                .bg(alpha(Theme::status_warning(), 0.075))
                 .p(px(12.0))
-                .child(heading(crate::i18n::tr("voice.stats.diagnosis").to_owned(), gpui::rgb(0xfdba74)));
+                .child(heading(crate::i18n::tr("voice.stats.diagnosis").to_owned(), Theme::status_warning()));
             for hint in hints {
                 block = block.child(
-                    div().text_size(px(12.0)).line_height(px(16.0)).text_color(alpha(gpui::rgb(0xffedd5), 0.9)).child(SharedString::from(format!("• {hint}"))),
+                    div().text_size(px(12.0)).line_height(px(16.0)).text_color(Theme::text_secondary()).child(SharedString::from(format!("• {hint}"))),
                 );
             }
             block
         });
 
-        let max_height = (self.voice.panel.viewport.1 * 0.7).max(160.0);
+        let max_height = (self.voice.panel.viewport.1 * 0.82).clamp(190.0, 690.0);
         let weak = cx.entity().downgrade();
         Some(
             crate::ui::popover(point(pill.right(), pill.bottom() + px(8.0)))
                 .anchor(Corner::TopRight)
-                .width(px(340.0))
+                .width(px(368.0_f32.min((self.voice.panel.viewport.0 - 24.0).max(280.0))))
                 .bare()
                 .priority(200)
                 .on_dismiss(move |window, cx| {
@@ -946,18 +965,18 @@ impl HomeView {
                         .overflow_y_scroll()
                         .rounded(px(16.0))
                         .border_1()
-                        .border_color(alpha(tw::white(), 0.1))
-                        .bg(gpui::rgb(0x111214))
+                        .border_color(Theme::border_subtle())
+                        .bg(Theme::surface_overlay())
                         .shadow_2xl()
                         .p(px(16.0))
                         .flex()
                         .flex_col()
                         .gap(px(16.0))
-                        .text_color(tw::white())
+                        .text_color(Theme::text_primary())
                         .child(header)
+                        .children(video_block)
                         .child(cards)
                         .child(rows)
-                        .children(video_block)
                         .children(hint_block)
                         .into_any_element(),
                 )
@@ -1118,12 +1137,14 @@ impl HomeView {
 }
 
 
-/// `screenShareQualityPresets`: name and description of the four presets, in the order of `QualitySetting::SCREEN`.
-pub(super) const SCREEN_PRESETS: [(&str, &str); 4] = [
+/// Same order as QualitySetting::SCREEN. Resolution names are language-independent.
+pub(super) const SCREEN_PRESETS: [(&str, &str); 6] = [
     ("voice.quality.textDoc", "voice.quality.textDocDesc"),
     ("voice.quality.balanced", "voice.quality.balancedScreenDesc"),
     ("voice.quality.highQuality", "voice.quality.highScreenDesc"),
     ("voice.quality.gameMode", "voice.quality.gameModeDesc"),
+    ("2K · QHD", "2560 × 1440 · 60 FPS"),
+    ("4K · UHD", "3840 × 2160 · 60 FPS"),
 ];
 
 /// `cameraQualityPresets`, in the order of `QualitySetting::CAMERA`.
@@ -1136,6 +1157,10 @@ pub(super) const CAMERA_PRESETS: [(&str, &str); 4] = [
 
 /// `calculateBitrate` of the screen-share dialog: a base rate per resolution, halved up to 15 fps, ×1.5 above 30.
 pub(super) fn calculate_bitrate(resolution: i64, fps: i64) -> i64 {
+    let gaming = super::QualitySetting::SCREEN[3];
+    if resolution == i64::from(gaming.height) && fps == i64::from(gaming.fps) {
+        return i64::from(gaming.bitrate);
+    }
     let base = match resolution {
         480 => 1000,
         720 => 2500,
@@ -1145,7 +1170,7 @@ pub(super) fn calculate_bitrate(resolution: i64, fps: i64) -> i64 {
         _ => 3000,
     };
     let multiplier = if fps <= 15 { 0.5 } else if fps <= 30 { 1.0 } else { 1.5 };
-    (base as f64 * multiplier).round() as i64
+    ((base as f64 * multiplier).round() as i64).min(20_000)
 }
 
 /// `formatBitrate` of `QualityPicker`.

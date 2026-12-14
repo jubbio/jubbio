@@ -52,7 +52,10 @@ pub fn parse_sinks(text: &str) -> HashMap<u32, String> {
 
 /// The streams to record: everything playing that does not belong to `own_pid`.
 pub fn wanted(inputs: &[SinkInput], own_pid: u32) -> Vec<SinkInput> {
-    inputs.iter().filter(|input| input.pid != Some(own_pid)).cloned().collect()
+    // With a child publisher, the speaker belongs to the parent. Never
+    // record a stream whose owner cannot be verified.
+    let worker = std::process::id();
+    inputs.iter().filter(|input| input.pid.is_some_and(|pid| pid != 0 && pid != own_pid && pid != worker)).cloned().collect()
 }
 
 /// One 10 ms mixing step: `count` samples taken from every queue (a queue that runs short counts as silence), summed
@@ -71,7 +74,7 @@ pub fn mix(queues: &mut HashMap<u32, VecDeque<i16>>, count: usize) -> Vec<i16> {
 }
 
 fn pactl(args: &[&str]) -> Option<String> {
-    let output = Command::new("pactl").args(args).output().ok()?;
+    let output = Command::new("pactl").env("LC_ALL","C").args(args).output().ok()?;
     output.status.success().then(|| String::from_utf8_lossy(&output.stdout).into_owned())
 }
 
@@ -104,6 +107,10 @@ impl Drop for DesktopAudio {
 impl DesktopAudio {
     /// `None` when `pactl` / `parec` are missing or the sound server does not answer.
     pub fn start(chunks: Chunks) -> Option<Self> {
+        Self::excluding(chunks, std::process::id())
+    }
+
+    pub(crate) fn excluding(chunks: Chunks, voice_pid: u32) -> Option<Self> {
         pactl(&["info"])?;
         Command::new("parec").arg("--version").stdout(Stdio::null()).stderr(Stdio::null()).status().ok()?;
         let stop = Arc::new(AtomicBool::new(false));
@@ -144,7 +151,7 @@ impl DesktopAudio {
                 std::thread::Builder::new()
                     .name("jubbio-desktop-watch".into())
                     .spawn(move || {
-                        let own = std::process::id();
+                        let own = voice_pid;
                         let mut recordings: HashMap<u32, Recording> = HashMap::new();
                         while !stop.load(Ordering::Acquire) {
                             let inputs = pactl(&["list", "sink-inputs"]).map(|text| parse_sink_inputs(&text)).unwrap_or_default();
@@ -174,12 +181,16 @@ impl DesktopAudio {
                                 let Some(mut out) = child.stdout.take() else { continue };
                                 let (queues, stop, index) = (queues.clone(), stop.clone(), input.index);
                                 let _ = std::thread::Builder::new().name("jubbio-desktop-read".into()).spawn(move || {
-                                    let mut buffer = [0u8; CHUNK * CHANNELS as usize * 2];
+                                    // Prime a single 10 ms block of headroom before
+                                    // the mixer and parec start running on separate clocks.
+                                    let block = CHUNK * CHANNELS as usize * 2;
+                                    let mut buffer = vec![0u8; 2 * block];
                                     while !stop.load(Ordering::Acquire) {
                                         if out.read_exact(&mut buffer).is_err() { break; }
                                         let mut queues = queues.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
                                         let queue = queues.entry(index).or_default();
                                         queue.extend(buffer.chunks_exact(2).map(|pair| i16::from_le_bytes([pair[0], pair[1]])));
+                                        buffer.truncate(block);
                                         let keep = CHUNK * CHANNELS as usize * CHUNK_LIMIT;
                                         while queue.len() > keep {
                                             queue.pop_front();
@@ -222,7 +233,9 @@ mod tests {
     fn this_app_is_left_out() {
         let inputs = parse_sink_inputs(SINK_INPUTS);
         let others = wanted(&inputs, 4096);
-        assert_eq!(others.iter().map(|input| input.index).collect::<Vec<_>>(), vec![52, 70]);
+        assert_eq!(others.iter().map(|input| input.index).collect::<Vec<_>>(), vec![52]);
+        let worker = SinkInput { index: 5, sink: 1, pid: Some(std::process::id()) };
+        assert!(wanted(&[worker], 4096).is_empty());
     }
 
     #[test]

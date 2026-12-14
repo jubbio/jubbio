@@ -93,7 +93,12 @@ pub struct Hook {
 }
 
 impl Hook {
-    pub fn set_filters(&self, filters: Filters) {
+    pub fn set_filters(&self, mut filters: Filters) {
+        // Synced shortcuts can use different spellings for the same chord.
+        // Holding PTT must never also toggle all incoming audio.
+        if filters.deafen.is_some() && filters.ptt.is_some() && filters.deafen_combo() == filters.ptt_combo() {
+            filters.deafen = None;
+        }
         // The view re-applies the filters on every voice engine update, including the one our own
         // unmute causes: only a different binding may release a held key.
         let mut rebound = false;
@@ -741,8 +746,15 @@ mod tests {
         };
         hook.set_filters(bound);
         assert_eq!(events.try_recv().ok(), None);
+        hook.set_filters(Filters { ptt: Some("KeyV".into()), deafen: Some("KeyV".into()), ..Default::default() });
+        assert!(hook.inner.filters().deafen.is_none());
+        assert_eq!(events.try_recv().ok(), None);
         hook.set_filters(Filters::default());
         assert_eq!(events.try_recv().ok(), Some(Event::Ptt(false)));
+        hook.set_filters(Filters { ptt: Some("Ctrl+Mouse3".into()), deafen: Some("Control+Mouse3".into()), ..Default::default() });
+        assert!(hook.inner.filters().deafen.is_none());
+        hook.set_filters(Filters { ptt: Some("Mouse3".into()), deafen: Some("Ctrl+Mouse3".into()), ..Default::default() });
+        assert!(hook.inner.filters().deafen.is_some());
     }
 
     #[test]

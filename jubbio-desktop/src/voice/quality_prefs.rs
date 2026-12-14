@@ -62,6 +62,23 @@ pub fn set_desktop_audio(on: bool) {
     write_key("desktopAudio", json!(on));
 }
 
+#[cfg(windows)]
+pub fn low_latency_video() -> bool {
+    let prefs = path().and_then(|path| std::fs::read(path).ok())
+        .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok());
+    low_latency_preference(prefs.as_ref())
+}
+
+#[cfg(windows)]
+fn low_latency_preference(prefs: Option<&Value>) -> bool {
+    prefs.and_then(|v| v["lowLatencyVideo"].as_bool()).unwrap_or(true)
+}
+
+#[cfg(windows)]
+pub fn set_low_latency_video(enabled: bool) {
+    write_key("lowLatencyVideo", json!(enabled));
+}
+
 fn write_key(name: &str, entry: Value) {
     let Some(path) = path() else { return };
     let mut value: Value = std::fs::read(&path).ok().and_then(|bytes| serde_json::from_slice(&bytes).ok()).unwrap_or_else(|| json!({}));
@@ -75,6 +92,14 @@ fn write_key(name: &str, entry: Value) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(windows)]
+    #[test]
+    fn low_latency_defaults_on_and_respects_opt_out() {
+        assert!(low_latency_preference(None));
+        assert!(low_latency_preference(Some(&json!({"screen":{"preset": 1}}))));
+        assert!(!low_latency_preference(Some(&json!({"lowLatencyVideo":false}))));
+    }
 
     #[test]
     fn stored_values_round_trip_through_json() {

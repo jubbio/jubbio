@@ -209,7 +209,7 @@ fn layout_chat(chat: &mut Chat, origin: (f32, f32), cuts: &[Frame]) {
     shape(&chat.window, chat.rect, area, cuts);
 }
 
-fn shape(window: &gtk::Window, rect: Frame, area: Frame, cuts: &[Frame]) {
+pub(super) fn shape(window: &gtk::Window, rect: Frame, area: Frame, cuts: &[Frame]) {
     let region = (!cuts.is_empty()).then(|| {
         let region = gtk::cairo::Region::create_rectangle(&gtk::cairo::RectangleInt::new(
             0, 0, area.2.round().max(1.0) as i32, area.3.round().max(1.0) as i32,

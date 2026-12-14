@@ -515,6 +515,15 @@ impl HomeView {
             .child(icon("icons/solar-screencast-bold-duotone.svg", 14.0, share_tone))
             .child(crate::i18n::tr(if sharing { "profileHeader.stop" } else { "profileHeader.share" }))
             .when(!connecting, |d| d.on_click(cx.listener(|this, _, _, cx| this.toggle_voice_video(true, cx))));
+            let active = self.voice.social.is_some();
+            let social = chip(
+                "bar-voice-social",
+                if active { alpha(tw::green_600(), 0.6) } else { alpha(Theme::surface_inset(), 0.6) },
+                if active { alpha(tw::green_500(), 0.8) } else { alpha(Theme::surface_inset(), 0.8) },
+            )
+            .simple_tooltip("bar-voice-social-tip", self.social_toggle_label())
+            .child(icon("icons/solar-box-minimalistic-bold-duotone.svg", 16.0, if active { tw::green_300() } else { Theme::text_secondary() }))
+            .when(!connecting, |d| d.on_click(cx.listener(|this, _, window, cx| this.toggle_social(window, cx))));
             let leave = chip("bar-voice-leave", alpha(tw::red_600(), 0.6), alpha(tw::red_500(), 0.8))
                 .text_color(tw::red_300())
                 .simple_tooltip("bar-voice-leave-tip", crate::i18n::tr("profileHeader.leaveVoice"))
@@ -636,7 +645,7 @@ impl HomeView {
                         .min_w_0()
                         .max_w(px(144.0))
                         .child(room)
-                        .child(div().flex().items_center().gap(px(6.0)).child(share).child(leave)),
+                        .child(div().flex().items_center().gap(px(6.0)).child(share).child(social).child(leave)),
                 )
                 .child(group)
                 .children(card)

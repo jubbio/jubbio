@@ -10,9 +10,6 @@ use crate::ui::MenuEntry;
 use crate::theme::{alpha, tw, Theme};
 use gpui::{div, prelude::*, px, AnyElement, Context, Window};
 
-/// `MODE_ROWS` of the stream menu: the quality preset behind each row, its title and description.
-const MODES: [(usize, &str, &str); 2] = [(3, "voice.mode.game", "voice.mode.gameDesc"), (1, "voice.screenShare.sharing", "voice.mode.screenDesc")];
-
 impl HomeView {
     fn open_bar_menu(&mut self, owner: Owner, anchor_key: &'static str, entries: Vec<MenuEntry>, window: &mut Window, cx: &mut Context<Self>) {
         if self.open_menu.as_ref().is_some_and(|open| std::mem::discriminant(&open.owner) == std::mem::discriminant(&owner)) {
@@ -23,7 +20,10 @@ impl HomeView {
         let Some(anchor) = crate::ui::anchor::bounds(anchor_key) else { return };
         self.show_menu(owner, entries, Vec::new(), anchor.origin, window, cx);
         if let Some(open) = &self.open_menu {
-            open.menu.update(cx, |menu, _| menu.place_above(anchor, 13.0, window));
+            open.menu.update(cx, |menu, _| {
+                menu.set_toggle_trigger(anchor);
+                menu.place_above(anchor, 13.0, window);
+            });
         }
     }
 
@@ -139,20 +139,25 @@ impl HomeView {
     // --- stream ------------------------------------------------------------------------------------------------------
 
     pub(crate) fn open_voice_stream_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.fetch_voice_policy(cx);
         let entries = self.voice_stream_entries();
         self.open_bar_menu(Owner::VoiceStream, "voice-bar-screen-menu", entries, window, cx);
     }
 
     pub(crate) fn voice_stream_entries(&self) -> Vec<MenuEntry> {
         let stored = quality_prefs::load(true);
-        let custom = matches!(stored, Some(quality_prefs::Stored::Custom { .. }));
-        let mode = match stored {
-            Some(quality_prefs::Stored::Preset(index)) => index,
-            _ => 1,
-        };
+        let saved = QualitySetting::saved_screen(stored);
+        let (h, fps) = self.voice.snapshot.screen_limits
+            .map(|l| (l.height, l.fps)).unwrap_or((saved.height, saved.fps));
+        let mode = QualitySetting::screen_preset(h, fps, stored);
+        let custom = mode.is_none();
+        let (max_height, max_fps, _) = self.voice_policy_caps(true);
         let mut entries = vec![MenuEntry::heading(tr("voice.streamMode"))];
-        for (index, title, description) in MODES {
-            entries.push(MenuEntry::item(format!("stream-mode:{index}"), crate::i18n::tr(title)).description(crate::i18n::tr(description)).selected(!custom && mode == index));
+        for (index, preset) in QualitySetting::SCREEN.iter().enumerate() {
+            let locked = i64::from(preset.height) > max_height || i64::from(preset.fps) > max_fps;
+            entries.push(MenuEntry::item(format!("stream-mode:{index}"), tr(super::modals::SCREEN_PRESETS[index].0))
+                .description(format!("{}p · {} FPS{}", preset.height, preset.fps, if locked { " · Nexus" } else { "" }))
+                .selected(mode == Some(index)).disabled(locked));
         }
         entries.push(
             MenuEntry::item("stream-custom", tr("server.custom"))
@@ -162,6 +167,10 @@ impl HomeView {
         entries.push(MenuEntry::separator());
         entries.push(MenuEntry::item("stream-audio", tr("voice.captureDesktopAudio")).checked(quality_prefs::desktop_audio()).keep_open());
         entries.push(MenuEntry::item("stream-hidepreview", tr("voice.hideStreamPreview")).checked(self.voice.panel.view.hide_screen_preview).keep_open());
+        #[cfg(windows)]
+        entries.push(MenuEntry::item("stream-low-latency", tr("voice.lowLatencyVideo"))
+            .description(tr("voice.lowLatencyVideoHint"))
+            .checked(quality_prefs::low_latency_video()).keep_open());
         entries.push(MenuEntry::separator());
         entries.push(MenuEntry::item("stream-settings", tr("voice.screenShareSettings")).icon("icons/solar-settings-bold.svg"));
         entries
@@ -177,10 +186,9 @@ impl HomeView {
                     return;
                 }
                 "stream-audio" => quality_prefs::set_desktop_audio(!quality_prefs::desktop_audio()),
-                "stream-hidepreview" => {
-                    self.voice.panel.view.hide_screen_preview = !self.voice.panel.view.hide_screen_preview;
-                    self.voice.panel.view.save();
-                }
+                #[cfg(windows)]
+                "stream-low-latency" => quality_prefs::set_low_latency_video(!quality_prefs::low_latency_video()),
+                "stream-hidepreview" => self.toggle_own_screen_preview(),
                 _ => return,
             }
         }
@@ -193,6 +201,7 @@ impl HomeView {
     fn pick_stream_mode(&mut self, index: usize, cx: &mut Context<Self>) {
         let preset = QualitySetting::SCREEN[index.min(QualitySetting::SCREEN.len() - 1)];
         let (max_height, max_fps, max_kbps) = self.voice_policy_caps(true);
+        if i64::from(preset.height) > max_height || i64::from(preset.fps) > max_fps { return; }
         let height = i64::from(preset.height).min(max_height.max(2));
         let fps = i64::from(preset.fps).min(max_fps.max(1));
         let bitrate = i64::from(preset.bitrate).min(max_kbps);
@@ -201,10 +210,8 @@ impl HomeView {
         quality_prefs::save(true, quality_prefs::Stored::Preset(index));
         self.voice.screen_setting = settings;
         self.voice.quality_preset = index;
-        if self.voice.snapshot.screen {
-            if let (Some(engine), Some(limits)) = (&self.voice.engine, settings.limits()) {
-                engine.send(engine::Command::Quality { screen: true, limits });
-            }
+        if let (Some(engine), Some(limits)) = (&self.voice.engine, settings.limits()) {
+            engine.send(engine::Command::Quality { screen: true, limits });
         }
         cx.notify();
     }

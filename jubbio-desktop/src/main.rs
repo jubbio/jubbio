@@ -157,6 +157,11 @@ mod embedded {
 use jubbio_ui::assets::Assets as EmbeddedAssets;
 
 fn main() {
+    // Enter before the singleton, GPUI, login, updater and audio devices.
+    if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--screen-publisher")) {
+        voice::run_screen_publisher();
+        return;
+    }
     #[cfg(target_os = "macos")]
     if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--check-webrtc-linkage")) {
         let has_category = objc2::runtime::AnyClass::get(c"NSString")

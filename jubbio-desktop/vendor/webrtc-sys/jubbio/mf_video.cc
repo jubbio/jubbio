@@ -106,16 +106,16 @@ class MfEncoder final : public VideoEncoder {
     codec_ = *codec;
     bitrate_.store(codec->startBitrate * 1000);
     stop_.store(false); failed_.store(false); key_.store(true);
-    std::promise<bool> ready;
-    auto result = ready.get_future();
-    worker_ = std::thread([this, ready = std::move(ready)]() mutable { Run(std::move(ready)); });
-    // Keep sending H264 while the driver activates the transform at the new size.
+    // WebRTC can construct a raw encoder briefly before the selector switches
+    // to pre-encoded passthrough. Waiting for a throwaway hardware session to
+    // open and join during that switch stalls audio on the shared RTC worker.
+    // The wrapper only calls Encode here for real raw input.
     if (startup_ && startup_->InitEncode(codec, settings) == WEBRTC_VIDEO_CODEC_OK) {
       startup_->RegisterEncodeCompleteCallback(callback_);
-      starting_ = std::move(result);
+      awaiting_input_ = true;
       return WEBRTC_VIDEO_CODEC_OK;
     }
-    if (!result.get()) { Release(); return WEBRTC_VIDEO_CODEC_FALLBACK_SOFTWARE; }
+    if (!StartWorker().get()) { Release(); return WEBRTC_VIDEO_CODEC_FALLBACK_SOFTWARE; }
     return WEBRTC_VIDEO_CODEC_OK;
   }
   int32_t RegisterEncodeCompleteCallback(EncodedImageCallback* callback) override {
@@ -125,11 +125,16 @@ class MfEncoder final : public VideoEncoder {
   int32_t Release() override {
     stop_.store(true); wake_.notify_all();
     if (worker_.joinable()) worker_.join();
+    if (awaiting_input_) { awaiting_input_ = false; startup_->Release(); }
     if (starting_.valid()) { starting_.get(); startup_->Release(); }
     std::lock_guard<std::mutex> lock(mutex_); pending_.reset();
     return WEBRTC_VIDEO_CODEC_OK;
   }
   int32_t Encode(const VideoFrame& frame, const std::vector<VideoFrameType>* types) override {
+    if (awaiting_input_) {
+      starting_ = StartWorker();
+      awaiting_input_ = false;
+    }
     if (starting_.valid()) {
       if (starting_.wait_for(std::chrono::seconds(0)) != std::future_status::ready)
         return startup_->Encode(frame, types);
@@ -147,7 +152,14 @@ class MfEncoder final : public VideoEncoder {
     wake_.notify_one();
     return WEBRTC_VIDEO_CODEC_OK;
   }
-  void SetRates(const RateControlParameters& rates) override { if (starting_.valid()) startup_->SetRates(rates); bitrate_.store(rates.bitrate.get_sum_bps()); wake_.notify_one(); }
+  void SetRates(const RateControlParameters& rates) override {
+    if (awaiting_input_ || starting_.valid()) startup_->SetRates(rates);
+    bitrate_.store(rates.bitrate.get_sum_bps());
+    wake_.notify_one();
+  }
+#ifdef LIVEKIT_TEST
+  bool HasWorkerForTest() const { return worker_.joinable(); }
+#endif
   EncoderInfo GetEncoderInfo() const override {
     EncoderInfo info;
     info.implementation_name = "MediaFoundation H264 (hardware)";
@@ -160,6 +172,12 @@ class MfEncoder final : public VideoEncoder {
   }
 
  private:
+  std::future<bool> StartWorker() {
+    std::promise<bool> ready;
+    auto result = ready.get_future();
+    worker_ = std::thread([this, ready = std::move(ready)]() mutable { Run(std::move(ready)); });
+    return result;
+  }
   void ReportDrop(uint32_t timestamp) {
     std::lock_guard<std::mutex> lock(callback_mutex_);
     if (callback_) callback_->OnFrameDropped(timestamp, 0, true);
@@ -329,6 +347,7 @@ class MfEncoder final : public VideoEncoder {
   EncodedImageCallback* callback_ = nullptr; // WebRTC owns this; Release joins before unregister/destruction.
   std::unique_ptr<VideoEncoder> startup_;
   std::future<bool> starting_;
+  bool awaiting_input_ = false;
   bool unavailable_for_test_ = false;
 };
 
@@ -556,6 +575,7 @@ bool mf_video_lifecycle_for_test(bool force_software) {
     Encoded encoded;
     auto native = force_software ? std::make_unique<MfEncoder>(true)
                                  : std::make_unique<MfEncoder>(SoftwareFactory().Create(env, Formats().front()));
+    auto* observed = native.get();  // Owned by the fallback wrapper below.
     auto encoder = CreateVideoEncoderSoftwareFallbackWrapper(env, SoftwareFactory().Create(env, Formats().front()), std::move(native), false);
     VideoCodec codec{};
     codec.codecType = kVideoCodecH264; codec.width = 128; codec.height = 96;
@@ -563,8 +583,14 @@ bool mf_video_lifecycle_for_test(bool force_software) {
     VideoEncoder::Settings settings(VideoEncoder::Capabilities(false), 2, 1200);
     encoder->RegisterEncodeCompleteCallback(&encoded);
     if (encoder->InitEncode(&codec, settings) != WEBRTC_VIDEO_CODEC_OK) return false;
+    if (!force_software && observed->HasWorkerForTest()) return false;
     // Also exercise cancellation after initialization, before the first input.
-    if (session % 3 == 0) { encoder->Release(); encoder->RegisterEncodeCompleteCallback(nullptr); continue; }
+    if (session % 3 == 0) {
+      encoder->Release();
+      if (!force_software && observed->HasWorkerForTest()) return false;
+      encoder->RegisterEncodeCompleteCallback(nullptr);
+      continue;
+    }
     auto pixels = I420Buffer::Create(128, 96);
     memset(pixels->MutableDataY(), 81, pixels->StrideY() * 96);
     memset(pixels->MutableDataU(), 90, pixels->StrideU() * 48);
@@ -577,6 +603,7 @@ bool mf_video_lifecycle_for_test(bool force_software) {
       if (!encoded.ready.wait_for(lock, std::chrono::seconds(3), [&] { return encoded.frames.size() > size_t(i); })) return false;
     }
     encoder->Release(); encoder->RegisterEncodeCompleteCallback(nullptr);
+    if (!force_software && observed->HasWorkerForTest()) return false;
     DecodedSink decoded;
     MfDecoder decoder(!force_software);
     VideoDecoder::Settings decode_settings; decode_settings.set_codec_type(kVideoCodecH264);

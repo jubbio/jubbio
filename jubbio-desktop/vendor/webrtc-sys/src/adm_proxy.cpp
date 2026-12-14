@@ -126,12 +126,8 @@ class MicrophoneTransport final : public webrtc::AudioTransport {
       denoiser_->process_microphone_frame(rust::Slice<int16_t>(processed_.data(), processed_.size()));
       denoiser_used_ = true;
     }
-    if (gain != 100) {
-      for (auto& sample : processed_) {
-        sample = static_cast<int16_t>(std::clamp(sample * gain / 100, -32768, 32767));
-      }
-    }
-    denoiser_->process_microphone_activity(rust::Slice<int16_t>(processed_.data(), processed_.size()));
+    denoiser_->process_microphone_activity(
+        rust::Slice<int16_t>(processed_.data(), processed_.size()), gain);
     return delegate->RecordedDataIsAvailable(processed_.data(), processed_.size(),
         sizeof(int16_t), 1, 48000, delay, drift, level, key_pressed, new_level, capture_time_ns);
   }

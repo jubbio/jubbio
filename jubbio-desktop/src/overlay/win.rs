@@ -49,7 +49,13 @@ pub fn battery() -> Option<(u8, bool)> {
     Some((status.BatteryLifePercent, status.ACLineStatus == 1))
 }
 
-/// The window that has the system focus (0 when none): the overlay asks it instead of trusting the activation events alone.
-pub fn foreground() -> usize {
-    unsafe { windows_sys::Win32::UI::WindowsAndMessaging::GetForegroundWindow() as usize }
+/// WebView2 and the video player live in owned popups on a separate UI thread.
+/// A momentary null foreground during activation is not a switch to another app.
+pub fn main_in_front(main: usize) -> Option<bool> {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{GetAncestor, GetForegroundWindow, GA_ROOTOWNER};
+    let foreground = unsafe { GetForegroundWindow() };
+    if foreground.is_null() {
+        return None;
+    }
+    Some(foreground as usize == main || unsafe { GetAncestor(foreground, GA_ROOTOWNER) } as usize == main)
 }

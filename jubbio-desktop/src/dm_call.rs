@@ -71,7 +71,7 @@ impl CallUi {
         *self = Self { last_duration: self.last_duration, ..Default::default() };
     }
 
-    fn dismiss_incoming(&mut self) {
+    pub(crate) fn dismiss_incoming(&mut self) {
         crate::voice::sfx::ring(false);
         self.incoming = None;
     }
@@ -431,7 +431,8 @@ impl HomeView {
                     })),
                 );
                 // our own call does not ring
-                if Some(initiator) == me {
+                if Some(initiator) == me || data["suppress_notification"] == true
+                    || !self.dm_notification_settings(&channel).allows_call(chrono::Utc::now().timestamp()) {
                     cx.notify();
                     return;
                 }
@@ -441,7 +442,7 @@ impl HomeView {
                     channel_id: channel,
                 });
                 // `isUserInDndMode()`: no ringtone while do-not-disturb
-                if self.status != 3 {
+                if self.status != 2 {
                     crate::voice::sfx::ring(true);
                 }
                 cx.notify();
@@ -818,7 +819,8 @@ impl HomeView {
             return None;
         }
         // The call view: a third of the chat area (at least 260px), or all of it when expanded.
-        let expanded = self.call.expanded;
+        if self.voice.panel.fullscreen && self.voice.social.is_some() { return None; }
+        let expanded = self.call.expanded || self.voice.social.is_some();
         let guild = call_key(&channel);
         let conference = self.voice_conference(&guild, &channel, &name, false, cx);
         let height = (self.viewport_h * 0.33).max(260.0);

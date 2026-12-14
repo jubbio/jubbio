@@ -741,6 +741,7 @@ fn is_public_auth(path: &str) -> bool {
         "/auth/login",
         "/auth/register",
         "/auth/verify/otp",
+        "/auth/2fa/verify-login",
         "/auth/forgot-password",
         "/auth/reset-password",
         "/auth/refresh",

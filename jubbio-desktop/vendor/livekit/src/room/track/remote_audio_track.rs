@@ -98,6 +98,12 @@ impl RemoteAudioTrack {
         super::remote_track::get_stats(&self.inner).await
     }
 
+    /// Resolve the receiver for this subscription. A republish may replace it.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn receiver(&self) -> Option<RtpReceiver> {
+        self.transceiver().map(|t| t.receiver())
+    }
+
     pub(crate) fn on_muted(&self, f: impl Fn(Track) + Send + 'static) {
         self.inner.events.lock().muted.replace(Box::new(f));
     }

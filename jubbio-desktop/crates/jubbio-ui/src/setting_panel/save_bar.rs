@@ -32,6 +32,8 @@ impl<T: 'static> SettingPanelLayout<T> {
             .opacity(enter)
             .child(
                 div()
+                    .debug_selector(|| "setting-panel-save-bar".into())
+                    .block_mouse_except_scroll()
                     .flex()
                     .items_center()
                     .gap(px(12.0))
@@ -71,5 +73,59 @@ impl<T: 'static> SettingPanelLayout<T> {
                     }),
             )
             .into_any_element()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use gpui::{Modifiers, Render, TestAppContext};
+
+    #[derive(Default)]
+    struct Fixture {
+        saves: usize,
+        reverts: usize,
+        background_clicks: usize,
+    }
+
+    impl Render for Fixture {
+        fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            let mut panel = SettingPanelLayout::new(PanelLabels {
+                revert: "Undo".into(),
+                saving: "Saving".into(),
+                save_changes: "Save".into(),
+            })
+            .on_save(Rc::new(|this: &mut Self, _, _| this.saves += 1))
+            .on_revert(Rc::new(|this, _, _| this.reverts += 1));
+            div()
+                .relative()
+                .size_full()
+                .child(
+                    div()
+                        .id("underlying-setting")
+                        .size_full()
+                        .on_click(cx.listener(|this, _, _, _| this.background_clicks += 1)),
+                )
+                .child(panel.unsaved_bar(cx))
+        }
+    }
+
+    #[gpui::test]
+    fn save_bar_blocks_clicks_only_inside_its_bounds(cx: &mut TestAppContext) {
+        let (view, cx) = cx.add_window_view(|_, _| Fixture::default());
+        cx.update(|window, app| window.draw(app).clear());
+        let bar = cx.debug_bounds("setting-panel-save-bar").unwrap();
+        let save = point(bar.center().x + bar.size.width * 0.25, bar.center().y);
+        let revert = point(bar.center().x - bar.size.width * 0.25, bar.center().y);
+        cx.simulate_click(save, Modifiers::none());
+        cx.simulate_click(revert, Modifiers::none());
+        cx.simulate_click(point(bar.center().x, bar.top() + px(5.0)), Modifiers::none());
+        cx.update(|_, app| {
+            assert_eq!(view.read(app).saves, 1);
+            assert_eq!(view.read(app).reverts, 1);
+            assert_eq!(view.read(app).background_clicks, 0);
+        });
+        cx.simulate_click(point(bar.left() - px(8.0), save.y), Modifiers::none());
+        cx.update(|_, app| assert_eq!(view.read(app).background_clicks, 1));
     }
 }

@@ -85,7 +85,8 @@ fn trigger(text: &str, caret: usize) -> Option<(Range<usize>, char, &str)> {
     let word = before.get(start..)?;
     let kind = word.chars().next()?;
     let query = word.get(1..)?;
-    if !matches!(kind, '@' | '#' | ':' | '/') || (kind == ':' && (query.is_empty() || query.contains(':')))
+    if !matches!(kind, '@' | '#' | ':' | '/')
+        || kind == ':' && (query.chars().nth(1).is_none() || query.contains(':'))
         || kind == '/' && start != 0 {
         return None;
     }
@@ -127,6 +128,14 @@ mod tests {
         let (range, kind, query) = trigger(text, caret).unwrap();
         assert_eq!(&text[range], "@çağrı");
         assert_eq!((kind, query), ('@', "ça"));
+    }
+
+    #[test]
+    fn emoji_completion_requires_two_characters_after_the_colon() {
+        assert!(trigger(":", 1).is_none());
+        assert!(trigger(":D", 2).is_none());
+        assert!(trigger(":ç", ":ç".len()).is_none());
+        assert_eq!(trigger(":sm", 3), Some((0..3, ':', "sm")));
     }
 
     #[test]

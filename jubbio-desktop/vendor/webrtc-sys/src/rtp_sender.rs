@@ -49,6 +49,7 @@ pub mod ffi {
         fn set_streams(self: &RtpSender, stream_ids: &Vec<String>);
         fn init_send_encodings(self: &RtpSender) -> Vec<RtpEncodingParameters>;
         fn get_parameters(self: &RtpSender) -> RtpParameters;
+        #[rust_name = "set_native_parameters"]
         fn set_parameters(self: &RtpSender, parameters: RtpParameters) -> Result<()>;
         fn set_video_encoder_backend(self: &RtpSender, backend: VideoEncoderBackend);
 
@@ -64,3 +65,43 @@ pub mod ffi {
 pub struct SenderContext(pub Box<dyn Any + Send>);
 
 impl_thread_safety!(ffi::RtpSender, Send + Sync);
+
+// libwebrtc 0.4 drops min_bitrate_bps when converting Rust parameters. Bind
+// the missing value to one synchronous video SetParameters transaction. No
+// sender handles are retained and other threads have no access to this slot.
+thread_local! {
+    static VIDEO_MIN_BPS: std::cell::Cell<Option<i32>> = const { std::cell::Cell::new(None) };
+}
+
+/// Run one synchronous, single-encoding video parameter update. A zero floor
+/// returns bitrate allocation to WebRTC. Never hold this scope across an await.
+pub fn with_video_min_bitrate<T>(bps: u32, update: impl FnOnce() -> T) -> T {
+    struct Restore(Option<i32>);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            VIDEO_MIN_BPS.set(self.0);
+        }
+    }
+    let _restore = Restore(VIDEO_MIN_BPS.replace(Some(bps.min(i32::MAX as u32) as i32)));
+    update()
+}
+
+impl ffi::RtpSender {
+    pub fn set_parameters(
+        &self,
+        mut parameters: crate::rtp_parameters::ffi::RtpParameters,
+    ) -> Result<(), cxx::Exception> {
+        if let Some(floor) = VIDEO_MIN_BPS.get() {
+            if let [encoding] = parameters.encodings.as_mut_slice() {
+                if encoding.has_max_framerate && encoding.has_max_bitrate_bps
+                    && self.media_type() == crate::webrtc::ffi::MediaType::Video
+                {
+                    VIDEO_MIN_BPS.set(None);
+                    encoding.min_bitrate_bps = floor.min(encoding.max_bitrate_bps).max(0);
+                    encoding.has_min_bitrate_bps = encoding.min_bitrate_bps > 0;
+                }
+            }
+        }
+        self.set_native_parameters(parameters)
+    }
+}

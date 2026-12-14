@@ -22,7 +22,7 @@ fn notification_message(data: &serde_json::Value, mention: bool) -> Option<serde
     raw["id"] = id.into();
     raw["channel_id"] = channel.into();
     for key in ["guild_id", "guild_name", "channel_name", "author", "created_at",
-        "forum_channel_id", "thread_channel_id", "post_id", "post_title"] {
+        "forum_channel_id", "thread_channel_id", "post_id", "post_title", "suppress_notification"] {
         if let Some(value) = data.get(key).filter(|value| !value.is_null()) {
             raw[key] = value.clone();
         }
@@ -423,7 +423,8 @@ impl HomeView {
                 self.forum_unread.register(&thread, topic);
             }
         }
-        let mention = crate::unread::mentions_me(raw, me);
+        let direct = guild.is_none() && crate::dm_cards::direct_mention(raw, me, notification_event);
+        let mention = direct || crate::unread::mentions_me(raw, me);
         let viewing = self.viewing_message_channel(channel);
         let guild_settings = guild.as_deref().and_then(|guild| self.stores.guild_notifications.get(guild));
         let channel_settings = self.stores.channel_notifications.get(channel);
@@ -439,8 +440,12 @@ impl HomeView {
         let allowed = self.status != 2
             && !crate::server::mute_state(guild_settings).0
             && !crate::server::mute_state(channel_settings).0
-            && (guild.is_none() || (notification_event && override_level.is_none())
-                || level == 0 || (level == 1 && mention));
+            && if guild.is_none() {
+                raw["suppress_notification"] != true
+                    && self.dm_notification_settings(channel).allows_message(direct, chrono::Utc::now().timestamp())
+            } else {
+                (notification_event && override_level.is_none()) || level == 0 || (level == 1 && mention)
+            };
 
         let (add_unread, add_mention, notify) = self.realtime.message_receipts.observe(
             channel, &message.id, mention, viewing, !replaying_history && allowed,
@@ -902,7 +907,9 @@ impl HomeView {
                     }
                     self.refresh_inbox(false,cx);
                     for (kind, part) in &parts {
-                        if part["status"] == "ok" {
+                        // Guild rosters and DM calls are fetched independently. A failed
+                        // DM lookup marks the whole part as an error even with valid guilds.
+                        if part["status"] == "ok" || (kind == "READY_VOICE_STATES" && part["guilds"].is_array()) {
                             self.stores.dispatch(kind, part, me.as_deref());
                         }
                     }
@@ -1084,7 +1091,9 @@ impl HomeView {
                         "READY_DM_PREVIEWS" | "READY_PRESENCES" | "READY_VOICE_STATES"
                     ) =>
                 {
-                    if data["status"] == "ok" || data["status"].is_null() {
+                    if data["status"] == "ok" || data["status"].is_null()
+                        || (event_type == "READY_VOICE_STATES" && data["guilds"].is_array())
+                    {
                         if event_type == "READY_DM_PREVIEWS" {
                             // Merge each row's `last_message` into the matching DM.
                             if let Some(rows) = data["private_channels"].as_array() {
@@ -1137,6 +1146,12 @@ impl HomeView {
                     }
                     self.refresh_profile_relations(cx);
                     changed = true;
+                }
+                GatewayEvent::Dispatch { event_type, data } if event_type.eq_ignore_ascii_case("dm_notification_settings_updated") => {
+                    if let Ok(update) = serde_json::from_value(data) {
+                        self.apply_dm_notification_update(update, cx);
+                        changed = true;
+                    }
                 }
                 GatewayEvent::Dispatch { event_type, data } if event_type.eq_ignore_ascii_case("dm_pins_updated") => {
                     if self.data().is_some_and(|d| crate::wire::id(&data["user_id"]) == Some(d.me.id.to_string())) {
@@ -1335,6 +1350,7 @@ impl HomeView {
         }
         self.selected = guild_index;
         self.merge_dm_pins();
+        self.merge_dm_notifications(cx);
         self.realtime.snapshot_ready = true;
         self.moderation_refresh(cx);
         self.ensure_open_profile_sections(cx);

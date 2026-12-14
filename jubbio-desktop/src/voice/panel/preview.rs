@@ -30,8 +30,38 @@ fn portrait_frame() -> Arc<RenderImage> {
 }
 
 impl HomeView {
-    pub(crate) fn voice_layout_preview(&mut self, mode: &str, cx: &mut Context<Self>) -> AnyElement {
+    pub(crate) fn voice_layout_preview(&mut self, mode: &str, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let count = mode.split(',').next().and_then(|v| v.parse::<usize>().ok()).unwrap_or(3).clamp(1, 12);
+        if self.voice.panel.preview_count.is_none() && mode.contains("social") {
+            if mode.contains("fullscreen") {
+                // Wait until the native window is visible, like an actual click.
+                let restore = mode.contains("restore");
+                cx.spawn_in(window, async move |view, cx| {
+                    cx.background_executor().timer(Duration::from_millis(750)).await;
+                    let _ = view.update_in(cx, |this, window, cx| {
+                        this.set_voice_fullscreen(true, window);
+                        cx.notify();
+                    });
+                    if restore {
+                        cx.background_executor().timer(Duration::from_secs(7)).await;
+                        let _ = view.update_in(cx, |this, window, cx| {
+                            this.voice_escape(window, cx);
+                        });
+                    }
+                }).detach();
+            }
+            self.open_social_view(cx);
+            if self.bench.is_some() {
+                for index in 1..count {
+                    self.voice.snapshot.mics.insert(format!("preview-{index}"), false);
+                }
+                let seconds = std::env::var("JUBBIO_BENCH_SECONDS").ok().and_then(|value| value.parse().ok()).unwrap_or(15);
+                cx.spawn(async move |_, cx| {
+                    cx.background_executor().timer(Duration::from_secs(seconds)).await;
+                    std::process::exit(0);
+                }).detach();
+            }
+        }
         self.voice.panel.preview_count = Some(count);
         self.voice.guild_id = Some("preview".into());
         self.voice.channel_id = Some("preview".into());
@@ -53,6 +83,9 @@ impl HomeView {
             let header = self.channel_chat_header("#", "Genel Sohbet".into(), None, cx);
             super::floating_chat(header, body)
         });
+        if self.voice.panel.fullscreen {
+            return self.voice_conference("preview", "preview", "Genel Sohbet", true, cx);
+        }
         let conference = self.voice_conference("preview", "preview", "Genel Sohbet", false, cx);
         let menu = self.menu_element(cx);
         div().relative().size_full().flex().flex_col().bg(Theme::surface_base())

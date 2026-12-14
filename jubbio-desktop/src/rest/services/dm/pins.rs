@@ -1,7 +1,6 @@
 use crate::app_api::react::Target;
 use crate::app_api::{ApiError, AppApi};
-use crate::rest::{flatten, to_json};
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 use serde_json::Value;
 
 mod state;
@@ -24,18 +23,9 @@ pub fn set_dm_pin(api: &AppApi, channel: &str, pinned: bool) -> Result<DMPinStat
 
 /// `PATCH /api/v1/users/@me/channels/{channelId}/pin`
 pub fn toggle_dm_pin(api: &AppApi, channel_id: &str, channel: Option<&serde_json::Value>) -> Result<(), ApiError> {
-    let mut args = serde_json::Map::new();
-    args.insert("channelId".into(), to_json(&channel_id));
-    if let Some(value) = channel {
-        args.insert("channel".into(), value.clone());
-    }
-    let response = api.execute_args_body(
-        "src/services/dm/pins.ts.toggleDMPin#1",
-        &Value::Object(args),
-        Target::Gateway,
-        None,
-    )?;
-    response.json::<serde_json::Value>().map(|_| ())
+    let Some(channel) = channel else { return Ok(()) };
+    let pinned = channel["pinned_at"].as_str().is_some_and(|at| !at.is_empty());
+    set_dm_pin(api, channel_id, !pinned).map(|_| ())
 }
 
 /// `POST /api/v1/users/@me/channels/pins/import`

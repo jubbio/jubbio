@@ -56,9 +56,22 @@ impl Drop for DesktopAudio {
 impl DesktopAudio {
     /// `None` without the permission, on a macOS before 13, or when the system refuses.
     pub fn start(chunks: Chunks) -> Option<Self> {
+        Self::excluding(chunks, std::process::id())
+    }
+
+    pub(crate) fn excluding(chunks: Chunks, voice_pid: u32) -> Option<Self> {
         let content = SCShareableContent::get().ok()?;
         let display = content.displays().into_iter().next()?;
-        let filter = SCContentFilter::create().with_display(&display).with_excluding_windows(&[]).build().ok()?;
+        let filter = SCContentFilter::create().with_display(&display);
+        let filter = if voice_pid == std::process::id() {
+            filter.with_excluding_windows(&[]).build().ok()?
+        } else {
+            // excludesCurrentProcessAudio covers the helper, not playback in
+            // the call process. Do not publish an unfiltered mix on failure.
+            let voice = content.applications().into_iter()
+                .find(|app| u32::try_from(app.process_id()).ok() == Some(voice_pid))?;
+            filter.with_excluding_applications(&[&voice], &[]).build().ok()?
+        };
         // the picture is never asked for: a 2×2 stream keeps the unused video path as small as it can be
         let config = SCStreamConfiguration::new()
             .with_width(2)

@@ -85,7 +85,7 @@ fn flatpak_set_enabled(enabled: bool) {
 }
 
 /// MSIX starts at login through its manifest, not the `Run` key.
-fn packaged() -> bool {
+pub(crate) fn packaged() -> bool {
     #[cfg(windows)]
     {
         use windows_sys::Win32::{Foundation::ERROR_INSUFFICIENT_BUFFER, Storage::Packaging::Appx::GetCurrentPackageFullName};

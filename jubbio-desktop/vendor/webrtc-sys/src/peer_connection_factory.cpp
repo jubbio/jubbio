@@ -16,6 +16,7 @@
 
 #include "livekit/peer_connection_factory.h"
 
+#include <cstdlib>
 #include <memory>
 #include <utility>
 #include <vector>
@@ -98,6 +99,16 @@ class CompositeFieldTrials final : public webrtc::FieldTrialsView {
       : views_(std::move(views)) {}
 
   std::string Lookup(absl::string_view key) const override {
+#ifdef _WIN32
+    // Only affects senders that negotiated Opus RED. Preserve the existing
+    // video and ICE trials regardless of whether audio is published.
+    if (key == "WebRTC-Audio-Red-For-Opus") {
+      const char* depth = std::getenv("JUBBIO_AUDIO_RED_DEPTH");
+      if (depth && std::string(depth) == "1") return "Enabled-1";
+      if (depth && std::string(depth) == "3") return "Enabled-3";
+      return "Enabled-2";
+    }
+#endif
     for (const auto& view : views_) {
       std::string value = view->Lookup(key);
       if (!value.empty()) {
@@ -132,9 +143,11 @@ webrtc::Environment CreateEnvironment(bool zero_playout_delay,
     views.push_back(std::make_unique<EnableWarpFieldTrials>());
   }
 
+#ifndef _WIN32
   if (views.empty()) {
     return webrtc::CreateEnvironment();
   }
+#endif
   return webrtc::CreateEnvironment(
       std::make_unique<CompositeFieldTrials>(std::move(views)));
 }

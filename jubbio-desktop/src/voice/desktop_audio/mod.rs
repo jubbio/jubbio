@@ -1,14 +1,16 @@
-//! Desktop sound for screen shares (React `screenShareAudio.ts`, `restrictOwnAudio: true`): everything the PC plays except
-//! this app, so the voices of the room never come back to the people who talk. The capture hands 10 ms stereo chunks of
+//! Desktop sound for screen shares. Capture hands 10 ms stereo chunks of
 //! 48 kHz sound to a channel; the engine publishes them as the `ScreenshareAudio` track.
 //!
-//! * Windows 10 2004+: the process-loopback capture with this process tree excluded (`windows.rs`, tested on hardware).
+//! * Windows: capture desktop audio excluding the voice process tree for all share sources.
 //! * macOS 13+: ScreenCaptureKit with `excludesCurrentProcessAudio` (`macos.rs`, not run: needs a Mac and the Screen
 //!   Recording permission).
 //! * Linux (PulseAudio, and PipeWire through its pulse layer): one `parec` per playing application except this one
 //!   (`pulse.rs`, the parsing and mixing are unit-tested, the capture itself needs a Linux desktop).
 //! * Windows before 2004 has no way to leave one app out: nothing is captured and the user is told.
 use std::time::{Duration, Instant};
+
+mod feedback;
+pub(super) use feedback::FeedbackGuard;
 
 pub const SAMPLE_RATE: u32 = 48_000;
 pub const CHANNELS: u32 = 2;
@@ -44,7 +46,11 @@ pub(super) fn channel() -> (Chunks, async_channel::Receiver<(Instant, Vec<i16>)>
 
 impl Chunks {
     fn send(&self, samples: Vec<i16>) -> Result<(), ()> {
-        self.0.force_send((Instant::now(), samples)).map(|_| ()).map_err(|_| ())
+        self.send_at(Instant::now(), samples)
+    }
+
+    fn send_at(&self, captured: Instant, samples: Vec<i16>) -> Result<(), ()> {
+        self.0.force_send((captured, samples)).map(|_| ()).map_err(|_| ())
     }
 }
 

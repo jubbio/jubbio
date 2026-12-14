@@ -20,6 +20,9 @@ use tokio::sync::{mpsc, watch};
 mod connect_policy;
 mod device_selection;
 mod audio_policy;
+mod screen_client;
+mod share_process;
+pub(crate) use share_process::run_screen_publisher;
 
 pub(super) fn connection_timeout() -> Duration {
     let options = RoomOptions::default();
@@ -34,6 +37,13 @@ pub(super) fn retry_initial_auth(rejected: bool, already_retried: &mut bool) -> 
 mod capture_start;
 #[cfg(test)]
 mod room_audio_test;
+#[cfg(all(test, windows))]
+mod gpu_share_test;
+mod desktop_budget;
+#[cfg(windows)]
+mod playout;
+#[cfg(windows)]
+mod screen_repair;
 
 // The native ADM reports failures as a bare "start_recording failed"; the real
 // WASAPI error only exists in internal RTC_LOG output. Webrtc logging is silent
@@ -117,7 +127,7 @@ impl Quality {
     }
 }
 /// One video stream row of the web's `RoomStatsPanel` ("Video akışları").
-#[derive(Clone, Default, Debug)]
+#[derive(Clone, Default, Debug, serde::Serialize, serde::Deserialize)]
 pub struct VideoStat {
     pub inbound: bool,
     pub resolution: String,
@@ -130,6 +140,8 @@ pub struct VideoStat {
     pub loss_pct: f32,
     pub jitter_ms: f32,
     pub frames_dropped: u32,
+    #[cfg(windows)]
+    pub(crate) gpu: Option<capture::gpu::EncoderSample>,
     pub freezes: u32,
     pub limitation: Option<String>,
     /// The media track the stream belongs to (an inbound stream's `trackIdentifier`, which is the LiveKit track sid).
@@ -146,6 +158,8 @@ pub struct Stats {
     pub inbound_kbps: f32,
     pub outbound_kbps: f32,
     pub mic_kbps: Option<f32>,
+    pub desktop_kbps: Option<f32>,
+    pub mic_limit_kbps: Option<u64>,
     pub loss_pct: f32,
     pub jitter_ms: f32,
     pub avail_out_kbps: Option<f32>,
@@ -162,6 +176,8 @@ pub struct SoundEvent {
 }
 #[derive(Clone, Default)]
 pub struct Snapshot {
+    pub identity: String,
+    pub cinema_lights_off: bool,
     pub watch_revision: u64,
     pub(super) watch_tick: Option<super::watch_together::Tick>,
     pub phase: Phase,
@@ -187,6 +203,7 @@ pub struct Snapshot {
     /// Remote participants in the room: identity -> a published, unmuted microphone track is there
     /// (the web's `resolveParticipantVoiceStatus` reads the room; the gateway row is only its fallback).
     pub mics: BTreeMap<String, bool>,
+    pub remote_names: BTreeMap<String, String>,
     pub quality: BTreeMap<String, Quality>,
     /// Enabled cameras and screen shares, including tracks not currently viewed.
     pub media: std::collections::BTreeSet<(String, bool)>,
@@ -194,6 +211,8 @@ pub struct Snapshot {
     pub viewers: BTreeMap<String, Vec<String>>,
     /// `(height, fps)` of the screen share this client sends, as captured (the web's live stream quality badge).
     pub screen_live: Option<(u32, u32)>,
+    /// Applied quality ceiling, independent of transient network downscaling.
+    pub screen_limits: Option<VideoLimits>,
     pub stats: Option<Stats>,
     pub sound: Option<SoundEvent>,
     pub error: Option<&'static str>,
@@ -202,7 +221,11 @@ pub struct Snapshot {
     pub authentication_failed: bool,
 }
 pub enum Command {
+    Social(Option<super::social::PacketSink>),
+    SocialData(livekit::DataPacket),
+    SocialMix(BTreeMap<String, f32>),
     Preview(bool),
+    ShowOwnScreen(bool),
     View(bool),
     Audio { muted: bool, deaf: bool },
     /// Push-to-talk gate; only meaningful when the session's input mode is `push_to_talk`.
@@ -242,6 +265,7 @@ pub struct Config {
     pub stream: bool,
     pub encrypted: bool,
     pub preview: bool,
+    pub show_own_screen: bool,
     pub camera: Option<VideoLimits>,
     pub screen: Option<VideoLimits>,
     /// ADM device ids (`"default"` = system default) and microphone processing from the voice prefs.
@@ -252,7 +276,6 @@ pub struct Config {
     pub input_sensitivity: f32,
     pub input_volume: f32,
     pub push_to_talk: bool,
-    pub ptt_active: bool,
     pub audio_bitrate: Option<u64>,
 }
 pub struct Engine {
@@ -267,6 +290,21 @@ struct ImmediateAudio {
     // publication callbacks that spawn Tokio tasks, so those handles stay on the actor.
     mic: Option<RtcAudioTrack>,
     remote: BTreeMap<String, RtcAudioTrack>,
+    // Shared with the UI so that a queued press cannot undo a newer release.
+    ptt_held: bool,
+}
+impl ImmediateAudio {
+    fn apply_ptt(&self, mic: &LocalAudioTrack, allowed: bool) {
+        if self.ptt_held && allowed {
+            mic.enable();
+            mic.unmute();
+        } else {
+            // Publishing enables the RTC track even if the SDK still reports
+            // it as muted. In that state mute() by itself is a no-op.
+            mic.disable();
+            mic.mute();
+        }
+    }
 }
 impl Engine {
     pub fn start(config: Config) -> Self {
@@ -307,20 +345,33 @@ impl Engine {
     pub fn send(&self, command: Command) {
         // Muting and releasing push-to-talk must take effect even while a camera opens or a policy
         // HTTP request is pending. WebRTC track gating is immediate; WASAPI/device work stays on the worker.
-        if let Command::PushToTalk(false) = &command {
-            let audio = self.immediate_audio.lock().unwrap_or_else(|p| p.into_inner());
-            if let Some(mic) = &audio.mic {
-                mic.set_enabled(false);
+        if let Command::PushToTalk(held) = &command {
+            let mut audio = self.immediate_audio.lock().unwrap_or_else(|p| p.into_inner());
+            audio.ptt_held = *held;
+            if !held {
+                if let Some(mic) = &audio.mic {
+                    mic.set_enabled(false);
+                }
+            }
+        }
+        if let Command::InputMode { push_to_talk } = &command {
+            // Saving a new binding clears the UI's held state. If a key is
+            // still down, apply_voice_prefs sends a fresh press after this.
+            let mut audio = self.immediate_audio.lock().unwrap_or_else(|p| p.into_inner());
+            audio.ptt_held = false;
+            if *push_to_talk {
+                if let Some(mic) = &audio.mic { mic.set_enabled(false); }
             }
         }
         if let Command::Audio { muted, deaf } = &command {
-            let audio = self.immediate_audio.lock().unwrap_or_else(|p| p.into_inner());
+            let mut audio = self.immediate_audio.lock().unwrap_or_else(|p| p.into_inner());
             if *muted || *deaf {
                 if let Some(mic) = &audio.mic {
                     mic.set_enabled(false);
                 }
             }
             if *deaf {
+                audio.ptt_held = false;
                 for remote in audio.remote.values() {
                     remote.set_enabled(false);
                 }
@@ -334,6 +385,7 @@ impl Engine {
 impl Drop for Engine {
     fn drop(&mut self) {
         let mut audio = self.immediate_audio.lock().unwrap_or_else(|p| p.into_inner());
+        audio.ptt_held = false;
         if let Some(mic) = audio.mic.take() {
             mic.set_enabled(false);
         }
@@ -351,17 +403,142 @@ impl Drop for Engine {
 struct Published {
     selection: Source,
     limits: VideoLimits,
-    capture: Capture,
     sid: livekit::id::TrackSid,
-    track: LocalVideoTrack,
     preview: Option<super::preview::Preview>,
-    /// The desktop sound that goes with a screen share (`ScreenshareAudio`).
+    media: Media,
+}
+
+enum Media {
+    Local(Box<LocalMedia>),
+    Worker(Box<share_process::Worker>),
+}
+
+struct LocalMedia {
+    capture: Capture,
+    track: LocalVideoTrack,
     audio: Option<ScreenAudio>,
+}
+
+impl LocalMedia {
+    fn local_track(&self) -> &LocalVideoTrack {
+        self.capture.local_track(&self.track)
+    }
+
+    async fn retire_audio(&mut self, room: &Room) -> bool {
+        if self.audio.as_ref().is_some_and(|a| a.pump.is_finished()) {
+            if let Some(audio) = self.audio.take() {
+                let _ = room.local_participant().unpublish_track(&audio.sid).await;
+            }
+            return true;
+        }
+        false
+    }
+
+    fn fast_feedback(&self) -> bool {
+        #[cfg(windows)]
+        { self.capture.fast_screen_feedback() }
+        #[cfg(unix)]
+        { let (h,fps) = self.capture.live(); h >= 720 && fps >= 30 }
+    }
+
+    fn feedback(&mut self, reports: &[livekit::webrtc::stats::RtcStats]) {
+        let link = desktop_budget::outgoing_link(reports);
+        let fast = self.fast_feedback();
+        if let Some(audio) = self.audio.as_mut() {
+            if let Err(error) = audio.budget.update(link.map(|(kbps, _)| kbps), fast, reports) {
+                crate::diagnostics::record(&format!("voice: desktop bitrate update failed: {error}"));
+            }
+        }
+        #[cfg(windows)]
+        if let Err(error) = self.capture.update_screen_budget(&self.track, reports, link) {
+            crate::diagnostics::record(&format!("video: screen bitrate update failed: {error}"));
+        }
+    }
+
+    #[cfg(windows)]
+    fn annotate(&self, stats: &mut Stats) {
+        if let Some(sample) = self.capture.gpu_sample() {
+            // WebRTC measures only the pass-through call. Substitute
+            // actual preparation + hardware encode time for this track.
+            for video in stats.videos.iter_mut().filter(|v| !v.inbound && v.implementation.contains("pre-encoded passthrough")) {
+                let vendor = match sample.vendor { 0x10de => "NVIDIA", 0x1002 => "AMD", 0x8086 => "Intel", _ => "GPU" };
+                video.implementation = format!("{vendor} D3D11");
+                video.processing_ms = Some(sample.average_ms);
+                video.gpu = Some(sample);
+                if video.limitation.is_none() {
+                    video.limitation = sample.limitation.map(str::to_owned);
+                }
+            }
+        }
+    }
+}
+
+impl Media {
+    fn local_track(&self) -> &LocalVideoTrack {
+        match self {
+            Self::Local(m) => m.local_track(),
+            Self::Worker(w) => &w.preview,
+        }
+    }
+
+    fn preview_mode(&self, viewing: bool, card: bool) {
+        match self {
+            Self::Local(m) => m.capture.preview_mode(viewing, card),
+            Self::Worker(w) => w.preview_mode(viewing, card),
+        }
+    }
+
+    fn set_limits(&self, limits: VideoLimits) -> Result<(), String> {
+        match self {
+            Self::Local(m) => m.capture.set_limits(&m.track, limits),
+            Self::Worker(w) => w.set_limits(limits),
+        }
+    }
+
+    fn audio(&self) -> bool {
+        match self {
+            Self::Local(m) => m.audio.is_some(),
+            Self::Worker(w) => w.audio,
+        }
+    }
+
+    fn finished(&mut self) -> bool {
+        match self {
+            Self::Local(m) => m.capture.finished(),
+            Self::Worker(w) => w.ended(),
+        }
+    }
+
+    fn retry_raw(&self) -> bool {
+        match self {
+            Self::Local(m) => m.capture.retry_raw(),
+            Self::Worker(w) => w.retry_raw(),
+        }
+    }
+}
+
+impl Published {
+    fn fast_feedback(&self) -> bool {
+        match &self.media {
+            Media::Local(m) => cfg!(windows) && m.fast_feedback(),
+            Media::Worker(w) => (w.gpu && self.limits.height == 1080 && self.limits.fps >= 50)
+                || (cfg!(unix) && self.limits.height >= 720 && self.limits.fps >= 30),
+        }
+    }
+}
+
+// A pre-encoded H264 frame has no readable I420 buffer. Ignore late events
+// for replaced publications rather than attaching a reader to compressed data.
+fn local_reader_track<'a>(active: Option<&'a Published>, track: &'a LocalVideoTrack, screen: bool) -> Option<&'a LocalVideoTrack> {
+    if !screen { return Some(track); }
+    let active = active.filter(|p| p.sid == track.sid())?;
+    Some(active.media.local_track())
 }
 
 /// A published desktop-sound track and what feeds it; dropping it stops both.
 struct ScreenAudio {
     sid: livekit::id::TrackSid,
+    budget: desktop_budget::DesktopBudget,
     _capture: Box<dyn Send>,
     pump: tokio::task::JoinHandle<()>,
 }
@@ -372,46 +549,71 @@ impl Drop for ScreenAudio {
     }
 }
 
-/// Captures everything the PC plays except this app and publishes it as the screen share's sound.
-async fn publish_desktop_audio(room: &Room) -> Option<ScreenAudio> {
-    use livekit::webrtc::audio_frame::AudioFrame;
-    use livekit::webrtc::audio_source::{native::NativeAudioSource, AudioSourceOptions, RtcAudioSource};
-    let (chunks, received) = super::desktop_audio::channel();
-    let capture = tokio::task::spawn_blocking(move || super::desktop_audio::DesktopAudio::start(chunks)).await.ok()??;
-    let source = NativeAudioSource::new(
-        AudioSourceOptions { echo_cancellation: true, noise_suppression: false, auto_gain_control: false },
+/// Process loopback already excludes our own call. Keep music and game audio
+/// out of the speech-specific processing path.
+fn desktop_source() -> livekit::webrtc::audio_source::native::NativeAudioSource {
+    use livekit::webrtc::audio_source::{native::NativeAudioSource, AudioSourceOptions};
+    NativeAudioSource::new(
+        AudioSourceOptions { echo_cancellation: false, noise_suppression: false, auto_gain_control: false },
         super::desktop_audio::SAMPLE_RATE,
         super::desktop_audio::CHANNELS,
-        10, // One pacing block for devices that deliver several 10 ms chunks at once.
-    );
+        // Pace short WASAPI bursts on WebRTC's audio clock. Leave the
+        // microphone source and playout path independent.
+        if cfg!(windows) { 20 } else { 10 },
+    )
+}
+
+fn desktop_options() -> TrackPublishOptions {
+    TrackPublishOptions {
+        source: TrackSource::ScreenshareAudio,
+        audio_encoding: Some(livekit::options::audio::MUSIC_HIGH_QUALITY_STEREO.encoding),
+        dtx: false,
+        red: true,
+        ..Default::default()
+    }
+}
+
+async fn publish_desktop_audio(room: &Room, voice_pid: u32) -> Option<ScreenAudio> {
+    use livekit::webrtc::audio_frame::AudioFrame;
+    use livekit::webrtc::audio_source::RtcAudioSource;
+    let (chunks, received) = super::desktop_audio::channel();
+    let capture = tokio::task::spawn_blocking(move || {
+        if voice_pid != std::process::id() {
+            return super::desktop_audio::DesktopAudio::excluding(chunks, voice_pid);
+        }
+        super::desktop_audio::DesktopAudio::start(chunks)
+    }).await.ok()??;
+    let source = desktop_source();
     let track = LocalAudioTrack::create_audio_track("screen-audio", RtcAudioSource::Native(source.clone()));
+    let budget = desktop_budget::DesktopBudget::new(track.clone());
     let publication = room
         .local_participant()
-        .publish_track(
-            LocalTrack::Audio(track),
-            TrackPublishOptions {
-                source: TrackSource::ScreenshareAudio,
-                audio_encoding: Some(livekit::options::audio::MUSIC.encoding),
-                dtx: false,
-                red: false,
-                ..Default::default()
-            },
-        )
+        .publish_track(LocalTrack::Audio(track), desktop_options())
         .await
         .ok()?;
     let pump = tokio::spawn(async move {
-        while let Ok((captured, chunk)) = received.recv().await {
+        let mut feedback = super::desktop_audio::FeedbackGuard::default();
+        while let Ok((captured, mut chunk)) = received.recv().await {
             if captured.elapsed() >= super::desktop_audio::MAX_AGE { continue; }
+            feedback.process(&mut chunk);
             let frame = AudioFrame {
                 data: std::borrow::Cow::Owned(chunk),
                 sample_rate: super::desktop_audio::SAMPLE_RATE,
                 num_channels: super::desktop_audio::CHANNELS,
                 samples_per_channel: super::desktop_audio::CHUNK as u32,
             };
-            let _ = source.capture_frame(&frame).await;
+            if let Err(error) = source.capture_frame(&frame).await {
+                crate::diagnostics::record(&format!("voice: desktop audio submission failed: {error:?}"));
+                break;
+            }
         }
     });
-    Some(ScreenAudio { sid: publication.sid(), _capture: Box::new(capture), pump })
+    Some(ScreenAudio {
+        sid: publication.sid(),
+        budget,
+        _capture: Box::new(capture),
+        pump,
+    })
 }
 
 
@@ -436,6 +638,8 @@ async fn run(
         s.phase = Phase::Closed;
         s.camera = false;
         s.screen = false;
+        s.screen_limits = None;
+        s.screen_live = None;
         s.videos.clear();
         if result.is_err() && s.error.is_none() {
             s.error = Some("voice.screenShare.watchFailed");
@@ -487,6 +691,11 @@ fn participant_quality(room: &Room) -> BTreeMap<String, Quality> {
     out
 }
 
+fn lights_off(room: &Room) -> bool {
+    serde_json::from_str::<serde_json::Value>(&room.metadata())
+        .is_ok_and(|value| value["cinema_lights_off"] == true)
+}
+
 fn sync_participants(room: &Room, state: &watch::Sender<Snapshot>) {
     let speaking = speakers(room);
     let quality = participant_quality(room);
@@ -494,18 +703,22 @@ fn sync_participants(room: &Room, state: &watch::Sender<Snapshot>) {
         s.speaking = speaking;
         s.quality = quality;
         s.media = participant_media(room);
-        s.mics = participant_mics(room);
+        sync_remote_members(room, s);
     });
 }
 
-fn participant_mics(room: &Room) -> BTreeMap<String, bool> {
-    room.remote_participants()
-        .values()
-        .map(|participant| {
-            let open = participant.track_publications().values().any(|publication| publication.source() == TrackSource::Microphone && !publication.is_muted());
-            (participant.identity().to_string(), open)
-        })
-        .collect()
+fn sync_remote_members(room: &Room, snapshot: &mut Snapshot) {
+    snapshot.mics.clear();
+    snapshot.remote_names.clear();
+    for participant in room.remote_participants().values() {
+        let id = participant.identity().to_string();
+        if id.starts_with("screen:") {
+            continue;
+        }
+        let open = participant.track_publications().values().any(|publication| publication.source() == TrackSource::Microphone && !publication.is_muted());
+        snapshot.remote_names.insert(id.clone(), participant.name());
+        snapshot.mics.insert(id, open);
+    }
 }
 
 fn participant_media(room: &Room) -> std::collections::BTreeSet<(String, bool)> {
@@ -513,7 +726,7 @@ fn participant_media(room: &Room) -> std::collections::BTreeSet<(String, bool)> 
     for participant in room.remote_participants().values() {
         for publication in participant.track_publications().values() {
             if !publication.is_muted() && matches!(publication.source(), TrackSource::Camera | TrackSource::Screenshare) {
-                media.insert((participant.identity().to_string(), publication.source() == TrackSource::Screenshare));
+                media.insert((screen_client::owner(participant.identity().as_str()).to_owned(), publication.source() == TrackSource::Screenshare));
             }
         }
     }
@@ -544,20 +757,21 @@ fn parse_restrictions(metadata: &str) -> (bool, bool, bool) {
 
 /// Whether a publication of `identity` is received: microphones always, cameras while the room page is open, and a
 /// participant's screen share (picture and sound) only while that participant is watched.
-fn wanted(publication: &RemoteTrackPublication, identity: &str, viewing: bool, watched: &std::collections::BTreeSet<String>) -> bool {
+fn wanted(publication: &RemoteTrackPublication, identity: &str, viewing: bool, social: bool, watched: &std::collections::BTreeSet<String>) -> bool {
+    let identity = screen_client::owner(identity);
     match publication.source() {
         TrackSource::Screenshare => viewing && watched.contains(identity),
         TrackSource::ScreenshareAudio => watched.contains(identity),
         _ if publication.kind() == TrackKind::Audio => true,
-        _ => viewing,
+        _ => viewing && !social,
     }
 }
 
 /// Video subscriptions are opened only while the room panel is open; screen shares only for watched participants.
-fn apply_subscriptions(room: &Room, viewing: bool, watched: &std::collections::BTreeSet<String>) {
+fn apply_subscriptions(room: &Room, viewing: bool, social: bool, watched: &std::collections::BTreeSet<String>) {
     for participant in room.remote_participants().values() {
         for publication in participant.track_publications().values() {
-            configure_subscription(publication, wanted(publication, participant.identity().as_str(), viewing, watched));
+            configure_subscription(publication, wanted(publication, participant.identity().as_str(), viewing, social, watched));
         }
     }
 }
@@ -569,6 +783,14 @@ fn configure_subscription(publication: &RemoteTrackPublication, enabled: bool) {
     publication.set_subscribed(enabled);
 }
 
+// Use the throughput interval. The encoder's instantaneous FPS can be 60
+// immediately after a stall even if only 40 frames/s went over the wire.
+fn sender_fps(previous: Option<u64>, frames: u64, seconds: Option<f64>, fallback: u32) -> u32 {
+    previous.zip(seconds)
+        .and_then(|(last, dt)| frames.checked_sub(last).map(|n| (n as f64 / dt).round() as u32))
+        .unwrap_or(fallback)
+}
+
 /// Previous byte/packet counters, so a stats sample becomes a rate.
 #[derive(Default)]
 struct StatsCursor {
@@ -576,10 +798,11 @@ struct StatsCursor {
     seq: u64,
     inbound: u64,
     outbound: u64,
-    mic: u64,
+    mic_track_id: Option<String>,
+    has_desktop: bool,
     received: u64,
     lost: u64,
-    /// Per stream id: bytes, packets received, packets lost of the previous sample.
+    /// Previous bytes, received packets (outbound: sent frames), lost packets.
     streams: std::collections::HashMap<String, (u64, u64, u64)>,
     processing: std::collections::HashMap<String, (u32, f64)>,
 }
@@ -594,7 +817,12 @@ impl StatsCursor {
         let seconds = self.at.map(|previous| now.duration_since(previous).as_secs_f64().max(0.001));
         let mut inbound = 0u64;
         let mut outbound = 0u64;
-        let mut mic = 0u64;
+        let mic_source = self.mic_track_id.as_deref().and_then(|id| raw.publisher_stats.iter().find_map(|stat| {
+            match stat {
+                RtcStats::MediaSource(s) if s.source.track_identifier == id => Some(s.rtc.id.as_str()),
+                _ => None,
+            }
+        }));
         let mut received = 0u64;
         let mut lost = 0u64;
         let mut jitter: f64 = 0.0;
@@ -680,6 +908,8 @@ impl StatsCursor {
                                 loss_pct: loss,
                                 jitter_ms,
                                 frames_dropped: rtp.inbound.frames_dropped,
+                                #[cfg(windows)]
+                                gpu: None,
                                 freezes: rtp.inbound.freeze_count,
                                 limitation: None,
                                 track: rtp.inbound.track_identifier.clone(),
@@ -695,9 +925,22 @@ impl StatsCursor {
                             (Some((bytes, _, _)), Some(seconds)) => rtp.sent.bytes_sent.saturating_sub(bytes) as f32 * 8.0 / 1000.0 / seconds as f32,
                             _ => 0.0,
                         };
-                        next_streams.insert(id, (rtp.sent.bytes_sent, 0, 0));
+                        let frames = u64::from(rtp.outbound.frames_sent);
+                        next_streams.insert(id, (rtp.sent.bytes_sent, frames, 0));
                         if rtp.stream.kind == "audio" {
-                            mic += rtp.sent.bytes_sent;
+                            // Never label a second audio track as mic. With two sources
+                            // and no source map, report unknown instead of guessing.
+                            let source = &rtp.outbound.media_source_id;
+                            let rate = if !self.has_desktop {
+                                Some(&mut stats.mic_kbps)
+                            } else if self.mic_track_id.is_none() {
+                                Some(&mut stats.desktop_kbps)
+                            } else if let Some(id) = mic_source.filter(|_| !source.is_empty()) {
+                                Some(if id == source { &mut stats.mic_kbps } else { &mut stats.desktop_kbps })
+                            } else { None };
+                            if let Some(rate) = rate.filter(|_| before.is_some() && seconds.is_some()) {
+                                *rate.get_or_insert(0.) += kbps;
+                            }
                         } else {
                             let reason = format!("{:?}", rtp.outbound.quality_limitation_reason).to_lowercase();
                             // the matching remote report carries the loss and jitter the receiver saw
@@ -708,7 +951,7 @@ impl StatsCursor {
                             stats.videos.push(VideoStat {
                                 inbound: false,
                                 resolution: if rtp.outbound.frame_width > 0 { format!("{}×{}", rtp.outbound.frame_width, rtp.outbound.frame_height) } else { "—".into() },
-                                fps: rtp.outbound.frames_per_second.round() as u32,
+                                fps: sender_fps(before.map(|prev| prev.1), frames, seconds, rtp.outbound.frames_per_second.round() as u32),
                                 kbps,
                                 codec: codec_of(list, &rtp.stream.codec_id),
                                 implementation: rtp.outbound.encoder_implementation.clone(),
@@ -716,6 +959,8 @@ impl StatsCursor {
                                 loss_pct: remote.map(|r| r.remote_inbound.fraction_lost as f32 * 100.0).unwrap_or(0.0),
                                 jitter_ms: remote.map(|r| r.received.jitter as f32 * 1000.0).unwrap_or(0.0),
                                 frames_dropped: 0,
+                                #[cfg(windows)]
+                                gpu: None,
                                 freezes: 0,
                                 limitation: (reason != "none" && !reason.is_empty()).then_some(reason),
                                 track: String::new(),
@@ -734,7 +979,6 @@ impl StatsCursor {
         if let Some(seconds) = seconds {
             stats.inbound_kbps = (inbound.saturating_sub(self.inbound)) as f32 * 8.0 / 1000.0 / seconds as f32;
             stats.outbound_kbps = (outbound.saturating_sub(self.outbound)) as f32 * 8.0 / 1000.0 / seconds as f32;
-            stats.mic_kbps = Some((mic.saturating_sub(self.mic)) as f32 * 8.0 / 1000.0 / seconds as f32);
             let new_packets = received.saturating_sub(self.received);
             let new_lost = lost.saturating_sub(self.lost);
             if new_packets + new_lost > 0 {
@@ -750,7 +994,6 @@ impl StatsCursor {
         self.at = Some(now);
         self.inbound = inbound;
         self.outbound = outbound;
-        self.mic = mic;
         self.received = received;
         self.lost = lost;
         self.processing.retain(|id, _| next_streams.contains_key(id));
@@ -822,6 +1065,14 @@ async fn session(
     immediate_audio: &Arc<Mutex<ImmediateAudio>>,
 ) -> Result<(), ()> {
     install_rtc_log_sink();
+    #[cfg(windows)]
+    if super::quality_prefs::low_latency_video() {
+        // WebRTC applies this to all incoming video for the process lifetime.
+        // The menu lets viewers with variable network delay opt out.
+        if livekit::webrtc::enable_zero_playout_delay().is_err() {
+            crate::diagnostics::record("video: receiver runtime already active, keeping current playout delay");
+        }
+    }
     let mut options = RoomOptions::default();
     options.auto_subscribe = false;
     options.dynacast = true;
@@ -839,6 +1090,8 @@ async fn session(
     state.send_modify(|s| s.encrypted = config.encrypted);
     // Dropping the command sender cancels connection as well as an established room.
     let mut viewing = false;
+    let mut social = None;
+    let mut spatial = BTreeMap::new();
     let connect_url = config.url.clone();
     let connect_token = config.token.clone();
     let connect = tokio::time::timeout(
@@ -871,9 +1124,10 @@ async fn session(
                 Some(Command::Audio { muted, deaf }) => { config.muted = muted; config.deaf = deaf; }
                 Some(Command::Devices { input, output }) => { config.input_device = input; config.output_device = output; }
                 Some(Command::Processing { noise_suppression, input_volume, auto_gain, input_sensitivity }) => { config.auto_gain = auto_gain; config.input_sensitivity = input_sensitivity; config.noise_suppression = noise_suppression; config.input_volume = input_volume; }
-                Some(Command::InputMode { push_to_talk }) => { config.push_to_talk = push_to_talk; config.ptt_active = false; }
-                Some(Command::PushToTalk(active)) => { config.ptt_active = active; }
+                Some(Command::InputMode { push_to_talk }) => config.push_to_talk = push_to_talk,
+                Some(Command::Social(sink)) => social = sink,
                 Some(Command::View(visible)) => viewing = visible,
+                Some(Command::ShowOwnScreen(show)) => config.show_own_screen = show,
                 Some(Command::AudioBitrate(bitrate)) => config.audio_bitrate = Some(bitrate),
                 Some(Command::Quality { screen, limits }) => {
                     if screen { config.screen = Some(limits); } else { config.camera = Some(limits); }
@@ -916,21 +1170,28 @@ async fn session(
         config.muted = true;
         state.send_modify(|s| { s.error = Some("voice.micTestFailed"); s.forced_mute = true; });
     }
-    apply_audio(audio.as_ref(), mic.as_ref(), config, state).await;
+    sync_restrictions(&room, state);
+    apply_audio(audio.as_ref(), mic.as_ref(), mic_published, config, state, immediate_audio).await;
     apply_capture_processing(config);
     let mut watched: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
     // per-participant volumes: what the user saved, and the received audio tracks they apply to (identity, stream) -> (track id, sid)
     let mut volumes = super::volume_prefs::all();
     let mut audio_tracks: BTreeMap<(String, bool), (String, String)> = BTreeMap::new();
+    #[cfg(windows)]
+    let mut microphones = playout::Microphones::default();
+    #[cfg(windows)]
+    let mut screens = screen_repair::Screens::default();
     let mut sound_nonce = 0u64;
     let mut stats_cursor = StatsCursor::default();
     state.send_modify(|s| {
         s.phase = Phase::Connected;
+        s.identity = room.local_participant().identity().to_string();
+        s.cinema_lights_off = lights_off(&room);
+        sync_remote_members(&room, s);
         s.quality = participant_quality(&room);
         s.media = participant_media(&room);
         s.speaking = speakers(&room);
     });
-    sync_restrictions(&room, state);
     let mut camera: Option<Published> = None;
     let mut screen: Option<Published> = None;
     let mut cam_preview: Option<CameraPreview> = None;
@@ -941,14 +1202,56 @@ async fn session(
     let mut key_retry = tokio::time::interval(Duration::from_millis(500));
     let mut capture_health = tokio::time::interval(Duration::from_secs(1));
     capture_health.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
-    let mut stats_tick = tokio::time::interval(Duration::from_secs(2));
-    stats_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+    // Keep the UI at two seconds while forwarding voice pressure to a busy publisher.
+    let mut next_report = tokio::time::Instant::now();
+    let mut next_feedback = next_report;
     loop {
+        let next_sample = if (cfg!(windows) && !viewers_local.is_empty()) || screen.as_ref().is_some_and(|p| p.fast_feedback()) {
+            next_report.min(next_feedback)
+        } else {
+            next_report
+        };
         tokio::select! {
-            _ = stats_tick.tick() => {
+            _ = tokio::time::sleep_until(next_sample) => {
+                let now = tokio::time::Instant::now();
+                let report = now >= next_report;
+                if report { next_report = now + Duration::from_secs(2); }
+                next_feedback = now + Duration::from_millis(500);
                 if let Ok(raw) = room.get_stats().await {
-                    let stats = stats_cursor.read(&raw);
-                    let screen_live = screen.as_ref().map(|published| published.capture.live());
+                    #[cfg(windows)]
+                    microphones.observe(&raw.subscriber_stats, &raw.publisher_stats);
+                    #[cfg(windows)]
+                    if viewing {
+                        screens.observe(&room, &raw.subscriber_stats, &raw.publisher_stats).await;
+                    }
+                    if let Some(published) = screen.as_mut().filter(|p| report || p.fast_feedback()) {
+                        match &mut published.media {
+                            Media::Local(m) => {
+                                #[cfg(windows)]
+                                m.feedback(&raw.publisher_stats);
+                                #[cfg(not(windows))]
+                                let _ = m;
+                            }
+                            Media::Worker(w) => w.feedback(&raw.publisher_stats),
+                        }
+                    }
+                    if !report { continue; }
+                    #[allow(unused_mut)]
+                    let mut stats = {
+                        stats_cursor.mic_track_id = mic.as_ref().filter(|_| mic_published).map(|m| m.rtc_track().id());
+                        stats_cursor.has_desktop = screen.as_ref().is_some_and(|p| matches!(&p.media, Media::Local(m) if m.audio.is_some()));
+                        let mut stats = stats_cursor.read(&raw);
+                        stats.mic_limit_kbps = config.audio_bitrate.or_else(|| metadata_microphone_bitrate(&room)).map(|bps| bps/1000);
+                        stats
+                    };
+                    let screen_live = screen.as_ref().map(|p| match &p.media {
+                        Media::Local(m) => {
+                            #[cfg(windows)]
+                            m.annotate(&mut stats);
+                            m.capture.live()
+                        }
+                        Media::Worker(w) => w.merge(&mut stats),
+                    });
                     state.send_modify(|s| { s.stats = Some(stats); s.screen_live = screen_live; });
                 }
             }
@@ -956,13 +1259,28 @@ async fn session(
                 if let Some(exchange) = &mut exchange { if exchange.retry_due() { exchange.hello(&room, None).await; } }
             }
             _ = capture_health.tick(), if camera.is_some() || screen.is_some() => {
-                if camera.as_ref().is_some_and(|p| p.capture.finished()) {
+                if camera.as_mut().is_some_and(|p| p.media.finished()) {
                     stop_video(&room, &mut camera, false, config, state).await;
                     state.send_modify(|s| s.error = Some(capture::StartError::Capture.message(false)));
                 }
-                if screen.as_ref().is_some_and(|p| p.capture.finished()) {
+                if screen.as_mut().is_some_and(|p| p.media.finished()) {
+                    let retry = screen.as_ref().filter(|p| p.media.retry_raw() && config.stream)
+                        .map(|p| (p.selection.clone(), p.media.audio()));
                     stop_video(&room, &mut screen, true, config, state).await;
-                    state.send_modify(|s| s.error = Some(capture::StartError::Capture.message(true)));
+                    if let Some((source, audio)) = retry {
+                        start_video(&room, &mut screen, source, Some(audio), config, state, viewing, false).await;
+                    } else {
+                        state.send_modify(|s| s.error = Some(capture::StartError::Capture.message(true)));
+                    }
+                } else if let Some(published) = screen.as_mut() {
+                    match &mut published.media {
+                        Media::Local(m) => {
+                            if m.retire_audio(&room).await {
+                                state.send_modify(|s| s.error = Some("voice.desktopAudioFailed"));
+                            }
+                        }
+                        Media::Worker(w) => w.check(state),
+                    }
                 }
             }
             command = commands.recv() => {
@@ -976,22 +1294,37 @@ async fn session(
                     }
                 }
                 match command {
+                    Command::ShowOwnScreen(show) => {
+                        config.show_own_screen = show;
+                        if let Some(active) = &screen { active.media.preview_mode(viewing && show, config.preview); }
+                    }
                     Command::Preview(enabled) => {
                         config.preview = enabled;
                         if let Some(published) = screen.as_mut() {
-                            published.preview = if enabled { Some(super::preview::Preview::start(published.track.rtc_track(), config.session.clone(), config.guild.clone(), config.channel.clone(), published.sid.to_string())) } else { None };
+                            published.media.preview_mode(viewing && config.show_own_screen, enabled);
+                            let local = published.media.local_track();
+                            published.preview = if enabled { Some(super::preview::Preview::start(local.rtc_track(), config.session.clone(), config.guild.clone(), config.channel.clone(), published.sid.to_string())) } else { None };
                         }
                     }
                     Command::View(visible) => {
                         viewing = visible;
-                        apply_subscriptions(&room, viewing, &watched);
+                        if let Some(active) = &mut screen {
+                            active.media.preview_mode(visible && config.show_own_screen, config.preview);
+                            if let Media::Worker(w) = &mut active.media {
+                                w.view(visible, room.local_participant().identity().to_string(), state);
+                            }
+                        }
+                        apply_subscriptions(&room, viewing, social.is_some(), &watched);
                         if visible {
                             for publication in room.local_participant().track_publications().values() {
                                 if let Some(LocalTrack::Video(track)) = publication.track() {
                                     let key = track.sid().to_string();
                                     if let Some(old) = readers.0.remove(&key) { old.abort(); }
-                                    let (identity, screen) = (room.local_participant().identity().to_string(), publication.source() == TrackSource::Screenshare);
-                                    readers.0.insert(key.clone(), video_reader(track.rtc_track(), key, identity, screen, state.clone()));
+                                    let is_screen = publication.source() == TrackSource::Screenshare;
+                                    if let Some(local) = local_reader_track(screen.as_ref(), &track, is_screen) {
+                                        let identity = room.local_participant().identity().to_string();
+                                        readers.0.insert(key.clone(), video_reader(local.rtc_track(), key, identity, is_screen, state.clone()));
+                                    }
                                 }
                             }
                         } else {
@@ -1012,7 +1345,7 @@ async fn session(
                                 state.send_modify(|s| s.error = Some("voice.micTestFailed"));
                             }
                         }
-                        apply_audio(audio.as_ref(), mic.as_ref(), config, state).await;
+                        apply_audio(audio.as_ref(), mic.as_ref(), mic_published, config, state, immediate_audio).await;
                         for participant in room.remote_participants().values() {
                             for publication in participant.track_publications().values() {
                                 if let Some(RemoteTrack::Audio(track)) = publication.track() {
@@ -1022,17 +1355,27 @@ async fn session(
                         }
                     }
                     Command::PushToTalk(active) => {
-                        config.ptt_active = active;
-                        if config.speak && !mic_published {
-                            mic_published = publish_microphone(&room, mic.as_ref(), mic_bitrate).await;
+                        if !config.push_to_talk { continue; }
+                        let allowed = config.speak && !config.deaf && !state.borrow().server_muted;
+                        if active && allowed && (!mic_published || state.borrow().forced_mute) {
+                            // Retry a failed device/publication only on an explicit press.
+                            if !mic_published {
+                                mic_published = publish_microphone(&room, mic.as_ref(), mic_bitrate).await;
+                            }
+                            if mic_published {
+                                apply_audio(audio.as_ref(), mic.as_ref(), mic_published, config, state, immediate_audio).await;
+                            }
+                        } else if let Some(mic) = &mic {
+                            // Key edges affect only the local track. Never reinitialize
+                            // the shared audio device while other people are speaking.
+                            immediate_audio.lock().unwrap_or_else(|p| p.into_inner())
+                                .apply_ptt(mic, active && allowed && mic_published);
                         }
-                        apply_audio(audio.as_ref(), mic.as_ref(), config, state).await;
                     }
                     Command::InputMode { push_to_talk } => {
                         config.push_to_talk = push_to_talk;
                         apply_capture_processing(config);
-                        config.ptt_active = false;
-                        apply_audio(audio.as_ref(), mic.as_ref(), config, state).await;
+                        apply_audio(audio.as_ref(), mic.as_ref(), mic_published, config, state, immediate_audio).await;
                     }
                     Command::Devices { input, output } => {
                         config.input_device = input.clone();
@@ -1053,7 +1396,7 @@ async fn session(
                         }
                         if config.speak && !mic_published { mic_published = publish_microphone(&room, mic.as_ref(), mic_bitrate).await; }
                         // SDK hot-swap can restart an initialized microphone.
-                        apply_audio(audio.as_ref(), mic.as_ref(), config, state).await;
+                        apply_audio(audio.as_ref(), mic.as_ref(), mic_published, config, state, immediate_audio).await;
                     }
                     Command::Processing { noise_suppression, input_volume, auto_gain, input_sensitivity } => {
                         config.auto_gain = auto_gain; config.input_sensitivity = input_sensitivity; config.noise_suppression = noise_suppression;
@@ -1080,8 +1423,11 @@ async fn session(
                         if let Some(active) = slot.as_mut() {
                             let (limits, _) = policy(config, is_screen).await;
                             if active.limits != limits {
-                                match active.capture.set_limits(&active.track, limits) {
-                                    Ok(()) => active.limits = limits,
+                                match active.media.set_limits(limits) {
+                                    Ok(()) => {
+                                        active.limits = limits;
+                                        if is_screen { state.send_modify(|s| s.screen_limits = Some(limits)); }
+                                    }
                                     Err(error) => {
                                         eprintln!("voice: live quality change failed: {error}");
                                         state.send_modify(|s| s.error = Some(capture::StartError::Publish.message(is_screen)));
@@ -1090,15 +1436,56 @@ async fn session(
                             }
                         }
                     }
+                    Command::Social(sink) => {
+                        // Destroying the native view does not run React's unmount
+                        // effects. Free the avatar's seat while staying in voice.
+                        if social.is_some() && sink.is_none() && !room.remote_participants().is_empty() {
+                            let _ = room.local_participant().publish_data(livekit::DataPacket {
+                                payload: br#"{"v":1,"type":"leave"}"#.to_vec(),
+                                topic: Some("jubbio.social-room.v1".to_owned()),
+                                reliable: true,
+                                ..Default::default()
+                            }).await;
+                        }
+                        social = sink;
+                        if social.is_none() {
+                            for (key, (id, _)) in &audio_tracks {
+                                if !key.1 && spatial.contains_key(&key.0) {
+                                    set_track_volume(id, volumes.get(key).copied().unwrap_or(1.0));
+                                }
+                            }
+                            spatial.clear();
+                        }
+                        apply_subscriptions(&room, viewing, social.is_some(), &watched);
+                    }
+                    Command::SocialData(packet) => {
+                        if social.is_some() {
+                            let _ = room.local_participant().publish_data(packet).await;
+                        }
+                    }
+                    Command::SocialMix(gains) => {
+                        if social.is_some() {
+                            for (key, (id, _)) in &audio_tracks {
+                                if key.1 || spatial.get(&key.0) == gains.get(&key.0) { continue; }
+                                let volume = volumes.get(key).copied().unwrap_or(1.0);
+                                set_track_volume(id, volume * gains.get(&key.0).copied().unwrap_or(1.0));
+                            }
+                            spatial = gains;
+                        }
+                    }
                     Command::Volume { identity, stream, volume } => {
                         if let Some((id, _)) = audio_tracks.get(&(identity.clone(), stream)) {
-                            set_track_volume(id, volume);
+                            let gain = if stream { 1.0 } else { spatial.get(&identity).copied().unwrap_or(1.0) };
+                            set_track_volume(id, volume * gain);
                         }
                         volumes.insert((identity, stream), volume);
                     }
                     Command::Watch(identities) => {
-                        watched = identities.into_iter().collect();
-                        apply_subscriptions(&room, viewing, &watched);
+                        // Our own share is delivered by local memory. Never
+                        // subscribe to its SFU copy (including desktop audio).
+                        let me = room.local_participant().identity();
+                        watched = identities.into_iter().filter(|id| id != me.as_str()).collect();
+                        apply_subscriptions(&room, viewing, social.is_some(), &watched);
                     }
                     Command::Sound(id) => {
                         let payload = serde_json::json!({"v": 1, "id": id, "guild": config.guild}).to_string().into_bytes();
@@ -1113,7 +1500,7 @@ async fn session(
                         config.speak = speak; config.video = video; config.stream = stream;
                         state.send_modify(|s| { s.can_speak = speak; s.can_video = video; s.can_stream = stream; });
                         if speak && !mic_published { mic_published = publish_microphone(&room, mic.as_ref(), mic_bitrate).await; }
-                        apply_audio(audio.as_ref(), mic.as_ref(), config, state).await;
+                        apply_audio(audio.as_ref(), mic.as_ref(), mic_published, config, state, immediate_audio).await;
                         if !video { stop_video(&room, &mut camera, false, config, state).await; }
                         if !stream { stop_video(&room, &mut screen, true, config, state).await; }
                     }
@@ -1123,7 +1510,7 @@ async fn session(
                         }
                         stop_camera_preview(&mut cam_preview, state).await;
                         if let Some(source) = source {
-                            let track = camera.as_ref().filter(|p| p.selection == source).map(|p| p.track.rtc_track());
+                            let track = camera.as_ref().filter(|p| p.selection == source).map(|p| p.media.local_track().rtc_track());
                             cam_preview = Some(CameraPreview::start(source, picker, track, state.clone()));
                         }
                     }
@@ -1144,7 +1531,7 @@ async fn session(
                             stop_camera_preview(&mut cam_preview, state).await;
                         }
                         let slot = if is_screen { &mut screen } else { &mut camera };
-                        start_video(&room, slot, source, share_audio, config, state).await;
+                        start_video(&room, slot, source, share_audio, config, state, viewing, true).await;
                     }
                 }
             }
@@ -1157,8 +1544,16 @@ async fn session(
                     viewers_remote.remove(participant.identity().as_str());
                 }
                 match event {
+                    RoomEvent::RoomMetadataChanged { .. } => state.send_modify(|s| s.cinema_lights_off = lights_off(&room)),
+                    RoomEvent::DataReceived { payload, topic: Some(topic), participant: Some(peer), .. }
+                        if super::social::valid_packet(&topic, payload.len()) =>
+                    {
+                        if let Some(sink) = &social {
+                            sink.receive(peer.identity().as_str(), &topic, &payload);
+                        }
+                    }
                     RoomEvent::DataReceived { payload, topic, participant: Some(participant), .. }
-                        if super::watch_together::ENABLED && topic.as_deref() == Some(super::watch_together::TOPIC) && payload.len() <= 1024 =>
+                        if super::watch_together::enabled_in(&config.guild, social.is_some()) && topic.as_deref() == Some(super::watch_together::TOPIC) && payload.len() <= 1024 =>
                     {
                         if let Ok(message) = serde_json::from_slice::<serde_json::Value>(&payload) {
                             if let (Some(playing), Some(pos)) = (message["playing"].as_bool(), message["pos"].as_f64()) {
@@ -1174,12 +1569,25 @@ async fn session(
                         }
                     }
                     RoomEvent::DataReceived { payload, topic, participant: None, .. }
-                        if super::watch_together::ENABLED && topic.as_deref() == Some(super::watch_together::TOPIC) && payload.len() <= 1024 =>
+                        if super::watch_together::enabled_in(&config.guild, social.is_some()) && topic.as_deref() == Some(super::watch_together::TOPIC) && payload.len() <= 1024 =>
                     {
                         if serde_json::from_slice::<serde_json::Value>(&payload).is_ok_and(|message| {
                             message["v"] == 1 && matches!(message["t"].as_str(), Some("load" | "state" | "stop"))
                         }) {
                             state.send_modify(|snapshot| snapshot.watch_revision = snapshot.watch_revision.wrapping_add(1));
+                        }
+                    }
+                    #[cfg(windows)]
+                    RoomEvent::DataReceived { payload, topic, participant: Some(participant), .. } if topic.as_deref() == Some(screen_repair::TOPIC) => {
+                        if let Some(published) = screen.as_ref() {
+                            let viewer = viewers_remote.get(participant.identity().as_str())
+                                .is_some_and(|ids| ids.contains(&room.local_participant().identity().to_string()));
+                            if viewer && payload.as_slice() == published.sid.as_str().as_bytes() {
+                                match &published.media {
+                                    Media::Local(m) => m.capture.repair_stalled_screen(),
+                                    Media::Worker(w) => w.repair(),
+                                }
+                            }
                         }
                     }
                     RoomEvent::DataReceived { payload, topic, participant: Some(participant), .. } if topic.as_deref() == Some(VIEWERS_TOPIC) => {
@@ -1237,19 +1645,22 @@ async fn session(
                     }
                     RoomEvent::Connected { participants_with_tracks } => {
                         for (participant, publications) in participants_with_tracks {
-                            for publication in publications { configure_subscription(&publication, wanted(&publication, participant.identity().as_str(), viewing, &watched)); }
+                            for publication in publications { configure_subscription(&publication, wanted(&publication, participant.identity().as_str(), viewing, social.is_some(), &watched)); }
                         }
                         sync_participants(&room, state);
                     }
                     RoomEvent::TrackPublished { publication, participant } => {
-                        configure_subscription(&publication, wanted(&publication, participant.identity().as_str(), viewing, &watched));
+                        configure_subscription(&publication, wanted(&publication, participant.identity().as_str(), viewing, social.is_some(), &watched));
                         sync_participants(&room, state);
                     }
                     RoomEvent::LocalTrackPublished { track: LocalTrack::Video(track), publication, .. } if viewing => {
                         let key = track.sid().to_string();
                         if let Some(old) = readers.0.remove(&key) { old.abort(); }
-                        let (identity, screen) = (room.local_participant().identity().to_string(), publication.source() == TrackSource::Screenshare);
-                        readers.0.insert(key.clone(), video_reader(track.rtc_track(), key, identity, screen, state.clone()));
+                        let is_screen = publication.source() == TrackSource::Screenshare;
+                        if let Some(local) = local_reader_track(screen.as_ref(), &track, is_screen) {
+                            let identity = room.local_participant().identity().to_string();
+                            readers.0.insert(key.clone(), video_reader(local.rtc_track(), key, identity, is_screen, state.clone()));
+                        }
                         sync_participants(&room, state);
                     }
                     RoomEvent::LocalTrackUnpublished { publication, .. } => {
@@ -1266,7 +1677,7 @@ async fn session(
                             config.stream = permission.can_publish && (permission.can_publish_sources.is_empty() || permission.can_publish_sources.contains(&3));
                             state.send_modify(|s| { s.can_speak = config.speak; s.can_video = config.video; s.can_stream = config.stream; });
                             if config.speak && !mic_published { mic_published = publish_microphone(&room, mic.as_ref(), mic_bitrate).await; }
-                            apply_audio(audio.as_ref(), mic.as_ref(), config, state).await;
+                            apply_audio(audio.as_ref(), mic.as_ref(), mic_published, config, state, immediate_audio).await;
                             if !config.video { stop_video(&room, &mut camera, false, config, state).await; }
                             if !config.stream { stop_video(&room, &mut screen, true, config, state).await; }
                         }
@@ -1274,10 +1685,10 @@ async fn session(
                     RoomEvent::Reconnecting => state.send_modify(|s| s.phase = Phase::Reconnecting),
                     RoomEvent::Reconnected => {
                         apply_microphone_bitrate(mic.as_ref(), mic_bitrate, mic_published);
-                        apply_subscriptions(&room, viewing, &watched);
+                        apply_subscriptions(&room, viewing, social.is_some(), &watched);
                         if let Some(exchange) = &exchange { exchange.hello(&room, None).await; }
                         sync_participants(&room, state);
-                        state.send_modify(|s| { s.reconnect_generation += 1; s.phase = Phase::Connected; });
+                        state.send_modify(|s| { s.cinema_lights_off = lights_off(&room); s.reconnect_generation += 1; s.phase = Phase::Connected; });
                     },
                     RoomEvent::Disconnected { reason } => {
                         use livekit::DisconnectReason;
@@ -1292,26 +1703,40 @@ async fn session(
                     }
                     RoomEvent::TrackSubscribed { track, participant, publication } => match track {
                         RemoteTrack::Audio(track) => {
+                            #[cfg(windows)]
+                            if publication.source() == TrackSource::Microphone {
+                                microphones.subscribe(track.clone());
+                            }
                             // the saved volume of this person's microphone or stream sound applies as soon as it arrives
-                            let key = (participant.identity().to_string(), publication.source() == TrackSource::ScreenshareAudio);
+                            let key = (screen_client::owner(participant.identity().as_str()).to_owned(), publication.source() == TrackSource::ScreenshareAudio);
                             let id = track.rtc_track().id();
-                            if let Some(volume) = volumes.get(&key) {
-                                set_track_volume(&id, *volume);
+                            let gain = if key.1 { 1.0 } else { spatial.get(&key.0).copied().unwrap_or(1.0) };
+                            if gain != 1.0 || volumes.contains_key(&key) {
+                                set_track_volume(&id, volumes.get(&key).copied().unwrap_or(1.0) * gain);
                             }
                             audio_tracks.insert(key, (id, track.sid().to_string()));
                             if config.deaf { track.disable(); }
                             immediate_audio.lock().unwrap_or_else(|p| p.into_inner()).remote.insert(track.sid().to_string(), track.rtc_track());
                         }
-                        RemoteTrack::Video(track) if viewing => {
+                        RemoteTrack::Video(track) => {
                             let sid = track.sid().to_string();
-                            if let Some(old) = readers.0.remove(&sid) { old.abort(); }
-                            let (identity, screen) = (participant.identity().to_string(), publication.source() == TrackSource::Screenshare);
-                            readers.0.insert(sid.clone(), video_reader(track.rtc_track(), sid, identity, screen, state.clone()));
+                            let (identity, screen) = (screen_client::owner(participant.identity().as_str()).to_owned(), publication.source() == TrackSource::Screenshare);
+                            #[cfg(windows)]
+                            if screen {
+                                screens.subscribe(track.rtc_track().id(), sid.clone(), identity.clone());
+                            }
+                            if viewing {
+                                if let Some(old) = readers.0.remove(&sid) { old.abort(); }
+                                readers.0.insert(sid.clone(), video_reader(track.rtc_track(), sid, identity, screen, state.clone()));
+                            }
                         }
-                        _ => {}
                     },
                     RoomEvent::TrackUnsubscribed { track, .. } => {
                         let sid = track.sid().to_string();
+                        #[cfg(windows)]
+                        microphones.unsubscribe(&sid);
+                        #[cfg(windows)]
+                        screens.unsubscribe(&sid);
                         audio_tracks.retain(|_, (_, track_sid)| *track_sid != sid);
                         immediate_audio.lock().unwrap_or_else(|p| p.into_inner()).remote.remove(&sid);
                         if let Some(reader) = readers.0.remove(&sid) { reader.abort(); }
@@ -1380,7 +1805,7 @@ fn watched_streams(room: &Room) -> Vec<String> {
         .filter(|participant| {
             participant.track_publications().values().any(|publication| publication.source() == TrackSource::Screenshare && publication.is_subscribed())
         })
-        .map(|participant| participant.identity().to_string())
+        .map(|participant| screen_client::owner(participant.identity().as_str()).to_owned())
         .collect();
     list.sort();
     list
@@ -1433,7 +1858,7 @@ async fn refresh_viewers(room: &Room, remote: &BTreeMap<String, Vec<String>>, lo
     rebuild_viewers(room, remote, local, state);
 }
 
-fn video_reader(
+pub(super) fn video_reader(
     track: livekit::webrtc::video_track::RtcVideoTrack,
     key: String,
     identity: String,
@@ -1529,6 +1954,9 @@ async fn read_video(
     state: watch::Sender<Snapshot>,
 ) {
     let mut stream = NativeVideoStream::new(track);
+    // Local Unix capture uses libyuv's limited-range ARGBToI420 conversion.
+    // Keep the existing BT.709 default for screen streams from other devices.
+    let bt709 = screen && (cfg!(windows) || state.borrow().identity != identity);
     static NEXT_STREAM: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
     let stream_id = NEXT_STREAM.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let mut playback: Option<Arc<super::video_image::VideoPlayback>> = None;
@@ -1540,10 +1968,11 @@ async fn read_video(
             continue;
         }
         {
-            let pixels = Arc::new(super::video_image::VideoImage::new(buffer));
+            let pixels = Arc::new(super::video_image::VideoImage::new(buffer, bt709));
             let image = Arc::new(gpui::RenderImage::from_planar(stream_id, pixels.clone()));
             let player = playback.get_or_insert_with(|| Arc::new(super::video_image::VideoPlayback::new(image.clone())));
             player.publish(image);
+            if screen { super::social::screen_ready(); }
             // A frame update changes only video paint. Publish a UI snapshot for a new track/size.
             if dimensions == (w, h) { continue; }
             dimensions = (w, h);
@@ -1583,27 +2012,41 @@ async fn start_capture(audio: &PlatformAudio) -> Result<(), String> {
     Err(format!("capture start: {last}"))
 }
 
-async fn apply_audio(audio: Option<&PlatformAudio>, mic: Option<&LocalAudioTrack>, config: &Config, state: &watch::Sender<Snapshot>) {
+async fn apply_audio(
+    audio: Option<&PlatformAudio>,
+    mic: Option<&LocalAudioTrack>,
+    published: bool,
+    config: &Config,
+    state: &watch::Sender<Snapshot>,
+    immediate: &Mutex<ImmediateAudio>,
+) {
     let (Some(audio), Some(mic)) = (audio, mic) else {
         state.send_modify(|s| { s.muted = true; s.forced_mute = true; s.error = Some("voice.micTestFailed"); });
         return;
     };
     configure_audio_processing(audio, config);
-    // APM is configured separately so changing AGC does not restart capture.
-    // PTT is a local gate on the same track, not a mute: the gateway state and the web stay unchanged.
-    // With push-to-talk the held key decides, not the self-mute choice (React `setMicrophoneEnabledPTT`).
-    let gated = if config.push_to_talk { !config.ptt_active } else { config.muted };
-    let muted = gated || config.deaf || !config.speak;
+    // WASAPI initialization takes the same mutex as rendering. Keep capture
+    // ready in PTT mode, but never transmit while the key is up.
+    let allowed = config.speak && !config.deaf && !state.borrow().server_muted;
+    let capture_wanted = published && allowed && (config.push_to_talk || !config.muted);
     let mut capture_failed = false;
-    if muted {
+    if !capture_wanted {
         mic.mute();
         let _ = audio.stop_recording();
     } else {
+        if config.push_to_talk {
+            let gate = immediate.lock().unwrap_or_else(|p| p.into_inner());
+            if !gate.ptt_held { gate.apply_ptt(mic, false); }
+        }
         match start_capture(audio).await {
             Ok(()) => {
-                // A fast UI gate may have disabled the RTC track without changing publication state.
-                mic.enable();
-                mic.unmute();
+                if config.push_to_talk {
+                    immediate.lock().unwrap_or_else(|p| p.into_inner()).apply_ptt(mic, true);
+                } else {
+                    // A fast UI gate may have disabled the RTC track without changing publication state.
+                    mic.enable();
+                    mic.unmute();
+                }
                 state.send_modify(|s| {
                     if matches!(s.error, Some("voice.micTestFailed" | "voice.deviceApplyFailed")) { s.error = None; }
                 });
@@ -1619,8 +2062,8 @@ async fn apply_audio(audio: Option<&PlatformAudio>, mic: Option<&LocalAudioTrack
         }
     }
     state.send_modify(|s| {
-        s.muted = config.muted || config.deaf || !config.speak || capture_failed;
-        s.forced_mute = !config.speak || capture_failed
+        s.muted = config.muted || !allowed || !published || capture_failed;
+        s.forced_mute = !config.speak || !published || capture_failed
             || matches!(s.error, Some("voice.micTestFailed" | "voice.deviceApplyFailed"));
     });
 }
@@ -1713,8 +2156,8 @@ fn encoder_profile() -> (livekit::options::VideoCodec, livekit::webrtc::rtp_send
     })
 }
 
-/// Keep the requested top layer intact. Lower layers never exceed its dimensions,
-/// frame rate or bitrate; modest CPUs encode fewer auxiliary layers.
+/// Screen sharing uses one stream even when viewers are already present.
+/// Keep the auxiliary camera layers within the requested size and rate.
 fn video_options(
     is_screen: bool,
     limits: VideoLimits,
@@ -1723,7 +2166,7 @@ fn video_options(
 ) -> TrackPublishOptions {
     use livekit::options::VideoPreset;
     let cores = std::thread::available_parallelism().map_or(2, usize::from);
-    let layer_heights: &[u32] = if others == 0 { &[] } else if is_screen { &[720] } else if cores <= 4 { &[216] } else { &[216, 540] };
+    let layer_heights: &[u32] = if is_screen || others == 0 { &[] } else if cores <= 4 { &[216] } else { &[216, 540] };
     let layers: Vec<_> = layer_heights.iter().filter(|&&height| height < limits.height).map(|&height| {
         let width = (u64::from(limits.width) * u64::from(height) / u64::from(limits.height)) as u32 / 2 * 2;
         let ratio = (height as f64 / limits.height as f64).powi(2);
@@ -1741,49 +2184,108 @@ fn video_options(
     }
 }
 
+#[cfg(windows)]
+async fn publish_gpu_screen(
+    room: &Room, selection: &Source, limits: VideoLimits,
+) -> Option<(Capture, LocalVideoTrack, LocalTrackPublication)> {
+    let mut capture = capture::gpu::start(selection, limits).await?;
+    let track = LocalVideoTrack::create_video_track("screen", capture.source());
+    let options = TrackPublishOptions {
+        source: TrackSource::Screenshare,
+        video_encoding: Some(VideoEncoding { max_bitrate: u64::from(limits.bitrate) * 1000, max_framerate: f64::from(limits.fps) }),
+        video_codec: livekit::options::VideoCodec::H264,
+        video_encoder: livekit::webrtc::rtp_sender::VideoEncoderBackend::PreEncoded,
+        simulcast: false,
+        degradation_preference: Some(livekit::webrtc::rtp_parameters::DegradationPreference::MaintainFramerateAndResolution),
+        ..Default::default()
+    };
+    match room.local_participant().publish_track(LocalTrack::Video(track.clone()), options).await {
+        Ok(publication) => {
+            capture.request_key();
+            Some((capture, track, publication))
+        }
+        Err(error) => {
+            crate::diagnostics::record(&format!("video: pre-encoded publish failed: {error}"));
+            capture.shutdown().await;
+            None
+        }
+    }
+}
+
+async fn publish_video(
+    room: &Room, selection: &Source, limits: VideoLimits, ceiling: VideoLimits, try_gpu: bool,
+) -> Result<(Capture, LocalVideoTrack, LocalTrackPublication), capture::StartError> {
+    let is_screen = selection.screen();
+    #[cfg(windows)]
+    if try_gpu && is_screen {
+        if let Some(published) = publish_gpu_screen(room, selection, limits).await {
+            return Ok(published);
+        }
+    }
+    #[cfg(not(windows))]
+    let _ = try_gpu;
+    let capture = capture::start_with_limits(selection.clone(), ceiling, limits).await?;
+    let resolution = capture.resolution();
+    let encoding_limits = VideoLimits { width: resolution.width, height: resolution.height, ..limits };
+    let track = LocalVideoTrack::create_video_track(if is_screen { "screen" } else { "camera" }, capture.source());
+    let others = room.remote_participants().len();
+    let codec = optimal_codec();
+    let mut published = room.local_participant().publish_track(LocalTrack::Video(track.clone()), video_options(is_screen, encoding_limits, others, codec)).await;
+    if published.is_err() && codec != livekit::options::VideoCodec::VP8 {
+        published = room.local_participant().publish_track(LocalTrack::Video(track.clone()), video_options(is_screen, encoding_limits, others, livekit::options::VideoCodec::VP8)).await;
+    }
+    match published {
+        Ok(publication) => Ok((capture, track, publication)),
+        Err(error) => {
+            eprintln!("voice: publishing {} failed: {error}", if is_screen { "screen" } else { "camera" });
+            let mut capture = capture;
+            capture.shutdown().await;
+            Err(capture::StartError::Publish)
+        }
+    }
+}
+
 async fn start_video(
     room: &Room,
     slot: &mut Option<Published>,
     selection: Source,
     share_audio: Option<bool>,
-
     config: &Config,
     state: &watch::Sender<Snapshot>,
+    viewing: bool,
+    try_gpu: bool,
 ) {
     let is_screen = selection.screen();
     let wants_audio = is_screen && share_audio.unwrap_or_else(super::quality_prefs::desktop_audio);
     let (limits, ceiling) = policy(config, is_screen).await;
-    if slot.as_ref().is_some_and(|p| p.selection == selection && p.limits == limits && p.audio.is_some() == wants_audio && !p.capture.finished()) { return; }
+    if slot.as_mut().is_some_and(|p| p.selection == selection && p.limits == limits && p.media.audio() == wants_audio && !p.media.finished()) { return; }
     stop_video(room, slot, is_screen, config, state).await;
     let result = async {
-        let capture = capture::start_with_limits(selection.clone(), ceiling, limits).await?;
-        let resolution = capture.resolution();
-        let encoding_limits = VideoLimits { width: resolution.width, height: resolution.height, ..limits };
-        let track = LocalVideoTrack::create_video_track(if is_screen { "screen" } else { "camera" }, capture.source());
-        let others = room.remote_participants().len();
-        let codec = optimal_codec();
-        let mut published = room.local_participant().publish_track(LocalTrack::Video(track.clone()), video_options(is_screen, encoding_limits, others, codec)).await;
-        if published.is_err() && codec != livekit::options::VideoCodec::VP8 {
-            published = room.local_participant().publish_track(LocalTrack::Video(track.clone()), video_options(is_screen, encoding_limits, others, livekit::options::VideoCodec::VP8)).await;
-        }
-        match published {
-            Ok(publication) => Ok((capture, track, publication)),
-            Err(error) => {
-                eprintln!("voice: publishing {} failed: {error}", if is_screen { "screen" } else { "camera" });
-                let mut capture = capture;
-                capture.shutdown().await;
-                Err(capture::StartError::Publish)
+        if is_screen && !config.encrypted {
+            // Ask in the GUI application's permission context, before the
+            // short-lived worker ticket is requested.
+            #[cfg(target_os = "macos")]
+            if !capture::screen_access().await { return Err(capture::StartError::Permission); }
+            if let Some(ticket) = screen_client::Ticket::open(room, config).await? {
+                if let Some(mut worker) = share_process::Worker::start(ticket, &selection, limits, ceiling, wants_audio, try_gpu).await? {
+                    worker.view(viewing, room.local_participant().identity().to_string(), state);
+                    return Ok((worker.sid.clone(), Media::Worker(Box::new(worker))));
+                }
+                crate::diagnostics::record("video: screen worker unavailable, using the voice connection");
             }
         }
+        let (capture, track, publication) = publish_video(room, &selection, limits, ceiling, try_gpu && !config.encrypted).await?;
+        let audio = if wants_audio { publish_desktop_audio(room, std::process::id()).await } else { None };
+        apply_capture_processing(config);
+        Ok::<_, capture::StartError>((publication.sid(), Media::Local(Box::new(LocalMedia { capture, track, audio }))))
     }.await;
     match result {
-        Ok((capture, track, publication)) => {
-            let preview = (is_screen && config.preview).then(|| super::preview::Preview::start(track.rtc_track(), config.session.clone(), config.guild.clone(), config.channel.clone(), publication.sid().to_string()));
-            let audio = if wants_audio { publish_desktop_audio(room).await } else { None };
-            let audio_failed = wants_audio && audio.is_none();
-            apply_capture_processing(config);
-            *slot = Some(Published { selection, limits, capture, sid: publication.sid(), track, preview, audio });
-            state.send_modify(|s| { if is_screen { s.screen = true; } else { s.camera = true; } s.error = audio_failed.then_some("voice.desktopAudioFailed"); });
+        Ok((sid, media)) => {
+            media.preview_mode(viewing && config.show_own_screen, config.preview);
+            let preview = (is_screen && config.preview).then(|| super::preview::Preview::start(media.local_track().rtc_track(), config.session.clone(), config.guild.clone(), config.channel.clone(), sid.to_string()));
+            let audio_failed = wants_audio && !media.audio();
+            *slot = Some(Published { selection, limits, sid, preview, media });
+            state.send_modify(|s| { if is_screen { s.screen = true; s.screen_limits = Some(limits); } else { s.camera = true; } s.error = audio_failed.then_some("voice.desktopAudioFailed"); });
             notify(config, is_screen, true).await;
         }
         Err(error) => {
@@ -1809,15 +2311,23 @@ async fn stop_video(
     config: &Config,
     state: &watch::Sender<Snapshot>,
 ) {
-    if let Some(mut published) = slot.take() {
+    if let Some(published) = slot.take() {
         drop(published.preview);
-        published.capture.shutdown().await;
-        drop(published.capture);
-        if let Some(audio) = published.audio.take() {
-            let _ = room.local_participant().unpublish_track(&audio.sid).await;
+        match published.media {
+            Media::Local(mut m) => {
+                m.capture.shutdown().await;
+                drop(m.capture);
+                if let Some(audio) = m.audio.take() {
+                    let _ = room.local_participant().unpublish_track(&audio.sid).await;
+                }
+                let _ = room.local_participant().unpublish_track(&published.sid).await;
+            }
+            Media::Worker(mut w) => {
+                w.close().await;
+                state.send_modify(|s| { s.videos.remove(published.sid.as_str()); });
+            }
         }
-        let _ = room.local_participant().unpublish_track(&published.sid).await;
-        state.send_modify(|s| if screen { s.screen = false } else { s.camera = false });
+        state.send_modify(|s| if screen { s.screen = false; s.screen_limits = None; s.screen_live = None; } else { s.camera = false });
         notify(config, screen, false).await;
     }
 }
@@ -1885,9 +2395,11 @@ mod runtime_tests {
 
     #[test]
     fn selected_quality_is_the_top_layer_without_a_hidden_fps_or_size_cap() {
-        for limits in [VideoLimits::new(1920, 1080, 60, 8000), VideoLimits::new(3840, 2160, 60, 20000), VideoLimits::new(640, 360, 5, 1500)] {
+        for limits in [VideoLimits::new(1280, 720, 30, 3000), VideoLimits::new(1920, 1080, 60, 8000), VideoLimits::new(3840, 2160, 60, 20000), VideoLimits::new(640, 360, 5, 1500)] {
             for screen in [false, true] {
                 let options = video_options(screen, limits, 3, livekit::options::VideoCodec::VP8);
+                assert_eq!(options.simulcast, !screen);
+                assert_eq!(options.simulcast_layers.as_ref().unwrap().is_empty(), screen);
                 let encoding = options.video_encoding.unwrap();
                 assert_eq!(encoding.max_framerate, limits.fps as f64);
                 assert_eq!(encoding.max_bitrate, limits.bitrate as u64 * 1000);
@@ -1900,6 +2412,18 @@ mod runtime_tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn desktop_preserves_both_channels_and_keeps_continuous_program_audio() {
+        let options = desktop_options();
+        assert_eq!(options.source, TrackSource::ScreenshareAudio);
+        assert!(options.red);
+        assert_eq!(options.audio_encoding.unwrap().max_bitrate, 128_000);
+        assert!(!options.dtx);
+        let source = desktop_source();
+        assert_eq!(source.num_channels(), 2);
+        assert_eq!(source.sample_rate(), 48_000);
     }
 
     #[test]
@@ -1989,7 +2513,7 @@ mod runtime_tests {
             cancel: Some(cancel),
             immediate_audio: Arc::new(Mutex::new(ImmediateAudio {
                 mic: Some(track.clone()),
-                remote: BTreeMap::new(),
+                ..Default::default()
             })),
         };
         (engine, track)
@@ -2016,6 +2540,73 @@ mod runtime_tests {
         track.set_enabled(true);
         drop(engine);
         assert!(!track.enabled());
+    }
+
+    #[test]
+    fn ptt_release_wins_over_a_queued_press_and_preserves_remote_audio() {
+        let (engine, remote) = ui_engine();
+        let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        runtime.block_on(async {
+            let source = NativeAudioSource::new(AudioSourceOptions::default(), 48000, 1, 100);
+            let mic = LocalAudioTrack::create_audio_track("ptt", RtcAudioSource::Native(source));
+            mic.mute();
+            remote.set_enabled(true);
+            {
+                let mut audio = engine.immediate_audio.lock().unwrap();
+                audio.mic = Some(mic.rtc_track());
+                audio.remote.insert("peer".into(), remote.clone());
+            }
+            engine.send(Command::PushToTalk(true));
+            engine.immediate_audio.lock().unwrap().apply_ptt(&mic, false);
+            assert!(!mic.is_enabled(), "permission denied");
+            engine.immediate_audio.lock().unwrap().apply_ptt(&mic, true);
+            assert!(mic.is_enabled() && remote.enabled());
+            engine.send(Command::PushToTalk(false));
+            assert!(!mic.is_enabled() && remote.enabled());
+            engine.immediate_audio.lock().unwrap().apply_ptt(&mic, true);
+            assert!(mic.is_muted() && !mic.is_enabled() && remote.enabled());
+            engine.send(Command::PushToTalk(true));
+            engine.immediate_audio.lock().unwrap().apply_ptt(&mic, true);
+            assert!(mic.is_enabled());
+            engine.send(Command::InputMode { push_to_talk: true });
+            engine.immediate_audio.lock().unwrap().apply_ptt(&mic, true);
+            assert!(mic.is_muted() && !mic.is_enabled() && remote.enabled());
+            engine.send(Command::Audio { muted: true, deaf: true });
+            assert!(!remote.enabled(), "explicit deafen must still work");
+        });
+    }
+
+    #[test]
+    fn sender_fps_includes_stalls_and_handles_a_new_ssrc() {
+        assert_eq!(sender_fps(Some(100), 181, Some(2.0), 60), 41);
+        assert_eq!(sender_fps(Some(100), 100, Some(2.0), 60), 0);
+        assert_eq!(sender_fps(Some(100), 2, Some(2.0), 5), 5);
+        assert_eq!(sender_fps(None, 100, None, 30), 30);
+    }
+
+    #[test]
+    fn stats_separate_voice_from_screen_sound() {
+        use livekit::{rtc_engine::SessionStats, webrtc::stats::{MediaSourceStats, OutboundRtpStats, RtcStats}};
+        let sample = |bytes| {
+            let mut source = MediaSourceStats::default();
+            source.rtc.id = "voice-source".into();
+            source.source.track_identifier = "voice-track".into();
+            let audio = |id: &str, n| {
+                let mut a = OutboundRtpStats::default();
+                a.rtc.id = id.into();
+                a.outbound.media_source_id = id.into();
+                a.stream.kind = "audio".into();
+                a.sent.bytes_sent = n;
+                RtcStats::OutboundRtp(a)
+            };
+            SessionStats { subscriber_stats: vec![], publisher_stats: vec![audio("share-source",bytes*4u64),audio("voice-source",bytes),RtcStats::MediaSource(source)] }
+        };
+        let mut cursor = StatsCursor { mic_track_id: Some("voice-track".into()), has_desktop:true, ..Default::default() };
+        cursor.read(&sample(0));
+        cursor.at = Some(std::time::Instant::now() - Duration::from_secs(1));
+        let stats = cursor.read(&sample(8000));
+        assert!((stats.mic_kbps.unwrap()-64.).abs()<1.);
+        assert!((stats.desktop_kbps.unwrap()-256.).abs()<2.);
     }
 
     #[test]

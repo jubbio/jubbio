@@ -425,6 +425,11 @@ PassthroughVideoEncoderFactory::PassthroughVideoEncoderFactory() {
   supported_formats_.push_back(
       SdpVideoFormat(SdpVideoFormat::AV1Profile0(), scalability_modes));
   supported_formats_.push_back(SdpVideoFormat("H264", h264_parameters));
+#ifdef WEBRTC_WIN
+  // The Windows screen source can produce High after SDP negotiation.
+  h264_parameters["profile-level-id"] = "64001f";
+  supported_formats_.push_back(SdpVideoFormat("H264", h264_parameters));
+#endif
   supported_formats_.push_back(SdpVideoFormat("H265"));
   supported_formats_.push_back(SdpVideoFormat("HEVC"));
 }

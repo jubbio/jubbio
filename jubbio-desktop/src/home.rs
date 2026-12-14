@@ -19,6 +19,46 @@ use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use std::time::Instant;
 
+/// Retry only the first history read. The caller still checks the session and
+/// history epoch before applying the page after a channel or account switch.
+async fn initial_history(
+    session: crate::C,
+    guild: Option<&str>,
+    channel: &str,
+) -> Result<crate::app_api::MessagesPage, crate::app_api::ApiError> {
+    use std::time::Duration;
+    let query = MessageQuery::history_page();
+    let mut delays = [400, 1200].into_iter();
+    loop {
+        let result = AppApi::for_session(session.clone(), 0).and_then(|api| match guild {
+            Some(guild) => api.list_messages(guild, channel, &query),
+            None => api.list_dm_messages(channel, &query),
+        });
+        let Err(error) = &result else { return result };
+        let scope = if guild.is_some() { "guild" } else { "dm" };
+        let reason = match error.code.as_deref() {
+            Some(code @ ("AUTHORIZATION_UNAVAILABLE" | "CLIENT_TRANSPORT_ERROR" | "HISTORY_DECODE"
+                | "SESSION_INVALID" | "AUTH_REFRESH_UNAVAILABLE")) => code,
+            _ if error.status.is_some() => "http",
+            _ => "local",
+        };
+        crate::diagnostics::record(&format!(
+            "history scope={scope} attempt={} status={:?} reason={reason}", 3 - delays.len(), error.status
+        ));
+        let Some(ms) = delays.next() else { return result };
+        let delay = match error.status {
+            Some(429) => match error.retry_after {
+                Some(wait) if wait <= Duration::from_secs(5) => wait.max(Duration::from_millis(ms)),
+                _ => return result,
+            },
+            Some(408 | 500 | 502 | 503 | 504) => Duration::from_millis(ms),
+            None if matches!(reason, "CLIENT_TRANSPORT_ERROR" | "AUTH_REFRESH_UNAVAILABLE") => Duration::from_millis(ms),
+            _ => return result,
+        };
+        gpui::Timer::after(delay).await;
+    }
+}
+
 pub struct HomeData {
     pub session: crate::C,
     pub me: CurrentUser,
@@ -661,6 +701,7 @@ impl HomeView {
             Err(RestoreError::Unavailable(message)) => Load::Failed(message),
         };
         self.merge_dm_pins();
+        self.merge_dm_notifications(cx);
         if matches!(self.load, Load::Ready(_)) {
             self.nav = crate::navigation::History::starting_at(crate::navigation::Route::Friends);
         }
@@ -1174,16 +1215,7 @@ impl HomeView {
             cx.notify();
             return;
         }
-        let work = cx.background_spawn(async move {
-            let api = AppApi::for_session(session, 0)?;
-            api.list_dm_messages(
-                &channel,
-                &MessageQuery {
-                    limit: Some(50),
-                    ..Default::default()
-                },
-            )
-        });
+        let work = cx.background_spawn(async move { initial_history(session, None, &channel).await });
         cx.spawn(async move |this, cx| {
             let result = work.await;
             let _ = this.update(cx, |this, cx| {
@@ -1257,6 +1289,9 @@ impl HomeView {
             .map(|dm| dm.channel_id.clone());
         let Some(data) = self.data_mut() else { return };
         if let Some(known) = data.dms.iter_mut().find(|known| known.channel_id == channel) {
+            if dm.notification_settings.is_some_and(|new| new.updated_at > known.notification_settings.unwrap_or_default().updated_at) {
+                known.notification_settings = dm.notification_settings;
+            }
             if known.participants.is_empty() {
                 known.participants = dm.participants;
             }
@@ -1274,6 +1309,7 @@ impl HomeView {
             data.dms.insert(0, dm);
         }
         self.merge_dm_pins();
+        self.merge_dm_notifications(cx);
         if let Some(open) = open {
             let index = self.data().and_then(|data| data.dms.iter().position(|dm| dm.channel_id == open));
             if let (Some(index), Some(state)) = (index, self.dm.as_mut()) {
@@ -1318,6 +1354,7 @@ impl HomeView {
                         data.dms = dms;
                     }
                     this.merge_dm_pins();
+                    this.merge_dm_notifications(cx);
                     if let Some(channel) = open {
                         if let Some(index) = this
                             .data()
@@ -1442,17 +1479,7 @@ impl HomeView {
             return;
         }
         let request_guild = guild.clone();
-        let work = cx.background_spawn(async move {
-            let api = AppApi::for_session(session, 0)?;
-            api.list_messages(
-                &guild,
-                &target,
-                &MessageQuery {
-                    limit: Some(50),
-                    ..Default::default()
-                },
-            )
-        });
+        let work = cx.background_spawn(async move { initial_history(session, Some(&guild), &target).await });
         cx.spawn(async move |this, cx| {
             let result = work.await;
             let _ = this.update(cx, |this, cx| {
@@ -1574,9 +1601,8 @@ impl HomeView {
                 &guild,
                 &channel,
                 &MessageQuery {
-                    limit: Some(50),
                     before: Some(before),
-                    ..Default::default()
+                    ..MessageQuery::history_page()
                 },
             )
         });
@@ -1633,9 +1659,8 @@ impl HomeView {
             api.list_dm_messages(
                 &channel,
                 &MessageQuery {
-                    limit: Some(50),
                     before: Some(before),
-                    ..Default::default()
+                    ..MessageQuery::history_page()
                 },
             )
         });
@@ -2303,46 +2328,43 @@ impl HomeView {
                     .child(noise_key),
             );
 
-        // Row 2: screen share and leave, `h-9 rounded-lg flex-1` keys.
-        let sharing = self.voice.screen_active();
-        let share = div()
-            .id("voice-toggle-screen")
+        use crate::ui::SimpleTooltip;
+        let button = |id: &'static str| div()
+            .id(id)
+            .group(id)
+            .relative()
             .flex_1()
             .h(px(36.0))
             .flex()
             .items_center()
             .justify_center()
             .rounded(px(8.0))
-            .border_1()
             .cursor_pointer()
-            .when(sharing, |d| {
-                d.bg(alpha(tw::green_500(), 0.2)).border_color(alpha(tw::green_500(), 0.2)).hover(|s| s.bg(alpha(tw::green_500(), 0.3)))
-            })
-            .when(!sharing, |d| d.bg(key_bg).border_color(key_border).hover(move |s| s.bg(hover_bg)))
-            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .on_click(cx.listener(|this, _, _, cx| this.toggle_voice_video(true, cx)))
-            .child(crate::ui::icon(
-                "icons/solar-monitor-bold.svg",
-                18.0,
-                if sharing { tw::green_400() } else { Theme::text_secondary() },
-            ));
-        let leave = div()
-            .id("voice-disconnect")
-            .flex_1()
-            .h(px(36.0))
-            .flex()
-            .items_center()
-            .justify_center()
-            .rounded(px(8.0))
-            .border_1()
-            .border_color(alpha(tw::red_400(), 0.5))
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation());
+        let control = |id: &'static str, path: &'static str, active: bool| {
+            let edge = crate::ui::raised_edge(8.0).hover_group(id);
+            button(id)
+                .when(active, |d| {
+                    let (rest, hover) = crate::ui::raised::raised_tinted_fills(tw::green_500());
+                    d.bg(rest).hover(move |s| s.bg(hover))
+                })
+                .when(!active, |d| d.bg(key_bg).hover(move |s| s.bg(hover_bg)).child(crate::ui::raised_fill(8.0)))
+                .child(crate::ui::icon(path, 18.0, if active { tw::green_400() } else { Theme::text_secondary() }))
+                .child(if active { edge.tint(tw::green_400()) } else { edge })
+        };
+        let share = control("voice-toggle-screen", "icons/solar-monitor-bold.svg", self.voice.screen_active())
+            .on_click(cx.listener(|this, _, _, cx| this.toggle_voice_video(true, cx)));
+        let social = control("voice-toggle-social", "icons/solar-box-minimalistic-bold-duotone.svg", self.voice.social.is_some())
+            .simple_tooltip("voice-toggle-social-tip", self.social_toggle_label())
+            .on_click(cx.listener(|this, _, window, cx| this.toggle_social(window, cx)));
+        let leave = button("voice-disconnect")
             .bg(tw::red_500())
             .hover(|s| s.bg(tw::red_600()))
-            .cursor_pointer()
-            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .on_click(cx.listener(|this, _, _, cx| this.leave_voice(cx)))
-            .child(crate::ui::icon("icons/solar-call-cancel-bold.svg", 20.0, tw::white()));
-        let row_two = div().flex().items_center().gap(px(6.0)).child(share).child(leave);
+            .child(crate::ui::raised_fill(8.0))
+            .child(crate::ui::icon("icons/solar-call-cancel-bold.svg", 20.0, tw::white()))
+            .child(crate::ui::raised_edge(8.0).active().hover_group("voice-disconnect"));
+        let row_two = div().flex().items_center().gap(px(6.0)).child(share).child(social).child(leave);
 
         // The noise-suppression card (`NoiseSuppressionCard` in a `w-80` popover above the key).
         let card = self.voice_noise_popover("voice-hud-noise", cx);
@@ -2594,6 +2616,7 @@ mod font_tests {
 
 impl Render for HomeView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.social_window_actions(window, cx);
         self.voice_sync_window_fullscreen(window);
         self.name_style_pump(cx);
         self.updater_pump(cx);
@@ -2648,7 +2671,7 @@ impl Render for HomeView {
         {
             static VOICE_PREVIEW: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
             if let Some(mode) = VOICE_PREVIEW.get_or_init(|| std::env::var("JUBBIO_VOICE_PREVIEW").ok()) {
-                let preview = self.voice_layout_preview(mode, cx);
+                let preview = self.voice_layout_preview(mode, window, cx);
                 if let Some(started) = bench_started {
                     self.bench_rendered(started.elapsed());
                 }
@@ -2669,7 +2692,9 @@ impl Render for HomeView {
         }
         self.app_housekeeping(cx);
         self.voice_housekeeping(cx);
-        if !in_app || !self.app_native_visible() {
+        if !in_app { self.close_social(); }
+        self.overlay_sync_social(cx);
+        if self.voice.social.is_none() && (!in_app || !self.app_native_visible()) {
             crate::video::app_host::park();
         }
         if !self.settings_overlay_open() {

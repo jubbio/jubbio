@@ -20,6 +20,8 @@ pub type PrepareDirectUploadsKind = UploadKind;
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct UploadCapabilities {
     pub enabled: bool,
+    #[serde(default)]
+    pub proxy: bool,
     pub forum: bool,
     pub part_size: i64,
     pub max_size: i64,
@@ -29,6 +31,8 @@ pub struct UploadCapabilities {
 /// `DirectUploadHandler.Init`: one file per upload session.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct UploadInitRequest {
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub proxy: bool,
     pub filename: String,
     pub content_type: String,
     pub size: i64,
@@ -51,6 +55,8 @@ pub struct Part {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct UploadSession {
     pub id: String,
+    #[serde(default)]
+    pub proxy: bool,
     pub status: String,
     pub parts: Vec<Part>,
     pub expires_at: String,
@@ -82,7 +88,10 @@ pub fn get_upload_capabilities(api: &AppApi, instance_base: Option<&str>) -> Res
 
 pub fn supported(api: &AppApi, instance_base: Option<&str>, kind: &UploadKind) -> Result<bool, ApiError> {
     match get_upload_capabilities(api, instance_base) {
-        Ok(capabilities) => Ok(capabilities.enabled && (!matches!(kind, UploadKind::Forum) || capabilities.forum)),
+        Ok(capabilities) => {
+            Ok((capabilities.enabled || capabilities.proxy)
+                && (!matches!(kind, UploadKind::Forum) || capabilities.forum))
+        }
         Err(error) if matches!(error.status, Some(404 | 405 | 501)) => Ok(false),
         Err(error) => Err(error),
     }
@@ -92,6 +101,7 @@ pub fn supported(api: &AppApi, instance_base: Option<&str>, kind: &UploadKind) -
 pub fn put_part(api: &AppApi, part: &Part, file: &Upload) -> Result<(), ApiError> {
     put_part_stream(
         api,
+        None,
         part,
         std::sync::Arc::new(file.clone()),
         std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
@@ -101,6 +111,7 @@ pub fn put_part(api: &AppApi, part: &Part, file: &Upload) -> Result<(), ApiError
 
 fn put_part_stream(
     api: &AppApi,
+    proxy_id: Option<&str>,
     part: &Part,
     file: std::sync::Arc<Upload>,
     cancelled: std::sync::Arc<std::sync::atomic::AtomicBool>,
@@ -134,6 +145,11 @@ fn put_part_stream(
             Ok(count)
         }
     }
+    if let Some(id) = proxy_id {
+        if id.is_empty() || !id.bytes().all(|c| c.is_ascii_digit()) || part.number <= 0 || size > 8 * 1024 * 1024 {
+            return Err(ApiError::local("invalid proxy part"));
+        }
+    }
     let reader = Reader {
         file,
         start,
@@ -142,21 +158,37 @@ fn put_part_stream(
         cancelled,
         progress,
     };
-    api.execute_react(
-        "directUploads.putPart#1",
-        Request {
-            target: Target::External,
-            bindings: &[("part.url", &part.url)],
-            timeout: Some(std::time::Duration::from_secs(600)),
-            body: Some(RequestBody::Raw {
-                content_type: reqwest::header::HeaderValue::from_static("application/octet-stream"),
-                body: reqwest::blocking::Body::sized(reader, size as u64),
-            }),
-            ..Default::default()
-        },
-    )?
-    .bytes()
-    .map(|_| ())
+    let number = part.number.to_string();
+    let proxy_bindings = [("id", proxy_id.unwrap_or_default()), ("part.number", number.as_str())];
+    let signed_bindings = [("part.url", part.url.as_str())];
+    let body = Some(RequestBody::Raw {
+        content_type: reqwest::header::HeaderValue::from_static("application/octet-stream"),
+        body: reqwest::blocking::Body::sized(reader, size as u64),
+    });
+    let response = if proxy_id.is_some() {
+        api.execute_react(
+            "directUploads.putProxyPart#1",
+            Request {
+                target: Target::Gateway,
+                bindings: &proxy_bindings,
+                timeout: Some(std::time::Duration::from_secs(120)),
+                body,
+                ..Default::default()
+            },
+        )?
+    } else {
+        api.execute_react(
+            "directUploads.putPart#1",
+            Request {
+                target: Target::External,
+                bindings: &signed_bindings,
+                timeout: Some(std::time::Duration::from_secs(600)),
+                body,
+                ..Default::default()
+            },
+        )?
+    };
+    response.bytes().map(|_| ())
 }
 
 pub fn get_upload_session(

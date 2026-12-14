@@ -1,9 +1,13 @@
 //! Embeds the app icon as win32 resource ID 1; gpui's Windows platform loads the
 //! window/taskbar icon from that id (vendor/gpui platform.rs `load_icon`).
+#[path = "tools/social/assets.rs"]
+mod social_assets;
+
 fn main() {
     use std::path::PathBuf;
 
     let root = PathBuf::from(std::env::var_os("CARGO_MANIFEST_DIR").expect("Cargo passes the manifest directory"));
+    social_assets::embed(&root);
     let shipped = root.join("shared");
     let source = if shipped.is_dir() { shipped } else { root.join("../src") };
     assert!(source.join("i18n/locales").is_dir() && source.join("data/legal").is_dir(),
@@ -13,6 +17,17 @@ fn main() {
     println!("cargo:rerun-if-changed={}", source.join("data/legal").display());
 
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
+        println!("cargo:rerun-if-changed=src/voice/capture/gpu_video.h");
+        println!("cargo:rerun-if-changed=src/voice/capture/gpu_share.cpp");
+        cc::Build::new()
+            .cpp(true)
+            .std("c++17")
+            .flag_if_supported("/EHsc")
+            .file("src/voice/capture/gpu_share.cpp")
+            .compile("jubbio-screen");
+        for library in ["windowsapp", "d3d11", "dxgi", "mfplat", "mfuuid", "strmiids", "wmcodecdspuuid"] {
+            println!("cargo:rustc-link-lib={library}");
+        }
         println!("cargo:rerun-if-env-changed=JUBBIO_BUNDLED_UPDATER");
         let output = PathBuf::from(std::env::var_os("OUT_DIR").expect("Cargo passes the build output directory"))
             .join("bundled-updater.exe");

@@ -7,11 +7,15 @@ use crate::{
     rest::services::dm::pins::DMPinState,
     ui::{ConfirmDialog, MenuEntry},
 };
+use crate::rest::services::dm::notifications::DMNotificationSettings;
 use gpui::{prelude::*, AnyElement, ClipboardItem, Context, Pixels, Point, Window};
 use std::collections::{HashMap, HashSet};
 
 #[derive(Default)]
 pub(crate) struct State {
+    pub(super) notifications: HashMap<String, DMNotificationSettings>,
+    pub(super) saving_notifications: HashSet<String>,
+    pub(super) expiry: Option<gpui::Task<()>>,
     pin_busy: bool,
     busy: HashSet<String>,
     reading: HashSet<String>,
@@ -52,6 +56,11 @@ impl HomeView {
             .disabled(self.dm_menu.pin_busy),
             MenuEntry::separator(),
         ];
+        let (choices, mute) = self.dm_notification_entries(&dm);
+        rows.push(MenuEntry::item("dm-notifications", crate::i18n::tr("notifications.settings"))
+            .icon("icons/solar-bell-bold-duotone.svg").submenu_width(256.0).submenu(choices));
+        rows.push(mute);
+        rows.push(MenuEntry::separator());
         if !dm.is_group {
             if person.is_some_and(|p| p.user_id > 0) {
                 rows.push(
@@ -148,6 +157,7 @@ impl HomeView {
                     cx,
                 );
             }
+            _ if action.starts_with("dm-notify-") => self.dm_notification_picked(&dm, action, cx),
             "read" => self.mark_dm_read(channel, cx),
             "pin" => self.toggle_dm_card_pin(channel, cx),
             "close" => self.close_dm_card(channel, false, cx),

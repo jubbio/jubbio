@@ -97,7 +97,7 @@ pub mod ffi {
         fn new_microphone_denoiser() -> Box<MicrophoneDenoiser>;
         fn process_microphone_frame(self: &mut MicrophoneDenoiser, pcm: &mut [i16]);
         fn note_unsupported_microphone_frame();
-        fn process_microphone_activity(self: &mut MicrophoneDenoiser, pcm: &mut [i16]);
+        fn process_microphone_activity(self: &mut MicrophoneDenoiser, pcm: &mut [i16], gain: u32);
 
         fn on_data(
             self: &AudioSinkWrapper,
@@ -152,8 +152,9 @@ pub fn configure_microphone_activity(enabled: bool, threshold: f32) {
     MICROPHONE_ACTIVITY.store(u64::from(threshold.to_bits()) | ((enabled as u64) << 32), Relaxed);
 }
 impl MicrophoneDenoiser {
-    fn process_microphone_activity(&mut self, pcm: &mut [i16]) {
+    fn process_microphone_activity(&mut self, pcm: &mut [i16], gain: u32) {
         let config = MICROPHONE_ACTIVITY.load(Relaxed);
+        self.gate.apply_input_gain(pcm, gain);
         self.gate.process(pcm, config >> 32 != 0, f32::from_bits(config as u32));
     }
     fn process_microphone_frame(&mut self, pcm: &mut [i16]) {
