@@ -21,7 +21,8 @@ fn main() {
         println!("cargo:rerun-if-changed=src/voice/capture/gpu_share.cpp");
         cc::Build::new()
             .cpp(true)
-            .std("c++17")
+            // C++/WinRT needs standard <coroutine> on recent MSVC toolchains.
+            .std("c++20")
             .flag_if_supported("/EHsc")
             .file("src/voice/capture/gpu_share.cpp")
             .compile("jubbio-screen");

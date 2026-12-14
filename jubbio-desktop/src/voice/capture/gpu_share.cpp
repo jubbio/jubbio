@@ -461,13 +461,19 @@ extern "C" int jubbio_share_next(Share* share, const Request* request, Picture* 
     try {
         *frame = {};
         return share->step(*request,*frame);
-    } catch (...) { return share->closed() ? 2 : winrt::to_hresult(); }
+    } catch (...) {
+        if (share->closed()) return 2;
+        return winrt::to_hresult();
+    }
 }
 extern "C" HRESULT jubbio_share_recover(Share* share, HRESULT error) noexcept {
     try {
         if (share->closed()) return S_FALSE;
         share->recover(error);
         return S_OK;
-    } catch (...) { return share->closed() ? S_FALSE : winrt::to_hresult(); }
+    } catch (...) {
+        if (share->closed()) return S_FALSE;
+        return winrt::to_hresult();
+    }
 }
 extern "C" void jubbio_share_close(Share* share) noexcept { delete share; }
