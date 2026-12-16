@@ -193,19 +193,9 @@ impl HomeView {
             if launch.context.application_id != release.context.application_id
                 || launch.context.application_version != release.context.application_version
             {
-                let provided = release.provider.as_deref() == Some("jubbio");
-                if provided && app.rooms.is_empty() && app.room_selection.is_none() {
-                    // 'Güncel oyun sürümü açılıyor…': the view starts again on the current release
-                    let (guild, channel, retry) = (app.guild.clone(), app.channel.clone(), app.retry + 1);
-                    finish(self, waiters, Err("DISPOSED".to_owned()), cx);
-                    self.app_start(guild, channel, None, retry, cx);
-                    return;
-                }
-                app.error = removed().to_owned();
-                app.launch = None;
-                self.app_close_view_keep_state();
-                finish(self, waiters, Err("VERSION_CONFLICT".to_owned()), cx);
-                cx.notify();
+                let (guild, channel, retry) = (app.guild.clone(), app.channel.clone(), app.retry + 1);
+                finish(self, waiters, Err("DISPOSED".to_owned()), cx);
+                self.app_start(guild, channel, None, retry, cx);
                 return;
             }
         }
@@ -404,7 +394,7 @@ impl HomeView {
             "rooms.join" => {
                 let role = text("role").filter(|role| matches!(role.as_str(), "player" | "spectator"));
                 match (text("roomId"), role) {
-                    (Some(room), Some(role)) => self.app_request(call, "rooms/join".into(), params, "POST", Some(Follow::Join { room, role }), cx),
+                    (Some(room), Some(_)) => self.app_request(call, "rooms/join".into(), params, "POST", Some(Follow::Join { room }), cx),
                     _ => self.app_err(&call, "BAD_REQUEST"),
                 }
             }
@@ -466,17 +456,11 @@ impl HomeView {
                     Ok(data) => this.app_answered(call, data, follow, cx),
                     Err(error) => {
                         let code = error.code.clone().unwrap_or_else(|| "SERVICE_UNAVAILABLE".to_owned());
-                        let provided = this
-                            .app_channel
-                            .as_ref()
-                            .and_then(|app| app.release.as_ref())
-                            .is_some_and(|release| release.provider.as_deref() == Some("jubbio"));
-                        if code == "VERSION_CONFLICT" && provided {
-                            // the current release replaces the one this view opened
-                            let Some(app) = this.app_channel.as_ref() else { return };
-                            let (guild, channel, retry) = (app.guild.clone(), app.channel.clone(), app.retry + 1);
-                            this.app_err(&call, "DISPOSED");
-                            this.app_start(guild, channel, None, retry, cx);
+                        if code == "VERSION_CONFLICT" {
+                            // Revision conflicts do not require reopening an unchanged app.
+                            this.app_refresh(Box::new(move |this, result, _| {
+                                this.app_err(&call, result.as_ref().err().map(String::as_str).unwrap_or("VERSION_CONFLICT"));
+                            }), cx);
                             return;
                         }
                         if code != "UNAUTHENTICATED" || retried {
@@ -501,13 +485,11 @@ impl HomeView {
     fn app_answered(&mut self, call: String, data: Value, follow: Option<Follow>, cx: &mut Context<Self>) {
         match follow {
             None => self.app_ok(&call, data),
-            Some(Follow::Join { room, role }) => {
+            Some(Follow::Join { room }) => {
                 let Some(app) = self.app_channel.as_mut() else { return };
                 let pinned_version = app.release.as_ref().map(|release| release.context.application_version.clone()).unwrap_or_default();
                 if data["applicationVersion"].as_str().unwrap_or_default() != pinned_version {
-                    // the room runs on another version: the view reopens on it (`setRoomSelection`)
-                    let (guild, channel, retry) = (app.guild.clone(), app.channel.clone(), app.retry);
-                    self.app_start(guild, channel, Some((room, role)), retry, cx);
+                    self.app_err(&call, "VERSION_CONFLICT");
                     return;
                 }
                 if !app.rooms.contains(&room) {
@@ -664,7 +646,7 @@ pub(crate) struct VoiceRequest {
 
 /// What a call does to the view once it succeeded.
 pub(crate) enum Follow {
-    Join { room: String, role: String },
+    Join { room: String },
     Leave { room: String },
 }
 

@@ -14,14 +14,13 @@ use windows::Win32::{
         Memory::{GMEM_MOVEABLE, GlobalAlloc, GlobalLock, GlobalSize, GlobalUnlock},
         Ole::{CF_HDROP, CF_UNICODETEXT},
     },
-    UI::Shell::{DragQueryFileW, HDROP},
 };
 use windows_core::PCWSTR;
 
 use crate::{ClipboardEntry, ClipboardItem, ClipboardString, Image, ImageFormat, hash};
 
-// https://learn.microsoft.com/en-us/windows/win32/api/shellapi/nf-shellapi-dragqueryfilew
-const DRAGDROP_GET_FILES_COUNT: u32 = 0xFFFFFFFF;
+mod file_drop;
+pub(crate) use file_drop::with_file_names;
 
 // Clipboard formats
 static CLIPBOARD_HASH_FORMAT: LazyLock<u32> =
@@ -87,28 +86,6 @@ pub(crate) fn read_from_clipboard() -> Option<ClipboardItem> {
         })
     })
     .flatten()
-}
-
-pub(crate) fn with_file_names<F>(hdrop: HDROP, mut f: F)
-where
-    F: FnMut(String),
-{
-    let file_count = unsafe { DragQueryFileW(hdrop, DRAGDROP_GET_FILES_COUNT, None) };
-    for file_index in 0..file_count {
-        let filename_length = unsafe { DragQueryFileW(hdrop, file_index, None) } as usize;
-        let mut buffer = vec![0u16; filename_length + 1];
-        let ret = unsafe { DragQueryFileW(hdrop, file_index, Some(buffer.as_mut_slice())) };
-        if ret == 0 {
-            log::error!("unable to read file name of dragged file");
-            continue;
-        }
-        match String::from_utf16(&buffer[0..filename_length]) {
-            Ok(file_name) => f(file_name),
-            Err(e) => {
-                log::error!("dragged file name is not UTF-16: {}", e)
-            }
-        }
-    }
 }
 
 fn with_clipboard<F, T>(f: F) -> Option<T>
@@ -346,14 +323,14 @@ fn read_image_for_type(format_number: u32, format: ImageFormat) -> Option<Clipbo
 }
 
 fn read_files_from_clipboard() -> Option<ClipboardEntry> {
-    let text = with_clipboard_data(CF_HDROP.0 as u32, |data_ptr, _size| {
-        let hdrop = HDROP(data_ptr);
-        let mut filenames = String::new();
-        with_file_names(hdrop, |file_name| {
-            filenames.push_str(&file_name);
-        });
-        filenames
-    })?;
+    let mut text = String::new();
+    unsafe {
+        let handle = GetClipboardData(CF_HDROP.0 as u32).ok()?;
+        with_file_names(HGLOBAL(handle.0), |name| text.push_str(&name.to_string_lossy()));
+    }
+    if text.is_empty() {
+        return None;
+    }
     Some(ClipboardEntry::String(ClipboardString {
         text,
         metadata: None,

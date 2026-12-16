@@ -53,10 +53,11 @@ impl Chunk {
     }
 
     fn allocate(&mut self, layout: alloc::Layout) -> Option<NonNull<u8>> {
-        let aligned = unsafe { self.offset.add(self.offset.align_offset(layout.align())) };
-        let next = unsafe { aligned.add(layout.size()) };
-
-        if next <= self.end {
+        let padding = self.offset.align_offset(layout.align());
+        let remaining = unsafe { self.end.offset_from_unsigned(self.offset) };
+        if padding.checked_add(layout.size())? <= remaining {
+            let aligned = unsafe { self.offset.add(padding) };
+            let next = unsafe { aligned.add(layout.size()) };
             self.offset = next;
             NonNull::new(aligned)
         } else {
@@ -74,6 +75,8 @@ pub struct Arena {
     elements: Vec<ArenaElement>,
     valid: Rc<Cell<bool>>,
     current_chunk_index: usize,
+    recent_peak: usize,
+    frames: usize,
     chunk_size: NonZeroUsize,
 }
 
@@ -91,6 +94,8 @@ impl Arena {
             elements: Vec::new(),
             valid: Rc::new(Cell::new(true)),
             current_chunk_index: 0,
+            recent_peak: 0,
+            frames: 0,
             chunk_size,
         }
     }
@@ -105,6 +110,15 @@ impl Arena {
         self.elements.clear();
         for chunk_index in 0..=self.current_chunk_index {
             self.chunks[chunk_index].reset();
+        }
+        // A large settings page need not establish the high-water mark for
+        // the entire session. Keep one spare chunk for normal frame variation.
+        self.recent_peak = self.recent_peak.max(self.current_chunk_index + 1);
+        self.frames += 1;
+        if self.frames >= 64 {
+            self.chunks.truncate(self.recent_peak + 1);
+            self.frames = 0;
+            self.recent_peak = 0;
         }
         self.current_chunk_index = 0;
     }
@@ -242,6 +256,22 @@ mod tests {
         arena.alloc(|| DropGuard(dropped.clone()));
         arena.clear();
         assert!(dropped.get());
+    }
+
+    #[test]
+    fn short_burst_releases_unused_chunks_after_quiet_frames() {
+        let mut arena = Arena::new(8);
+        for _ in 0..10 { arena.alloc(|| 1u64); }
+        arena.clear();
+        assert_eq!(arena.capacity(), 80);
+        for _ in 0..128 {
+            arena.alloc(|| 1u64);
+            arena.clear();
+        }
+        assert_eq!(arena.capacity(), 16);
+        for value in 0..10u64 {
+            assert_eq!(*arena.alloc(|| value), value);
+        }
     }
 
     #[test]

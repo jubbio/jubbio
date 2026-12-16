@@ -30,6 +30,7 @@ use crate::*;
 
 pub(crate) struct WindowsPlatform {
     inner: Rc<WindowsPlatformInner>,
+    frame_requests: (flume::Sender<()>, flume::Receiver<()>),
     raw_window_handles: Arc<RwLock<SmallVec<[SafeHwnd; 4]>>>,
     // The below members will never change throughout the entire lifecycle of the app.
     icon: HICON,
@@ -150,6 +151,7 @@ impl WindowsPlatform {
         Ok(Self {
             inner,
             handle,
+            frame_requests: flume::bounded(1),
             raw_window_handles,
             icon,
             background_executor,
@@ -238,6 +240,7 @@ impl WindowsPlatform {
     }
 
     fn begin_vsync_thread(&self) {
+        let requests = self.frame_requests.1.clone();
         let mut directx_device = (*self.inner.state.borrow().directx_devices).clone();
         let platform_window: SafeHwnd = self.handle.into();
         let validation_number = self.inner.validation_number;
@@ -250,7 +253,16 @@ impl WindowsPlatform {
                 let mut software_rendering = unsafe { directx_device.adapter.GetDesc1() }
                     .is_ok_and(|desc| super::directx_devices::is_software_adapter(&desc));
                 loop {
-                    vsync_provider.wait_for_vsync(software_rendering);
+                    // Coalesce all windows' invalidations at display cadence. Keep
+                    // probing for device loss while idle, without waking the UI.
+                    let requested = match requests.recv_timeout(std::time::Duration::from_millis(500)) {
+                        Ok(()) => true,
+                        Err(flume::RecvTimeoutError::Timeout) => false,
+                        Err(flume::RecvTimeoutError::Disconnected) => break,
+                    };
+                    if requested {
+                        vsync_provider.wait_for_vsync(software_rendering);
+                    }
                     if check_device_lost(&directx_device.device) {
                         handle_gpu_device_lost(
                             &mut directx_device,
@@ -265,9 +277,14 @@ impl WindowsPlatform {
                     let Some(all_windows) = all_windows.upgrade() else {
                         break;
                     };
+                    if !requested {
+                        continue;
+                    }
                     for hwnd in all_windows.read().iter() {
                         unsafe {
-                            let _ = RedrawWindow(Some(hwnd.as_raw()), None, None, RDW_INVALIDATE);
+                            if IsWindowVisible(hwnd.as_raw()).as_bool() && !IsIconic(hwnd.as_raw()).as_bool() {
+                                let _ = RedrawWindow(Some(hwnd.as_raw()), None, None, RDW_INVALIDATE);
+                            }
                         }
                     }
                 }
@@ -277,6 +294,10 @@ impl WindowsPlatform {
 }
 
 impl Platform for WindowsPlatform {
+    fn frame_waker(&self) -> Option<flume::Sender<()>> {
+        Some(self.frame_requests.0.clone())
+    }
+
     fn background_executor(&self) -> BackgroundExecutor {
         self.background_executor.clone()
     }

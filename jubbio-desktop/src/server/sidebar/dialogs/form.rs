@@ -821,7 +821,7 @@ impl HomeView {
                 state.busy = false;
                 match result {
                     Ok(rows) => {
-                        state.versions = rows.data.into_iter().map(|row| (row.version, row.manifest)).collect();
+                        state.versions = rows.data.into_iter().take(1).map(|row| (row.version, row.manifest)).collect();
                         state.version = state.versions.first().map(|v| v.0.clone()).unwrap_or_default();
                         state.caps = state.versions.first().map(|v| v.1.capabilities.clone()).unwrap_or_default();
                         if state.versions.is_empty() {
@@ -873,7 +873,7 @@ impl HomeView {
                             Some(Fetch::Ready(rows)) => rows,
                             _ => Vec::new(),
                         };
-                        rows.retain(|r| r.id != installed.id);
+                        rows.retain(|r| r.application_id != installed.application_id);
                         rows.insert(0, installed);
                         dialog.installations = Some(Fetch::Ready(rows));
                         dialog.installation = Some(choice);
@@ -894,8 +894,6 @@ impl HomeView {
         let input = state.id_input.clone();
         let has_id = !input.read(cx).text().trim().is_empty();
         let selected = state.versions.iter().find(|v| v.0 == state.version).cloned();
-        let versions: Vec<String> = state.versions.iter().map(|v| v.0.clone()).collect();
-        let current = state.version.clone();
         let caps = state.caps.clone();
         let error = state.error.clone();
         let weak = cx.entity().downgrade();
@@ -948,38 +946,6 @@ impl HomeView {
                             .right(fetch),
                     ),
             );
-
-        if versions.len() > 1 {
-            let mut chips = div().flex().flex_wrap().gap(px(6.0));
-            for version in versions {
-                let chosen = version == current;
-                let pick = version.clone();
-                chips = chips.child(
-                    div()
-                        .id(SharedString::from(format!("app-version-{version}")))
-                        .px(px(12.0))
-                        .py(px(6.0))
-                        .rounded_full()
-                        .cursor_pointer()
-                        .text_size(px(13.0))
-                        .font(crate::theme::inter(FontWeight::MEDIUM))
-                        .text_color(if chosen { Theme::accent_primary() } else { Theme::text_secondary() })
-                        .bg(if chosen { alpha(Theme::accent_primary(), 0.2) } else { alpha(Theme::surface_inset(), 0.5) })
-                        .when(!chosen, |d| d.hover(|s| s.bg(Theme::surface_inset()).text_color(Theme::text_primary())))
-                        .child(SharedString::from(format!("v{version}")))
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            if let Some(state) = this.install_state() {
-                                if let Some(row) = state.versions.iter().find(|v| v.0 == pick) {
-                                    state.caps = row.1.capabilities.clone();
-                                }
-                                state.version = pick.clone();
-                                cx.notify();
-                            }
-                        })),
-                );
-            }
-            body = body.child(div().child(section_label(crate::i18n::tr("apps.version"))).child(chips));
-        }
 
         if let Some((version, manifest)) = &selected {
             let mut card = div()

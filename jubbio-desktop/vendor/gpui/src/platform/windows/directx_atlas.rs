@@ -129,17 +129,20 @@ impl DirectXAtlasState {
         min_size: Size<DevicePixels>,
         kind: AtlasTextureKind,
     ) -> Option<&mut DirectXAtlasTexture> {
-        const DEFAULT_ATLAS_SIZE: Size<DevicePixels> = Size {
-            width: DevicePixels(1024),
-            height: DevicePixels(1024),
+        // Keep the glyph atlas at 1 MiB. A few colored icons used to allocate
+        // a 4 MiB texture and pin it for the entire lifetime of a window.
+        let side = match kind {
+            AtlasTextureKind::Monochrome => 1024,
+            AtlasTextureKind::Polychrome => 512,
         };
+        let default_size = Size { width: DevicePixels(side), height: DevicePixels(side) };
         // Max texture size for DirectX. See:
         // https://learn.microsoft.com/en-us/windows/win32/direct3d11/overviews-direct3d-11-resources-limits
         const MAX_ATLAS_SIZE: Size<DevicePixels> = Size {
             width: DevicePixels(16384),
             height: DevicePixels(16384),
         };
-        let size = min_size.min(&MAX_ATLAS_SIZE).max(&DEFAULT_ATLAS_SIZE);
+        let size = min_size.min(&MAX_ATLAS_SIZE).max(&default_size);
         let pixel_format;
         let bind_flag;
         let bytes_per_pixel;

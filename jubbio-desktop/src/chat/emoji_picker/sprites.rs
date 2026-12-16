@@ -3,10 +3,10 @@
 //! twitter` package with the web's filtering and ordering. Pictures are cut out of the same sprite
 //! sheet the web uses (32px, or 64px on sharp screens) and cached as ready-to-draw images.
 use gpui::RenderImage;
-use image::{Frame, RgbaImage};
+use image::Frame;
 use std::{
     collections::HashMap,
-    sync::{Arc, Mutex, OnceLock},
+    sync::{Arc, OnceLock},
 };
 
 const DATA: &str = include_str!("../emoji_picker_data.tsv");
@@ -141,56 +141,88 @@ impl SpriteEmoji {
 // Sprite sheet
 // ---------------------------------------------------------------------------
 
-struct Sheet {
-    pixels: RgbaImage,
-    stride: u32,
+type CellKey = (bool, u32, u32);
+#[derive(Clone, Default)]
+struct Cells(std::rc::Rc<std::cell::RefCell<HashMap<CellKey, (u64, Arc<RenderImage>)>>>, u64);
+impl gpui::Global for Cells {}
+
+pub(super) struct Sheet {
+    hidpi: bool,
+    data: &'static [u8],
+    cells: Cells,
 }
 
-static SHEET: OnceLock<Sheet> = OnceLock::new();
-static LOADING: OnceLock<()> = OnceLock::new();
-static CELLS: Mutex<Option<HashMap<(u32, u32), Arc<RenderImage>>>> = Mutex::new(None);
-
-/// Decodes the sheet on a background thread once (the 64px one is a 4092x4092 bitmap). The web
-/// picks the 64px sheet when the pixel ratio is above 1.25.
-pub fn start_loading(hidpi: bool) {
-    if LOADING.set(()).is_err() {
-        return;
+impl Sheet {
+    pub(super) fn for_display(hidpi: bool, cx: &mut gpui::App) -> Self {
+        let cache = cx.default_global::<Cells>();
+        cache.1 = cache.1.wrapping_add(1);
+        let cells = cache.clone();
+        // Keep the visible grid, its overscan and a small scroll-back margin.
+        // Retire old atlas entries only after this frame has built its elements.
+        if cells.0.borrow().len() > 192 {
+            let cache = cells.clone();
+            cx.defer(move |cx| {
+                let mut entries = cache.0.borrow_mut();
+                let mut oldest: Vec<_> = entries.iter()
+                    .filter(|(_, (frame, _))| *frame < cache.1)
+                    .map(|(key, (frame, _))| (*frame, *key))
+                    .collect();
+                oldest.sort_unstable();
+                for (_, key) in oldest.into_iter().take(entries.len().saturating_sub(192)) {
+                    if let Some((_, image)) = entries.remove(&key) {
+                        cx.drop_image(image, None);
+                    }
+                }
+            });
+        }
+        let name = if hidpi { "twemoji-sheet-64.cells" } else { "twemoji-sheet-32.cells" };
+        Self { hidpi, data: crate::embedded_asset(name).expect("packed emoji sheet"), cells }
     }
-    std::thread::spawn(move || {
-        let name = if hidpi { "twemoji-sheet-64.png" } else { "twemoji-sheet-32.png" };
-        let Some(bytes) = crate::embedded_asset(name) else { return };
-        let Ok(decoded) = image::load_from_memory(bytes) else { return };
-        let pixels = decoded.to_rgba8();
-        let stride = pixels.width() / GRID;
-        let _ = SHEET.set(Sheet { pixels, stride });
-    });
-}
 
-pub fn ready() -> bool {
-    SHEET.get().is_some()
-}
+    fn decode(data: &[u8], x: u32, y: u32) -> Option<image::RgbaImage> {
+        if x >= GRID || y >= GRID { return None; }
+        let index = ((y * GRID + x) * 4) as usize;
+        let offsets = data.get(index..index + 8)?;
+        let start = u32::from_le_bytes(offsets[..4].try_into().ok()?) as usize;
+        let end = u32::from_le_bytes(offsets[4..].try_into().ok()?) as usize;
+        let image = image::load_from_memory_with_format(data.get(start..end)?, image::ImageFormat::Png).ok()?;
+        Some(image.into_rgba8())
+    }
 
-/// The picture of the sheet cell `(x, y)`, or `None` while the sheet is still loading.
-pub fn cell(x: u32, y: u32) -> Option<Arc<RenderImage>> {
-    let sheet = SHEET.get()?;
-    let mut guard = CELLS.lock().ok()?;
-    let cells = guard.get_or_insert_with(HashMap::new);
-    if let Some(found) = cells.get(&(x, y)) {
-        return Some(found.clone());
+    pub(super) fn cell(&self, x: u32, y: u32) -> Option<Arc<RenderImage>> {
+        let mut entries = self.cells.0.borrow_mut();
+        let key = (self.hidpi, x, y);
+        if let Some((frame, image)) = entries.get_mut(&key) {
+            *frame = self.cells.1;
+            return Some(image.clone());
+        }
+        let mut pixels = Self::decode(self.data, x, y)?;
+        for pixel in pixels.chunks_exact_mut(4) {
+            pixel.swap(0, 2);
+        }
+        let image = Arc::new(RenderImage::new([Frame::new(pixels)]));
+        entries.insert(key, (self.cells.1, image.clone()));
+        Some(image)
     }
-    let stride = sheet.stride;
-    let mut cut = image::imageops::crop_imm(&sheet.pixels, x * stride, y * stride, stride, stride).to_image();
-    // GPUI uploads BGRA.
-    for pixel in cut.chunks_exact_mut(4) {
-        pixel.swap(0, 2);
-    }
-    let image = Arc::new(RenderImage::new(vec![Frame::new(cut)]));
-    cells.insert((x, y), image.clone());
-    Some(image)
 }
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn packed_cells_match_original_pixels_at_both_scales() {
+        for size in [32, 64] {
+            let path = format!("{}/assets/twemoji-sheet-{size}.png", env!("CARGO_MANIFEST_DIR"));
+            let original = image::open(path).unwrap().into_rgba8();
+            let data = crate::embedded_asset(&format!("twemoji-sheet-{size}.cells")).unwrap();
+            let stride = size + 2;
+            for (x, y) in [(0, 0), (1, 21), (33, 7), (61, 61)] {
+                let source = image::imageops::crop_imm(&original, x * stride, y * stride, stride, stride).to_image();
+                assert_eq!(super::Sheet::decode(data, x, y).unwrap(), source);
+            }
+            assert!(super::Sheet::decode(data, 62, 0).is_none());
+        }
+    }
+
     #[test]
     fn categories_follow_the_web_order() {
         let categories = super::categories();

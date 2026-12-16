@@ -67,6 +67,9 @@ fn fixture(replies: Vec<(u16, Value)>) -> (AppApi, Arc<Login>, std::thread::Join
                     Err(error) => panic!("accept: {error}"),
                 }
             };
+            // Winsock can inherit nonblocking mode from the listener. Only
+            // accept() is polled; read_line must wait for the request bytes.
+            socket.set_nonblocking(false).unwrap();
             socket.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
             let mut reader = BufReader::new(&mut socket);
             let mut line = String::new();

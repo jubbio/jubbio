@@ -624,6 +624,7 @@ impl Window {
                 scene.finish();
             }
             self.needs_present.set(true);
+            self.invalidator.request_frame();
         }
     }
 }

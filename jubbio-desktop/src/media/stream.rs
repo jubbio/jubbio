@@ -18,6 +18,38 @@ struct Shared {
 pub(super) struct Player {
     shared: Arc<Shared>,
 }
+impl Player {
+    // GPUI keeps the source for layout. Share its pixels with the first
+    // playback packet until the clock advances. The back edge is weak.
+    pub(super) fn new(first: Frame) -> (Arc<Self>, Arc<RenderImage>) {
+        let player = Arc::new_cyclic(|weak: &std::sync::Weak<Player>| {
+            let frame = Packet {
+                delay: Duration::from(first.delay()).max(Duration::from_millis(10)),
+                bytes: first.buffer().len(),
+                value: Arc::new(RenderImage::new([first]).with_stream(weak.clone())),
+            };
+            Self {
+                shared: Arc::new(Shared {
+                    buffer: Mutex::new(Buffer::new(frame)),
+                    changed: Condvar::new(),
+                }),
+            }
+        });
+        let image = player.shared.buffer.lock().unwrap().current.value.clone();
+        (player, image)
+    }
+
+    pub(super) fn holds_poster(&self, poster: &Arc<RenderImage>) -> bool {
+        let buffer = self.shared.buffer.lock().unwrap_or_else(|e| e.into_inner());
+        Arc::ptr_eq(&buffer.current.value, poster)
+    }
+
+    pub(super) fn buffered_bytes(&self) -> usize {
+        let buffer = self.shared.buffer.lock().unwrap_or_else(|e| e.into_inner());
+        let playback = if buffer.current.value.stream().is_some() { 0 } else { buffer.current.bytes };
+        playback + buffer.queued_bytes
+    }
+}
 impl Drop for Player {
     fn drop(&mut self) {
         if let Ok(mut buffer) = self.shared.buffer.lock() {
@@ -136,15 +168,12 @@ pub(super) fn start(pool: Arc<Pool>, job: Job) {
                         return Err(error);
                     }
                 };
-                let poster = first.clone();
-                let shared = Arc::new(Shared {
-                    buffer: Mutex::new(Buffer::new(packet(first))),
-                    changed: Condvar::new(),
-                });
-                let player = Arc::new(Player { shared: shared.clone() });
-                pool.done.lock().unwrap().push(Done {
+                let (player, poster) = Player::new(first);
+                let shared = player.shared.clone();
+                let _ = pool.done.0.send_blocking(Done {
+                    _reservation: None,
                     key: job.key.clone(),
-                    frames: Some(vec![poster]),
+                    image: Some(poster),
                     animated: true,
                     retryable: false,
                     stream: Some(player),
@@ -157,9 +186,10 @@ pub(super) fn start(pool: Arc<Pool>, job: Job) {
             let (download, mut decoder, shared, mut target) = match bootstrap {
                 Ok(Some(value)) => value,
                 result => {
-                    pool.done.lock().unwrap().push(Done {
+                    let _ = pool.done.0.send_blocking(Done {
+                        _reservation: None,
                         key: job.key,
-                        frames: None,
+                        image: None,
                         animated: true,
                         retryable: result.is_err(),
                         stream: None,
@@ -212,9 +242,10 @@ pub(super) fn start(pool: Arc<Pool>, job: Job) {
             }
         })
     {
-        failure_pool.done.lock().unwrap().push(Done {
+        let _ = failure_pool.done.0.send_blocking(Done {
+            _reservation: None,
             key: failure_key,
-            frames: None,
+            image: None,
             animated: true,
             retryable: true,
             stream: None,

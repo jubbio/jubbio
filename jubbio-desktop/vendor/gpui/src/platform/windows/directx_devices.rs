@@ -14,7 +14,7 @@ use windows::Win32::{
         },
         Dxgi::{
             CreateDXGIFactory2, DXGI_ADAPTER_DESC1, DXGI_ADAPTER_FLAG_SOFTWARE, DXGI_CREATE_FACTORY_DEBUG,
-            DXGI_CREATE_FACTORY_FLAGS, IDXGIAdapter1, IDXGIDevice, IDXGIFactory6,
+            DXGI_CREATE_FACTORY_FLAGS, DXGI_GPU_PREFERENCE_MINIMUM_POWER, IDXGIAdapter1, IDXGIDevice, IDXGIFactory6,
         },
     },
 };
@@ -100,25 +100,16 @@ impl DirectXDevices {
         };
         let debug_layer_available = check_debug_layer_available();
         let dxgi_factory = get_dxgi_factory(debug_layer_available).context("Creating DXGI factory")?;
-        let adapter = if warp {
-            None
+        let (adapter, device, device_context, feature_level) = if warp {
+            let (device, context, level) = get_device(None, debug_layer_available, feature_levels)
+                .context("Creating software Direct3D device")?;
+            let adapter = unsafe { device.cast::<IDXGIDevice>()?.GetAdapter()?.cast()? };
+            (adapter, device, context, level)
         } else {
-            Some(
-                get_adapter(&dxgi_factory, debug_layer_available, feature_levels, benchmark)
-                    .context("Getting DXGI adapter")?,
-            )
+            get_adapter(&dxgi_factory, debug_layer_available, feature_levels, benchmark)
+                .context("Getting DXGI adapter")?
         };
-        let (device, device_context) = {
-            let mut context: Option<ID3D11DeviceContext> = None;
-            let mut feature_level = D3D_FEATURE_LEVEL::default();
-            let device = get_device(
-                adapter.as_ref(),
-                Some(&mut context),
-                Some(&mut feature_level),
-                debug_layer_available,
-                feature_levels,
-            )
-            .context("Creating Direct3D device")?;
+        {
             let level = match feature_level {
                 D3D_FEATURE_LEVEL_11_1 => "11_1",
                 D3D_FEATURE_LEVEL_11_0 => "11_0",
@@ -136,12 +127,7 @@ impl DirectXDevices {
                     }
                 );
             }
-            (device, context.unwrap())
-        };
-        let adapter = match adapter {
-            Some(adapter) => adapter,
-            None => unsafe { device.cast::<IDXGIDevice>()?.GetAdapter()?.cast()? },
-        };
+        }
 
         Ok(Self {
             adapter,
@@ -186,7 +172,18 @@ fn get_adapter(
     debug_layer_available: bool,
     feature_levels: &[D3D_FEATURE_LEVEL],
     benchmark: bool,
-) -> Result<IDXGIAdapter1> {
+) -> Result<(IDXGIAdapter1, ID3D11Device, ID3D11DeviceContext, D3D_FEATURE_LEVEL)> {
+    // DirectComposition can present a low-power adapter on hybrid systems.
+    // Preserve normal adapter selection on failure, including software fallback.
+    if std::env::var("JUBBIO_UI_GPU").as_deref() == Ok("low-power")
+        && let Ok(adapter) = unsafe {
+            dxgi_factory.EnumAdapterByGpuPreference::<IDXGIAdapter1>(0, DXGI_GPU_PREFERENCE_MINIMUM_POWER)
+        }
+        && unsafe { adapter.GetDesc1() }.is_ok_and(|desc| !is_software_adapter(&desc))
+        && let Ok((device, context, level)) = get_device(Some(&adapter), debug_layer_available, feature_levels)
+    {
+        return Ok((adapter, device, context, level));
+    }
     for adapter_index in 0.. {
         let adapter: IDXGIAdapter1 = unsafe { dxgi_factory.EnumAdapters(adapter_index)?.cast()? };
         if let Ok(desc) = unsafe { adapter.GetDesc1() } {
@@ -204,9 +201,10 @@ fn get_adapter(
                 );
             }
         }
-        // Probe support before creating the device and immediate context used for rendering.
-        match get_device(Some(&adapter), None, None, debug_layer_available, feature_levels) {
-            Ok(_) => return Ok(adapter),
+        // Keep the tested device and its context. Creating a second device
+        // initializes the same display driver twice during every startup.
+        match get_device(Some(&adapter), debug_layer_available, feature_levels) {
+            Ok((device, context, level)) => return Ok((adapter, device, context, level)),
             Err(error) => {
                 if benchmark {
                     eprintln!("bench-dxgi rejected={adapter_index} error={error:#}");
@@ -222,12 +220,12 @@ fn get_adapter(
 #[inline]
 fn get_device(
     adapter: Option<&IDXGIAdapter1>,
-    context: Option<*mut Option<ID3D11DeviceContext>>,
-    feature_level: Option<*mut D3D_FEATURE_LEVEL>,
     debug_layer_available: bool,
     feature_levels: &[D3D_FEATURE_LEVEL],
-) -> Result<ID3D11Device> {
+) -> Result<(ID3D11Device, ID3D11DeviceContext, D3D_FEATURE_LEVEL)> {
     let mut device: Option<ID3D11Device> = None;
+    let mut context = None;
+    let mut feature_level = D3D_FEATURE_LEVEL::default();
     let device_flags = if debug_layer_available {
         D3D11_CREATE_DEVICE_BGRA_SUPPORT | D3D11_CREATE_DEVICE_DEBUG
     } else {
@@ -246,8 +244,8 @@ fn get_device(
             Some(feature_levels),
             D3D11_SDK_VERSION,
             Some(&mut device),
-            feature_level,
-            context,
+            Some(&mut feature_level),
+            Some(&mut context),
         )?;
     }
     let device = device.unwrap();
@@ -265,7 +263,7 @@ fn get_device(
         .ComputeShaders_Plus_RawAndStructuredBuffers_Via_Shader_4_x
         .as_bool()
     {
-        Ok(device)
+        Ok((device, context.context("Missing immediate Direct3D context")?, feature_level))
     } else {
         Err(anyhow::anyhow!(
             "Required feature StructuredBuffer is not supported by GPU/driver"

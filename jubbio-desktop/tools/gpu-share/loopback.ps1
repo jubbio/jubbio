@@ -2,6 +2,14 @@
 param(
     [Parameter(Mandatory)] [string] $LiveKitServer,
     [Parameter(Mandatory)] [string] $TestBinary,
+    [string] $RoomUi,
+    [ValidateRange(7,60)] [int] $RoomSeconds = 7,
+    [switch] $MemoryDetail,
+    [switch] $MediaHistory,
+    [switch] $ContinuousTalk,
+    [switch] $OutputRecovery,
+    [switch] $PlayAll,
+    [switch] $LowPower,
     [ipaddress] $MediaIP = '127.0.0.1',
     [ValidateRange(-1,64)] [int] $LoadThreads = -1,
     [ValidateRange(-1,32)] [int] $ConcurrentAdapter = -1,
@@ -22,6 +30,14 @@ param(
     [switch] $VideoBaseline
 )
 $ErrorActionPreference = 'Stop'
+if ($RoomUi -and $Media -ne 'ptt') { throw 'Use -RoomUi with -Media ptt' }
+if ($OutputRecovery -and ($Media -ne 'ptt' -or $RoomUi)) {
+    throw 'Use -OutputRecovery with -Media ptt and without -RoomUi'
+}
+if ($ContinuousTalk -and !$RoomUi) { throw 'Use -ContinuousTalk with -RoomUi' }
+if ($MediaHistory -and (!$RoomUi -or $RoomSeconds -lt 20 -or !$env:JUBBIO_IMAGE_CACHE)) {
+    throw 'Use -RoomUi -RoomSeconds 26 and prepare JUBBIO_IMAGE_CACHE with media-fixture.ps1'
+}
 if ($Media -and $ConcurrentAdapter -ge 0) { throw 'ConcurrentAdapter only applies to the 4K stress test' }
 if ($Baseline -and $VideoBaseline) { throw 'Use only one baseline mode' }
 if ($SharedFixture -ne 'none' -and $Network -ne 'scheduler') {
@@ -49,7 +65,16 @@ function New-LoopbackToken([string]$Identity) {
         sub=$Identity
         exp=[DateTimeOffset]::UtcNow.ToUnixTimeSeconds()+180
         video=@{ roomJoin=$true; room='gpu-check'; canPublish=$true; canSubscribe=$true }
-    } | ConvertTo-Json -Compress
+    }
+    # The normal gateway supplies a participant name. Without it the UI
+    # correctly shows the animated loading skeleton for the whole test.
+    if ($RoomUi) { $claims.name = "Test $Identity" }
+    $claims = $claims | ConvertTo-Json -Compress
+    if ($Identity -eq '1') {
+        $claims = @{ iss='localtest'; sub=$Identity; exp=[DateTimeOffset]::UtcNow.ToUnixTimeSeconds()+90
+            video=@{ roomJoin=$true; room='gpu-check'; canPublish=$false; canSubscribe=$true; canPublishData=$false }
+        } | ConvertTo-Json -Compress
+    }
     if ($Identity -eq 'screen:1:PA_fixture') {
         $claims = @{ iss='localtest'; sub=$Identity; exp=[DateTimeOffset]::UtcNow.ToUnixTimeSeconds()+90
             video=@{ roomJoin=$true; room='gpu-check'; canPublish=$true; canSubscribe=$false; canPublishData=$false
@@ -151,6 +176,7 @@ try {
         $testInfo.Arguments = 'screen_client_lifecycle --ignored --nocapture'
     } elseif ($Media -eq 'ptt') {
         $testInfo.Arguments = 'room_ptt_duplex --ignored --nocapture'
+        $testInfo.Environment['JUBBIO_TEST_PTT_CYCLES'] = if ($OutputRecovery) { '15' } elseif ($ContinuousTalk) { "$RoomSeconds" } else { '6' }
     } elseif ($Media) {
         if (!$testInfo.Environment.ContainsKey('JUBBIO_LOW_LATENCY_VIDEO')) {
             $testInfo.Environment['JUBBIO_LOW_LATENCY_VIDEO'] = '1'
@@ -188,6 +214,43 @@ try {
     $test = [Diagnostics.Process]::Start($testInfo)
     try {
         $report = $test.StandardOutput.ReadToEndAsync()
+        if ($OutputRecovery) {
+            # Only the isolated listener is interrupted. All tokens belong
+            # to the ephemeral server. No system mute or volume changes.
+            $receiver = New-TestProcess $TestBinary
+            $receiver.Environment['JUBBIO_TEST_LISTENER_TOKEN'] = New-LoopbackToken '1'
+            $receiver.Arguments = 'room_output_recovery --ignored --nocapture'
+            $receiver.RedirectStandardOutput = $true
+            $receiver.RedirectStandardError = $true
+            $listener = [Diagnostics.Process]::Start($receiver)
+            try {
+                $read = $listener.StandardOutput.ReadToEndAsync()
+                $diagnostics = $listener.StandardError.ReadToEndAsync()
+                if (!$listener.WaitForExit(35000)) { throw 'Output recovery test timed out' }
+                $result = $read.GetAwaiter().GetResult()
+                $diagnostics.GetAwaiter().GetResult() -split '\r?\n' |
+                    Where-Object { $_ -and $_ -notmatch '^\[rtc\] ' }
+                Write-Output $result
+                if ($listener.ExitCode -ne 0 -or $result -notmatch 'test result: ok\. 1 passed; 0 failed;') {
+                    throw 'The listener did not recover its Windows output'
+                }
+            } finally {
+                if (!$listener.HasExited) { $listener.Kill(); $listener.WaitForExit() }
+                $listener.Dispose()
+            }
+        }
+        if ($RoomUi) {
+            $previous = $env:JUBBIO_BENCH_ROOM_TOKEN
+            try {
+                $env:JUBBIO_BENCH_ROOM_TOKEN = New-LoopbackToken '1'
+                # The default covers the 6.5 s PTT cycle. Longer runs also
+                # measure the connected room after the other clients leave.
+                $scene = if ($MediaHistory) { 'voice-media' } else { 'voice-room' }
+                & "$PSScriptRoot/../windows/resource-bench.ps1" -JubbioExe $RoomUi -Scenario $scene -Idle -Seconds $RoomSeconds -MemoryDetail:$MemoryDetail -PlayAll:$PlayAll -LowPower:$LowPower
+            } finally {
+                $env:JUBBIO_BENCH_ROOM_TOKEN = $previous
+            }
+        }
         if (!$test.WaitForExit(120000)) { throw 'Loopback timed out' }
         $summary = $report.GetAwaiter().GetResult()
         Write-Output $summary

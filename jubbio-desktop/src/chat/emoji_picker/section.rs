@@ -348,9 +348,10 @@ impl HomeView {
         let cell_w = (width - 2.0 - 48.0 - 1.0 - 12.0 - 4.0) / COLS as f32;
 
         // ---- sprite helper ----
+        let sheet = sprites::Sheet::for_display(window.scale_factor() > 1.25, cx);
         let sprite_el = |emoji: &SpriteEmoji, tone: &str, size: f32| -> AnyElement {
             let (x, y) = emoji.position(tone);
-            match sprites::cell(x, y) {
+            match sheet.cell(x, y) {
                 Some(image) => img(image).size(px(size)).into_any_element(),
                 None => div().size(px(size)).into_any_element(),
             }

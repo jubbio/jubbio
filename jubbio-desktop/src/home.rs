@@ -2616,6 +2616,7 @@ mod font_tests {
 
 impl Render for HomeView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        crate::media::begin_frame(cx);
         self.social_window_actions(window, cx);
         self.voice_sync_window_fullscreen(window);
         self.name_style_pump(cx);

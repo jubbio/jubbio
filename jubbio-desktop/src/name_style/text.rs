@@ -87,7 +87,8 @@ impl Element for NameText {
         None
     }
 
-    fn request_layout(&mut self, _: Option<&GlobalElementId>, _: Option<&InspectorElementId>, window: &mut Window, _: &mut App) -> (LayoutId, Self::RequestLayoutState) {
+    fn request_layout(&mut self, _: Option<&GlobalElementId>, _: Option<&InspectorElementId>, window: &mut Window, cx: &mut App) -> (LayoutId, Self::RequestLayoutState) {
+        super::ensure_fonts(self.style, cx);
         let inherited = window.text_style();
         let rem = window.rem_size();
         // `font-size: {scale}em`, and the line height follows the new size like a unitless CSS line-height

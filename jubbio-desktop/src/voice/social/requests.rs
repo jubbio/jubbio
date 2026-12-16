@@ -26,6 +26,9 @@ fn allowed(method: &str, path: &str, guild: &str, channel: &str) -> bool {
         )
         | ("PATCH", ["auth", "me", "companion", "characters", "bird" | "bean" | "round", "name"]) => true,
         ("GET", ["moderation", "social-slaps"]) => true,
+        ("GET", ["guilds", g, "members", id, "permissions"]) => {
+            !guild.starts_with("dm-call-") && *g == guild && id.bytes().all(|b| b.is_ascii_digit())
+        }
         ("PATCH", ["auth", "me", "settings"]) => true,
         ("GET", ["apps", "voice", g, c, "table"])
         | ("POST", ["apps", "voice", g, c, "tables", "chess-1" | "okey-1" | "okey101-1", "join"])
@@ -136,6 +139,10 @@ mod tests {
         assert!(ok("POST", "/api/v1/voice/rooms/42/7/slaps"));
         assert!(!ok("POST", "/api/v1/voice/rooms/42/8/slaps"));
         assert!(ok("GET", "/api/v1/moderation/social-slaps"));
+        assert!(ok("GET", "/api/v1/guilds/42/members/123/permissions"));
+        assert!(!ok("GET", "/api/v1/guilds/43/members/123/permissions"));
+        assert!(!ok("GET", "/api/v1/guilds/42/members/me/permissions"));
+        assert!(!ok("POST", "/api/v1/guilds/42/members/123/permissions"));
         assert!(!ok("POST", "/api/v1/moderation/social-slaps"));
         assert!(ok("GET", "/api/v1/voice/rooms/42/7/slaps"));
         assert!(!ok("GET", "/api/v1/voice/rooms/42/8/slaps"));

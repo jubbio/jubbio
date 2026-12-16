@@ -500,6 +500,9 @@ impl Drop for Worker {
     }
 }
 pub(crate) fn run_screen_publisher() {
+    if !connect_policy::SCREEN_WORKER_ENABLED {
+        return;
+    }
     let mut input = BufReader::new(io::stdin());
     let Some(start) = receive::<Start>(&mut input) else {
         return;

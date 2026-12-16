@@ -63,11 +63,27 @@ pub fn ids() -> impl Iterator<Item = &'static str> {
     ORDER.into_iter()
 }
 
-/// Registers every converted font once; called at start-up next to Inter.
-pub fn register_fonts(cx: &mut App) {
-    let fonts: Vec<std::borrow::Cow<'static, [u8]>> = styles::ALL.iter().flat_map(|style| style.files.iter()).map(|file| std::borrow::Cow::Borrowed(file.bytes)).collect();
+#[derive(Default)]
+struct RegisteredFonts(BTreeSet<&'static str>);
+impl gpui::Global for RegisteredFonts {}
+
+// Register before the first shape, so a missing family never gets cached as
+// a fallback. A single registration includes every script used by this style.
+fn ensure_fonts(style: &'static StyleDef, cx: &mut App) {
+    if cx.try_global::<RegisteredFonts>().is_some_and(|fonts| fonts.0.contains(style.id)) {
+        return;
+    }
+    let fonts = style.files.iter().map(|file| std::borrow::Cow::Borrowed(file.bytes)).collect();
     if let Err(error) = cx.text_system().add_fonts(fonts) {
-        eprintln!("name styles: the fonts could not be registered: {error}");
+        eprintln!("name styles: {} could not be registered: {error}", style.id);
+    }
+    cx.default_global::<RegisteredFonts>().0.insert(style.id);
+}
+
+#[cfg(test)]
+pub fn register_fonts(cx: &mut App) {
+    for style in styles::ALL {
+        ensure_fonts(style, cx);
     }
 }
 

@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 
 pub(crate) mod settings;
 
-struct OfflineSession;
+pub(crate) struct OfflineSession;
 
 impl Session for OfflineSession {
     fn base(&self) -> String {
@@ -85,16 +85,43 @@ impl HomeView {
                 ..Default::default()
             });
         }
-        let chat_case = matches!(screen, "chat-history" | "chat-search");
+        let media_case = matches!(screen, "media-history" | "voice-media");
+        let chat_case = media_case || matches!(screen, "chat-history" | "chat-search");
         let scroll_case = matches!(screen, "forum-list" | "forum-gallery" | "channel-list");
-        let guilds = if chat_case || scroll_case || screen == "server-settings" || screen.contains('/') { vec![crate::app_api::GuildSummary { id: "qa-guild".into(), name: "Jubbio Tasarım".into(), is_owner: Some(true), ..Default::default() }] } else { Vec::new() };
+        let voice_case = matches!(screen, "voice-room" | "voice-media");
+        let guilds = if chat_case || scroll_case || voice_case || screen == "server-settings" || screen.contains('/') { vec![crate::app_api::GuildSummary { id: "qa-guild".into(), name: "Jubbio Tasarım".into(), is_owner: Some(true), ..Default::default() }] } else { Vec::new() };
+        let mut guilds = guilds;
+        if media_case {
+            assert!(std::env::var_os("JUBBIO_IMAGE_CACHE").is_some(), "run tools/windows/media-fixture.ps1");
+            for id in 0..24 {
+                guilds.push(crate::app_api::GuildSummary {
+                    id: format!("qa-{id}"), name: format!("Sunucu {id}"),
+                    avatar_url: Some(format!("http://127.0.0.1:17889/icon-{id}.jpg")),
+                    ..Default::default()
+                });
+            }
+        }
         self.load = Load::Ready(HomeData { session: std::sync::Arc::new(OfflineSession), me, guilds, dms, friends: Vec::new() });
         self.realtime.snapshot_ready = true;
         self.nav = crate::navigation::History::starting_at(crate::navigation::Route::Friends);
         // `shell` measures the application behind the panel alone
-        if chat_case {
+        if voice_case {
+            // The loopback harness issues a receive-only token. Exercise the
+            // actual room engine, participant grid and timers without a backend account.
+            let token = std::env::var("JUBBIO_BENCH_ROOM_TOKEN").expect("run loopback.ps1 -Media ptt -RoomUi <exe>");
+            self.bench_server_background("voice", cx);
+            if !media_case { self.server.as_mut().unwrap().channel = Some("qa-chat".into()); }
+            self.voice.guild_id = Some("qa-guild".into());
+            self.voice.channel_id = Some("qa-chat".into());
+            self.voice.channel_name = Some("test-kanalı".into());
+            self.voice.status = crate::voice::VoiceStatus::Joining;
+            self.voice.self_mute = true;
+            self.voice.self_deaf = false;
+            self.voice.prefs.push_to_talk = false;
+            self.start_voice_engine("ws://127.0.0.1:17880".into(), token, std::sync::Arc::new(OfflineSession), false, cx);
+        } else if chat_case {
             self.bench_server_background("text", cx);
-            self.bench_chat(screen == "chat-search");
+            if !media_case { self.bench_chat(screen == "chat-search", false); }
         } else if scroll_case {
             self.bench_server_background("text", cx);
             self.bench_scroll_fixture(screen, cx);
@@ -116,6 +143,25 @@ impl HomeView {
             self.open_settings(cx);
             let tab = crate::user_settings::Tab::from_id(screen).unwrap_or(crate::user_settings::Tab::Privacy);
             self.settings_select_tab(tab, cx);
+        }
+        if media_case {
+            self.bench_chat(false, true);
+            // Drive the real virtual list by wall time, independent of frame rate.
+            // Visit the attachments in both directions. Leave the last view idle
+            // to measure reclamation without synthesizing further scrolling.
+            cx.spawn(async move |view, cx| {
+                cx.background_executor().timer(Duration::from_secs(2)).await;
+                for index in (0..48).chain((0..47).rev()) {
+                    if view.update(cx, |view, cx| {
+                        if let Some(server) = &view.server {
+                            server.messages_list.scroll_to(gpui::ListOffset { item_ix: index, offset_in_item: gpui::px(0.) });
+                            cx.notify();
+                        }
+                    }).is_err() { return; }
+                    cx.background_executor().timer(Duration::from_millis(135)).await;
+                }
+                eprintln!("bench-media sweep=complete");
+            }).detach();
         }
         let devices: Vec<Device> = (0..5)
             .map(|i| Device {
@@ -168,6 +214,22 @@ impl HomeView {
             dialog_start: None,
             manual: std::env::var_os("JUBBIO_BENCH_MANUAL").is_some(),
         });
+        if std::env::var_os("JUBBIO_BENCH_SAMPLE").is_some() {
+            cx.spawn(async move |view, cx| {
+                let mut last = (0, 0);
+                loop {
+                    cx.background_executor().timer(Duration::from_secs(1)).await;
+                    let counts = (gpui::draw_stats().0, gpui::present_count());
+                    if view.update(cx, |view, cx| {
+                        if media_case { crate::media::bench_stats(cx); }
+                        eprintln!("bench-idle draws={} presents={} joined={} participants={}",
+                            counts.0 - last.0, counts.1 - last.1,
+                            view.voice.status == crate::voice::VoiceStatus::Joined, view.voice.room_members().len());
+                    }).is_err() { break; }
+                    last = counts;
+                }
+            }).detach();
+        }
         if let Some(dialog) = dialog {
             cx.spawn(async move |view, cx| {
                 cx.background_executor().timer(Duration::from_millis(2250)).await;
@@ -238,20 +300,36 @@ impl HomeView {
         }
     }
 
-    fn bench_chat(&mut self, search: bool) {
+    fn bench_chat(&mut self, search: bool, media: bool) {
         use crate::app_api::{Message, UserMeta};
         use crate::rest::search::{SearchMessage, SearchMessageAuthor, SearchResponse, SearchResultItem};
-        let count = if search { 120 } else { 500 };
+        let count = if media { 60 } else if search { 120 } else { 500 };
         let rows: Vec<_> = (0..count)
             .map(|index| {
-                let author_id = 100 + (index / 3 % 12) as i64;
+                let author_id = 100 + if media { index % 30 } else { index / 3 % 12 } as i64;
+                let attachments = if media && index % 3 != 2 {
+                    let (ext, content, width, height) = if index % 3 == 0 {
+                        ("gif", "image/gif", 720, 400)
+                    } else {
+                        ("jpg", "image/jpeg", 1600, 900)
+                    };
+                    let filename = format!("post-{index}.{ext}");
+                    vec![crate::app_api::Attachment {
+                        id: (index + 1000).to_string(), message_id: index.to_string(),
+                        url: format!("http://127.0.0.1:17889/{filename}"), filename,
+                        content_type: content.into(), width: Some(width), height: Some(height),
+                        ..Default::default()
+                    }]
+                } else { Vec::new() };
                 Message {
+                    attachments,
                     id: index.to_string(),
                     channel_id: "qa-lobby".into(),
                     author_id: author_id.to_string(),
                     author: Some(UserMeta {
                         id: author_id,
                         username: format!("Kullanıcı {author_id}"),
+                        avatar_url: media.then(|| format!("http://127.0.0.1:17889/avatar-{author_id}.gif")),
                         ..Default::default()
                     }),
                     created_at: format!("2026-11-{:02}T10:{:02}:00Z", 10 + index / 60, index % 60),

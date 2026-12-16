@@ -2540,7 +2540,7 @@ int32_t JubbioAudioDeviceWindowsCore::StartPlayout() {
 
   DWORD ret = WaitForSingleObject(_hRenderStartedEvent, 1000);
   if (ret != WAIT_OBJECT_0) {
-    RTC_LOG(LS_VERBOSE) << "rendering did not start up properly";
+    RTC_LOG(LS_ERROR) << "rendering did not start up properly";
     return -1;
   }
 
@@ -2680,6 +2680,7 @@ DWORD WINAPI JubbioAudioDeviceWindowsCore::WSAPICaptureThreadPollDMO(LPVOID cont
 
 DWORD JubbioAudioDeviceWindowsCore::DoRenderThread() {
   bool keepPlaying = true;
+  unsigned missedRenderEvents = 0;
   HANDLE waitArray[2] = {_hShutdownRenderEvent, _hRenderSamplesReadyEvent};
   HRESULT hr = S_OK;
   HANDLE hMmTask = NULL;
@@ -2797,15 +2798,21 @@ DWORD JubbioAudioDeviceWindowsCore::DoRenderThread() {
   // >> ------------------ THREAD LOOP ------------------
 
   while (keepPlaying) {
-    // Wait for a render notification event or a shutdown event
-    DWORD waitResult = WaitForMultipleObjects(2, waitArray, FALSE, 500);
+    // On a missed notification check the actual WASAPI padding below. A
+    // single late event must not permanently silence a connected call.
+    // Keep the original 500 ms limit for a persistently stalled endpoint.
+    DWORD waitResult = WaitForMultipleObjects(2, waitArray, FALSE, 100);
     switch (waitResult) {
       case WAIT_OBJECT_0 + 0:  // _hShutdownRenderEvent
         keepPlaying = false;
         break;
       case WAIT_OBJECT_0 + 1:  // _hRenderSamplesReadyEvent
+        missedRenderEvents = 0;
         break;
       case WAIT_TIMEOUT:  // timeout notification
+        if (++missedRenderEvents < 5) {
+          break;
+        }
         RTC_LOG(LS_WARNING) << "render event timed out after 0.5 seconds";
         goto Exit;
       default:  // unexpected error
@@ -2913,6 +2920,12 @@ DWORD JubbioAudioDeviceWindowsCore::DoRenderThread() {
 
   Thread::SleepMs(static_cast<DWORD>(endpointBufferSizeMS + 0.5));
   hr = _ptrClientOut->Stop();
+  // Normal shutdown is outside the mutex. Only EXIT_ON_ERROR jumps
+  // here with the mutex held, even if the endpoint was just removed.
+  if (FAILED(hr)) {
+    _TraceCOMError(hr);
+    hr = S_OK;
+  }
 
 Exit:
   SAFE_RELEASE(clock);

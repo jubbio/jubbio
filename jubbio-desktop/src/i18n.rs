@@ -1,14 +1,13 @@
 //! Native access to the same keys and message catalogs as React.
-use serde_json::Value;
-use std::{collections::HashMap, sync::{Mutex, OnceLock, RwLock}};
+use std::sync::{OnceLock, RwLock};
 
 macro_rules! catalog {
     ($language:literal) => {
-        include_str!(concat!(env!("JUBBIO_SHARED_SRC"), "/i18n/locales/", $language, ".json"))
+        include_bytes!(concat!(env!("OUT_DIR"), "/", $language, ".catalog"))
     };
 }
 
-const CATALOGS: &[(&str, &str)] = &[
+const CATALOGS: &[(&str, &[u8])] = &[
     ("tr", catalog!("tr")),
     ("en", catalog!("en")),
     ("az", catalog!("az")),
@@ -97,30 +96,45 @@ pub(crate) fn set_language(code: &str) -> bool {
     changed
 }
 
-fn active() -> &'static Value {
-    static CACHE: Mutex<Option<HashMap<&'static str, &'static Value>>> = Mutex::new(None);
-    let code = language();
-    let mut guard = CACHE.lock().expect("catalog cache");
-    guard.get_or_insert_with(HashMap::new).entry(code).or_insert_with(|| {
-        let (_, raw) = CATALOGS.iter().find(|(c, _)| *c == code).expect("supported language");
-        Box::leak(Box::new(serde_json::from_str(raw).expect("valid React locale")))
-    })
-}
-
-fn get<'a>(value: &'a Value, key: &str) -> Option<&'a str> {
-    key.split('.')
-        .try_fold(value, |node, segment| node.get(segment))?
-        .as_str()
+fn get(data: &'static [u8], key: &str) -> Option<&'static str> {
+    let offset = |at: usize| u32::from_le_bytes(data[at..at + 4].try_into().unwrap()) as usize;
+    let (mut low, mut high) = (0, offset(0) / 8);
+    while low < high {
+        let mid = (low + high) / 2;
+        let at = mid * 8;
+        let value = offset(at + 4);
+        match data[offset(at)..value].cmp(key.as_bytes()) {
+            std::cmp::Ordering::Less => low = mid + 1,
+            std::cmp::Ordering::Greater => high = mid,
+            std::cmp::Ordering::Equal => return std::str::from_utf8(&data[value..offset(at + 8)]).ok(),
+        }
+    }
+    None
 }
 
 pub(crate) fn lookup(key: &str) -> Option<&'static str> {
-    get(active(), key).or_else(|| {
-        static ENGLISH: OnceLock<Value> = OnceLock::new();
-        get(
-            ENGLISH.get_or_init(|| serde_json::from_str(catalog!("en")).expect("valid English locale")),
-            key,
-        )
-    })
+    let language = language();
+    let (_, data) = CATALOGS.iter().find(|(code, _)| *code == language)?;
+    get(data, key).or_else(|| if language == "en" { None } else { get(catalog!("en"), key) })
+}
+
+#[test]
+fn packed_catalogs_preserve_nested_strings() {
+    fn check(data: &'static [u8], prefix: &str, node: &serde_json::Value) {
+        if let Some(text) = node.as_str() {
+            assert_eq!(get(data, prefix), Some(text), "{prefix}");
+        } else if let Some(map) = node.as_object() {
+            for (key, value) in map.iter().filter(|(key, _)| !key.contains('.')) {
+                let key = if prefix.is_empty() { key.clone() } else { format!("{prefix}.{key}") };
+                check(data, &key, value);
+            }
+        }
+    }
+    for (code, data) in CATALOGS {
+        let raw = std::fs::read(format!("{}/i18n/locales/{code}.json", env!("JUBBIO_SHARED_SRC"))).unwrap();
+        check(data, "", &serde_json::from_slice(&raw).unwrap());
+        assert_eq!(get(data, "___missing___"), None);
+    }
 }
 
 pub(crate) fn tr(key: &'static str) -> &'static str {

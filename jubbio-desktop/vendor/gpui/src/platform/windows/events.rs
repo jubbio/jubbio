@@ -71,7 +71,7 @@ impl WindowsWindowInner {
             WM_ACTIVATE => self.handle_activate_msg(wparam),
             WM_CREATE => self.handle_create_msg(handle),
             WM_MOVE => self.handle_move_msg(handle, lparam),
-            WM_SIZE => self.handle_size_msg(wparam, lparam),
+            WM_SIZE => self.handle_size_msg(handle, wparam, lparam),
             WM_GETMINMAXINFO => self.handle_get_min_max_info_msg(lparam),
             WM_ENTERSIZEMOVE | WM_ENTERMENULOOP => self.handle_size_move_loop(handle),
             WM_EXITSIZEMOVE | WM_EXITMENULOOP => self.handle_size_move_loop_exit(handle),
@@ -196,13 +196,15 @@ impl WindowsWindowInner {
         Some(0)
     }
 
-    fn handle_size_msg(&self, wparam: WPARAM, lparam: LPARAM) -> Option<isize> {
+    fn handle_size_msg(&self, handle: HWND, wparam: WPARAM, lparam: LPARAM) -> Option<isize> {
         let mut lock = self.state.borrow_mut();
 
         // Don't resize the renderer when the window is minimized, but record that it was minimized so
         // that on restore the swap chain can be recreated via `update_drawable_size_even_if_unchanged`.
         if wparam.0 == SIZE_MINIMIZED as usize {
-            lock.restore_from_minimized = lock.callbacks.request_frame.take();
+            if lock.restore_from_minimized.is_none() {
+                lock.restore_from_minimized = lock.callbacks.request_frame.take();
+            }
             return Some(0);
         }
 
@@ -220,6 +222,13 @@ impl WindowsWindowInner {
         drop(lock);
 
         self.handle_size_change(new_size, scale_factor, should_resize_renderer);
+        if !should_resize_renderer {
+            // A pending tick may have been consumed while minimized. A restore
+            // to the same bounds does not produce a layout invalidation.
+            unsafe {
+                PostMessageW(Some(handle), WM_GPUI_FORCE_UPDATE_WINDOW, WPARAM(self.validation_number), LPARAM(0)).log_err();
+            }
+        }
         Some(0)
     }
 
@@ -1205,7 +1214,7 @@ impl WindowsWindowInner {
 
     fn handle_window_visibility_changed(&self, handle: HWND, wparam: WPARAM) -> Option<isize> {
         if wparam.0 == 1 {
-            self.draw_window(handle, false);
+            self.draw_window(handle, true);
         }
         None
     }

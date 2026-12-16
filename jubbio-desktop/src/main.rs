@@ -219,7 +219,6 @@ fn main() {
     app.run(move |cx: &mut App| {
         // Inter as the application-wide font, and the kit's key bindings.
         jubbio_ui::init(cx);
-        name_style::register_fonts(cx);
         input::bind_keys(cx);
         let bounds = os::window_state::initial_bounds(cx);
         let mut home_slot = None;

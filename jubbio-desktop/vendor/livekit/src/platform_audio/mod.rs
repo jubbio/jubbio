@@ -974,10 +974,28 @@ impl PlatformAudio {
     ///
     /// [`set_playout_device`]: Self::set_playout_device
     pub fn switch_playout_device(&self, id: &PlayoutDeviceId) -> AudioResult<()> {
+        self.select_playout_device(id, false)
+    }
+
+    /// Reopen only the playback endpoint after the WASAPI rendering thread
+    /// has failed. The ADM may already have cleared its initialized flag.
+    #[cfg(windows)]
+    pub fn restart_playout(&self, id: &PlayoutDeviceId) -> AudioResult<()> {
+        self.select_playout_device(id, true)
+    }
+
+    /// Stop only the local output stream, leaving the subscription intact.
+    #[cfg(windows)]
+    pub fn stop_playout(&self) -> AudioResult<()> {
+        self.handle.runtime.stop_playout().then_some(())
+            .ok_or_else(|| AudioError::OperationFailed("stop_playout failed".to_string()))
+    }
+
+    fn select_playout_device(&self, id: &PlayoutDeviceId, recover: bool) -> AudioResult<()> {
         let runtime = &self.handle.runtime;
         let was_initialized = runtime.playout_is_initialized();
 
-        if was_initialized {
+        if was_initialized || recover {
             if !runtime.stop_playout() {
                 return Err(AudioError::OperationFailed("stop_playout failed".to_string()));
             }
@@ -998,7 +1016,7 @@ impl PlatformAudio {
             return Err(AudioError::DeviceNotFound);
         }
 
-        if was_initialized {
+        if was_initialized || recover {
             if !runtime.init_playout() {
                 return Err(AudioError::OperationFailed("init_playout failed".to_string()));
             }

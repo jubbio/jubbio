@@ -33,6 +33,8 @@ pub(super) fn valid_packet(topic: &str, len: usize) -> bool {
         "jubbio.social-room.v1" => 1024,
         "jubbio.social-roomtype.v1" | "jubbio.social-tables.v1" => 128,
         "jubbio.social-pomodoro.v1" => 256,
+        #[cfg(debug_assertions)]
+        "jubbio.talent.v1" => 14_500,
         _ => return false,
     };
     (1..=limit).contains(&len)
@@ -68,6 +70,7 @@ pub(crate) struct Session {
     _tasks: [gpui::Task<()>; 2],
     startup: Option<gpui::Task<()>>,
     pub(super) hud_visible: bool,
+    pub(super) room_owns_escape: bool,
     pub(super) bar_hovered: bool,
     watching: String,
     pub(super) together: bool,
@@ -247,6 +250,7 @@ impl HomeView {
             _tasks: [actions, delivery],
             startup: Some(startup),
             hud_visible: false,
+            room_owns_escape: false,
             bar_hovered: false,
             watching: String::new(),
             together: false,
@@ -269,6 +273,7 @@ impl HomeView {
             }
             "controls" => {
                 view.hud_visible = message["mode"] == "visible";
+                view.room_owns_escape = message["mode"] == "hidden";
                 if message["mode"] == "hidden" {
                     view.bar_hovered = false;
                     if self.voice_bar_menu_open() {
@@ -375,5 +380,7 @@ mod tests {
         assert!(packet(&msg).is_none());
         assert!(!valid_packet("jubbio.social-roomtype.v1", 129));
         assert!(!valid_packet("jubbio.social-room.v1", 1025));
+        assert_eq!(valid_packet("jubbio.talent.v1", 14_500), cfg!(debug_assertions));
+        assert!(!valid_packet("jubbio.talent.v1", 14_501));
     }
 }

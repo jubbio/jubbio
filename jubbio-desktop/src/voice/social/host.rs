@@ -205,6 +205,8 @@ pub(crate) fn builder<'a>(session: u64) -> Option<WebViewBuilder<'a>> {
     let bridge = ACTIVE.lock().unwrap().upgrade().filter(|b| b.id == session)?;
     let ipc = bridge.clone();
     let builder = WebViewBuilder::new();
+    #[cfg(target_os = "macos")]
+    let builder = builder.with_initialization_script("window.jubbioMacPointer = true");
     #[cfg(all(test, windows))]
     let builder = if super::probe::enabled() {
         builder.with_initialization_script(include_str!("../../../tools/social/projection-test.js"))
@@ -234,6 +236,13 @@ pub(crate) fn builder<'a>(session: u64) -> Option<WebViewBuilder<'a>> {
                     return;
                 }
                 if let Ok(msg) = serde_json::from_str::<serde_json::Value>(request.body()) {
+                    #[cfg(target_os = "macos")]
+                    if msg["type"] == "roomPointer" {
+                        if let Some(token) = msg["token"].as_u64().and_then(|n| u32::try_from(n).ok()) {
+                            super::app_host::set_room_pointer(ipc.id, token);
+                        }
+                        return;
+                    }
                     #[cfg(windows)]
                     if msg["type"] == "projection" {
                         if let Some(event) = projection_event(&msg) {
@@ -242,6 +251,8 @@ pub(crate) fn builder<'a>(session: u64) -> Option<WebViewBuilder<'a>> {
                         return;
                     }
                     if msg["type"] == "ready" {
+                        #[cfg(target_os = "macos")]
+                        super::app_host::set_room_pointer(ipc.id, 0);
                         // GPUI may have nothing to repaint after first placement. Answer
                         // from the latest snapshot, including on a WebView reload.
                         let mut state = ipc.state.lock().unwrap();

@@ -710,15 +710,20 @@ mod other {
 }
 
 #[cfg(target_os = "macos")]
+pub(crate) use mac::pointer::set_room_pointer;
+
+#[cfg(target_os = "macos")]
 mod mac {
+    pub(super) mod pointer;
     use super::other::builder;
     use super::{note, trace};
     use crate::video::{macos::{child_bounds, Surface}, Frame};
     use std::cell::RefCell;
-    use wry::WebView;
+    use wry::{WebView, WebViewExtMacOS};
 
     struct AppView {
         session: u64,
+        pointer: Option<pointer::Capture>,
         surface: Surface,
         view: WebView,
         rect: Frame,
@@ -738,7 +743,11 @@ mod mac {
             let Some(app) = slot.as_mut() else { return false };
             if visible {
                 app.surface.layout(rect, None, cuts);
+                if app.pointer.is_some() && app.view.webview().isHiddenOrHasHiddenAncestor() {
+                    app.release_pointer();
+                }
             } else {
+                app.release_pointer();
                 app.surface.set_hidden(true);
             }
             if app.rect != rect {
@@ -766,7 +775,7 @@ mod mac {
                 if !visible {
                     let _ = view.set_visible(false);
                 }
-                APP.with(|slot| *slot.borrow_mut() = Some(AppView { session, surface, view, rect, visible }));
+                APP.with(|slot| *slot.borrow_mut() = Some(AppView { session, pointer: None, surface, view, rect, visible }));
             }
             Err(error) => note(format!("the view could not be built: {error}")),
         }
@@ -776,6 +785,7 @@ mod mac {
         APP.with(|slot| {
             if let Some(app) = slot.borrow_mut().as_mut() {
                 app.visible = false;
+                app.release_pointer();
                 app.surface.set_hidden(true);
                 let _ = app.view.set_visible(false);
             }

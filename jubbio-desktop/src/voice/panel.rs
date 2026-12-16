@@ -2009,6 +2009,11 @@ impl HomeView {
 
     /// Escape leaves the fullscreen layout (`handleKeyDown`).
     pub(crate) fn voice_escape(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        // The room WebView handles its menu, emote wheel and captured mouse
+        // before the host can leave fullscreen. An idle HUD is still escapable.
+        if self.voice.social.as_ref().is_some_and(|room| room.room_owns_escape) {
+            return true;
+        }
         if !self.voice.panel.fullscreen {
             return false;
         }

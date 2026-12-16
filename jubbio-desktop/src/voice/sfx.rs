@@ -81,17 +81,9 @@ pub fn play(activate: bool, volume: f32) {
 }
 
 fn play_blocking(bytes: &'static [u8], gain: f32, current: &AtomicUsize, generation: usize) -> Result<(), ()> {
-    type Decoded = (Arc<Vec<f32>>, u32, usize);
-    static CACHE: OnceLock<Mutex<std::collections::BTreeMap<(usize, usize), Decoded>>> = OnceLock::new();
-    let (samples, rate, source_channels) = {
-        let mut cache = CACHE.get_or_init(Default::default).lock().unwrap_or_else(|e| e.into_inner());
-        let key = (bytes.as_ptr() as usize, bytes.len());
-        if let std::collections::btree_map::Entry::Vacant(entry) = cache.entry(key) {
-            let (samples, rate, channels) = wav(bytes).ok_or(())?;
-            entry.insert((Arc::new(samples), rate, channels));
-        }
-        cache.get(&key).cloned().ok_or(())?
-    };
+    // The WAV assets already contain uncompressed PCM with static lifetime.
+    // Read samples in place rather than caching a second copy in f32.
+    let (samples, rate, source_channels) = wav(bytes).ok_or(())?;
     let host = cpal::default_host();
     let Some(device) = host.default_output_device() else { return Err(()) };
     let config = device.default_output_config().map_err(|_| ())?;
@@ -118,7 +110,7 @@ fn play_blocking(bytes: &'static [u8], gain: f32, current: &AtomicUsize, generat
 
 fn output<T>(
     device: &cpal::Device, config: &cpal::StreamConfig, channels: usize,
-    samples: Arc<Vec<f32>>, source_channels: usize, resample: f64, gain: f32,
+    samples: &'static [[u8; 2]], source_channels: usize, resample: f64, gain: f32,
 ) -> Result<cpal::Stream, ()>
 where T: SizedSample + FromSample<f32> {
     let mut position = 0.0f64;
@@ -127,8 +119,8 @@ where T: SizedSample + FromSample<f32> {
             let index = position.floor() as usize;
             let fraction = (position - index as f64) as f32;
             let sample = |source: usize| {
-                let a = samples.get(index * source_channels + source).copied().unwrap_or(0.0);
-                let b = samples.get((index + 1) * source_channels + source).copied().unwrap_or(0.0);
+                let a = samples.get(index * source_channels + source).map(pcm).unwrap_or(0.0);
+                let b = samples.get((index + 1) * source_channels + source).map(pcm).unwrap_or(0.0);
                 (a + (b - a) * fraction) * gain
             };
             for (channel, out) in frame.iter_mut().enumerate() {
@@ -142,8 +134,13 @@ where T: SizedSample + FromSample<f32> {
     }, |_| {}, None).map_err(|_| ())
 }
 
+#[inline]
+fn pcm(sample: &[u8; 2]) -> f32 {
+    f32::from(i16::from_le_bytes(*sample)) / 32768.0
+}
+
 /// PCM 16-bit WAV reader preserving the original stereo effects.
-fn wav(bytes: &[u8]) -> Option<(Vec<f32>, u32, usize)> {
+fn wav(bytes: &[u8]) -> Option<(&[[u8; 2]], u32, usize)> {
     if bytes.len() < 12 || &bytes[..4] != b"RIFF" || &bytes[8..12] != b"WAVE" {
         return None;
     }
@@ -163,9 +160,7 @@ fn wav(bytes: &[u8]) -> Option<(Vec<f32>, u32, usize)> {
                 return None;
             }
         } else if id == b"data" {
-            let samples = body.chunks_exact(2).map(|sample|
-                f32::from(i16::from_le_bytes([sample[0], sample[1]])) / 32768.0
-            ).collect();
+            let (samples, _) = body.as_chunks::<2>();
             return Some((samples, rate, channels));
         }
         offset += 8 + size + (size & 1);
@@ -181,7 +176,7 @@ mod tests {
             let bytes = crate::voice::social::transition_sound(entering).expect("bundled room sound");
             let (samples, rate, channels) = super::wav(bytes).expect("decodes");
             assert_eq!((rate, channels), (48_000, 2));
-            assert!(samples.iter().any(|s| s.abs() > 0.01));
+            assert!(samples.iter().map(super::pcm).any(|s| s.abs() > 0.01));
         }
     }
 
@@ -194,7 +189,8 @@ mod tests {
             assert_eq!(rate, 48_000);
             assert!((1..=2).contains(&channels));
             assert_eq!(samples.len() % channels, 0);
-            assert!(samples.iter().all(|s| (-1.0..=1.0).contains(s)));
+            assert!(samples.iter().map(super::pcm).all(|s| (-1.0..=1.0).contains(&s)));
+            assert!(bytes.as_ptr_range().contains(&samples.as_ptr().cast::<u8>()));
         }
     }
 }

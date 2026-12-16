@@ -24,6 +24,9 @@ pub(crate) type DrawOrder = u32;
 pub(crate) struct Scene {
     pub(crate) paint_operations: Vec<PaintOperation>,
     // Operation indices survive scene replay; GPU sprite indices change when batches are sorted.
+    // A cached view replays tiles without asking the image cache for their sources.
+    // Keep just the painted stills alive for as long as their operations survive.
+    pub(crate) still_images: std::collections::BTreeMap<usize, std::sync::Arc<crate::RenderImage>>,
     pub(crate) image_animations: std::collections::BTreeMap<usize, crate::window::image_animation::ImagePlayback>,
     pub(crate) paint_animations: std::collections::BTreeMap<usize, std::sync::Arc<crate::PaintPlayback>>,
     primitive_bounds: BoundsTree<ScaledPixels>,
@@ -42,6 +45,7 @@ pub(crate) struct Scene {
 impl Scene {
     pub fn clear(&mut self) {
         self.paint_operations.clear();
+        self.still_images.clear();
         self.image_animations.clear();
         self.paint_animations.clear();
         self.primitive_bounds.clear();
@@ -133,6 +137,12 @@ impl Scene {
                 PaintOperation::Primitive(primitive) => self.insert_primitive(primitive.clone()),
                 PaintOperation::StartLayer(bounds) => self.push_layer(*bounds),
                 PaintOperation::EndLayer => self.pop_layer(),
+            }
+            if self.paint_operations.len() == next_index {
+                continue;
+            }
+            if let Some(image) = prev_scene.still_images.get(&index) {
+                self.still_images.insert(next_index, image.clone());
             }
             if let Some(animation) = prev_scene.image_animations.get(&index) {
                 self.image_animations.insert(next_index, animation.clone());

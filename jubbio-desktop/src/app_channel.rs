@@ -100,18 +100,6 @@ impl HomeView {
         self.app_start(guild, channel, None, 0, cx);
     }
 
-    /// `setRetry`: launches the channel again (the "Tekrar dene" button and a changed version binding).
-    pub(crate) fn app_channel_reload(&mut self, guild: &str, channel: &str, cx: &mut Context<Self>) {
-        let Some(app) = self.app_channel.as_ref().filter(|app| app.guild == guild && app.channel == channel) else {
-            return;
-        };
-        // a version change keeps the pinned room: the view reopens when no room is joined
-        if app.rooms.is_empty() {
-            let retry = app.retry + 1;
-            self.app_start(guild.to_owned(), channel.to_owned(), None, retry, cx);
-        }
-    }
-
     /// The channel content: the application area with its header (chat, options), the chat panel when it is open.
     pub(crate) fn app_pane(&mut self, chat: AnyElement, name: &str, topic: Option<String>, cx: &mut Context<Self>) -> AnyElement {
         let Some((guild, channel)) = self.open_app_scope() else { return chat };

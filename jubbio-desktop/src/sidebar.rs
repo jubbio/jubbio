@@ -205,8 +205,8 @@ impl HomeView {
             NavButton {
                 id: "nav-nexus",
                 label: "Nexus",
-                icon: "icons/nexus.png",
-                active_icon: "icons/nexus.png",
+                icon: "icons/nexus-small.png",
+                active_icon: "icons/nexus-small.png",
                 active: self.nexus_page_open(),
                 original_colors: true,
                 external: false,

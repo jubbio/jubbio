@@ -46,7 +46,7 @@ pub struct StoreDetailState {
     pub install_open: bool,
     /// The guild chosen in the install dialog (id), empty until picked.
     pub install_guild: String,
-    /// The version chosen in the install dialog, empty until releases load.
+    /// The latest published version, empty until the manifest loads.
     pub install_version: String,
     /// The fetched GUI releases for this app (React `releases`).
     pub install_releases: Fetch<Vec<AppsAPIVersionsResponse>>,
@@ -56,7 +56,7 @@ pub struct StoreDetailState {
     pub install_busy: bool,
     /// The last install/versions/guilds request failed (React `error || guildError`).
     pub install_failed: bool,
-    /// Which custom select is expanded: `Some("guild" | "version")`.
+    /// The server picker is expanded when set to `Some("guild")`.
     pub install_picker: Option<&'static str>,
     /// Guards the guilds/versions fetch against late responses (React effect `cancelled`).
     pub install_epoch: u64,
@@ -359,7 +359,7 @@ impl HomeView {
                 match versions {
                     Ok(rows) => {
                         state.install_version = rows.first().map(|row| row.version.clone()).unwrap_or_default();
-                        state.install_releases = Fetch::Ready(rows);
+                        state.install_releases = Fetch::Ready(rows.into_iter().take(1).collect());
                     }
                     Err(message) => {
                         state.install_releases = Fetch::Failed(message);
@@ -386,7 +386,6 @@ impl HomeView {
         if let Some(state) = self.store_detail.as_mut() {
             match kind {
                 "guild" => state.install_guild = value,
-                "version" => state.install_version = value,
                 _ => return,
             }
             state.install_picker = None;
@@ -1290,10 +1289,6 @@ impl HomeView {
             _ => Vec::new(),
         };
         let guild_options: Vec<(String, String)> = guild_rows.iter().map(|g| (g.id.clone(), g.name.clone())).collect();
-        let version_options: Vec<(String, String)> = release_rows
-            .iter()
-            .map(|row| (row.version.clone(), row.version.clone()))
-            .collect();
         let selected = release_rows.iter().find(|row| row.version == selected_version);
 
         let this = cx.entity();
@@ -1306,15 +1301,14 @@ impl HomeView {
             picker == Some("guild"),
             busy,
         );
-        let version_field = install_select_field(
-            &this,
-            "version",
-            &selected_version,
-            &tr("store.gui.noVersions"),
-            &version_options,
-            picker == Some("version"),
-            busy,
-        );
+        let version_field = div()
+            .text_size(px(14.0))
+            .text_color(Theme::text_primary())
+            .child(SharedString::from(if selected_version.is_empty() {
+                tr("store.gui.noVersions").to_string()
+            } else {
+                format!("v{selected_version}")
+            }));
 
         let mut fields = div().flex().flex_col().gap(px(16.0)).child(
             div()
@@ -1380,6 +1374,18 @@ impl HomeView {
                     );
                 }
                 panel = panel.child(list);
+            }
+            if !row.manifest.network_origins.is_empty() {
+                panel = panel.child(
+                    div().mt(px(12.0)).text_size(px(14.0)).text_color(Theme::text_secondary())
+                        .child(s(tr("apps.networkAccess"))),
+                );
+                for origin in &row.manifest.network_origins {
+                    panel = panel.child(
+                        div().mt(px(4.0)).text_size(px(14.0)).text_color(Theme::text_muted())
+                            .child(SharedString::from(origin.clone())),
+                    );
+                }
             }
             fields = fields.child(panel);
         }

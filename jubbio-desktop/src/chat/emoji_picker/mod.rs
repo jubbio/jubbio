@@ -146,7 +146,6 @@ impl HomeView {
         anchor: Bounds<Pixels>,
         cx: &mut Context<Self>,
     ) {
-        sprites::start_loading(self.scale_factor > 1.25);
         let section = section::EmojiSection::new(cx);
         let gif = gif::GifSection::new(cx);
         self.message_ui.emoji_picker = Some(EmojiPickerState {
@@ -163,22 +162,6 @@ impl HomeView {
         self.load_guild_emojis_for_picker(guild, cx);
         if mode == Mode::Gif {
             self.gif_picker_opened(cx);
-        }
-        // Redraw until the sprite sheet is decoded.
-        if !sprites::ready() {
-            cx.spawn(async move |this, cx| loop {
-                cx.background_executor().timer(Duration::from_millis(40)).await;
-                let keep = this
-                    .update(cx, |this, cx| {
-                        cx.notify();
-                        this.message_ui.emoji_picker.is_some() && !sprites::ready()
-                    })
-                    .unwrap_or(false);
-                if !keep {
-                    break;
-                }
-            })
-            .detach();
         }
         cx.notify();
     }

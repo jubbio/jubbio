@@ -1,6 +1,6 @@
 [package]
 name = "jubbio-gpui"
-version = "4.2.6"
+version = "4.2.7"
 description = "Jubbio desktop client on GPUI (successor of jubbio-native, which is Slint)"
 edition = "2021"
 publish = false
@@ -56,6 +56,7 @@ sha1 = "0.10"
 pbkdf2 = { version = "0.12", default-features = false, features = ["hmac"] }
 
 [target.'cfg(windows)'.dev-dependencies]
+windows = { version = "0.54", features = ["Win32_Media_Audio_Endpoints"] }
 # Local LiveKit impairment tests use the same protocol and socket crates as the SDK.
 livekit-protocol = "0.8.2"
 prost = "0.14"
@@ -70,6 +71,7 @@ flatpak = ["dep:ashpd", "dep:pipewire"]
 [build-dependencies]
 cc = "1"
 embed-resource = "3.0"
+serde_json = "1"
 
 # Task Manager shows the exe file name; ship as Jubbio.exe.
 [[bin]]
@@ -139,11 +141,11 @@ tray-icon = { version = "0.21", default-features = false }
 # The overlay window: level, Spaces and click-through.
 block2 = "0.6"
 objc2 = "0.6"
-objc2-foundation = { version = "0.3", default-features = false, features = ["NSGeometry"] }
+objc2-foundation = { version = "0.3", default-features = false, features = ["NSGeometry", "NSNotification", "NSOperation", "NSString", "block2"] }
 objc2-core-foundation = { version = "0.3", default-features = false, features = ["CFMachPort", "CFRunLoop"] }
-objc2-core-graphics = { version = "0.3", default-features = false, features = ["CGEvent", "CGEventTypes", "CGPath"] }
+objc2-core-graphics = { version = "0.3", default-features = false, features = ["CGEvent", "CGEventTypes", "CGPath", "CGRemoteOperation", "CGError", "libc"] }
 objc2-quartz-core = { version = "0.3", default-features = false, features = ["CALayer", "CAShapeLayer", "CATransaction", "objc2-core-foundation", "objc2-core-graphics"] }
-objc2-app-kit = { version = "0.3", default-features = false, features = ["NSEvent", "NSWindow", "NSResponder", "NSView", "block2", "objc2-quartz-core"] }
+objc2-app-kit = { version = "0.3", default-features = false, features = ["NSEvent", "NSWindow", "NSResponder", "NSView", "NSCursor", "block2", "objc2-quartz-core"] }
 
 # Linux uses rdev's listener. macOS uses its own event tap and shares rdev's key types.
 [target.'cfg(not(windows))'.dependencies]

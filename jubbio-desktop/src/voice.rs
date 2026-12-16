@@ -261,8 +261,6 @@ pub struct VoiceUi {
     watch_together: watch_together::WatchTogether,
     /// When the room connected (the session timer of the user panel).
     pub connected_at: Option<std::time::Instant>,
-    /// Re-renders the user panel once a second while the timer runs.
-    timer_tick: Option<gpui::Task<()>>,
     /// The noise-suppression card above the user panel's voice section.
     pub noise_open: bool,
     room_sounds: sounds::RoomSounds,
@@ -297,8 +295,8 @@ pub struct VoiceUi {
     pub picker_selected: Option<String>,
     /// The camera menu's "Kamerayı önizle": a local capture that is shown, never published.
     pub camera_preview: bool,
-    /// The one-second clock that keeps the sidebar's time-in-room texts moving, and the last frame that wanted it.
-    sidebar_clock: Option<gpui::Task<()>>,
+    /// One shared tick for both the session timer and the sidebar times.
+    room_clock: Option<gpui::Task<()>>,
     pub sidebar_clock_wanted: Option<std::time::Instant>,
     /// The floating widget outside the room page.
     pub widget: widget::WidgetState,
@@ -519,7 +517,6 @@ impl HomeView {
         self.voice.preview_task = None;
         self.voice.watch.clear();
         self.voice.connected_at = None;
-        self.voice.timer_tick = None;
         self.voice.noise_open = false;
         self.voice.blocked_checked = false;
         self.voice.blocked = None;
@@ -870,12 +867,7 @@ impl HomeView {
                                 }
                                 if this.voice.connected_at.is_none() {
                                     this.voice.connected_at = Some(std::time::Instant::now());
-                                    this.voice.timer_tick = Some(cx.spawn(async move |this, cx| loop {
-                                        cx.background_executor().timer(std::time::Duration::from_secs(1)).await;
-                                        if this.update(cx, |_, cx| cx.notify()).is_err() {
-                                            break;
-                                        }
-                                    }));
+                                    this.ensure_voice_clock(cx);
                                 }
                                 this.voice.timeout = None;
                                 this.voice.reconnect = false;
@@ -2117,18 +2109,23 @@ impl HomeView {
     /// Keeps the one-second clock running while a sidebar draws times; it stops by itself when nothing asks for it.
     pub(crate) fn voice_sidebar_clock(&mut self, cx: &mut Context<Self>) {
         self.voice.sidebar_clock_wanted = Some(std::time::Instant::now());
-        if self.voice.sidebar_clock.is_some() {
+        self.ensure_voice_clock(cx);
+    }
+
+    fn ensure_voice_clock(&mut self, cx: &mut Context<Self>) {
+        if self.voice.room_clock.is_some() {
             return;
         }
-        self.voice.sidebar_clock = Some(cx.spawn(async move |this, cx| loop {
+        self.voice.room_clock = Some(cx.spawn(async move |this, cx| loop {
             cx.background_executor().timer(Duration::from_secs(1)).await;
             let alive = this
                 .update(cx, |this, cx| {
-                    let wanted = this.voice.sidebar_clock_wanted.is_some_and(|at| at.elapsed() < Duration::from_secs(3));
+                    let wanted = this.voice.connected_at.is_some()
+                        || this.voice.sidebar_clock_wanted.is_some_and(|at| at.elapsed() < Duration::from_secs(3));
                     if wanted {
                         cx.notify();
                     } else {
-                        this.voice.sidebar_clock = None;
+                        this.voice.room_clock = None;
                     }
                     wanted
                 })

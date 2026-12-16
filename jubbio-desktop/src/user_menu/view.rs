@@ -18,10 +18,10 @@ fn separator(line: gpui::Rgba) -> gpui::Div {
 
 fn status_image(value: i64, size: f32) -> gpui::Img {
     img(match value {
-        1 => "presence/online.png",
-        2 => "presence/dnd.png",
-        3 => "presence/idle.png",
-        _ => "presence/offline.png",
+        1 => "presence/online-small.png",
+        2 => "presence/dnd-small.png",
+        3 => "presence/idle-small.png",
+        _ => "presence/offline-small.png",
     })
     .size(px(size))
     .object_fit(ObjectFit::Contain)

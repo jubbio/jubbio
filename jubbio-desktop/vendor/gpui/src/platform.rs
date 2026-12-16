@@ -160,6 +160,12 @@ pub(crate) fn current_platform(_headless: bool) -> Rc<dyn Platform> {
 }
 
 pub(crate) trait Platform: 'static {
+    /// The Windows compositor clock sleeps until there is work for a window.
+    #[cfg(target_os = "windows")]
+    fn frame_waker(&self) -> Option<flume::Sender<()>> {
+        None
+    }
+
     fn background_executor(&self) -> BackgroundExecutor;
     fn foreground_executor(&self) -> ForegroundExecutor;
     fn text_system(&self) -> Arc<dyn PlatformTextSystem>;

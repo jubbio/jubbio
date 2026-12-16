@@ -6,7 +6,10 @@ import i18n from '@/i18n'
 import VoiceSocialRoom from '@/components/app/server/social/VoiceSocialRoom'
 import CharactersDialog from '@/components/app/characters/CharactersDialog'
 import { send, useStateSnapshot } from './bridge'
+import { installMacPointer } from './macPointer'
 import './controls.css'
+
+if (window.jubbioMacPointer) installMacPointer(token => send('roomPointer', { token }))
 
 function syncControls(mode: 'visible' | 'idle' | 'hidden') {
   send('controls', { mode })

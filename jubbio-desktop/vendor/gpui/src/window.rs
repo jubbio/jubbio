@@ -93,6 +93,8 @@ impl DispatchPhase {
 }
 
 struct WindowInvalidatorInner {
+    #[cfg(target_os = "windows")]
+    frame_waker: Option<flume::Sender<()>>,
     pub dirty: bool,
     pub draw_phase: DrawPhase,
     pub dirty_views: FxHashSet<EntityId>,
@@ -104,9 +106,11 @@ pub(crate) struct WindowInvalidator {
 }
 
 impl WindowInvalidator {
-    pub fn new() -> Self {
+    fn new(#[cfg(target_os = "windows")] frame_waker: Option<flume::Sender<()>>) -> Self {
         WindowInvalidator {
             inner: Rc::new(RefCell::new(WindowInvalidatorInner {
+                #[cfg(target_os = "windows")]
+                frame_waker,
                 dirty: true,
                 draw_phase: DrawPhase::None,
                 dirty_views: FxHashSet::default(),
@@ -114,11 +118,21 @@ impl WindowInvalidator {
         }
     }
 
+    #[inline]
+    fn request_frame(&self) {
+        #[cfg(target_os = "windows")]
+        if let Some(sender) = &self.inner.borrow().frame_waker {
+            // A full queue already guarantees a compositor tick.
+            let _ = sender.try_send(());
+        }
+    }
+
     pub fn invalidate_view(&self, entity: EntityId, cx: &mut App) -> bool {
         let mut inner = self.inner.borrow_mut();
         inner.dirty_views.insert(entity);
         if inner.draw_phase == DrawPhase::None {
-            inner.dirty = true;
+            drop(inner);
+            self.set_dirty(true);
             cx.push_effect(Effect::Notify { emitter: entity });
             true
         } else {
@@ -131,7 +145,10 @@ impl WindowInvalidator {
     }
 
     pub fn set_dirty(&self, dirty: bool) {
-        self.inner.borrow_mut().dirty = dirty
+        let was_dirty = std::mem::replace(&mut self.inner.borrow_mut().dirty, dirty);
+        if dirty && !was_dirty {
+            self.request_frame();
+        }
     }
 
     pub fn set_phase(&self, phase: DrawPhase) {
@@ -1040,7 +1057,11 @@ impl Window {
         let scale_factor = platform_window.scale_factor();
         let appearance = platform_window.appearance();
         let text_system = Arc::new(WindowTextSystem::new(cx.text_system().clone()));
-        let invalidator = WindowInvalidator::new();
+        let invalidator = WindowInvalidator::new(
+            #[cfg(target_os = "windows")]
+            cx.platform.frame_waker(),
+        );
+        invalidator.request_frame();
         let active = Rc::new(Cell::new(platform_window.is_active()));
         let hovered = Rc::new(Cell::new(platform_window.is_hovered()));
         let needs_present = Rc::new(Cell::new(false));
@@ -1088,11 +1109,11 @@ impl Window {
                         .log_err();
                 }
 
-                // Keep presenting the current scene for 1 extra second since the
-                // last input to prevent the display from underclocking the refresh rate.
+                // DirectComposition retains the last frame. Re-submitting an unchanged
+                // scene after input replays every D3D batch, even on an idle window.
                 let needs_present = request_frame_options.require_presentation
                     || needs_present.get()
-                    || (active.get()
+                    || (!cfg!(target_os = "windows") && active.get()
                         && last_input_timestamp.get().elapsed() < Duration::from_secs(1));
 
                 if invalidator.is_dirty() || request_frame_options.force_render {
@@ -1717,7 +1738,11 @@ impl Window {
 
     /// Schedule the given closure to be run directly after the current frame is rendered.
     pub fn on_next_frame(&self, callback: impl FnOnce(&mut Window, &mut App) + 'static) {
-        RefCell::borrow_mut(&self.next_frame_callbacks).push(Box::new(callback));
+        let mut callbacks = RefCell::borrow_mut(&self.next_frame_callbacks);
+        callbacks.push(Box::new(callback));
+        if callbacks.len() == 1 {
+            self.invalidator.request_frame();
+        }
     }
 
     /// Schedule a frame to be drawn on the next animation frame.
@@ -1993,6 +2018,12 @@ impl Window {
 
     fn complete_frame(&self) {
         self.platform_window.completed_frame();
+        // A slow paint can span a vsync. Windows may merge that invalidation
+        // with this WM_PAINT before ValidateRect. Re-arm any remaining work.
+        #[cfg(target_os = "windows")]
+        if self.invalidator.is_dirty() || self.needs_present.get() || !self.next_frame_callbacks.borrow().is_empty() {
+            self.invalidator.request_frame();
+        }
     }
 
     /// Produces a new frame and assigns it to `rendered_frame`. To actually show
@@ -2096,6 +2127,9 @@ impl Window {
     /// Presents the most recently drawn scene, including when preparing a hidden window.
     #[profiling::function]
     pub fn present(&self) {
+        if profile_draws() {
+            PRESENT_COUNT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        }
         self.platform_window.draw(&self.rendered_frame.scene);
         self.needs_present.set(false);
         profiling::finish_frame!();
@@ -3287,7 +3321,16 @@ impl Window {
         let Some(bounds) = self.image_paint_bounds(bounds) else {
             return Ok(());
         };
-        self.paint_image_with_bounds(bounds, corner_radii, data, frame_index, grayscale)
+        let index = self.next_frame.scene.len();
+        self.paint_image_with_bounds(bounds, corner_radii, data.clone(), frame_index, grayscale)?;
+        // Only the static path needs a lease. Streams own their source via
+        // ImagePlayback, and planar surfaces already hold their image.
+        if matches!(self.next_frame.scene.paint_operations.get(index),
+            Some(crate::scene::PaintOperation::Primitive(crate::scene::Primitive::PolychromeSprite(_))))
+        {
+            self.next_frame.scene.still_images.insert(index, data);
+        }
+        Ok(())
     }
 
     fn image_paint_bounds(&self, bounds: Bounds<Pixels>) -> Option<Bounds<ScaledPixels>> {
@@ -5358,6 +5401,12 @@ pub fn outline(
 
 // JUBBIO PATCH: draw-time counters for frame profiling (the `JUBBIO_BENCH` mode reads them).
 static DRAW_COUNT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+static PRESENT_COUNT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// Number of presentations, including retained-scene updates, while profiling.
+pub fn present_count() -> u64 {
+    PRESENT_COUNT.load(std::sync::atomic::Ordering::Relaxed)
+}
 static DRAW_NANOS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 struct DrawTimer(std::time::Instant);

@@ -4,10 +4,11 @@ use std::{
     time::{Duration, Instant},
 };
 pub(super) const STARTUP: Duration = Duration::from_millis(250);
-const AHEAD: Duration = Duration::from_millis(750);
+const AHEAD: Duration = Duration::from_millis(350);
 const LEASE: Duration = Duration::from_millis(300);
 const MAX_FRAMES: usize = 64;
 const MAX_BYTES: usize = 8 * 1024 * 1024;
+const LARGE_FRAME: usize = 256 * 1024;
 pub(super) struct Packet<T> {
     pub value: T,
     pub delay: Duration,
@@ -17,7 +18,7 @@ pub(super) struct Buffer<T> {
     pub current: Packet<T>,
     queue: VecDeque<Packet<T>>,
     queued_time: Duration,
-    queued_bytes: usize,
+    pub(super) queued_bytes: usize,
     pub primed: bool,
     pub ended: bool,
     pub closed: bool,
@@ -40,13 +41,21 @@ impl<T> Buffer<T> {
             paused: true,
         }
     }
+    // All frames are fitted to the dimensions of the poster. Reserve space
+    // for the next frame *before* decoding it. Always allow one successor.
+    fn full(&self) -> bool {
+        if self.queue.is_empty() { return false; }
+        self.queue.len() >= MAX_FRAMES
+            || self.queued_bytes.saturating_add(self.current.bytes) > MAX_BYTES
+            || (self.current.bytes >= LARGE_FRAME && self.queue.len() >= 3
+                && self.queued_time >= Duration::from_millis(100))
+    }
     pub fn can_decode(&self, now: Instant) -> bool {
         !self.closed
             && !self.ended
             && !self.paused
             && self.visible.is_some_and(|at| now.saturating_duration_since(at) < LEASE)
-            && self.queue.len() < MAX_FRAMES
-            && self.queued_bytes < MAX_BYTES
+            && !self.full()
             && self.queued_time < AHEAD
     }
     pub fn push(&mut self, packet: Packet<T>) {
@@ -54,8 +63,7 @@ impl<T> Buffer<T> {
         self.queued_bytes += packet.bytes;
         self.queue.push_back(packet);
         if self.current.delay + self.queued_time >= STARTUP
-            || self.queue.len() >= MAX_FRAMES
-            || self.queued_bytes >= MAX_BYTES
+            || self.full()
         {
             self.primed = true;
         }
@@ -112,6 +120,23 @@ mod tests {
             bytes: 10,
         }
     }
+    #[test]
+    fn large_frames_start_without_waiting_for_a_queue_that_cannot_fit() {
+        for (bytes, frames) in [(1_152_000, 3), (5_000_000, 1), (8_000_000, 1)] {
+            let make = |v| Packet { bytes, ..packet(v, 67) };
+            let mut buffer = Buffer::new(make(0));
+            let now = Instant::now();
+            buffer.paint(now);
+            while buffer.can_decode(now) { buffer.push(make(1)); }
+            assert_eq!(buffer.queue.len(), frames);
+            assert!(buffer.primed);
+            buffer.paint(now);
+            buffer.paint(now + Duration::from_millis(68));
+            assert_eq!(buffer.current.value, 1);
+            assert!(buffer.can_decode(now + Duration::from_millis(68)));
+        }
+    }
+
     #[test]
     fn starts_from_a_time_buffer_before_end_of_file() {
         let mut b = Buffer::new(packet(0, 50));

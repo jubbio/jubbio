@@ -33,6 +33,14 @@ struct FontInfo {
 
 pub(crate) struct DirectWriteTextSystem(RwLock<DirectWriteState>);
 
+// A null owner asks DirectWrite to copy the entire file. Keep the backing
+// allocation or static asset alive for exactly as long as the font reference.
+// This object has no back reference to the font collection or factory.
+#[implement()]
+struct FontDataOwner {
+    _bytes: Cow<'static, [u8]>,
+}
+
 struct DirectWriteComponent {
     locale: String,
     factory: IDWriteFactory5,
@@ -277,31 +285,16 @@ impl PlatformTextSystem for DirectWriteTextSystem {
 impl DirectWriteState {
     fn add_fonts(&mut self, fonts: Vec<Cow<'static, [u8]>>) -> Result<()> {
         for font_data in fonts {
-            match font_data {
-                Cow::Borrowed(data) => unsafe {
-                    let font_file = self
-                        .components
-                        .in_memory_loader
-                        .CreateInMemoryFontFileReference(
-                            &self.components.factory,
-                            data.as_ptr() as _,
-                            data.len() as _,
-                            None,
-                        )?;
-                    self.components.builder.AddFontFile(&font_file)?;
-                },
-                Cow::Owned(data) => unsafe {
-                    let font_file = self
-                        .components
-                        .in_memory_loader
-                        .CreateInMemoryFontFileReference(
-                            &self.components.factory,
-                            data.as_ptr() as _,
-                            data.len() as _,
-                            None,
-                        )?;
-                    self.components.builder.AddFontFile(&font_file)?;
-                },
+            let len = u32::try_from(font_data.len()).context("DirectWrite font exceeds 4 GiB")?;
+            let data = font_data.as_ptr();
+            let owner: IUnknown = FontDataOwner { _bytes: font_data }.into();
+            // Moving the Cow leaves its immutable backing bytes in place.
+            // DirectWrite AddRefs the owner on success.
+            unsafe {
+                let font_file = self.components.in_memory_loader.CreateInMemoryFontFileReference(
+                    &self.components.factory, data.cast(), len, &owner,
+                )?;
+                self.components.builder.AddFontFile(&font_file)?;
             }
         }
         let set = unsafe { self.components.builder.CreateFontSet()? };

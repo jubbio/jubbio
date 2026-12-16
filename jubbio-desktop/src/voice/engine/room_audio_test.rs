@@ -8,6 +8,78 @@ use livekit::webrtc::{
 };
 
 const URL: &str = "ws://127.0.0.1:17880";
+
+// Use a dedicated, receive-only process. An incoming RTP counter alone cannot
+// tell us if the native renderer is still feeding Windows.
+#[cfg(windows)]
+#[test]
+#[ignore = "requires loopback.ps1 -Media ptt -OutputRecovery and a Windows output endpoint"]
+fn room_output_recovery() {
+    use windows::{core::Interface, Win32::{Media::Audio::{*, Endpoints::IAudioMeterInformation}, System::Com::*}};
+    struct Com;
+    impl Drop for Com {
+        fn drop(&mut self) { unsafe { CoUninitialize() } }
+    }
+    unsafe { CoInitializeEx(None, COINIT_MULTITHREADED).unwrap() };
+    let _com = Com;
+    let sessions: IAudioSessionManager2 = unsafe {
+        let devices: IMMDeviceEnumerator = CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL).unwrap();
+        devices.GetDefaultAudioEndpoint(eRender, eConsole).unwrap().Activate(CLSCTX_ALL, None).unwrap()
+    };
+    let peak = || -> f32 {
+        let mut peak = 0.0_f32;
+        unsafe {
+            let items = sessions.GetSessionEnumerator().unwrap();
+            for index in 0..items.GetCount().unwrap() {
+                let Ok(item) = items.GetSession(index) else { continue };
+                let Ok(control) = item.cast::<IAudioSessionControl2>() else { continue };
+                if control.GetProcessId().ok() == Some(std::process::id()) {
+                    let meter = item.cast::<IAudioMeterInformation>().unwrap();
+                    peak = peak.max(meter.GetPeakValue().unwrap_or_default());
+                }
+            }
+        }
+        peak
+    };
+    let wait_for_signal = || {
+        let start = std::time::Instant::now();
+        let mut consecutive = 0;
+        while start.elapsed() < Duration::from_secs(6) {
+            if peak() > 0.0001 { consecutive += 1; } else { consecutive = 0; }
+            if consecutive == 5 { return start.elapsed(); }
+            std::thread::sleep(Duration::from_millis(40));
+        }
+        panic!("no sustained signal in the test process's Windows audio session");
+    };
+    let engine = Engine::start(Config {
+        url: URL.into(), token: std::env::var("JUBBIO_TEST_LISTENER_TOKEN").unwrap(),
+        session: Arc::new(crate::bench::OfflineSession), guild: "qa".into(), channel: "qa".into(),
+        muted: true, deaf: false, speak: false, video: false, stream: false, encrypted: false,
+        preview: false, show_own_screen: false, camera: None, screen: None,
+        input_device: "default".into(), output_device: "default".into(),
+        noise_suppression: false, auto_gain: false, input_sensitivity: 0.0, input_volume: 100.0,
+        push_to_talk: false, audio_bitrate: None,
+    });
+    eprintln!("initial output after {:?}", wait_for_signal());
+    let audio = PlatformAudio::new().unwrap();
+    for attempt in 1..=2 {
+        audio.stop_playout().unwrap();
+        std::thread::sleep(Duration::from_millis(350));
+        assert_eq!(peak(), 0.0, "the output fault was not reproduced");
+        output_recovery::on_rtc_message("Playout error: rendering thread has ended pre-maturely");
+        eprintln!("restored output {attempt} after {:?}", wait_for_signal());
+        let state = engine.updates.borrow();
+        assert!(state.phase == Phase::Connected && state.reconnect_generation == 0);
+    }
+    drop(audio);
+    let updates = engine.updates.clone();
+    drop(engine);
+    for _ in 0..100 {
+        if updates.borrow().phase == Phase::Closed { return; }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    panic!("listener failed to shut down");
+}
 const FREQUENCIES: [f64; 3] = [400.0, 2000.0, 6000.0];
 
 async fn connect(variable: &str) -> (Room, mpsc::UnboundedReceiver<RoomEvent>) {
@@ -79,7 +151,12 @@ async fn room_ptt_duplex() {
     let mut gap = 0;
     let mut longest = 0;
     let mut frames = 0;
-    for step in 0..13 {
+    // Keep both publishers active during longer UI scroll measurements.
+    let cycles = std::env::var("JUBBIO_TEST_PTT_CYCLES")
+        .map(|value| value.parse::<usize>().expect("invalid PTT cycle count"))
+        .unwrap_or(6);
+    assert!((6..=60).contains(&cycles));
+    for step in 0..=cycles * 2 {
         let held = step % 2 == 1;
         gates.ptt_held = held;
         gates.apply_ptt(&mic, true);
@@ -122,10 +199,10 @@ async fn room_ptt_duplex() {
         }
     }
     eprintln!(
-        "PTT cycles=6 incoming_frames={frames} longest_silent_ms={}",
+        "PTT cycles={cycles} incoming_frames={frames} longest_silent_ms={}",
         longest * 10
     );
-    assert!(frames >= 570 && longest <= 2);
+    assert!(frames >= 95 * cycles && longest <= 2);
     feed.abort();
     let _ = feed.await;
     local.close().await.unwrap();

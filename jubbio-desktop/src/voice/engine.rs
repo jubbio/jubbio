@@ -20,6 +20,7 @@ use tokio::sync::{mpsc, watch};
 mod connect_policy;
 mod device_selection;
 mod audio_policy;
+mod output_recovery;
 mod screen_client;
 mod share_process;
 pub(crate) use share_process::run_screen_publisher;
@@ -67,6 +68,8 @@ fn install_rtc_log_sink() {
     let _ = MESSAGES.set(tx);
     let sink = webrtc_sys::webrtc::ffi::new_log_sink(|message, severity| {
         use webrtc_sys::webrtc::ffi::LoggingSeverity;
+        #[cfg(windows)]
+        output_recovery::on_rtc_message(&message);
         if matches!(severity, LoggingSeverity::Error) || message.contains("Jubbio:")
             || message.contains("did not start up properly")
             || (matches!(severity, LoggingSeverity::Warning) && message.contains("failed"))
@@ -520,7 +523,7 @@ impl Media {
 impl Published {
     fn fast_feedback(&self) -> bool {
         match &self.media {
-            Media::Local(m) => cfg!(windows) && m.fast_feedback(),
+            Media::Local(m) => (cfg!(windows) || m.audio.is_some()) && m.fast_feedback(),
             Media::Worker(w) => (w.gpu && self.limits.height == 1080 && self.limits.fps >= 50)
                 || (cfg!(unix) && self.limits.height >= 720 && self.limits.fps >= 30),
         }
@@ -676,6 +679,34 @@ fn speakers(room: &Room) -> std::collections::BTreeSet<String> {
         }
     }
     out
+}
+
+// LiveKit can report several volume changes for the same speakers. The
+// conference UI displays membership, not the raw levels or their ordering.
+fn publish_speakers(state: &watch::Sender<Snapshot>, next: std::collections::BTreeSet<String>) {
+    state.send_if_modified(|snapshot| {
+        if snapshot.speaking == next {
+            return false;
+        }
+        snapshot.speaking = next;
+        true
+    });
+}
+
+#[test]
+fn speaker_updates_wake_ui_only_on_membership_change() {
+    let (sender, mut receiver) = watch::channel(Snapshot::default());
+    let pair = || ["1".to_string(), "2".to_string()].into_iter().collect();
+    publish_speakers(&sender, Default::default());
+    assert!(!receiver.has_changed().unwrap());
+    publish_speakers(&sender, pair());
+    assert!(receiver.has_changed().unwrap());
+    assert_eq!(receiver.borrow_and_update().speaking, pair());
+    publish_speakers(&sender, pair());
+    assert!(!receiver.has_changed().unwrap());
+    publish_speakers(&sender, Default::default());
+    assert!(receiver.has_changed().unwrap());
+    assert!(receiver.borrow().speaking.is_empty());
 }
 
 fn participant_quality(room: &Room) -> BTreeMap<String, Quality> {
@@ -1156,6 +1187,7 @@ async fn session(
     });
     // A room connection does not depend on microphone availability.
     state.send_modify(|s| s.phase = Phase::Connected);
+    let mut output_recovery = output_recovery::Recovery::new();
     let prepared = prepare_microphone(config, state);
     let (mut audio, mut mic) = match prepared {
         Some((audio, mic)) => (Some(audio), Some(mic)),
@@ -1212,6 +1244,18 @@ async fn session(
             next_report
         };
         tokio::select! {
+            _ = output_recovery.ready(), if cfg!(windows) && !config.deaf
+                && audio.is_some() && !audio_tracks.is_empty() => {
+                #[cfg(windows)]
+                if let Some(audio) = &audio {
+                    let result = output_recovery::reopen(audio, &config.output_device);
+                    output_recovery.complete(result.is_ok());
+                    match result {
+                        Ok(()) => crate::diagnostics::record("voice: audio output restarted"),
+                        Err(error) => crate::diagnostics::record(&format!("voice: retrying audio output: {error}")),
+                    }
+                }
+            }
             _ = tokio::time::sleep_until(next_sample) => {
                 let now = tokio::time::Instant::now();
                 let report = now >= next_report;
@@ -1226,12 +1270,7 @@ async fn session(
                     }
                     if let Some(published) = screen.as_mut().filter(|p| report || p.fast_feedback()) {
                         match &mut published.media {
-                            Media::Local(m) => {
-                                #[cfg(windows)]
-                                m.feedback(&raw.publisher_stats);
-                                #[cfg(not(windows))]
-                                let _ = m;
-                            }
+                            Media::Local(m) => m.feedback(&raw.publisher_stats),
                             Media::Worker(w) => w.feedback(&raw.publisher_stats),
                         }
                     }
@@ -1629,7 +1668,16 @@ async fn session(
                         if let Some(exchange) = &mut exchange { exchange.left(&room, &participant).await; }
                         sync_participants(&room, state);
                     }
-                    RoomEvent::ActiveSpeakersChanged { .. } | RoomEvent::ConnectionQualityChanged { .. }
+                    RoomEvent::ActiveSpeakersChanged { .. } => publish_speakers(state, speakers(&room)),
+                    RoomEvent::ConnectionQualityChanged { .. } => {
+                        let next = participant_quality(&room);
+                        state.send_if_modified(|s| {
+                            if s.quality == next { return false; }
+                            s.quality = next;
+                            true
+                        });
+                    }
+                    RoomEvent::ParticipantNameChanged { .. }
                     | RoomEvent::TrackMuted { .. } | RoomEvent::TrackUnmuted { .. } => {
                         sync_participants(&room, state);
                     }
@@ -1846,7 +1894,11 @@ fn rebuild_viewers(room: &Room, remote: &BTreeMap<String, Vec<String>>, local: &
     for publisher in local {
         add(&me, publisher);
     }
-    state.send_modify(|s| s.viewers = map);
+    state.send_if_modified(|s| {
+        if s.viewers == map { return false; }
+        s.viewers = map;
+        true
+    });
 }
 
 async fn refresh_viewers(room: &Room, remote: &BTreeMap<String, Vec<String>>, local: &mut Vec<String>, state: &watch::Sender<Snapshot>) {
@@ -2073,12 +2125,17 @@ fn apply_devices(audio: &PlatformAudio, input: &str, output: &str) -> Result<(),
     use livekit::prelude::{PlayoutDeviceId, RecordingDeviceId};
     let mut errors = Vec::new();
     for (is_input, saved_id) in [(true, input), (false, output)] {
-        let available: Vec<String> = if is_input {
-            audio.recording_devices().map(|device| device.id.as_str().to_owned()).collect()
+        // Resolve the system default directly. Listing every endpoint, including
+        // multiple identical recording enumerations, is unnecessary for it.
+        let selected = if saved_id == super::prefs::DEFAULT {
+            saved_id
+        } else if is_input {
+            let devices = audio.recording_devices().collect::<Vec<_>>();
+            device_selection::available_or_default(saved_id, devices.iter().map(|device| device.id.as_str()))
         } else {
-            audio.playout_devices().map(|device| device.id.as_str().to_owned()).collect()
+            let devices = audio.playout_devices().collect::<Vec<_>>();
+            device_selection::available_or_default(saved_id, devices.iter().map(|device| device.id.as_str()))
         };
-        let selected = device_selection::available_or_default(saved_id, available.iter().map(String::as_str));
         if selected != saved_id {
             crate::diagnostics::record(&format!("voice: saved {} device is unavailable in native audio; using system default", if is_input { "input" } else { "output" }));
         }
@@ -2093,13 +2150,6 @@ fn apply_devices(audio: &PlatformAudio, input: &str, output: &str) -> Result<(),
             let id = resolved.as_str();
             #[cfg(not(windows))]
             let id = selected;
-            if is_input {
-                // which endpoint the microphone is opened on, and what the ADM offers
-                eprintln!("voice: microphone endpoint {id:?}");
-                for device in audio.recording_devices() {
-                    eprintln!("voice:   recording device #{} {:?} id={}", device.index, device.name, device.id.as_str());
-                }
-            }
             // Use stop/select/reinitialize even at join: acquiring the ADM may
             // already have initialized playback. Cold setters then fail.
             let result = if id == super::prefs::DEFAULT {
@@ -2261,7 +2311,7 @@ async fn start_video(
     if slot.as_mut().is_some_and(|p| p.selection == selection && p.limits == limits && p.media.audio() == wants_audio && !p.media.finished()) { return; }
     stop_video(room, slot, is_screen, config, state).await;
     let result = async {
-        if is_screen && !config.encrypted {
+        if connect_policy::use_screen_worker(is_screen, config.encrypted) {
             // Ask in the GUI application's permission context, before the
             // short-lived worker ticket is requested.
             #[cfg(target_os = "macos")]

@@ -3,6 +3,41 @@
 #[path = "tools/social/assets.rs"]
 mod social_assets;
 
+// The UI needs static strings, not a heap-allocated JSON tree per language.
+// Each sorted entry contains offsets to its key and value. The next key
+// (or the trailing sentinel) marks the end of the value.
+fn pack_catalog(path: &std::path::Path, output: &std::path::Path) {
+    fn collect<'a>(prefix: &str, node: &'a serde_json::Value, strings: &mut Vec<(String, &'a str)>) {
+        if let Some(text) = node.as_str() {
+            strings.push((prefix.to_owned(), text));
+        } else if let Some(map) = node.as_object() {
+            // Keys containing dots were never reachable by segment lookup.
+            for (key, value) in map.iter().filter(|(key, _)| !key.contains('.')) {
+                collect(&format!("{prefix}.{key}"), value, strings);
+            }
+        }
+    }
+    let raw = std::fs::read(path).unwrap();
+    let root: serde_json::Value = serde_json::from_slice(&raw).unwrap();
+    let mut strings = Vec::new();
+    for (key, value) in root.as_object().unwrap().iter().filter(|(key, _)| !key.contains('.')) {
+        collect(key, value, &mut strings);
+    }
+    strings.sort_unstable();
+    let mut data = Vec::new();
+    let mut index = Vec::new();
+    let start = (2 * strings.len() + 1) * 4;
+    for (key, value) in strings {
+        for part in [key.as_str(), value] {
+            index.extend_from_slice(&u32::try_from(start + data.len()).unwrap().to_le_bytes());
+            data.extend_from_slice(part.as_bytes());
+        }
+    }
+    index.extend_from_slice(&u32::try_from(start + data.len()).unwrap().to_le_bytes());
+    index.extend_from_slice(&data);
+    std::fs::write(output, index).unwrap();
+}
+
 fn main() {
     use std::path::PathBuf;
 
@@ -14,6 +49,14 @@ fn main() {
         "missing shared resources: shared/ (or ../src in the monorepo) must hold i18n/locales and data/legal");
     println!("cargo:rustc-env=JUBBIO_SHARED_SRC={}", source.display());
     println!("cargo:rerun-if-changed={}", source.join("i18n/locales").display());
+    let output = PathBuf::from(std::env::var_os("OUT_DIR").unwrap());
+    for entry in std::fs::read_dir(source.join("i18n/locales")).unwrap().flatten() {
+        let path = entry.path();
+        let Some(code) = path.file_stem().and_then(|s| s.to_str()) else { continue };
+        if code.len() == 2 && path.extension().is_some_and(|ext| ext == "json") {
+            pack_catalog(&path, &output.join(format!("{code}.catalog")));
+        }
+    }
     println!("cargo:rerun-if-changed={}", source.join("data/legal").display());
 
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {

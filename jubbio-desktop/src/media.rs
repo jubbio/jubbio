@@ -14,6 +14,7 @@ use gpui::{App, Global, RenderImage};
 #[cfg(test)]
 mod animation;
 mod disk;
+mod decode_budget;
 mod progressive;
 mod buffer;
 mod stream;
@@ -49,8 +50,8 @@ fn animation_url(url: &str) -> String {
     parsed.to_string()
 }
 use sha2::{Digest, Sha256};
-use std::collections::{HashMap, HashSet, VecDeque};
-use std::io::Read;
+use std::collections::{HashMap, HashSet};
+use std::io::{BufReader, Read, Seek, SeekFrom};
 use std::path::PathBuf;
 use std::sync::{Arc, Condvar, Mutex, OnceLock, Weak};
 use std::time::{Duration, Instant};
@@ -58,10 +59,12 @@ use std::time::{Duration, Instant};
 const WORKERS: usize = 12;
 /// Device pixel ratio the pictures are sharp for.
 const PIXEL_RATIO: u32 = 2;
-/// Idle decoded animations retained; actively displayed images are not capped by this count.
-const ANIMATIONS_KEPT: usize = 24;
-const STILL_CACHE_BYTES: usize = 96 * 1024 * 1024;
+// Compressed originals live on disk. Allow a short scroll-back window, but
+// never evict the visible set just because several large images arrived at once.
+const STILL_CACHE_BYTES: usize = 6 * 1024 * 1024;
 const STILL_CACHE_ENTRIES: usize = 1024;
+const RECLAIM_AFTER: Duration = Duration::from_millis(650);
+const RECLAIM_LARGE_AFTER: Duration = Duration::from_millis(160);
 /// `SIZE_STEPS` of `imageOptimizer.ts`.
 const SIZE_STEPS: [u32; 22] = [
     16, 24, 32, 40, 48, 64, 80, 96, 128, 160, 192, 256, 320, 384, 512, 640, 768, 1024, 1280, 1600, 1920, 2560,
@@ -141,8 +144,11 @@ struct Job {
 }
 
 struct Done {
+    // Keep the reservation until the UI consumes the result, including
+    // while a worker is waiting to hand a large image to the bounded queue.
+    _reservation: Option<decode_budget::Reservation>,
     key: String,
-    frames: Option<Vec<image::Frame>>,
+    image: Option<Arc<RenderImage>>,
     animated: bool,
     retryable: bool,
     stream: Option<Arc<stream::Player>>,
@@ -151,7 +157,7 @@ struct Done {
 struct Pool {
     jobs: Mutex<Vec<Job>>,
     wake: Condvar,
-    done: Mutex<Vec<Done>>,
+    done: (async_channel::Sender<Done>, async_channel::Receiver<Done>),
     client: reqwest::blocking::Client,
     directory: Option<PathBuf>,
     downloads: progressive::Downloads,
@@ -188,7 +194,7 @@ fn pool() -> &'static Arc<Pool> {
         let pool = Arc::new(Pool {
             jobs: Mutex::new(Vec::new()),
             wake: Condvar::new(),
-            done: Mutex::new(Vec::new()),
+            done: async_channel::bounded(WORKERS),
             client,
             directory,
             downloads: Default::default(),
@@ -214,8 +220,10 @@ fn worker(pool: Arc<Pool>) {
             }
         };
         if job.animated { stream::start(pool.clone(), job); continue; }
-        let done = finish_still_job(&job, || load_still(&pool, &job.url, job.max_side, job.aspect));
-        pool.done.lock().unwrap().push(done);
+        let mut reservation = None;
+        let mut done = finish_still_job(&job, || load_still(&pool, &job.url, job.max_side, job.aspect, &mut reservation));
+        done._reservation = reservation;
+        let _ = pool.done.0.send_blocking(done);
     }
 }
 
@@ -225,9 +233,10 @@ fn finish_still_job(job: &Job, decode: impl FnOnce() -> Option<image::Frame>) ->
         None
     });
     Done {
+        _reservation: None,
         key: job.key.clone(),
         retryable: frame.is_none(),
-        frames: frame.map(|frame| vec![frame]),
+        image: frame.map(|frame| Arc::new(RenderImage::new([frame]))),
         animated: false,
         stream: None,
     }
@@ -237,15 +246,6 @@ fn cache_file(pool: &Pool, url: &str) -> Option<PathBuf> {
     let digest = Sha256::digest(url.as_bytes());
     let name: String = digest.iter().take(16).map(|byte| format!("{byte:02x}")).collect();
     pool.directory.as_ref().map(|directory| directory.join(name))
-}
-
-/// The bytes of `url`: from the disk cache, or downloaded and stored.
-fn bytes_of(pool: &Pool, url: &str) -> Option<(Arc<progressive::Download>, Vec<u8>)> {
-    let download = pool.downloads.get(pool, url).ok()?;
-    let mut bytes = Vec::new();
-    // one more byte than allowed: a longer body is refused instead of filling the memory
-    download.reader().take(MAX_IMAGE_BYTES + 1).read_to_end(&mut bytes).ok()?;
-    (bytes.len() as u64 <= MAX_IMAGE_BYTES).then_some((download, bytes))
 }
 
 /// The most a picture (or an SVG) fetched from the network may be.
@@ -285,23 +285,43 @@ pub(crate) fn rasterize_svg(bytes: &[u8], max_side: u32) -> Option<image::RgbaIm
 }
 
 /// The first frame, decoded and fitted.
-fn load_still(pool: &Pool, url: &str, max_side: u32, aspect: Option<(u32, u32)>) -> Option<image::Frame> {
-    let Some((download, bytes)) = bytes_of(pool, url) else {
+fn load_still(
+    pool: &Pool, url: &str, max_side: u32, aspect: Option<(u32, u32)>,
+    reservation: &mut Option<decode_budget::Reservation>,
+) -> Option<image::Frame> {
+    use image::ImageDecoder;
+    let Ok(download) = pool.downloads.get(pool, url) else {
         trace_failure("download", url);
         return None;
     };
-    let decoded = match image::load_from_memory(&bytes) {
-        Ok(decoded) => decoded,
-        // The raster `image` crate cannot decode SVG (badge icons ship as .svg from the CDN).
-        // Fall back to rasterizing the SVG with resvg at the target size.
-        Err(_) => match rasterize_svg(&bytes, max_side) {
-            Some(img) => image::DynamicImage::ImageRgba8(img),
-            None => {
-                pool.downloads.invalidate(pool, url, &download);
-                trace_failure("decode", url);
-                return None;
-            }
-        },
+    // SeekFrom::End waits for the progressive download to finish, including
+    // any transfer error. Decode directly from disk without a second copy.
+    let mut reader = download.reader();
+    let len = reader.seek(SeekFrom::End(0)).ok()?;
+    if len > MAX_IMAGE_BYTES { return None; }
+    reader.rewind().ok()?;
+    let raster = image::ImageReader::new(BufReader::new(reader)).with_guessed_format().ok()?;
+    let decoded = raster.into_decoder().and_then(|mut decoder| {
+        // Match ImageReader::decode's allocation limits before allocating
+        // pixels. Charge both the source and the fitted BGRA output.
+        let mut limits = image::Limits::default();
+        let bytes = decoder.total_bytes();
+        limits.reserve(bytes)?;
+        decoder.set_limits(limits)?;
+        let (w, h) = decoder.dimensions();
+        let (w, h) = fitted(w, h, max_side);
+        *reservation = decode_budget::reserve(bytes.saturating_add(u64::from(w) * u64::from(h) * 4));
+        image::DynamicImage::from_decoder(decoder)
+    }).ok().or_else(|| {
+        if len > MAX_SVG_BYTES as u64 { return None; }
+        let mut bytes = Vec::with_capacity(len as usize);
+        download.reader().read_to_end(&mut bytes).ok()?;
+        rasterize_svg(&bytes, max_side).map(image::DynamicImage::ImageRgba8)
+    });
+    let Some(decoded) = decoded else {
+        pool.downloads.invalidate(pool, url, &download);
+        trace_failure("decode", url);
+        return None;
     };
     let decoded = match aspect.map(|ratio| aspect_rect(decoded.width(), decoded.height(), ratio)) {
         Some((x, y, w, h)) if (w, h) != (decoded.width(), decoded.height()) => decoded.crop_imm(x, y, w, h),
@@ -312,7 +332,7 @@ fn load_still(pool: &Pool, url: &str, max_side: u32, aspect: Option<(u32, u32)>)
     } else {
         decoded
     };
-    Some(image::Frame::new(bgra(decoded.to_rgba8())))
+    Some(image::Frame::new(bgra(decoded.into_rgba8())))
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -329,7 +349,8 @@ struct Store {
     still_entries: HashMap<String, StillEntry>,
     still_bytes: usize,
     queued: HashSet<String>,
-    animations: VecDeque<String>,
+    frame_start: Option<Instant>,
+    reclaiming: bool,
     animation_used: HashMap<String, std::time::Instant>,
     failed_at: HashMap<String, std::time::Instant>,
     pumping: bool,
@@ -348,6 +369,17 @@ struct StillEntry {
 }
 
 impl Global for Store {}
+
+pub(crate) fn bench_stats(cx: &App) {
+    if let Some(store) = cx.try_global::<Store>() {
+        let buffered: usize = store.streams.values().map(|stream| stream.buffered_bytes()).sum();
+        let posters: usize = store.animation_used.keys().filter_map(|key| {
+            store.cache.get(key)?.as_ref()?.as_bytes(0).map(<[u8]>::len)
+        }).sum();
+        eprintln!("bench-media still={} posters={} buffered={} streams={} queued={} misses={}",
+            store.still_bytes, posters, buffered, store.streams.len(), store.queued.len(), store.failed_at.len());
+    }
+}
 
 /// Populate native layout fixtures without image downloads or animation workers.
 #[cfg(test)]
@@ -378,9 +410,9 @@ impl Store {
             still.used = Instant::now();
         }
         if entry.as_ref().is_some_and(|image| image.frame_count() > 1 || image.stream().is_some()) {
-            self.animations.retain(|old| old != key);
-            self.animations.push_back(key.to_owned());
-            self.animation_used.insert(key.to_owned(), std::time::Instant::now());
+            if let Some(used) = self.animation_used.get_mut(key) {
+                *used = Instant::now();
+            }
         }
         Some(entry)
     }
@@ -393,14 +425,16 @@ impl Store {
         self.cache.remove(key).flatten()
     }
 
+    fn over_budget(&self) -> bool {
+        self.still_bytes > STILL_CACHE_BYTES || self.still_entries.len() > STILL_CACHE_ENTRIES
+    }
+
     fn trim_stills(&mut self) -> Vec<Arc<RenderImage>> {
-        let over_budget = |store: &Self| {
-            store.still_bytes > STILL_CACHE_BYTES || store.still_entries.len() > STILL_CACHE_ENTRIES
-        };
-        if !over_budget(self) {
+        if !self.over_budget() {
             return Vec::new();
         }
         let mut candidates: Vec<_> = self.still_entries.iter()
+            .filter(|(_, still)| self.frame_start.is_none_or(|start| still.used < start))
             .filter(|(key, _)| self.cache.get(*key).and_then(Option::as_ref)
                 .is_none_or(|image| Arc::strong_count(image) == 1))
             .map(|(key, still)| (still.used, key.clone()))
@@ -408,7 +442,7 @@ impl Store {
         candidates.sort_unstable_by_key(|(used, _)| *used);
         let mut evicted = Vec::new();
         for (_, key) in candidates {
-            if !over_budget(self) {
+            if !self.over_budget() {
                 break;
             }
             evicted.extend(self.remove_still(&key));
@@ -419,29 +453,58 @@ impl Store {
         evicted
     }
     fn trim_animations(&mut self) -> Vec<Arc<RenderImage>> {
+        let idle: Vec<_> = self.animation_used.iter()
+            .filter(|(key, used)| {
+                let Some(image) = self.cache.get(*key).and_then(Option::as_ref) else { return true };
+                let large = image.as_bytes(0).is_some_and(|bytes| bytes.len() >= 256 * 1024);
+                let grace = if large { RECLAIM_LARGE_AFTER } else { RECLAIM_AFTER };
+                if used.elapsed() < grace { return false; }
+                // One cache reference plus, before playback starts, the
+                // buffer's reference to the very same first frame.
+                let held = Arc::strong_count(image);
+                held == 1 || (held == 2 && self.streams.get(*key).is_some_and(|p| p.holds_poster(image)))
+            })
+            .map(|(key, _)| key.clone())
+            .collect();
         let mut evicted = Vec::new();
-        while self.animations.len() > ANIMATIONS_KEPT {
-            let removable = self.animations.iter().position(|key| {
-                self.animation_used
-                    .get(key)
-                    .is_none_or(|at| at.elapsed() >= Duration::from_secs(2))
-                    && self
-                        .cache
-                        .get(key)
-                        .and_then(Option::as_ref)
-                        .is_none_or(|image| Arc::strong_count(image) == 1)
-            });
-            let Some(index) = removable else {
-                break;
-            };
-            if let Some(key) = self.animations.remove(index) {
-                evicted.extend(self.cache.remove(&key).flatten());
-                self.streams.remove(&key);
-                self.animation_used.remove(&key);
-            }
+        for key in idle {
+            self.animation_used.remove(&key);
+            self.streams.remove(&key);
+            evicted.extend(self.cache.remove(&key).flatten());
         }
         evicted
     }
+}
+
+// GPUI may release the last element after the download queue drains. Check
+// again after the hover/scroll grace period, even when the next screen makes
+// no requests. Reclaiming unused entries must not invalidate the window.
+pub(crate) fn begin_frame(cx: &mut App) {
+    if !cx.has_global::<Store>() { return; }
+    cx.global_mut::<Store>().frame_start = Some(Instant::now());
+    schedule_reclaim(cx);
+}
+
+fn schedule_reclaim(cx: &mut App) {
+    let store = cx.global_mut::<Store>();
+    if store.reclaiming || (!store.over_budget() && store.animation_used.is_empty()) { return; }
+    store.reclaiming = true;
+    cx.spawn(async move |cx| {
+        cx.background_executor().timer(RECLAIM_LARGE_AFTER).await;
+        let _ = cx.update(|cx| {
+            let store = cx.global_mut::<Store>();
+            store.reclaiming = false;
+            let mut evicted = store.trim_stills();
+            evicted.extend(store.trim_animations());
+            // A mounted image will be checked again on the next UI frame.
+            // Sleeping players don't need a periodic wake indefinitely.
+            let animations = store.animation_used.values().any(|at| at.elapsed() < RECLAIM_AFTER);
+            for image in evicted {
+                cx.drop_image(image, None);
+            }
+            if animations { schedule_reclaim(cx); }
+        });
+    }).detach();
 }
 
 /// The handle views keep as `self.images`; the pictures themselves live in the global `Store`.
@@ -501,6 +564,12 @@ impl Images {
             if let Some(image) = request_cover(url, width, height, true, cx) {
                 return Some(image);
             }
+            if is_gif(url) {
+                let store = cx.default_global::<Store>();
+                if store.queued.contains(&format!("{}#b{width}x{height}a", animation_url(url))) {
+                    return store.cached(&format!("{}#b{width}x{height}s", optimized_url(url, width, false))).flatten();
+                }
+            }
         }
         request_cover(url, width, height, false, cx)
     }
@@ -535,6 +604,15 @@ fn playing_or_still(url: &str, side: u32, crop: bool, playing: bool, cx: &mut Ap
     if playing {
         if let Some(animation) = request(url, side, crop, true, cx) {
             return Some(animation);
+        }
+        // GIF already delivers a poster as soon as the first frame is decoded.
+        // Reuse a cached still on hover. On failure the next repaint requests
+        // the normal static fallback, including for mislabelled files.
+        if is_gif(url) {
+            let store = cx.default_global::<Store>();
+            if store.queued.contains(&key_of(url, side, crop, true)) {
+                return store.cached(&key_of(url, side, crop, false)).flatten();
+            }
         }
     }
     request(url, side, crop, false, cx)
@@ -579,10 +657,8 @@ fn request_cover(url: &str, width: u32, height: u32, animated: bool, cx: &mut Ap
         animated,
         aspect: Some((width, height)),
     };
-    if animated { stream::start(pool.clone(), job); } else {
-        pool.jobs.lock().unwrap().push(job);
-        pool.wake.notify_one();
-    }
+    pool.jobs.lock().unwrap().push(job);
+    pool.wake.notify_one();
     start_pump(cx);
     None
 }
@@ -611,30 +687,37 @@ fn request(url: &str, side: u32, crop: bool, animated: bool, cx: &mut App) -> Op
         animated,
         aspect: crop.then_some((1, 1)),
     };
-    if animated { stream::start(pool.clone(), job); } else {
-        pool.jobs.lock().unwrap().push(job);
-        pool.wake.notify_one();
-    }
+    pool.jobs.lock().unwrap().push(job);
+    pool.wake.notify_one();
     start_pump(cx);
     None
 }
 
-/// Hands finished pictures to the store every 30 ms and repaints once for the whole batch.
+/// Sleep until the first result. Batch the rest for a single repaint without
+/// polling slow downloads, or letting a burst queue unlimited decoded frames.
 fn start_pump(cx: &mut App) {
     let store = cx.default_global::<Store>();
     if store.pumping {
         return;
     }
     store.pumping = true;
+    store.frame_start.get_or_insert_with(Instant::now);
     cx.spawn(async move |cx| loop {
-        cx.background_executor().timer(Duration::from_millis(30)).await;
-        let finished: Vec<Done> = std::mem::take(&mut *pool().done.lock().unwrap());
+        let receiver = &pool().done.1;
+        let Ok(first) = receiver.recv().await else { break };
+        if receiver.len() < WORKERS {
+            cx.background_executor().timer(Duration::from_millis(12)).await;
+        }
+        let mut finished = vec![first];
+        while finished.len() <= WORKERS {
+            let Ok(done) = receiver.try_recv() else { break };
+            finished.push(done);
+        }
         let keep_going = cx
             .update(|cx| {
-                let arrived = !finished.is_empty();
-                if arrived {
-                    trace(finished.len());
-                }
+                let arrived = finished.iter().any(|done| done.image.is_some()
+                    || (done.animated && is_gif(&done.key)));
+                trace(finished.len());
                 let store = cx.default_global::<Store>();
                 for done in finished {
                     store.queued.remove(&done.key);
@@ -643,20 +726,12 @@ fn start_pump(cx: &mut App) {
                     } else {
                         store.failed_at.remove(&done.key);
                     }
-                    let image = done.frames.map(|frames| {
-                        let mut image = RenderImage::new(frames);
-                        if let Some(player) = &done.stream {
-                            let player: Arc<dyn gpui::ImageStream> = player.clone();
-                            image = image.with_stream(Arc::downgrade(&player));
-                        }
-                        Arc::new(image)
-                    });
+                    let image = done.image;
                     if done.animated && image.as_ref().is_some_and(|image| image.frame_count() > 1 || image.stream().is_some()) {
-                        store.animations.push_back(done.key.clone());
                         store.animation_used.insert(done.key.clone(), std::time::Instant::now());
                     }
                     if let Some(player) = done.stream { store.streams.insert(done.key.clone(), player); }
-                    if !done.animated {
+                    if !done.animated || image.is_none() {
                         let bytes = image.as_ref().map_or(0, |image| {
                             (0..image.frame_count()).filter_map(|frame| image.as_bytes(frame))
                                 .map(<[u8]>::len).sum()
@@ -666,16 +741,21 @@ fn start_pump(cx: &mut App) {
                     }
                     store.cache.insert(done.key, image);
                 }
-                let mut evicted = store.trim_animations();
-                evicted.extend(store.trim_stills());
+                let mut evicted = store.trim_stills();
+                // Fast scrolling can introduce many decoders between timer
+                // ticks. Reclaim unmounted players during an existing batch.
+                if store.streams.len() > 4 {
+                    evicted.extend(store.trim_animations());
+                }
                 let idle = store.queued.is_empty();
                 if idle {
                     store.pumping = false;
                 }
-                if arrived || !evicted.is_empty() {
-                    for image in evicted {
-                        cx.drop_image(image, None);
-                    }
+                for image in evicted {
+                    cx.drop_image(image, None);
+                }
+                schedule_reclaim(cx);
+                if arrived {
                     cx.refresh_windows();
                 }
                 !idle
@@ -716,6 +796,51 @@ fn trace_failure(stage: &str, url: &str) {
 mod still_cache_tests {
     use super::*;
 
+    #[gpui::test]
+    fn cached_pane_pins_only_its_visible_stills(cx: &mut gpui::TestAppContext) {
+        use gpui::{prelude::*, AnyView, Context, Entity, StyleRefinement, Window, div, img, px};
+        use std::cell::Cell;
+        use std::rc::Rc;
+
+        struct Rail(Weak<RenderImage>, Rc<Cell<usize>>);
+        impl Render for Rail {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                self.1.set(self.1.get() + 1);
+                img(self.0.upgrade().unwrap()).size(px(32.))
+            }
+        }
+        struct Root(Option<Entity<Rail>>);
+        impl Render for Root {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                div().size_full().children(self.0.as_ref().map(|rail| {
+                    AnyView::from(rail.clone()).cached(StyleRefinement::default().size_full())
+                }))
+            }
+        }
+
+        let image = Arc::new(RenderImage::new([image::Frame::new(image::RgbaImage::new(32, 32))]));
+        let weak = Arc::downgrade(&image);
+        let renders = Rc::new(Cell::new(0));
+        let mut store = Store::default();
+        store.cache.insert("icon".into(), Some(image));
+        store.still_bytes = STILL_CACHE_BYTES + 1;
+        store.still_entries.insert("icon".into(), StillEntry { bytes: store.still_bytes, used: Instant::now() });
+        let (root, cx) = cx.add_window_view(|_, cx| Root(Some(cx.new(|_| Rail(weak.clone(), renders.clone())))));
+        cx.update(|window, cx| window.draw(cx).clear());
+        let initial = renders.get();
+        assert!(initial > 0);
+        for _ in 0..4 {
+            root.update(cx, |_, cx| cx.notify());
+            cx.update(|window, cx| window.draw(cx).clear());
+            assert!(store.trim_stills().is_empty(), "evicted an icon still used by the replayed scene");
+        }
+        assert_eq!(renders.get(), initial, "expected replay without a fresh image request");
+        root.update(cx, |root, cx| { root.0 = None; cx.notify(); });
+        for _ in 0..2 { cx.update(|window, cx| window.draw(cx).clear()); }
+        assert_eq!(store.trim_stills().len(), 1);
+        assert!(weak.upgrade().is_none());
+    }
+
     #[test]
     fn decoder_panic_completes_the_job_and_the_next_one_can_run() {
         let job = Job {
@@ -724,10 +849,10 @@ mod still_cache_tests {
         let done = finish_still_job(&job, || panic!("synthetic decoder panic"));
         assert_eq!(done.key, job.key);
         assert!(done.retryable);
-        assert!(done.frames.is_none());
+        assert!(done.image.is_none());
         let done = finish_still_job(&job, || Some(image::Frame::new(image::RgbaImage::new(1, 1))));
         assert!(!done.retryable);
-        assert_eq!(done.frames.unwrap().len(), 1);
+        assert_eq!(done.image.unwrap().frame_count(), 1);
     }
 
     #[test]
@@ -738,13 +863,13 @@ mod still_cache_tests {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let url = format!("http://{}/image", listener.local_addr().unwrap());
         let pool = Pool {
-            jobs: Default::default(), wake: Condvar::new(), done: Default::default(),
+            jobs: Default::default(), wake: Condvar::new(), done: async_channel::bounded(WORKERS),
             client: reqwest::blocking::Client::builder().no_proxy().timeout(Duration::from_secs(2)).build().unwrap(),
             directory: Some(dir.clone()), downloads: Default::default(),
         };
         let file = cache_file(&pool, &url).unwrap();
         std::fs::write(&file, b"not an image").unwrap();
-        assert!(load_still(&pool, &url, 16, None).is_none());
+        assert!(load_still(&pool, &url, 16, None, &mut None).is_none());
         assert!(!file.exists());
 
         let server = std::thread::spawn(move || {
@@ -759,9 +884,61 @@ mod still_cache_tests {
             write!(socket, "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len()).unwrap();
             socket.write_all(&body).unwrap();
         });
-        assert!(load_still(&pool, &url, 16, None).is_some());
+        assert!(load_still(&pool, &url, 16, None, &mut None).is_some());
         server.join().unwrap();
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn oversized_current_frame_survives_until_the_view_moves_on() {
+        let mut store = Store::default();
+        let now = Instant::now();
+        store.frame_start = Some(now);
+        store.still_bytes = STILL_CACHE_BYTES + 1;
+        let image = RenderImage::new([image::Frame::new(image::RgbaImage::new(1, 1))]);
+        store.cache.insert("current".into(), Some(Arc::new(image)));
+        store.still_entries.insert("current".into(), StillEntry { bytes: store.still_bytes, used: now });
+        assert!(store.trim_stills().is_empty());
+        store.frame_start = Some(now + Duration::from_millis(1));
+        assert_eq!(store.trim_stills().len(), 1);
+        assert_eq!(store.still_bytes, 0);
+        assert!(store.cache.is_empty());
+    }
+
+    #[test]
+    fn shared_poster_is_released_when_no_view_holds_it() {
+        let mut store = Store::default();
+        let (player, image) = stream::Player::new(image::Frame::new(image::RgbaImage::new(512, 512)));
+        let weak_player = Arc::downgrade(&player);
+        let weak_image = Arc::downgrade(&image);
+        let sample = gpui::ImageStream::frame(&*player, Instant::now(), false);
+        assert!(Arc::ptr_eq(&image, &sample.image));
+        store.streams.insert("test".into(), player);
+        store.cache.insert("test".into(), Some(image));
+        store.animation_used.insert("test".into(), Instant::now() - RECLAIM_LARGE_AFTER);
+        assert!(store.trim_animations().is_empty());
+        drop(sample);
+        assert_eq!(store.trim_animations().len(), 1);
+        assert!(weak_image.upgrade().is_none() && weak_player.upgrade().is_none());
+    }
+
+    #[test]
+    fn one_idle_animation_is_released_but_recent_and_mounted_images_survive() {
+        let mut store = Store::default();
+        let now = Instant::now();
+        for (key, used) in [("idle", now - RECLAIM_AFTER), ("recent", now), ("mounted", now - RECLAIM_AFTER)] {
+            let image = RenderImage::new([image::Frame::new(image::RgbaImage::new(1, 1))]);
+            store.cache.insert(key.into(), Some(Arc::new(image)));
+            store.animation_used.insert(key.into(), used);
+        }
+        let mounted = store.cache["mounted"].clone();
+        assert_eq!(store.trim_animations().len(), 1);
+        assert!(!store.cache.contains_key("idle"));
+        assert!(store.cache.contains_key("recent"));
+        assert!(store.cache.contains_key("mounted"));
+        drop(mounted);
+        assert_eq!(store.trim_animations().len(), 1);
+        assert_eq!(store.animation_used.len(), 1);
     }
 
     #[test]
