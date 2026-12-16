@@ -26,6 +26,7 @@ impl TokenBackend for NativeTokens {
 pub struct AppSession {
     api: Api,
     tokens: TokenCoordinator,
+    rest_pool: std::sync::OnceLock<reqwest::blocking::Client>,
 }
 impl AppSession {
     fn new(api: Api, auth: AuthResponse, user: i64) -> Self {
@@ -33,10 +34,14 @@ impl AppSession {
         Self {
             api,
             tokens: TokenCoordinator::new(auth, user, backend),
+            rest_pool: Default::default(),
         }
     }
 }
 impl Session for AppSession {
+    fn rest_pool(&self) -> Option<&std::sync::OnceLock<reqwest::blocking::Client>> {
+        Some(&self.rest_pool)
+    }
     fn base(&self) -> String {
         self.api.base.clone()
     }
@@ -64,16 +69,29 @@ pub enum RestoreError {
 }
 
 pub fn restore(user: Option<i64>) -> Result<(Arc<dyn Session>, Me), RestoreError> {
-    let api = Api::new().map_err(|error| RestoreError::Unavailable(error.to_string()))?;
+    restore_with(user, |_, _| {}, |_| {})
+}
+
+pub(crate) fn restore_with(
+    user: Option<i64>,
+    local: impl FnOnce(&str, &store::Account),
+    before_profile: impl FnOnce(&crate::app_api::AppApi),
+) -> Result<(Arc<dyn Session>, Me), RestoreError> {
+    let base = crate::api::base_url();
     let account = match user {
-        Some(id) => store::load(&api.base).into_iter().find(|account| account.user_id == id),
-        None => store::active_account(&api.base),
+        Some(id) => store::load(&base).into_iter().find(|account| account.user_id == id),
+        None => store::active_account(&base),
     }
     .ok_or(RestoreError::NoSession)?;
-    let token = store::get_refresh(&api.base, account.user_id).map_err(|error| match error {
+    let token = store::get_refresh(&base, account.user_id).map_err(|error| match error {
         keyring::Error::NoEntry => RestoreError::NoSession,
         other => RestoreError::Unavailable(other.to_string()),
     })?;
+    local(&base, &account);
+    let api = Api::new().map_err(|error| RestoreError::Unavailable(error.to_string()))?;
+    if api.base != base {
+        return Err(RestoreError::NoSession);
+    }
     let mut auth = session_refresh::request(&api, &token, || true).map_err(|error| {
         if session_refresh::rejected_refresh(&error) {
             store::clear_refresh_if_current(&api.base, account.user_id, &token);
@@ -98,7 +116,10 @@ pub fn restore(user: Option<i64>) -> Result<(Arc<dyn Session>, Me), RestoreError
     }
     let session: Arc<dyn Session> = Arc::new(AppSession::new(api, auth, account.user_id));
     let me = crate::app_api::AppApi::for_session(session.clone(), 0)
-        .and_then(|api| api.session_user())
+        .and_then(|api| {
+            before_profile(&api);
+            api.session_user()
+        })
         .map_err(|error| {
             if session_refresh::rejected_refresh(&error) {
                 RestoreError::NoSession

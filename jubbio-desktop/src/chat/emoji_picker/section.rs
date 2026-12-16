@@ -144,7 +144,9 @@ impl HomeView {
                 ids.push(guild.id.clone());
             }
         }
-        ids.retain(|id| !self.stores.guild_emojis.contains_key(id));
+        let generation = self.realtime.generation;
+        ids.retain(|id| (!self.stores.guild_emojis.contains_key(id) || self.stores.stale_emojis.contains(id))
+            && self.stores.emoji_requests.insert(id.clone()));
         if ids.is_empty() {
             return;
         }
@@ -152,28 +154,32 @@ impl HomeView {
         for _ in 0..3 {
             let (queue, session) = (queue.clone(), session.clone());
             let work = cx.background_spawn(async move {
-                let Ok(api) = crate::app_api::AppApi::for_session(session, 0) else { return Vec::new() };
+                let api = crate::app_api::AppApi::for_session(session, 0).ok();
                 let mut loaded = Vec::new();
                 loop {
                     let Some(id) = queue.lock().ok().and_then(|mut queue| queue.pop()) else { break };
-                    if let Ok(emojis) = crate::rest::emojis::list_guild_emojis(&api, &id) {
-                        loaded.push((id, emojis));
-                    }
+                    let rows = api.as_ref().and_then(|api| crate::rest::emojis::list_guild_emojis(api, &id).ok())
+                        .and_then(|rows| serde_json::to_value(rows).ok());
+                    loaded.push((id, rows));
                 }
                 loaded
             });
             cx.spawn(async move |this, cx| {
                 let loaded = work.await;
                 let _ = this.update(cx, |this, cx| {
-                    for (guild, emojis) in loaded {
-                        let entry = this.stores.guild_emojis.entry(guild).or_default();
-                        for emoji in emojis {
-                            if let Ok(value) = serde_json::to_value(&emoji) {
-                                entry.insert(emoji.id.clone(), value);
-                            }
-                        }
+                    if this.realtime.generation != generation { return; }
+                    let mut updated = false;
+                    for (guild, rows) in loaded {
+                        if !this.stores.emoji_requests.remove(&guild) { continue; }
+                        let Some(rows) = rows else { continue };
+                        this.stores.stale_emojis.remove(&guild);
+                        crate::gw_stores::replace(this.stores.guild_emojis.entry(guild).or_default(), &rows, "id");
+                        updated = true;
                     }
-                    cx.notify();
+                    if updated {
+                        this.schedule_startup_save(cx);
+                        cx.notify();
+                    }
                 });
             })
             .detach();

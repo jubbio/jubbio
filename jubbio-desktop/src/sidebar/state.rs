@@ -21,6 +21,28 @@ pub(crate) struct State {
     refresh: Option<gpui::Task<()>>,
 }
 
+#[derive(Default, serde::Serialize, serde::Deserialize)]
+pub(crate) struct CachedSidebar {
+    suggestions: Vec<FriendSuggestion>,
+    summary: Option<ReferralSummary>,
+    companion: Option<CompanionState>,
+}
+
+impl State {
+    pub(crate) fn cached(&self) -> CachedSidebar {
+        CachedSidebar {
+            suggestions: self.suggestions.clone(),
+            summary: self.summary.clone(),
+            companion: self.companion.clone(),
+        }
+    }
+
+    pub(crate) fn restore(owner: i64, cache: CachedSidebar) -> Self {
+        Self { owner: Some(owner), suggestions: cache.suggestions, summary: cache.summary,
+            companion: cache.companion, ..Default::default() }
+    }
+}
+
 fn revisions(summary: &ReferralSummary) -> Vec<String> {
     let mut ids: Vec<_> = summary.daily_tasks.iter().flatten().filter(|task| task.eligible && !task.claimed)
         .map(|task| format!("{}:{}", serde_json::to_value(&task.id).ok().and_then(|v| v.as_str().map(str::to_owned)).unwrap_or_default(), task.day)).collect();
@@ -46,8 +68,14 @@ impl HomeView {
         let Some(owner) = self.data().map(|d| d.me.id) else { return };
         let generation = self.realtime.generation;
         let suggestions = self.show_sidebar_suggestions();
-        if self.home_sidebar.owner != Some(owner) || self.home_sidebar.generation != generation {
-            self.home_sidebar = State { owner: Some(owner), generation, seen: crate::store::sidebar_tasks_seen(owner), ..Default::default() };
+        if self.home_sidebar.owner != Some(owner) || self.home_sidebar.generation != generation || self.home_sidebar.refresh.is_none() {
+            let old = std::mem::take(&mut self.home_sidebar);
+            let cached = if old.owner == Some(owner) {
+                CachedSidebar { suggestions: old.suggestions, summary: old.summary, companion: old.companion }
+            } else {
+                CachedSidebar::default()
+            };
+            self.home_sidebar = State { generation, seen: crate::store::sidebar_tasks_seen(owner), ..State::restore(owner, cached) };
             self.home_sidebar.refresh = Some(cx.spawn(async move |this, cx| loop {
                 cx.background_executor().timer(Duration::from_secs(60)).await;
                 let keep = this.update(cx, |this, cx| {
@@ -66,10 +94,10 @@ impl HomeView {
         if self.settings.as_ref().is_some_and(|s| s.active == crate::user_settings::Tab::Referrals) { return; }
         let load_suggestions = suggestions && !self.home_sidebar.suggestions_requested;
         if self.home_sidebar.loading || (!load_suggestions && self.home_sidebar.updated.is_some_and(|at| at.elapsed() < Duration::from_secs(60))) { return; }
+        let load_companion = self.home_sidebar.companion.is_none() || self.home_sidebar.updated.is_none();
         self.home_sidebar.loading = true;
         self.home_sidebar.updated = Some(Instant::now());
         self.home_sidebar.suggestions_requested |= load_suggestions;
-        let load_companion = self.home_sidebar.companion.is_none();
         self.run_in_background(
             move |api| Ok((
                 load_suggestions.then(|| api.friend_suggestions().ok()).flatten(),
@@ -77,7 +105,7 @@ impl HomeView {
                 load_companion.then(|| crate::rest::companion::get_companion(&api).ok()).flatten(),
             )),
             move |this, result, cx| {
-                if this.data().map(|d| d.me.id) != Some(owner) { return; }
+                if this.realtime.generation != generation || this.data().map(|d| d.me.id) != Some(owner) { return; }
                 let had_new_tasks = this.sidebar_new_tasks();
                 let mut suggestions_changed = false;
                 this.home_sidebar.loading = false;
@@ -85,7 +113,7 @@ impl HomeView {
                     if let Some(suggestions) = suggestions {
                         suggestions_changed = this.show_sidebar_suggestions()
                             && this.home_sidebar.suggestions != suggestions.suggestions;
-                        this.home_sidebar.suggestions = suggestions.suggestions;
+                        crate::startup::reconcile(&mut this.home_sidebar.suggestions, suggestions.suggestions, |row| row.user_id);
                     }
                     if let Some(summary) = summary {
                         if let Some(settings) = this.settings.as_mut().filter(|settings| settings.active != crate::user_settings::Tab::Referrals) {
@@ -95,6 +123,7 @@ impl HomeView {
                         this.home_sidebar.summary = Some(summary);
                     }
                     if let Some(companion) = companion { this.home_sidebar.companion = Some(companion); }
+                    this.schedule_startup_save(cx);
                 }
                 if this.active_route() == crate::navigation::Route::Tasks { this.mark_sidebar_tasks_seen(); }
                 if suggestions_changed || had_new_tasks != this.sidebar_new_tasks() {

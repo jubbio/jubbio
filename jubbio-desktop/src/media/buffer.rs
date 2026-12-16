@@ -9,6 +9,13 @@ const LEASE: Duration = Duration::from_millis(300);
 const MAX_FRAMES: usize = 64;
 const MAX_BYTES: usize = 8 * 1024 * 1024;
 const LARGE_FRAME: usize = 256 * 1024;
+
+enum Clock {
+    Stopped,
+    Running(Instant),
+    Starved,
+}
+
 pub(super) struct Packet<T> {
     pub value: T,
     pub delay: Duration,
@@ -23,8 +30,7 @@ pub(super) struct Buffer<T> {
     pub ended: bool,
     pub closed: bool,
     visible: Option<Instant>,
-    deadline: Option<Instant>,
-    paused: bool,
+    clock: Clock,
 }
 impl<T> Buffer<T> {
     pub fn new(current: Packet<T>) -> Self {
@@ -37,8 +43,7 @@ impl<T> Buffer<T> {
             ended: false,
             closed: false,
             visible: None,
-            deadline: None,
-            paused: true,
+            clock: Clock::Stopped,
         }
     }
     // All frames are fitted to the dimensions of the poster. Reserve space
@@ -53,7 +58,6 @@ impl<T> Buffer<T> {
     pub fn can_decode(&self, now: Instant) -> bool {
         !self.closed
             && !self.ended
-            && !self.paused
             && self.visible.is_some_and(|at| now.saturating_duration_since(at) < LEASE)
             && !self.full()
             && self.queued_time < AHEAD
@@ -73,41 +77,40 @@ impl<T> Buffer<T> {
         self.primed = true;
     }
     pub fn pause(&mut self) {
-        self.paused = true;
         self.visible = None;
-        self.deadline = None;
+        self.clock = Clock::Stopped;
     }
-    /// Only called by an image that actually intersects the paint clip. An underrun holds the
-    /// last frame and resets its deadline when the next frame arrives, never skipping/restarting.
+    /// Late paints consume elapsed frames from the bounded queue, uploading
+    /// only the frame due now. Hidden time and download stalls do not accrue.
     pub fn paint(&mut self, now: Instant) -> Option<Duration> {
-        self.paused = false;
         if self
             .visible
-            .is_none_or(|at| now.saturating_duration_since(at) >= LEASE.max(self.current.delay + LEASE))
+            .is_none_or(|at| now.saturating_duration_since(at) >= self.current.delay + LEASE)
         {
-            self.deadline = None;
+            self.clock = Clock::Stopped;
         }
         self.visible = Some(now);
         if !self.primed {
             return Some(Duration::from_millis(40));
         }
-        let deadline = *self.deadline.get_or_insert(now + self.current.delay);
-        if now >= deadline {
-            if let Some(next) = self.queue.pop_front() {
-                self.queued_time = self.queued_time.saturating_sub(next.delay);
-                self.queued_bytes = self.queued_bytes.saturating_sub(next.bytes);
-                self.current = next;
-                self.deadline = Some(now + self.current.delay);
-            } else {
+        let mut deadline = match self.clock {
+            Clock::Stopped => now + self.current.delay,
+            Clock::Running(deadline) => deadline,
+            Clock::Starved => now,
+        };
+        while now >= deadline {
+            let Some(next) = self.queue.pop_front() else {
+                self.clock = Clock::Starved;
                 return (!self.ended).then_some(Duration::from_millis(40));
-            }
+            };
+            self.queued_time = self.queued_time.saturating_sub(next.delay);
+            self.queued_bytes = self.queued_bytes.saturating_sub(next.bytes);
+            deadline += next.delay;
+            self.current = next;
         }
-        (!self.ended || !self.queue.is_empty()).then(|| {
-            self.deadline
-                .unwrap_or(now)
-                .saturating_duration_since(now)
-                .max(Duration::from_millis(1))
-        })
+        self.clock = Clock::Running(deadline);
+        (!self.ended || !self.queue.is_empty())
+            .then(|| deadline.saturating_duration_since(now).max(Duration::from_millis(1)))
     }
 }
 #[cfg(test)]
@@ -161,6 +164,48 @@ mod tests {
         assert!(!b.can_decode(now + Duration::from_secs(1)));
     }
     #[test]
+    fn variable_delays_follow_elapsed_time_at_different_refresh_rates() {
+        let delays = [20, 40, 30, 110];
+        let start = Instant::now();
+        for hz in [24u64, 30, 60, 75, 90, 120, 144, 165, 240] {
+            let mut b = Buffer::new(packet(0, delays[0]));
+            let mut next = 1;
+            b.paint(start);
+            for tick in 0..=60 * hz {
+                let elapsed = Duration::from_nanos(tick * 1_000_000_000 / hz);
+                let now = start + elapsed;
+                while b.can_decode(now) {
+                    b.push(packet(next as u8, delays[next]));
+                    next = (next + 1) % delays.len();
+                }
+                b.paint(now);
+                let expected = match elapsed.as_millis() % 200 {
+                    0..20 => 0,
+                    20..60 => 1,
+                    60..90 => 2,
+                    _ => 3,
+                };
+                assert_eq!(b.current.value, expected, "{hz} Hz at {elapsed:?}");
+                assert_eq!(b.queued_bytes, b.queue.len() * 10);
+            }
+        }
+    }
+
+    #[test]
+    fn late_paint_keeps_the_original_deadline_and_discards_expired_frames() {
+        let mut b = Buffer::new(packet(0, 40));
+        for i in 1..=8 { b.push(packet(i, 40)); }
+        let now = Instant::now();
+        b.paint(now);
+        assert_eq!(b.paint(now + Duration::from_millis(57)), Some(Duration::from_millis(23)));
+        assert_eq!(b.current.value, 1);
+        assert_eq!(b.paint(now + Duration::from_millis(170)), Some(Duration::from_millis(30)));
+        assert_eq!(b.current.value, 4);
+        assert_eq!(b.queued_time, Duration::from_millis(160));
+        assert_eq!(b.queued_bytes, 40);
+    }
+
+    #[test]
     fn starvation_holds_last_frame_then_resumes() {
         let mut b = Buffer::new(packet(0, 250));
         b.primed = true;
@@ -169,8 +214,12 @@ mod tests {
         b.paint(now + Duration::from_millis(260));
         assert_eq!(b.current.value, 0);
         b.push(packet(1, 50));
-        b.paint(now + Duration::from_millis(270));
+        b.push(packet(2, 50));
+        let resumed = now + Duration::from_millis(400);
+        assert_eq!(b.paint(resumed), Some(Duration::from_millis(50)));
         assert_eq!(b.current.value, 1);
+        b.paint(resumed + Duration::from_millis(50));
+        assert_eq!(b.current.value, 2);
     }
     #[test]
     fn queue_is_bounded_even_for_very_fast_frames() {

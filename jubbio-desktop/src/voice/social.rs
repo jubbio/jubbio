@@ -237,6 +237,7 @@ impl HomeView {
             cx.background_executor().timer(Duration::from_secs(15)).await;
             let _ = this.update(cx, |this, cx| {
                 if this.voice.social.as_ref().is_some_and(|session| session.bridge.id == id && session.loading()) {
+                    crate::diagnostics::record("social: no room viewport presented within 15s, returning to classic voice");
                     this.close_social();
                     this.voice_panel_touch(cx);
                     this.toast(crate::auth::ToastKind::Error, crate::i18n::tr("socialRoom.sceneFailed"), "", cx);

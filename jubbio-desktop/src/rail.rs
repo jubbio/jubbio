@@ -136,6 +136,19 @@ fn sorted_list(stores: &crate::gw_stores::GatewayStores, ids: &[String]) -> Vec<
     entries
 }
 
+/// Match the stored rail order, including servers inside folders, before
+/// the interactive rail is allowed to subscribe to live account data.
+pub(crate) fn startup_order<'a>(
+    stores: &crate::gw_stores::GatewayStores,
+    guilds: &'a [crate::app_api::GuildSummary],
+) -> impl Iterator<Item = &'a crate::app_api::GuildSummary> {
+    let ids = guilds.iter().map(|g| g.id.clone()).collect::<Vec<_>>();
+    let by_id: HashMap<_, _> = guilds.iter().map(|g| (g.id.as_str(), g)).collect();
+    sorted_list(stores, &ids).into_iter()
+        .flat_map(|entry| entry.guild.into_iter().chain(entry.children))
+        .filter_map(move |id| by_id.get(id.as_str()).copied())
+}
+
 // ---- rows ----
 
 /// The marks of a server: unread messages, mentions and the voice badge (0 none, 1 voice, 2 video, 3 screen).

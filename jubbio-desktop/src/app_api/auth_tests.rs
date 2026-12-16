@@ -11,12 +11,14 @@ use std::{
 };
 
 struct Login {
+    pool: std::sync::OnceLock<Client>,
     base: String,
     access: Mutex<Access>,
     refreshes: AtomicUsize,
     failure:Mutex<Option<ApiError>>,
 }
 impl Session for Login {
+    fn rest_pool(&self) -> Option<&std::sync::OnceLock<Client>> { Some(&self.pool) }
     fn base(&self) -> String {
         self.base.clone()
     }
@@ -44,6 +46,7 @@ fn fixture(replies: Vec<(u16, Value)>) -> (AppApi, Arc<Login>, std::thread::Join
     let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
     listener.set_nonblocking(true).unwrap();
     let session = Arc::new(Login {
+        pool: Default::default(),
         base: format!("http://{}", listener.local_addr().unwrap()),
         access: Mutex::new(Access {
             token: "old-access".into(),
@@ -101,6 +104,19 @@ fn fixture(replies: Vec<(u16, Value)>) -> (AppApi, Arc<Login>, std::thread::Join
         requests
     });
     (api, session, server)
+}
+
+#[test]
+fn cold_start_pool_lives_only_in_its_session_and_never_caches_bearer_headers() {
+    let (api, session, server) = fixture(vec![(200, json!({})), (200, json!({}))]);
+    assert!(session.pool.get().is_some());
+    api.get::<Value>("/before", vec![]).unwrap();
+    session.refresh(0).unwrap();
+    let second = AppApi::for_session(session, 1).unwrap();
+    second.get::<Value>("/after", vec![]).unwrap();
+    let requests = server.join().unwrap();
+    assert!(requests[0].headers.contains("bearer old-access"));
+    assert!(requests[1].headers.contains("bearer fresh-access"));
 }
 #[test]
 fn rejected_json_request_is_replayed_once_with_identical_payload_and_fresh_access() {

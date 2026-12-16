@@ -300,6 +300,31 @@ fn entry(base: &str, user_id: i64) -> Result<keyring::Entry, keyring::Error> {
     keyring::Entry::new(&service, &user_id.to_string())
 }
 
+pub(crate) fn startup_path(base: &str, user: i64) -> Option<PathBuf> {
+    Some(crate::platform::prefs_dir()?.join(format!("{}-startup-{user}.bin", credential_service(base)?)))
+}
+
+fn startup_entry(base: &str, user: i64) -> Option<keyring::Entry> {
+    keyring::Entry::new(&format!("{}-startup", credential_service(base)?), &user.to_string()).ok()
+}
+
+// Independent of refresh rotation. Never create a new key on a read or when
+// the credential backend is unavailable.
+pub(crate) fn startup_key(base: &str, user: i64, create: bool) -> Option<[u8; 32]> {
+    let _guard = CREDENTIALS.lock().ok()?;
+    let entry = startup_entry(base, user)?;
+    match entry.get_secret() {
+        Ok(bytes) => bytes.try_into().ok(),
+        Err(keyring::Error::NoEntry) if create => {
+            get_refresh_unlocked(base, user).ok()?;
+            let key = rand::random::<[u8; 32]>();
+            entry.set_secret(&key).ok()?;
+            Some(key)
+        }
+        _ => None,
+    }
+}
+
 pub fn set_refresh(base: &str, user_id: i64, token: &str) -> bool {
     let Ok(_guard) = CREDENTIALS.lock() else {
         return false;
@@ -336,6 +361,12 @@ pub fn delete_refresh(base: &str, user_id: i64) {
     delete_refresh_unlocked(base, user_id);
 }
 fn delete_refresh_unlocked(base: &str, user_id: i64) {
+    if let Some(path) = startup_path(base, user_id) {
+        let _ = std::fs::remove_file(path);
+    }
+    if let Some(entry) = startup_entry(base, user_id) {
+        let _ = entry.delete_credential();
+    }
     match entry(base, user_id).and_then(|entry| entry.delete_credential()) {
         Ok(()) | Err(keyring::Error::NoEntry) => {}
         Err(_) => crate::diagnostics::record("Could not remove the session from the credential manager"),

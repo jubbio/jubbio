@@ -14,7 +14,7 @@ const debug = process.argv[4] === '--debug-rooms'
 const roomPlugins = () => debug ? [] : [productionRooms()]
 const native = new Map([
   ['@livekit/components-react', 'bridge.ts'],
-  ['@/components/layout/PersistentVoiceConnection', 'bridge.ts'],
+  ['@/components/layout/PersistentVoiceConnection.shared', 'bridge.ts'],
   ['@/stores/voiceStore', 'bridge.ts'],
   ['@/stores/friendsStore', 'bridge.ts'],
   ['@/hooks/useGuildPermissions', 'bridge.ts'],
@@ -45,6 +45,9 @@ const result = await build({
       const modules = [...this.getModuleIds()]
       if (modules.filter(id => normalizePath(id) === normalizePath(resolve(root, 'bridge.ts'))).length !== 1) {
         this.error('The native room must use a single IPC bridge')
+      }
+      if (modules.some(id => /\/layout\/PersistentVoiceConnection(?:\.shared)?\.tsx?$/.test(normalizePath(id)))) {
+        this.error('The desktop social room must read the native voice session from bridge.ts')
       }
       for (const path of modules) {
         const file = path.split('?')[0]

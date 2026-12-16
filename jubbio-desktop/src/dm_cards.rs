@@ -25,7 +25,7 @@ pub(crate) fn to_ms(value: &str) -> i64 {
 }
 
 /// Sidebar order (web: `orderPinnedDMs`): pinned conversations first, most recently pinned on top.
-fn sidebar_order(channels: &[DMChannel]) -> Vec<usize> {
+pub(crate) fn sidebar_order(channels: &[DMChannel]) -> Vec<usize> {
     let mut order: Vec<usize> = (0..channels.len()).collect();
     let pinned = |dm: &DMChannel| dm.pinned_at.as_deref().is_some_and(|at| !at.is_empty());
     let pin_time = |dm: &DMChannel| dm.pinned_at.as_deref().map_or(0, to_ms);

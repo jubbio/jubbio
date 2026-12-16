@@ -41,10 +41,32 @@ fn room_output_recovery() {
         }
         peak
     };
-    let wait_for_signal = || {
+    // Re-enter immediately after a clean close, reusing the process-wide ADM.
+    for join in 1..=2 {
+        check_join(&peak, join);
+    }
+}
+
+#[cfg(windows)]
+fn check_join(peak: &impl Fn() -> f32, join: u8) {
+    let mut sounds = crate::voice::sounds::RoomSounds::default();
+    let mut effects = Vec::new();
+    let mut first_roster = None;
+    let mut wait_for_signal = |updates: &mut watch::Receiver<Snapshot>| {
         let start = std::time::Instant::now();
         let mut consecutive = 0;
         while start.elapsed() < Duration::from_secs(6) {
+            if updates.has_changed().unwrap() {
+                let state = updates.borrow_and_update();
+                if state.phase == Phase::Connected && first_roster.is_none() {
+                    first_roster = Some((state.quality.len(), state.mics.len(), state.quality.contains_key(&state.identity)));
+                }
+                effects.extend(sounds.observe(state.phase, state.quality.keys().cloned().collect(), state.media.clone(), true));
+            }
+            if first_roster.is_none() {
+                std::thread::sleep(Duration::from_millis(1));
+                continue;
+            }
             if peak() > 0.0001 { consecutive += 1; } else { consecutive = 0; }
             if consecutive == 5 { return start.elapsed(); }
             std::thread::sleep(Duration::from_millis(40));
@@ -60,19 +82,36 @@ fn room_output_recovery() {
         noise_suppression: false, auto_gain: false, input_sensitivity: 0.0, input_volume: 100.0,
         push_to_talk: false, audio_bitrate: None,
     });
-    eprintln!("initial output after {:?}", wait_for_signal());
+    let mut updates = engine.updates.clone();
+    eprintln!("join {join} initial output after {:?}", wait_for_signal(&mut updates));
     let audio = PlatformAudio::new().unwrap();
-    for attempt in 1..=2 {
-        audio.stop_playout().unwrap();
+    assert!(audio.is_playout_initialized());
+    if join == 1 {
+        engine.send(Command::Audio { muted: true, deaf: true });
         std::thread::sleep(Duration::from_millis(350));
-        assert_eq!(peak(), 0.0, "the output fault was not reproduced");
-        output_recovery::on_rtc_message("Playout error: rendering thread has ended pre-maturely");
-        eprintln!("restored output {attempt} after {:?}", wait_for_signal());
-        let state = engine.updates.borrow();
-        assert!(state.phase == Phase::Connected && state.reconnect_generation == 0);
+        assert_eq!(peak(), 0.0, "deafened listener still audible");
+        engine.send(Command::Audio { muted: true, deaf: false });
+        eprintln!("undeafened after {:?}", wait_for_signal(&mut updates));
+    } else {
+        for attempt in 1..=2 {
+            audio.stop_playout().unwrap();
+            std::thread::sleep(Duration::from_millis(350));
+            assert_eq!(peak(), 0.0, "the output fault was not reproduced");
+            assert!(!audio.is_playout_initialized());
+            // The second stop leaves the device uninitialized without any log callback.
+            if attempt == 1 {
+                output_recovery::on_rtc_message("Playout error: rendering thread has ended pre-maturely");
+            }
+            eprintln!("restored output {attempt} after {:?}", wait_for_signal(&mut updates));
+            assert!(audio.is_playout_initialized());
+        }
     }
+    assert!(updates.borrow().phase == Phase::Connected);
+    assert_eq!(updates.borrow().reconnect_generation, 0);
     drop(audio);
-    let updates = engine.updates.clone();
+    eprintln!("initial roster={first_roster:?} sound effects={effects:?}");
+    assert_eq!(first_roster, Some((3, 2, true)));
+    assert_eq!(effects, [crate::voice::sounds::Effect::Join]);
     drop(engine);
     for _ in 0..100 {
         if updates.borrow().phase == Phase::Closed { return; }
@@ -146,6 +185,8 @@ async fn room_ptt_duplex() {
     })
     .await
     .expect("peer did not start speaking");
+    println!("PTT peer audible");
+    std::io::Write::flush(&mut std::io::stdout()).unwrap();
     // Drain both receivers through each toggle. Allow the outbound jitter
     // buffer to drain, but count incoming gaps even at the exact key edge.
     let mut gap = 0;
@@ -205,8 +246,28 @@ async fn room_ptt_duplex() {
     assert!(frames >= 95 * cycles && longest <= 2);
     feed.abort();
     let _ = feed.await;
-    local.close().await.unwrap();
+
+    // No gateway is present on loopback. Verify that the real disconnect event
+    // produces the same membership transition used by the GPUI roster tests.
+    let user = peer.local_participant().identity().to_string();
+    let sid = peer.local_participant().sid().to_string();
+    let (state, _) = watch::channel(Snapshot::default());
+    sync_participants(&local, &state);
+    assert_eq!(state.borrow().remote_members[&user].sid, sid);
+    assert!(state.borrow().mics.contains_key(&user));
     peer.close().await.unwrap();
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while let Some(event) = local_events.recv().await {
+            if matches!(event, RoomEvent::ParticipantDisconnected(p) if p.sid().to_string() == sid) {
+                sync_participants(&local, &state);
+                return;
+            }
+        }
+        panic!("local room closed before peer departure");
+    }).await.expect("missing LiveKit participant departure");
+    assert!(!state.borrow().remote_members.contains_key(&user));
+    assert!(!state.borrow().mics.contains_key(&user));
+    local.close().await.unwrap();
 }
 
 #[tokio::test]

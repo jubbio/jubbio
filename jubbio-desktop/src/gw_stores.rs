@@ -7,7 +7,9 @@ use std::collections::{HashMap, HashSet};
 
 type Entities = HashMap<String, Value>;
 
-#[derive(Default)]
+pub(crate) mod voice;
+
+#[derive(Default, Clone, serde::Serialize, serde::Deserialize)]
 pub(crate) struct GatewayStores {
     pub recent_reactions: Vec<String>,
     pub profiles: crate::profile_store::ProfileStore,
@@ -15,16 +17,25 @@ pub(crate) struct GatewayStores {
     pub guild_folders: Entities,
     pub guild_notifications: Entities,
     pub channel_notifications: Entities,
+    #[serde(skip)]
     pub channel_notification_pending: HashSet<String>,
     pub pending_applications: HashMap<String, u64>,
+    #[serde(skip)]
     pub member_timeouts: HashMap<String, MemberTimeout>,
     pub onboarding: Entities,
     pub onboarding_details: HashMap<String, crate::rest::onboarding::OnboardingData>,
     pub guild_fuel: Entities,
+    #[serde(skip)]
     pub sidebar_fuel_requested: HashSet<String>,
     pub soundboard: HashMap<String, Entities>,
+    #[serde(skip)]
     pub voice_states: HashMap<String, Entities>,
+    #[serde(skip)]
     pub voice_order: HashMap<String,Vec<String>>,
+    #[serde(skip)]
+    pub voice_revision: u64,
+    #[serde(skip)]
+    voice_history: voice::History,
     pub server_profiles: Entities,
     pub presence: Entities,
     pub users: Entities,
@@ -38,16 +49,22 @@ pub(crate) struct GatewayStores {
     pub subscription: Option<Value>,
     /// Guild emoji: guild_id → (emoji_id → emoji data). Mirrors `useGuildEmojisStore`.
     pub guild_emojis: HashMap<String, Entities>,
+    #[serde(skip)]
+    pub stale_emojis: HashSet<String>,
+    #[serde(skip)]
+    pub emoji_requests: HashSet<String>,
     /// Guild roles: guild_id → (role_id → role data). Mirrors `useGuildRolesStore`.
     pub guild_roles: HashMap<String, Entities>,
     /// User permissions per guild: guild_id → {bits, is_owner, is_owner_perm}.
     /// Mirrors `permissionsStore`. Populated from API on guild select.
+    #[serde(skip)]
     pub permissions: Entities,
     /// First unread message marker per channel: channel_id → message_id.
     /// Mirrors `newMessageMarkerStore`. Set on channel open with unread messages.
     pub new_message_markers: HashMap<String, String>,
     /// Active voice session for the current user. `None` = not in voice.
     /// Mirrors `voiceStore`.
+    #[serde(skip)]
     pub voice_session: Option<Value>,
     /// Username display styles (Nexus): user_id → style_id string (None = no style).
     /// Mirrors `nameStyleStore`. Populated from API on demand.
@@ -58,9 +75,11 @@ pub(crate) struct GatewayStores {
     /// Forum thread lists: channel_id → (thread_id → thread data).
     /// Mirrors `forumStore`. Updated by forum_thread_* gateway events.
     pub forum_threads: HashMap<String, Entities>,
+    #[serde(skip)]
     pub sidebar_forum_subscriptions: HashMap<String, crate::home::Fetch<Vec<crate::rest::forum::SubscribedForumThread>>>,
     /// Moderation state for the current user (sanctions, appeals).
     /// Mirrors `moderationStore`.
+    #[serde(skip)]
     pub moderation: Option<Value>,
     /// Bookmarks (saved messages). Mirrors `inboxStore`.
     pub bookmarks: Vec<Value>,
@@ -70,12 +89,13 @@ pub(crate) struct GatewayStores {
     pub extra: crate::gw_events::EventState,
 }
 
+#[derive(Clone)]
 pub(crate) struct MemberTimeout {
     pub until: u64,
     pub reason: Option<String>,
 }
 
-#[derive(Default)]
+#[derive(Default, Clone, serde::Serialize, serde::Deserialize)]
 pub(crate) struct ChannelRead {
     pub guild_id: Option<String>,
     pub last_read: Option<String>,
@@ -87,11 +107,14 @@ impl GatewayStores {
     pub fn snapshot(&mut self, data: &Value) {
         if let Some(guilds) = data["guilds"].as_array() {
             let active: HashSet<_> = guilds.iter().filter_map(|row| id(&row["id"])).collect();
-            self.pending_applications.clear();
+            self.pending_applications.retain(|guild, _| active.contains(guild));
             self.member_timeouts.clear();
-            self.onboarding.clear();
+            self.onboarding.retain(|guild, _| active.contains(guild));
             self.onboarding_details.retain(|guild, _| active.contains(guild));
-            self.guild_fuel.clear();
+            self.guild_fuel.retain(|guild, _| active.contains(guild));
+            if !self.voice_states.is_empty() {
+                self.voice_revision += 1;
+            }
             self.voice_states.clear();
             self.voice_order.clear();
             self.server_profiles.retain(|guild, _| active.contains(guild));
@@ -100,6 +123,7 @@ impl GatewayStores {
             self.guild_positions.retain(|guild, _| active.contains(guild));
             self.unread_guilds.retain(|guild, _| active.contains(guild));
             self.guild_emojis.retain(|guild, _| active.contains(guild));
+            self.stale_emojis.retain(|guild| active.contains(guild));
             self.guild_roles.retain(|guild, _| active.contains(guild));
             self.permissions.retain(|guild, _| active.contains(guild));
             self.guild_details.retain(|guild, _| active.contains(guild));
@@ -111,8 +135,18 @@ impl GatewayStores {
                     self.pending_applications.insert(guild.clone(), count);
                 }
                 self.set_timeout(&guild, row);
-                if row["onboarding"].is_object() {
+                if row["emojis"].as_array().is_some_and(|list| list.iter().all(|emoji| id(&emoji["id"]).is_some())) {
+                    replace(self.guild_emojis.entry(guild.clone()).or_default(), &row["emojis"], "id");
+                    self.stale_emojis.remove(&guild);
+                    self.emoji_requests.remove(&guild);
+                }
+                if row["roles"].as_array().is_some_and(|list| list.iter().all(|role| role.get("id").is_some())) {
+                    replace(self.guild_roles.entry(guild.clone()).or_default(), &row["roles"], "id");
+                }
+                if row["onboarding"].is_object() && self.onboarding.get(&guild) != Some(&row["onboarding"]) {
                     self.onboarding.insert(guild.clone(), row["onboarding"].clone());
+                } else if row.get("onboarding").is_some_and(Value::is_null) {
+                    self.onboarding.remove(&guild);
                 }
                 if row.get("boost_tier").is_some() || row.get("fuel_level").is_some() {
                     self.update_fuel(&guild, row);
@@ -305,6 +339,8 @@ impl GatewayStores {
         self.server_profiles.remove(guild);
         self.unread_guilds.remove(guild);
         self.guild_emojis.remove(guild);
+        self.stale_emojis.remove(guild);
+        self.emoji_requests.remove(guild);
         self.guild_roles.remove(guild);
         self.permissions.remove(guild);
         self.guild_details.remove(guild);
@@ -322,13 +358,6 @@ impl GatewayStores {
         });
     }
 
-
-    fn seed_voice(&mut self, guild: &str, data: &Value) {
-        if data.is_array() {
-            self.voice_states.insert(guild.to_owned(), indexed(data, "user_id"));
-            self.voice_order.insert(guild.to_owned(),rows(data).iter().filter_map(|row|id(&row["user_id"])).collect());
-        }
-    }
 
     fn set_timeout(&mut self, guild: &str, data: &Value) {
         if let Some(until) = data.get("timeout_until") {
@@ -413,28 +442,10 @@ impl GatewayStores {
                     self.update_fuel(&guild, data);
                 }
             }
-            "voice_user_left" | "voice_user_moved" | "voice_user_joined" | "voice_state_update" | "voice_track_update" => {
+            "voice_user_left" | "voice_user_moved" | "voice_user_joined" | "voice_state_update" | "VOICE_STATE_UPDATE" | "voice_track_update" => {
                 if let Some((guild, user)) = guild.zip(user) {
-                    let order=self.voice_order.entry(guild.clone()).or_default();
-                    let voices = self.voice_states.entry(guild).or_default();
-                    // a move names its destination in `target_channel_id`; `channel_id` is the channel the user left
-                    let channel = if kind == "voice_user_moved" {
-                        id(&data["target_channel_id"]).or_else(|| id(&data["new_channel_id"])).or_else(|| id(&data["channel_id"]))
-                    } else {
-                        id(&data["channel_id"]).or_else(|| id(&data["new_channel_id"]))
-                    };
-                    if kind == "voice_user_left" || (data.get("channel_id").is_some() && channel.is_none()) {
-                        voices.remove(&user);
-                        order.retain(|id|id!=&user);
-                    } else if let Some(channel) = channel.or_else(||voices.get(&user).and_then(|row|id(&row["channel_id"]))) {
-                        if !order.contains(&user){order.push(user.clone());}
-                        merge_entry(voices, &user, &data["user"]);
-                        merge_entry(voices, &user, data);
-                        if let Some(row) = voices.get_mut(&user) {
-                            row["channel_id"] = json!(channel);
-                            row["user_id"] = json!(user);
-                        }
-                    }
+                    let local_confirmation = kind == "VOICE_STATE_UPDATE" && me == Some(user.as_str());
+                    self.voice_event(kind, data, guild, user, local_confirmation);
                 }
             }
             "member_update" | "member_updated" | "guild_member_updated" if user.as_deref().is_some() && user.as_deref() == me => {
@@ -540,6 +551,7 @@ impl GatewayStores {
                     id(&data["emoji"]["id"]).or_else(|| id(&data["id"]))
                 ) {
                     let emoji_data = if data["emoji"].is_object() { &data["emoji"] } else { data };
+                    self.emoji_requests.remove(&guild);
                     merge_entry(self.guild_emojis.entry(guild).or_default(), &emoji_id, emoji_data);
                 }
             }
@@ -548,6 +560,7 @@ impl GatewayStores {
                     guild,
                     id(&data["emoji_id"]).or_else(|| id(&data["emoji"]["id"])).or_else(|| id(&data["id"])),
                 ) {
+                    self.emoji_requests.remove(&guild);
                     if let Some(emojis) = self.guild_emojis.get_mut(&guild) {
                         emojis.remove(&emoji_id);
                     }
@@ -653,9 +666,21 @@ fn indexed(data: &Value, key: &str) -> Entities {
         .collect()
 }
 
-fn replace(map: &mut Entities, data: &Value, key: &str) {
-    if data.is_array() {
+pub(crate) fn replace(map: &mut Entities, data: &Value, key: &str) {
+    let Some(rows) = data.as_array() else { return };
+    if map.is_empty() {
         *map = indexed(data, key);
+        return;
+    }
+    let mut incoming: HashMap<_, _> = rows.iter()
+        .filter_map(|row| Some((id(&row[key])?, row))).collect();
+    map.retain(|id, value| {
+        let Some(row) = incoming.remove(id) else { return false };
+        if value != row { *value = row.clone(); }
+        true
+    });
+    for (id, row) in incoming {
+        map.insert(id, row.clone());
     }
 }
 

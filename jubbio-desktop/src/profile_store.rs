@@ -118,7 +118,7 @@ pub(crate) enum Update {
     MemberDetail(String, Box<crate::rest::guilds::GuildMemberDetail>),
 }
 
-#[derive(Default, Clone)]
+#[derive(Default, Clone, serde::Serialize, serde::Deserialize)]
 pub(crate) struct Profile {
     pub badges: Option<Vec<UserBadge>>,
     pub friends: Option<(Vec<MutualFriendItem>, i64)>,
@@ -131,10 +131,12 @@ pub(crate) struct Profile {
     pub group_member_details: HashMap<String, serde_json::Value>,
 }
 
-#[derive(Default)]
+#[derive(Default, Clone, serde::Serialize, serde::Deserialize)]
 pub(crate) struct ProfileStore {
     pub users: HashMap<i64, Profile>,
+    #[serde(skip)]
     pending: HashMap<(i64, Section), u64>,
+    #[serde(skip)]
     updated: HashMap<(i64, Section), Instant>,
     revision: u64,
 }

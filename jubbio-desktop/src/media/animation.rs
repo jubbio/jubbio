@@ -1,33 +1,48 @@
-//! Decode every frame, preserving timings. Fit during decoding instead of buffering full-size
-//! source frames or discarding long animations. Working-set pressure reduces texture resolution.
+//! Use the same frame composition rules for streaming and in-memory decoding.
+use image::{AnimationDecoder, Frames, ImageFormat, ImageResult};
+use std::io::{BufRead, Seek};
+#[cfg(test)]
 use super::geometry::{aspect_rect, bgra, fitted};
-use image::{AnimationDecoder, Frame};
+#[cfg(test)]
+use image::Frame;
 
+#[cfg(test)]
 const PIXEL_BUDGET: u64 = 16_000_000;
 
-pub(super) fn decode(bytes: &[u8], max_side: u32, aspect: Option<(u32, u32)>) -> Option<Vec<Frame>> {
-    let cursor = std::io::Cursor::new(bytes);
-    let frames = match image::guess_format(bytes).ok()? {
-        image::ImageFormat::Gif => image::codecs::gif::GifDecoder::new(cursor).ok()?.into_frames(),
-        image::ImageFormat::WebP => {
-            let decoder = image::codecs::webp::WebPDecoder::new(cursor).ok()?;
+pub(super) fn frames<'a>(
+    reader: impl BufRead + Seek + 'a,
+    format: ImageFormat,
+) -> ImageResult<Option<Frames<'a>>> {
+    Ok(Some(match format {
+        ImageFormat::Gif => image::codecs::gif::GifDecoder::new(reader)?.into_frames(),
+        ImageFormat::WebP => {
+            let mut decoder = image::codecs::webp::WebPDecoder::new(reader)?;
             if !decoder.has_animation() {
-                return None;
+                return Ok(None);
             }
+            // Without a background image-webp skips disposal, leaving trails
+            // behind moving emoji. Keep non-disposed patches for delta frames.
+            decoder.set_background_color(image::Rgba([0, 0, 0, 0]))?;
             decoder.into_frames()
         }
-        image::ImageFormat::Png => {
-            let decoder = image::codecs::png::PngDecoder::new(cursor).ok()?;
-            if !decoder.is_apng().ok()? {
-                return None;
+        ImageFormat::Png => {
+            let decoder = image::codecs::png::PngDecoder::new(reader)?;
+            if !decoder.is_apng()? {
+                return Ok(None);
             }
-            decoder.apng().ok()?.into_frames()
+            decoder.apng()?.into_frames()
         }
-        _ => return None,
-    };
+        _ => return Ok(None),
+    }))
+}
+
+#[cfg(test)]
+fn decode(bytes: &[u8], max_side: u32, aspect: Option<(u32, u32)>) -> Option<Vec<Frame>> {
+    let frames = frames(std::io::Cursor::new(bytes), image::guess_format(bytes).ok()?).ok()??;
     fit_frames(frames, max_side, aspect, PIXEL_BUDGET)
 }
 
+#[cfg(test)]
 fn fit_frames(
     frames: impl Iterator<Item = image::ImageResult<Frame>>,
     max_side: u32,
@@ -78,6 +93,45 @@ fn fit_frames(
 #[cfg(test)]
 mod tests {
     use super::*;
+    // A 6x2 canvas with three 2x2 patches. The first must stay visible.
+    // Only the middle patch requests disposal before the last one appears.
+    #[test]
+    fn animated_webp_clears_only_the_disposed_patch() {
+        fn chunk(dst: &mut Vec<u8>, tag: &[u8; 4], payload: &[u8]) {
+            dst.extend_from_slice(tag);
+            dst.extend_from_slice(&(payload.len() as u32).to_le_bytes());
+            dst.extend_from_slice(payload);
+            if payload.len() % 2 != 0 { dst.push(0); }
+        }
+
+        let mut body = b"WEBP".to_vec();
+        chunk(&mut body, b"VP8X", &[0x12, 0, 0, 0, 5, 0, 0, 1, 0, 0]);
+        chunk(&mut body, b"ANIM", &[0; 6]);
+        for (offset, dispose, color) in [
+            (0, 0, [255, 0, 0, 255]),
+            (1, 1, [0, 255, 0, 255]),
+            (2, 0, [0, 0, 255, 255]),
+        ] {
+            let mut encoded = Vec::new();
+            image::codecs::webp::WebPEncoder::new_lossless(&mut encoded)
+                .encode(&color.repeat(4), 2, 2, image::ExtendedColorType::Rgba8).unwrap();
+            // ANMF uses offsets in units of two pixels and dimensions minus one.
+            let mut frame = vec![offset, 0, 0, 0, 0, 0, 1, 0, 0, 1, 0, 0, 40, 0, 0, 2 | dispose];
+            frame.extend_from_slice(&encoded[12..]); // omit the standalone RIFF/WEBP header
+            chunk(&mut body, b"ANMF", &frame);
+        }
+        let mut bytes = Vec::new();
+        chunk(&mut bytes, b"RIFF", &body);
+        let frames = decode(&bytes, 6, None).unwrap();
+        assert_eq!(frames.len(), 3);
+        assert!(frames.iter().all(|frame| frame.delay() == image::Delay::from_numer_denom_ms(40, 1)));
+        assert_eq!(frames[1].buffer().get_pixel(2, 0).0, [0, 255, 0, 255]);
+        let last = frames[2].buffer();
+        assert_eq!(last.get_pixel(0, 0).0, [0, 0, 255, 255]);
+        assert_eq!(last.get_pixel(2, 0).0, [0, 0, 0, 0]);
+        assert_eq!(last.get_pixel(4, 0).0, [255, 0, 0, 255]);
+    }
+
     #[test]
     fn long_animation_keeps_all_frames_and_delays_under_memory_pressure() {
         let frames = (0..360).map(|i| {

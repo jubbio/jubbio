@@ -168,7 +168,7 @@ pub struct MentionsQuery {
 // ---- Current user ----
 
 /// `GET /api/v1/auth/me`
-#[derive(Debug, Clone, Default, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct CurrentUser {
     pub role: Option<String>,
@@ -207,7 +207,7 @@ pub struct PendingCount {
 // ---- Guilds ----
 
 /// Item of `GET /api/v1/guilds` and `GET /api/v1/guilds/{id}`.
-#[derive(Debug, Clone, Default, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct GuildSummary {
     #[serde(deserialize_with = "de_id")]
@@ -308,7 +308,7 @@ pub struct ChannelCategory {
 
 // ---- Messages (guild channels and DMs share these shapes) ----
 
-#[derive(Debug, Clone, Default, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct UserMeta {
     #[serde(deserialize_with = "integer")]
@@ -534,7 +534,7 @@ pub struct SendDmBody {
 
 // ---- DM channels ----
 
-#[derive(Debug, Clone, Default, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct Presence {
     #[serde(deserialize_with = "null_default")]
@@ -546,7 +546,7 @@ pub struct Presence {
     pub mobile_online: Option<bool>,
 }
 
-#[derive(Debug, Clone, Default, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct DMParticipant {
     pub staff_badge: Option<Value>,
@@ -575,7 +575,7 @@ pub struct DMParticipant {
     pub custom_status: Option<Value>,
 }
 
-#[derive(Debug, Clone, Default, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct DMLastMessage {
     #[serde(deserialize_with = "de_id")]
@@ -593,7 +593,7 @@ pub struct DMLastMessage {
 }
 
 /// Item of `GET /api/v1/users/@me/channels`. `GET /api/v1/users/{id}/dm` returns a subset of these fields.
-#[derive(Debug, Clone, Default, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct DMChannel {
     pub notification_settings: Option<crate::rest::services::dm::notifications::DMNotificationSettings>,
@@ -624,7 +624,7 @@ pub struct DMChannel {
 
 // ---- Friends ----
 
-#[derive(Debug, Clone, Default, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(default)]
 pub struct FriendMetadata {
     #[serde(deserialize_with = "integer")]
@@ -641,7 +641,7 @@ pub struct FriendMetadata {
 }
 
 /// Item of `GET /api/v1/friends` and `GET /api/v1/friends/search`.
-#[derive(Debug, Clone, Default, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct Friend {
     #[serde(deserialize_with = "integer")]
@@ -729,7 +729,7 @@ pub struct RemoveFriendResponse {
     pub message: String,
 }
 
-#[derive(Debug, Clone, Default, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(default)]
 pub struct FriendSuggestion {
     #[serde(deserialize_with = "integer")]

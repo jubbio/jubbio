@@ -2,7 +2,8 @@
 use crate::app_api::{DMChannel, DMParticipant, Friend, GuildSummary};
 use crate::wire::id;
 use serde_json::{json, Value};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
+use serde::Deserialize;
 
 /// A targeted guild-create dispatch can arrive after the first account snapshot.
 pub(crate) fn add_joined_guild(guilds: &mut Vec<GuildSummary>, data: &Value, user_id: i64) {
@@ -42,6 +43,45 @@ pub(crate) struct AccountSnapshot {
     pub guilds: Option<Vec<GuildSummary>>,
     pub dms: Option<Vec<DMChannel>>,
     pub friends: Option<Vec<Friend>>,
+}
+
+impl AccountSnapshot {
+    /// Missing/failed supplemental sections carry no information about a
+    /// deletion. Never transfer a preview between different channel IDs.
+    pub(crate) fn keep_missing_parts(
+        &mut self, core: &Value, parts: &BTreeMap<String, Value>, previous: &crate::home::HomeData,
+    ) {
+        let missing = |name: &str| parts.get(name).is_none_or(|part| part["status"] != "ok");
+        let previews = missing("READY_DM_PREVIEWS");
+        let presence = missing("READY_PRESENCES");
+        if !previews && !presence { return; }
+        if let Some(dms) = self.dms.as_mut() {
+            let old: HashMap<_,_> = previous.dms.iter().map(|dm| (dm.channel_id.as_str(), dm)).collect();
+            for (dm, wire) in dms.iter_mut().zip(crate::wire::rows(&core["private_channels"])) {
+                let Some(before) = old.get(dm.channel_id.as_str()) else { continue };
+                if previews && wire.get("last_message").is_none() {
+                    dm.last_message.clone_from(&before.last_message);
+                }
+                if presence {
+                    let people: HashMap<_,_> = before.participants.iter().chain(before.participant.iter())
+                        .map(|p| (p.user_id, p)).collect();
+                    for person in dm.participants.iter_mut().chain(dm.participant.iter_mut()) {
+                        if let Some(prev) = people.get(&person.user_id).filter(|_| person.presence.is_none()) {
+                            person.presence.clone_from(&prev.presence);
+                        }
+                    }
+                }
+            }
+        }
+        if let Some(friends) = self.friends.as_mut().filter(|_| presence) {
+            let old: HashMap<_,_> = previous.friends.iter().map(|f| (f.friend_id, f)).collect();
+            for (friend, row) in friends.iter_mut().zip(crate::wire::rows(&core["friendship"]["friends"])) {
+                if let Some(prev) = old.get(&friend.friend_id).filter(|_| row.get("presence").is_none()) {
+                    friend.presence.clone_from(&prev.presence);
+                }
+            }
+        }
+    }
 }
 fn decode<T: serde::de::DeserializeOwned>(value: Value) -> Result<T, String> {
     serde_json::from_value(value).map_err(|e| format!("invalid READY data: {e}"))
@@ -87,16 +127,18 @@ pub(crate) fn snapshot(core: &Value, parts: &BTreeMap<String, Value>, me: i64) -
         .get("guilds")
         .map(|rows| {
             // READY names the picture `icon` and the banner `banner`; the model reads `avatar_url` / `banner_url`.
-            let mut rows = rows.clone();
-            for row in rows.as_array_mut().into_iter().flatten() {
-                if row["avatar_url"].as_str().is_none_or(str::is_empty) {
-                    row["avatar_url"] = row["icon"].clone();
+            // Don't clone every channel, role and permission just to read the rail.
+            let mut guilds = Vec::<GuildSummary>::deserialize(rows)
+                .map_err(|e| format!("invalid READY guilds: {e}"))?;
+            for (guild, row) in guilds.iter_mut().zip(crate::wire::rows(rows)) {
+                if guild.avatar_url.as_deref().is_none_or(str::is_empty) {
+                    guild.avatar_url = row["icon"].as_str().map(str::to_owned);
                 }
-                if row["banner_url"].as_str().is_none_or(str::is_empty) {
-                    row["banner_url"] = row["banner"].clone();
+                if guild.banner_url.as_deref().is_none_or(str::is_empty) {
+                    guild.banner_url = row["banner"].as_str().map(str::to_owned);
                 }
             }
-            decode::<Vec<GuildSummary>>(rows)
+            Ok::<_, String>(guilds)
         })
         .transpose()?;
     let mut friends=core["friendship"].get("friends").map(|rows|{
@@ -133,6 +175,7 @@ pub(crate) fn snapshot(core: &Value, parts: &BTreeMap<String, Value>, me: i64) -
         })
         .transpose()?;
     if let Some(part) = parts.get("READY_PRESENCES").filter(|part| part["status"] == "ok") {
+        let mut presence_by_user = HashMap::new();
         for row in part["users"].as_array().into_iter().flatten() {
             let Some(user) = id(&row["id"]).and_then(|id| id.parse::<i64>().ok()) else {
                 continue;
@@ -140,33 +183,28 @@ pub(crate) fn snapshot(core: &Value, parts: &BTreeMap<String, Value>, me: i64) -
             // a user without a presence (missing or null) is skipped, it must not fail the whole snapshot
             let Some(presence) = row.get("presence").filter(|value| !value.is_null()) else { continue };
             let presence: crate::app_api::Presence = decode(presence.clone())?;
-            if let Some(friends) = &mut friends {
-                for friend in friends.iter_mut().filter(|friend| friend.friend_id == user) {
-                    friend.presence = Some(presence.clone());
-                }
+            presence_by_user.insert(user, (presence, row.get("custom_status").filter(|v| !v.is_null())));
+        }
+        for friend in friends.iter_mut().flatten() {
+            if let Some((presence, status)) = presence_by_user.get(&friend.friend_id) {
+                friend.presence = Some(presence.clone());
+                friend.custom_status = status.cloned();
             }
-            if let Some(dms) = &mut dms {
-                for dm in dms {
-                    for participant in dm
-                        .participants
-                        .iter_mut()
-                        .chain(dm.participant.iter_mut())
-                        .filter(|participant| participant.user_id == user)
-                    {
-                        participant.presence = Some(presence.clone());
-                        participant.custom_status = row.get("custom_status").filter(|value| !value.is_null()).cloned();
-                    }
+        }
+        for dm in dms.iter_mut().flatten() {
+            for participant in dm.participants.iter_mut().chain(dm.participant.iter_mut()) {
+                if let Some((presence, status)) = presence_by_user.get(&participant.user_id) {
+                    participant.presence = Some(presence.clone());
+                    participant.custom_status = status.cloned();
                 }
             }
         }
     }
+    let mut channels: HashMap<_, _> = dms.iter_mut().flatten().map(|dm| (dm.channel_id.clone(), dm)).collect();
     for kind in ["READY_DM_PREVIEWS", "READY_VOICE_STATES"] {
         if let Some(part) = parts.get(kind).filter(|part| part["status"] == "ok") {
             for row in part["private_channels"].as_array().into_iter().flatten() {
-                if let Some(dm) = dms
-                    .as_mut()
-                    .and_then(|dms| dms.iter_mut().find(|dm| Some(dm.channel_id.clone()) == id(&row["id"])))
-                {
+                if let Some(dm) = id(&row["id"]).and_then(|id| channels.get_mut(&id)) {
                     if let Some(value) = row.get("last_message") {
                         // Decode leniently: a malformed preview must NOT fail the whole snapshot.
                         if let Ok(decoded) = serde_json::from_value::<Option<crate::app_api::DMLastMessage>>(value.clone()) {

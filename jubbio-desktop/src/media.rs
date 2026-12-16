@@ -11,7 +11,6 @@
 //!   Playback starts with a short buffer. Decoded frames are bounded and replenished only while
 //!   visible; compressed originals stay on disk for looping without retaining every frame.
 use gpui::{App, Global, RenderImage};
-#[cfg(test)]
 mod animation;
 mod disk;
 mod decode_budget;

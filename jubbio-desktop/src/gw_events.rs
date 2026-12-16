@@ -12,9 +12,10 @@ type Entities = HashMap<String, Value>;
 /// How many rows of a log-like list are kept.
 const KEEP: usize = 100;
 
-#[derive(Default)]
+#[derive(Default, Clone, serde::Serialize, serde::Deserialize)]
 pub(crate) struct EventState {
     /// DM / group calls by call id: `state` is ringing, joining, active, declined, ended or missed.
+    #[serde(skip)]
     pub calls: Entities,
     pub pending_requests_count: Option<u64>,
     pub sent_requests_count: Option<u64>,
@@ -22,8 +23,10 @@ pub(crate) struct EventState {
     pub friend_notes: HashMap<String, Option<String>>,
     pub friend_favorites: HashSet<String>,
     /// voice channel id → room state (`open`, `closed`).
+    #[serde(skip)]
     pub voice_rooms: Entities,
     /// The server moved *me* to another voice channel: target channel and the new LiveKit credentials.
+    #[serde(skip)]
     pub voice_move: Option<Value>,
     pub forum_notifications: Vec<Value>,
     pub forum_settings: Entities,
@@ -33,14 +36,19 @@ pub(crate) struct EventState {
     pub client_version: Entities,
     pub changelog_version: Option<u64>,
     /// Bot / application changes of the accounts I own: `{name, data}`.
+    #[serde(skip)]
     pub developer_events: Vec<Value>,
     /// guild id → invite id → invite.
+    #[serde(skip)]
     pub guild_invites: HashMap<String, Entities>,
     /// Guilds whose row must be (re)loaded: created, restored or joined by an application.
+    #[serde(skip)]
     pub guild_refresh: HashSet<String>,
     /// Guilds whose member list changed (join, leave, removal, role or profile change).
+    #[serde(skip)]
     pub members_dirty: HashSet<String>,
     /// `user_moderation` of my own account.
+    #[serde(skip)]
     pub account_moderation: Option<Value>,
 }
 
@@ -200,19 +208,7 @@ impl GatewayStores {
                     self.extra.voice_rooms.remove(&channel);
                     // nobody is in a closed room any more
                     if let Some(guild) = guild {
-                        if let Some(voices) = self.voice_states.get_mut(&guild) {
-                            let gone: Vec<String> = voices
-                                .iter()
-                                .filter(|(_, row)| id(&row["channel_id"]).as_deref() == Some(channel.as_str()))
-                                .map(|(user, _)| user.clone())
-                                .collect();
-                            for user in &gone {
-                                voices.remove(user);
-                            }
-                            if let Some(order) = self.voice_order.get_mut(&guild) {
-                                order.retain(|user| !gone.contains(user));
-                            }
-                        }
+                        self.close_voice_room(&guild, &channel);
                     }
                 }
             }

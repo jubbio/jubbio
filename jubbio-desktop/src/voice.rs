@@ -13,6 +13,7 @@ mod dshow;
 pub(crate) mod devices;
 mod device_panel;
 mod engine;
+mod roster;
 pub(crate) use engine::run_screen_publisher;
 pub(crate) mod social;
 mod exchange;
@@ -283,6 +284,7 @@ pub struct VoiceUi {
     initial_auth_retry: bool,
     audio_bitrate: Option<u64>,
     snapshot: engine::Snapshot,
+    connected_members: engine::RemoteMembers,
     pub can_speak: bool,
     pub can_video: bool,
     pub can_stream: bool,
@@ -498,6 +500,7 @@ impl HomeView {
     }
     /// The state a fresh join starts from (a guild channel or a DM call).
     pub(crate) fn voice_prepare_join(&mut self, guild: String, channel: String, name: String) {
+        self.voice.connected_members = Default::default();
         self.voice.initial_auth_retry = false;
         self.voice.audio_bitrate = None;
         self.voice.recent_guild_removal = None;
@@ -624,6 +627,7 @@ impl HomeView {
         self.voice.channel_id = None;
         self.voice.channel_name = None;
         self.voice.snapshot = Default::default();
+        self.voice.connected_members = Default::default();
         self.voice.watch_together = Default::default();
         crate::video::hide_watch_media();
         self.voice.picker = None;
@@ -821,6 +825,7 @@ impl HomeView {
                             this.voice.room_sounds.reconnecting();
                         }
                         if snapshot.phase == engine::Phase::Connected {
+                            this.sync_voice_roster(&snapshot, cx);
                             this.close_watch_if_owner_left(&snapshot.quality, cx);
                         }
                         if snapshot.camera && !this.voice.snapshot.camera && !snapshot.videos.contains_key("preview") {
@@ -975,6 +980,7 @@ impl HomeView {
         }));
     }
     pub(crate) fn on_voice_event(&mut self, kind: &str, data: &Value, cx: &mut Context<Self>) {
+        self.observe_voice_departure(kind, data);
         if matches!(kind, "voice_server_update" | "channel_updated" | "channel_update" | "channel_bitrate_updated") {
             let row = data.get("channel").filter(|row| row.is_object()).unwrap_or(data);
             let channel = crate::wire::id(&row["channel_id"]).or_else(|| crate::wire::id(&row["id"]));
@@ -2146,13 +2152,13 @@ impl HomeView {
             return roster;
         }
         let Some(channel) = &voice.channel_id else { return roster };
-        for (id, name) in &voice.snapshot.remote_names {
-            if roster.as_ref().is_some_and(|rows| rows.contains_key(id)) {
+        for (id, member) in voice.snapshot.remote_members.iter() {
+            if roster.as_ref().is_some_and(|rows| rows.contains_key(id)) || self.stores.voice_session_ended(&member.sid) {
                 continue;
             }
             let rows = roster.get_or_insert_with(|| std::borrow::Cow::Owned(Default::default())).to_mut();
             rows.insert(id.clone(), serde_json::json!({
-                "user_id": id, "channel_id": channel, "display_name": name,
+                "user_id": id, "channel_id": channel, "display_name": member.name,
                 "self_mute": voice.snapshot.mics.get(id) == Some(&false),
                 "is_speaking": voice.snapshot.speaking.contains(id),
                 "is_streaming": voice.snapshot.media.contains(&(id.clone(), true)),

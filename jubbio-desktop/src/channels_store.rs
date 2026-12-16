@@ -14,11 +14,8 @@ use std::time::Instant;
 impl HomeView {
     /// The READY rows of the guilds, replaced by every full snapshot.
     pub(crate) fn store_guild_rows(&mut self, core: &Value) {
-        if let Some(rows) = core["guilds"].as_array() {
-            self.guild_rows = rows
-                .iter()
-                .filter_map(|row| Some((id(&row["id"])?, row.clone())))
-                .collect();
+        if core["guilds"].is_array() {
+            crate::gw_stores::replace(&mut self.guild_rows, &core["guilds"], "id");
             // READY is authoritative for the themes of the servers
             for details in self.stores.guild_details.values_mut() {
                 if let Some(map) = details.as_object_mut() {

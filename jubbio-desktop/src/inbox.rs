@@ -397,11 +397,12 @@ impl HomeView {
                                 .cloned(),
                         );
                         apply_markers(&mut rows, &this.inbox.markers);
-                        this.inbox.rows = rows;
+                        crate::startup::reconcile(&mut this.inbox.rows, rows, |item| item.id.clone());
                         this.inbox_sync_friends();
                         this.inbox_prefetch_previews(cx);
                         this.inbox.cursors = cursors;
                         this.inbox.error = failed;
+                        this.schedule_startup_save(cx);
                     }
                     Err(_) => this.inbox.error = true,
                 }

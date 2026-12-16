@@ -3,10 +3,9 @@
 //! (`feed.rs`); the file it lists for Windows is the new `Jubbio.exe` itself. It is verified by its SHA-512 and handed to
 //! `Jubbio-Updater.exe` (`../updater`), which swaps it in behind its own progress window and starts the new version.
 //!
-//! Like the Electron app, a start-up check holds the window behind an update screen: no update → the app opens; an update →
-//! it is downloaded and installed at once, the app restarts; a failed download offers "Tekrar Dene" / "Atla"; a feed that
-//! cannot be reached lets the app open after two seconds. Later checks (every six hours, and when the gateway announces a new
-//! client version) download in the background and the header offers the restart.
+//! Checks run in the background. An available update found before the first READY
+//! uses the startup installer. Once the account is live, downloads leave the
+//! window usable and the header offers a restart.
 //!
 //! Automatic installation uses the Windows helper, macOS app bundle, or the running Linux AppImage.
 pub mod feed;
@@ -291,7 +290,6 @@ impl HomeView {
             if !enabled() {
                 return;
             }
-            self.updater.gate = true;
             self.updater_check(cx);
             return;
         }
@@ -358,6 +356,7 @@ impl HomeView {
         if !enabled() || matches!(self.updater.status, Status::Checking | Status::Downloading | Status::Installing) {
             return;
         }
+        let startup = self.updater.last_check.is_none() && self.updater.dialog.is_none();
         self.updater.status = Status::Checking;
         self.updater.last_check = Some(Instant::now());
         let (base, current) = (feed::base(), env!("CARGO_PKG_VERSION").to_owned());
@@ -374,6 +373,8 @@ impl HomeView {
                         this.updater.release = Some(release);
                         this.updater.status = Status::Available;
                         if self_updating() {
+                            // Only a real update may take over the startup screen.
+                            this.updater.gate = startup && !this.realtime.snapshot_ready;
                             this.updater_download(cx);
                         } else {
                             // nothing installs by itself here: the header offers the address
@@ -383,18 +384,7 @@ impl HomeView {
                     Err(message) => {
                         eprintln!("updater: the check failed: {message}");
                         this.updater.status = Status::Error(message);
-                        // an unreachable feed does not hold the app back: it opens after two seconds
-                        if this.updater.gate {
-                            this.updater.task = Some(cx.spawn(async move |this, cx| {
-                                cx.background_executor().timer(Duration::from_secs(2)).await;
-                                let _ = this.update(cx, |this, cx| {
-                                    if matches!(this.updater.status, Status::Error(_)) {
-                                        this.updater.gate = false;
-                                        cx.notify();
-                                    }
-                                });
-                            }));
-                        }
+                        this.updater.gate = false;
                     }
                 }
                 cx.notify();

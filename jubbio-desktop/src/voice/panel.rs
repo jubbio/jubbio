@@ -607,7 +607,10 @@ impl HomeView {
                 "screen":snapshot.media.contains(&(id.to_owned(), true))
             })
         };
-        let peers: Vec<_> = snapshot.mics.iter().filter(|(id,_)| **id != me).map(|(id, mic)| member(id,*mic)).collect();
+        let peers: Vec<_> = snapshot.mics.iter()
+            .filter(|(id, _)| **id != me && (dm || snapshot.remote_members.get(*id)
+                .is_none_or(|peer| !self.stores.voice_session_ended(&peer.sid))))
+            .map(|(id, mic)| member(id, *mic)).collect();
         let manage = dm || {
             let access = self.resolved_guild_access(guild);
             access.owner || crate::permissions::has(access.bits, crate::permissions::ADMINISTRATOR | crate::permissions::MANAGE_CHANNELS)

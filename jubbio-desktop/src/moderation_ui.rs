@@ -138,7 +138,11 @@ impl HomeView {
         }
         state.loading = true;
         let owner = state.appeal.clone();
+        let prefetched = self.startup.moderation.take();
         let work = cx.background_spawn(async move {
+            if let Some(rx) = prefetched {
+                if let Ok(result) = rx.recv().await { return result; }
+            }
             let api = crate::app_api::AppApi::for_session(session, 0)?;
             crate::rest::moderation::get_moderation_status(&api)
         });

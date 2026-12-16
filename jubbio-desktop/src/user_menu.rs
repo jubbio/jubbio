@@ -233,6 +233,9 @@ impl HomeView {
         }
     }
     pub(crate) fn reset_account_popovers(&mut self, cx: &mut Context<Self>) {
+        self.guild_rows.clear();
+        self.channel_sync = Default::default();
+        self.pending_dm_previews.clear();
         self.app_tour = Default::default();
         cx.defer(jubbio_ui::DesktopNotificationPopup::close);
         self.moderation = None;

@@ -18,7 +18,11 @@ pub(crate) fn rows(value: &Value) -> &[Value] {
 
 pub(crate) fn merge(target: &mut Value, patch: &Value) {
     if let (Some(target), Some(patch)) = (target.as_object_mut(), patch.as_object()) {
-        target.extend(patch.clone());
+        for (key, value) in patch {
+            if target.get(key) != Some(value) {
+                target.insert(key.clone(), value.clone());
+            }
+        }
     }
 }
 

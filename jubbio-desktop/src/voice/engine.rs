@@ -177,6 +177,14 @@ pub struct SoundEvent {
     pub nonce: u64,
     pub id: String,
 }
+#[derive(PartialEq, Eq)]
+pub(super) struct RemoteMember {
+    pub name: String,
+    pub sid: String,
+}
+
+pub(super) type RemoteMembers = Arc<BTreeMap<String, RemoteMember>>;
+
 #[derive(Clone, Default)]
 pub struct Snapshot {
     pub identity: String,
@@ -206,7 +214,7 @@ pub struct Snapshot {
     /// Remote participants in the room: identity -> a published, unmuted microphone track is there
     /// (the web's `resolveParticipantVoiceStatus` reads the room; the gateway row is only its fallback).
     pub mics: BTreeMap<String, bool>,
-    pub remote_names: BTreeMap<String, String>,
+    pub(super) remote_members: RemoteMembers,
     pub quality: BTreeMap<String, Quality>,
     /// Enabled cameras and screen shares, including tracks not currently viewed.
     pub media: std::collections::BTreeSet<(String, bool)>,
@@ -714,8 +722,12 @@ fn participant_quality(room: &Room) -> BTreeMap<String, Quality> {
     let local = room.local_participant();
     out.insert(local.identity().to_string(), Quality::from_livekit(local.connection_quality()));
     for participant in room.remote_participants().values() {
+        // A separate screen publisher belongs to an existing member. It must
+        // not trigger a second join/leave or appear in the call roster.
+        let identity = participant.identity();
+        if screen_client::owner(identity.as_str()) != identity.as_str() { continue; }
         out.insert(
-            participant.identity().to_string(),
+            identity.to_string(),
             Quality::from_livekit(participant.connection_quality()),
         );
     }
@@ -739,16 +751,24 @@ fn sync_participants(room: &Room, state: &watch::Sender<Snapshot>) {
 }
 
 fn sync_remote_members(room: &Room, snapshot: &mut Snapshot) {
-    snapshot.mics.clear();
-    snapshot.remote_names.clear();
+    if room.connection_state() != ConnectionState::Connected { return; }
+    let mut mics = BTreeMap::new();
+    let mut members = BTreeMap::new();
     for participant in room.remote_participants().values() {
         let id = participant.identity().to_string();
         if id.starts_with("screen:") {
             continue;
         }
         let open = participant.track_publications().values().any(|publication| publication.source() == TrackSource::Microphone && !publication.is_muted());
-        snapshot.remote_names.insert(id.clone(), participant.name());
-        snapshot.mics.insert(id, open);
+        members.insert(id.clone(), RemoteMember { name: participant.name(), sid: participant.sid().to_string() });
+        mics.insert(id, open);
+    }
+    // A restart can begin while we are reading the room.
+    if room.connection_state() != ConnectionState::Connected { return; }
+    snapshot.mics = mics;
+    // Video, speaking and mute snapshots share the same roster allocation.
+    if *snapshot.remote_members != members {
+        snapshot.remote_members = Arc::new(members);
     }
 }
 
@@ -771,13 +791,11 @@ fn participant_media(room: &Room) -> std::collections::BTreeSet<(String, bool)> 
 
 /// Server-mute / media restrictions travel in the local participant's LiveKit metadata
 /// (web `LiveKitState.updateRestrictionsFromMetadata`).
-fn sync_restrictions(room: &Room, state: &watch::Sender<Snapshot>) {
+fn sync_restrictions(room: &Room, s: &mut Snapshot) {
     let (server_muted, video_blocked, stream_blocked) = parse_restrictions(&room.local_participant().metadata());
-    state.send_modify(|s| {
-        s.server_muted = server_muted;
-        s.server_video_blocked = video_blocked;
-        s.server_stream_blocked = stream_blocked;
-    });
+    s.server_muted = server_muted;
+    s.server_video_blocked = video_blocked;
+    s.server_stream_blocked = stream_blocked;
 }
 
 /// (server_muted, video_blocked, stream_blocked) from the local participant metadata.
@@ -1180,13 +1198,22 @@ async fn session(
         config.stream = permission.can_publish
             && (permission.can_publish_sources.is_empty() || permission.can_publish_sources.contains(&3));
     }
+    // The UI diffs every connected snapshot. A placeholder with no members
+    // would turn the local identity and every existing peer into new arrivals.
+    // Publish the baseline together, independent of microphone availability.
     state.send_modify(|s| {
         s.can_speak = config.speak;
         s.can_video = config.video;
         s.can_stream = config.stream;
+        s.identity = room.local_participant().identity().to_string();
+        s.cinema_lights_off = lights_off(&room);
+        sync_restrictions(&room, s);
+        sync_remote_members(&room, s);
+        s.quality = participant_quality(&room);
+        s.media = participant_media(&room);
+        s.speaking = speakers(&room);
+        s.phase = Phase::Connected;
     });
-    // A room connection does not depend on microphone availability.
-    state.send_modify(|s| s.phase = Phase::Connected);
     let mut output_recovery = output_recovery::Recovery::new();
     let prepared = prepare_microphone(config, state);
     let (mut audio, mut mic) = match prepared {
@@ -1202,7 +1229,12 @@ async fn session(
         config.muted = true;
         state.send_modify(|s| { s.error = Some("voice.micTestFailed"); s.forced_mute = true; });
     }
-    sync_restrictions(&room, state);
+    // A moderator can change the local metadata while publication is in flight.
+    state.send_if_modified(|s| {
+        let previous = (s.server_muted, s.server_video_blocked, s.server_stream_blocked);
+        sync_restrictions(&room, s);
+        previous != (s.server_muted, s.server_video_blocked, s.server_stream_blocked)
+    });
     apply_audio(audio.as_ref(), mic.as_ref(), mic_published, config, state, immediate_audio).await;
     apply_capture_processing(config);
     let mut watched: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
@@ -1215,15 +1247,6 @@ async fn session(
     let mut screens = screen_repair::Screens::default();
     let mut sound_nonce = 0u64;
     let mut stats_cursor = StatsCursor::default();
-    state.send_modify(|s| {
-        s.phase = Phase::Connected;
-        s.identity = room.local_participant().identity().to_string();
-        s.cinema_lights_off = lights_off(&room);
-        sync_remote_members(&room, s);
-        s.quality = participant_quality(&room);
-        s.media = participant_media(&room);
-        s.speaking = speakers(&room);
-    });
     let mut camera: Option<Published> = None;
     let mut screen: Option<Published> = None;
     let mut cam_preview: Option<CameraPreview> = None;
@@ -1260,6 +1283,11 @@ async fn session(
                 let now = tokio::time::Instant::now();
                 let report = now >= next_report;
                 if report { next_report = now + Duration::from_secs(2); }
+                #[cfg(windows)]
+                if report {
+                    let listening = !config.deaf && !audio_tracks.is_empty() && state.borrow().phase == Phase::Connected;
+                    output_recovery.observe_playout(listening && audio.as_ref().is_some_and(|a| !a.is_playout_initialized()));
+                }
                 next_feedback = now + Duration::from_millis(500);
                 if let Ok(raw) = room.get_stats().await {
                     #[cfg(windows)]
@@ -1665,8 +1693,8 @@ async fn session(
                         sync_participants(&room, state);
                     }
                     RoomEvent::ParticipantDisconnected(participant) => {
-                        if let Some(exchange) = &mut exchange { exchange.left(&room, &participant).await; }
                         sync_participants(&room, state);
+                        if let Some(exchange) = &mut exchange { exchange.left(&room, &participant).await; }
                     }
                     RoomEvent::ActiveSpeakersChanged { .. } => publish_speakers(state, speakers(&room)),
                     RoomEvent::ConnectionQualityChanged { .. } => {
@@ -1682,7 +1710,7 @@ async fn session(
                         sync_participants(&room, state);
                     }
                     RoomEvent::ParticipantMetadataChanged { participant: Participant::Local(_), .. } => {
-                        sync_restrictions(&room, state);
+                        state.send_modify(|s| sync_restrictions(&room, s));
                         let next = metadata_microphone_bitrate(&room);
                         if next.is_some() && next != last_metadata_bitrate {
                             config.audio_bitrate = next;

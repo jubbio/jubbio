@@ -74,6 +74,19 @@ pub(crate) struct PlanarFrame {
     pub mirrored: bool,
 }
 
+/// Display time for an animated image frame. Match the browser image path
+/// (Blink DeferredImageDecoder::FrameDurationAtIndex and Gecko FrameTimeout).
+/// A short or missing delay means 100 ms, including exactly 10 ms.
+pub fn image_frame_duration(delay: Delay) -> std::time::Duration {
+    use std::time::Duration;
+    let duration = Duration::from(delay);
+    if duration <= Duration::from_millis(10) {
+        Duration::from_millis(100)
+    } else {
+        duration
+    }
+}
+
 /// An externally decoded, bounded animation. Layout uses a stable poster; only visible paint
 /// requests advance playback and wake its producer.
 pub trait ImageStream: Send + Sync {

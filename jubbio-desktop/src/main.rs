@@ -12,6 +12,7 @@ mod backend_events_tests;
 mod activity;
 mod api;
 mod bench;
+mod startup;
 mod shell_cache;
 mod api_feedback;
 mod app_api;
@@ -157,6 +158,7 @@ mod embedded {
 use jubbio_ui::assets::Assets as EmbeddedAssets;
 
 fn main() {
+    let started = std::time::Instant::now();
     // Enter before the singleton, GPUI, login, updater and audio devices.
     if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--screen-publisher")) {
         voice::run_screen_publisher();
@@ -206,8 +208,12 @@ fn main() {
         os::autostart::enable_on_first_run();
         #[cfg(windows)]
         os::notifications::register_process_identity();
-        os::protocol::register();
+        // Registration can launch several OS helpers. Links received on this
+        // launch already went through the singleton and don't depend on it.
+        let _ = std::thread::Builder::new().name("protocol-registration".into()).spawn(os::protocol::register);
     }
+    let restore = (!benchmark && std::env::var_os("JUBBIO_FORCE_LOGIN").is_none())
+        .then(|| startup::restore(started));
     // Select the desktop microphone front end before any WebRTC factory exists.
     webrtc_sys::audio_track::ffi::configure_native_microphone(100, true);
     let app = Application::new().with_assets(EmbeddedAssets);
@@ -248,7 +254,7 @@ fn main() {
                 },
                 |window, cx| {
                     window.enable_button_press_feedback();
-                    let home = cx.new(home::HomeView::new);
+                    let home = cx.new(|cx| home::HomeView::new(cx, restore));
                     home_slot = Some(home.clone());
                     home
                 },

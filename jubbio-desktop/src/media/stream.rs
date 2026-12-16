@@ -4,11 +4,11 @@ use super::{
     progressive, Done, Job, Pool,
 };
 use gpui::{ImageStream, RenderImage, StreamFrame};
-use image::{AnimationDecoder, Frame};
+use image::Frame;
 use std::{
     io::{BufReader, Read, Seek, SeekFrom},
     sync::{Arc, Condvar, Mutex},
-    time::{Duration, Instant},
+    time::Instant,
 };
 
 struct Shared {
@@ -24,7 +24,7 @@ impl Player {
     pub(super) fn new(first: Frame) -> (Arc<Self>, Arc<RenderImage>) {
         let player = Arc::new_cyclic(|weak: &std::sync::Weak<Player>| {
             let frame = Packet {
-                delay: Duration::from(first.delay()).max(Duration::from_millis(10)),
+                delay: gpui::image_frame_duration(first.delay()),
                 bytes: first.buffer().len(),
                 value: Arc::new(RenderImage::new([first]).with_stream(weak.clone())),
             };
@@ -80,27 +80,8 @@ fn frames(download: &Arc<progressive::Download>) -> Result<Option<image::Frames<
     let mut header = [0; 16];
     reader.read_exact(&mut header).map_err(|e| e.to_string())?;
     reader.seek(SeekFrom::Start(0)).map_err(|e| e.to_string())?;
-    let reader = BufReader::new(reader);
-    Ok(Some(match image::guess_format(&header).ok() {
-        Some(image::ImageFormat::Gif) => image::codecs::gif::GifDecoder::new(reader)
-            .map_err(|e| e.to_string())?
-            .into_frames(),
-        Some(image::ImageFormat::WebP) => {
-            let decoder = image::codecs::webp::WebPDecoder::new(reader).map_err(|e| e.to_string())?;
-            if !decoder.has_animation() {
-                return Ok(None);
-            }
-            decoder.into_frames()
-        }
-        Some(image::ImageFormat::Png) => {
-            let decoder = image::codecs::png::PngDecoder::new(reader).map_err(|e| e.to_string())?;
-            if !decoder.is_apng().map_err(|e| e.to_string())? {
-                return Ok(None);
-            }
-            decoder.apng().map_err(|e| e.to_string())?.into_frames()
-        }
-        _ => return Ok(None),
-    }))
+    let Ok(format) = image::guess_format(&header) else { return Ok(None) };
+    super::animation::frames(BufReader::new(reader), format).map_err(|e| e.to_string())
 }
 fn fitted_frame(frame: Frame, job: &Job, target: &mut Option<(u32, u32)>) -> Option<Frame> {
     let delay = frame.delay();
@@ -135,12 +116,26 @@ fn fitted_frame(frame: Frame, job: &Job, target: &mut Option<(u32, u32)>) -> Opt
     Some(Frame::from_parts(bgra(buffer), 0, 0, delay))
 }
 fn packet(frame: Frame) -> Packet<Arc<RenderImage>> {
-    let delay = Duration::from(frame.delay()).max(Duration::from_millis(10));
+    let delay = gpui::image_frame_duration(frame.delay());
     let bytes = frame.buffer().len();
     Packet {
         value: Arc::new(RenderImage::new(vec![frame])),
         delay,
         bytes,
+    }
+}
+
+#[test]
+fn poster_and_queued_frames_use_the_same_browser_delays() {
+    for (encoded_ms, shown_ms) in [(0, 100), (1, 100), (10, 100), (11, 11), (20, 20), (500, 500)] {
+        let frame = || Frame::from_parts(
+            image::RgbaImage::new(1, 1), 0, 0,
+            image::Delay::from_numer_denom_ms(encoded_ms, 1),
+        );
+        let expected = std::time::Duration::from_millis(shown_ms);
+        let (player, _poster) = Player::new(frame());
+        assert_eq!(player.shared.buffer.lock().unwrap().current.delay, expected);
+        assert_eq!(packet(frame()).delay, expected);
     }
 }
 

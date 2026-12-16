@@ -288,6 +288,24 @@ mod tests {
         assert_eq!(animation.sample(now + Duration::from_millis(2051), true).1, 2);
     }
 
+    #[test]
+    fn in_memory_animation_keeps_browser_timing_across_late_paints() {
+        let frames = [10, 20, 40].map(|ms| {
+            image::Frame::from_parts(
+                image::RgbaImage::new(2, 2),
+                0, 0,
+                image::Delay::from_numer_denom_ms(ms, 1),
+            )
+        });
+        let start = Instant::now();
+        let animation = ImagePlayback::new(Arc::new(RenderImage::new(frames.to_vec())), start);
+        for (ms, index, due) in [(0, 0, 100), (99, 0, 100), (112, 1, 120), (127, 2, 160), (291, 2, 320)] {
+            assert_eq!(animation.sample(start + Duration::from_millis(ms), true).1, index);
+            assert_eq!(animation.deadline(), Some(start + Duration::from_millis(due)));
+        }
+        assert_eq!(animation.sample(start + Duration::from_secs(90), true).1, 2);
+    }
+
     struct PulseRoot {
         renders: Arc<AtomicUsize>,
         paints: Arc<AtomicUsize>,
@@ -394,12 +412,17 @@ impl ImagePlayback {
                 .filter(|_| playing)
                 .map(|delay| now + delay.max(Duration::from_millis(1)));
         } else if playing && state.source.frame_count() > 1 {
-            let duration = Duration::from(state.source.delay(state.frame)).max(Duration::from_millis(10));
-            if now.saturating_duration_since(state.last_frame) >= duration {
-                state.frame = (state.frame + 1) % state.source.frame_count();
+            let mut duration = crate::image_frame_duration(state.source.delay(state.frame));
+            // Keep the encoded timeline across late paints. Bound catch-up
+            // after a hidden window resumes, as for streamed images.
+            if now.saturating_duration_since(state.last_frame) >= duration + Duration::from_millis(300) {
                 state.last_frame = now;
             }
-            let duration = Duration::from(state.source.delay(state.frame)).max(Duration::from_millis(10));
+            while now.saturating_duration_since(state.last_frame) >= duration {
+                state.last_frame += duration;
+                state.frame = (state.frame + 1) % state.source.frame_count();
+                duration = crate::image_frame_duration(state.source.delay(state.frame));
+            }
             state.next_frame = Some(state.last_frame + duration);
         } else {
             state.last_frame = now;

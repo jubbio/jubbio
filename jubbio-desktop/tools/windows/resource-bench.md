@@ -93,13 +93,19 @@ Windows'ta etkin bir ses çıkışı gerekir. Test sesi duyulabilir.
 Panel testi, önbellek sınırı aşılmışken aynı görünümü dört kez tekrarlatır.
 Simgenin panel kapatılana kadar bellekte kalıp sonra bırakıldığını denetler.
 
-`-OutputRecovery` gerçek ses motorunu ayrı bir dinleyici sürecinde açar.
-İki sentetik katılımcı konuşurken yalnızca bu sürecin Windows ses oturumunda
-sinyal arar. Dinleyicinin çıkışını iki kere durdurur, seviyenin sıfırlandığını
-doğrular ve kayıtlarda görülen WebRTC hata bildirimini kurtarma koduna verir.
-Her seferinde aynı oda bağlantısında art arda beş ölçümde sinyal bekler.
-Yazdırılan süre bu beş ölçümü de içerir. Fiziksel cihaz arızasını taklit
-etmez. Sistem ses düzeyi ve mikrofon ayarları değişmez.
+`-OutputRecovery` iki sentetik katılımcı ses yayınlamaya başladıktan sonra
+ayrı bir dinleyici sürecini odaya bağlar. İlk bağlantıda ve çıkıp hemen
+geri girdiğinde dinleyicinin ilk listede kendisiyle birlikte üç kişiyi
+gördüğünü ve yalnızca bir giriş efekti tetiklendiğini kontrol eder.
+
+İlk girişte uygulama içinden sesi kapatıp açar. İkinci girişte dinleyicinin
+Windows ses çıkışını iki kez durdurur. İlkinde WebRTC hata bildirimi gönderir,
+ikincisinde uygulamanın durmuş çıkışı kendisinin algılamasını bekler.
+Her kesintide seviyenin sıfırlandığını ve odaya yeniden bağlanmadan sesin
+geri geldiğini doğrular. Süreler yalnızca dinleyici sürecinin Windows ses
+oturumunda art arda beş ölçümde sinyal alınana kadar geçen zamanı gösterir.
+Test fiziksel cihaz arızasını taklit etmez. Sistem ses düzeyi ve mikrofon
+ayarları değişmez.
 
 ## Görsel ağırlıklı sunucu testi
 

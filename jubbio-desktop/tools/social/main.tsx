@@ -22,7 +22,9 @@ function View() {
   const state = useStateSnapshot(s => s.current)
   const connectedToHost = !!state
   useEffect(() => {
-    if (!connectedToHost) return
+    // A snapshot alone cannot confirm that the room mounted. If the viewport
+    // is missing, keep the host startup timeout armed instead of showing a blank view.
+    if (!connectedToHost || !document.querySelector('.rh-viewport')) return
     // 'ready' only requests the initial snapshot. Release the native cover
     // once the room loader has content and a chance to paint it.
     let frame = 0, done = false

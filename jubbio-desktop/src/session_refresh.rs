@@ -14,6 +14,9 @@ pub(crate) struct Access {
 
 pub(crate) trait Session: Send + Sync {
     fn base(&self) -> String;
+    /// The native session owns the HTTP pool. Headers, tokens and feedback
+    /// generations are still attached to individual requests.
+    fn rest_pool(&self) -> Option<&std::sync::OnceLock<reqwest::blocking::Client>> { None }
     fn access(&self) -> Result<Access, ApiError>;
     /// Renews the token unless another caller already did (`revision` is the one that was rejected).
     fn refresh(&self, revision: u64) -> Result<Access, ApiError>;

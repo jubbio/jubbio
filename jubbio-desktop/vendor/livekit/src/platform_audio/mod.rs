@@ -984,6 +984,12 @@ impl PlatformAudio {
         self.select_playout_device(id, true)
     }
 
+    /// Check the actual audio device, independently of the room subscription.
+    #[cfg(windows)]
+    pub fn is_playout_initialized(&self) -> bool {
+        self.handle.runtime.playout_is_initialized()
+    }
+
     /// Stop only the local output stream, leaving the subscription intact.
     #[cfg(windows)]
     pub fn stop_playout(&self) -> AudioResult<()> {

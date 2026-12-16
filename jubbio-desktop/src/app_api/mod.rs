@@ -77,19 +77,30 @@ impl AppApi {
             .user_agent(crate::api::user_agent())
             .build()
             .map_err(|e| ApiError::local(crate::i18n::format("auth.unexpectedError", &[("e", &(e).to_string())])))?;
-        let base: String = base.into();
-        Ok(Self {
+        Ok(Self::with_client(client, base.into(), access_token.into()))
+    }
+
+    fn with_client(client: Client, base: String, token: String) -> Self {
+        Self {
             client,
             base: base.trim_end_matches('/').to_string(),
-            token: access_token.into(),
+            token,
             session: None,
             feedback_epoch: crate::api_feedback::epoch(),
             upload_progress: None,
-        })
+        }
     }
 
     pub(crate) fn for_session(c: crate::C, generation: u64) -> Result<Self, ApiError> {
-        let mut api = Self::with_base(c.base(), String::new())?;
+        let mut api = if let Some(client) = c.rest_pool().and_then(|slot| slot.get()) {
+            Self::with_client(client.clone(), c.base(), String::new())
+        } else {
+            let api = Self::with_base(c.base(), String::new())?;
+            if let Some(slot) = c.rest_pool() {
+                let _ = slot.set(api.client.clone());
+            }
+            api
+        };
         api.session = Some((c, generation));
         Ok(api)
     }

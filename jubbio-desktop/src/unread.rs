@@ -4,18 +4,20 @@
 use serde_json::Value;
 use std::collections::HashMap;
 
-#[derive(Default, Clone, Copy, PartialEq, Eq)]
+#[derive(Default, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Read {
     pub unread: u64,
     pub mentions: u64,
 }
 
-#[derive(Default)]
+#[derive(Default, Clone, serde::Serialize, serde::Deserialize)]
 pub struct Unread {
     reads: HashMap<String, Read>,
     /// Channel to server, `None` for direct messages.
     guilds: HashMap<String, Option<String>>,
+    #[serde(skip)]
     read_revision: u64,
+    #[serde(skip)]
     read_revisions: HashMap<String, u64>,
     // Invalidate row visibility when unread presence or the thread fallback state changes.
     sidebar_revision: u64,
@@ -60,7 +62,6 @@ impl Unread {
         let Some(states) = data["read_states"].as_array() else {
             return false;
         };
-        eprintln!("unread: {} read states", states.len());
         let mut owners: HashMap<String, String> = HashMap::new();
         for guild in data["guilds"].as_array().into_iter().flatten() {
             let Some(guild_id) = id_of(&guild["id"]) else { continue };
@@ -70,9 +71,9 @@ impl Unread {
                 }
             }
         }
-        self.reads.clear();
+        let mut seen = std::collections::HashSet::with_capacity(states.len());
+        let mut changed = !self.read_revisions.is_empty();
         self.read_revisions.clear();
-        self.sidebar_revision = self.sidebar_revision.wrapping_add(1);
         for row in states {
             let Some(channel) = id_of(&row["channel_id"]) else {
                 continue;
@@ -86,8 +87,24 @@ impl Unread {
                 None => count(&row["unread_count"]).unwrap_or(0),
             };
             let mentions = count(&row["mention_count"]).unwrap_or(0);
-            self.guilds.insert(channel.clone(), guild);
-            self.reads.insert(channel, Read { unread, mentions });
+            if self.guilds.get(&channel) != Some(&guild) {
+                self.guilds.insert(channel.clone(), guild);
+                changed = true;
+            }
+            let next = Read { unread, mentions };
+            if self.reads.get(&channel) != Some(&next) {
+                self.reads.insert(channel.clone(), next);
+                changed = true;
+            }
+            seen.insert(channel);
+        }
+        if self.reads.len() != seen.len() {
+            self.reads.retain(|channel, _| seen.contains(channel));
+            changed = true;
+        }
+        self.guilds.retain(|channel, _| seen.contains(channel));
+        if changed {
+            self.sidebar_revision = self.sidebar_revision.wrapping_add(1);
         }
         true
     }

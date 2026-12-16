@@ -1,7 +1,7 @@
 //! React HomeSidebar: shared scroll, navigation, recommendations and conversation list.
 mod state;
 mod suggestions;
-pub(crate) use state::State;
+pub(crate) use state::{CachedSidebar, State};
 use crate::home::HomeView;
 use crate::theme::{alpha, Theme};
 use crate::ui::{icon, Side, SimpleTooltip};

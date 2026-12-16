@@ -1,8 +1,11 @@
 use serde_json::Value;
-#[derive(Clone)]
+// Deserialization resolves the wire string to one of the known literals.
+type ItemKind = &'static str;
+#[derive(Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub(crate) struct Item {
     pub id: String,
-    pub kind: &'static str,
+    #[serde(deserialize_with = "item_kind")]
+    pub kind: ItemKind,
     pub title: String,
     pub body: String,
     pub avatar: Option<String>,
@@ -12,6 +15,12 @@ pub(crate) struct Item {
     pub created: i64,
     pub read: bool,
     pub raw: Value,
+}
+fn item_kind<'de, D: serde::Deserializer<'de>>(de: D) -> Result<ItemKind, D::Error> {
+    let kind: String = serde::Deserialize::deserialize(de)?;
+    ["mention", "message", "friend", "invite", "app", "bookmark"]
+        .into_iter().find(|name| *name == kind)
+        .ok_or_else(|| serde::de::Error::custom("unknown inbox item"))
 }
 fn string(value: &Value) -> Option<String> {
     match value {

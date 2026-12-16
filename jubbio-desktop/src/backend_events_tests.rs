@@ -216,6 +216,10 @@ fn voice_events_follow_the_participant() {
     assert_eq!(stores.voice_states[guild]["7"]["channel_id"], "1000000000000000010", "a move names its destination in target_channel_id");
     deliver(&mut stores, "voice_room_closed", &first("voice_room_closed"));
     deliver(&mut stores, "voice_user_left", &first("voice_user_left"));
+    assert_eq!(stores.voice_states[guild]["7"]["channel_id"], "1000000000000000010", "a late leave from the source room must not undo a move");
+    let mut left = first("voice_user_left");
+    left["channel_id"] = json!("1000000000000000010");
+    deliver(&mut stores, "voice_user_left", &left);
     assert!(stores.voice_states[guild].get("7").is_none());
 }
 

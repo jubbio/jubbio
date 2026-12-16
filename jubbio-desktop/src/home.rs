@@ -8,7 +8,7 @@ use crate::app_api::{
 use crate::chat::messages::ChatHistory;
 use crate::input::{Cancel, Submit, TextInput};
 use crate::media::Images;
-use crate::session::{self, RestoreError};
+use crate::session::RestoreError;
 use crate::theme::Theme;
 use crate::ui::GifHover;
 use gpui::{
@@ -67,6 +67,7 @@ pub struct HomeData {
     pub friends: Vec<Friend>,
 }
 
+#[derive(Clone)]
 pub enum Fetch<T> {
     Loading,
     Failed(String),
@@ -191,6 +192,7 @@ pub struct HomeView {
     pub(crate) home_sidebar: crate::sidebar::State,
     pub(crate) characters: Option<crate::tasks::characters::State>,
     pub(crate) load: Load,
+    pub(crate) startup: crate::startup::Startup,
     /// Window-level focus handle. Clicking on any non-interactive area focuses this,
     /// which moves focus away from any TextInput (blur on click-outside).
     pub focus_handle: gpui::FocusHandle,
@@ -444,15 +446,6 @@ pub(crate) fn dm_title(dm: &DMChannel) -> String {
         .unwrap_or_default()
 }
 
-fn load_home(user: Option<i64>) -> Result<HomeData, RestoreError> {
-    if user.is_none() {
-        // First start after the update from the Electron app: carry its signed-in accounts over (once).
-        crate::legacy_session::import_once();
-    }
-    let (session, me) = session::restore(user)?;
-    load_data(session, me)
-}
-
 fn first_unread_in_page(rows: &[Message], after: Option<Option<u64>>) -> Option<&str> {
     let after = after?;
     rows.iter().filter_map(|message| {
@@ -479,11 +472,16 @@ pub fn load_data(session: crate::C, me: CurrentUser) -> Result<HomeData, Restore
 const TITLE_BAR_IN_APP: f32 = 40.0;
 
 impl HomeView {
-    pub fn new(cx: &mut Context<Self>) -> Self {
-        Self::create(cx, true)
+    #[cfg(test)]
+    pub(crate) fn create(cx: &mut Context<Self>, restore: bool) -> Self {
+        Self::build(cx, restore, None)
     }
 
-    pub(crate) fn create(cx: &mut Context<Self>, restore: bool) -> Self {
+    pub fn new(cx: &mut Context<Self>, restore: Option<crate::startup::Restore>) -> Self {
+        Self::build(cx, true, restore)
+    }
+
+    fn build(cx: &mut Context<Self>, restore: bool, pending: Option<crate::startup::Restore>) -> Self {
         let composer = cx.new(|cx| TextInput::new("", false, cx).with_inline_emojis().with_composer_mode());
         cx.subscribe(&composer, |this, _, _: &Submit, cx| this.send(cx))
             .detach();
@@ -512,15 +510,20 @@ impl HomeView {
         .detach();
         cx.on_app_quit(|view, _| {
             view.drafts.flush();
+            view.flush_startup();
             std::future::ready(())
         }).detach();
-        cx.on_release(|view, _| view.drafts.flush()).detach();
+        cx.on_release(|view, _| {
+            view.drafts.flush();
+            view.flush_startup();
+        }).detach();
         let auth = crate::auth::AuthUi::new(cx);
         let friends_ui = crate::friends::FriendsUi::new(cx);
         let mut view = Self {
             home_sidebar: Default::default(),
             characters: None,
             load: Load::Loading,
+            startup: Default::default(),
             focus_handle: cx.focus_handle(),
             selected: None,
             server: None,
@@ -648,12 +651,15 @@ impl HomeView {
             view.bench_start(page, cx);
             return view;
         }
-        view.begin(cx.background_spawn(async move { load_home(None) }), cx);
+        view.startup.enable();
+        view.start_restore(pending.unwrap_or_else(|| crate::startup::restore(Instant::now())), cx);
         view
     }
 
     /// Waits for `work` (a restore or a login) and shows its result.
     pub fn begin(&mut self, work: gpui::Task<Result<HomeData, RestoreError>>, cx: &mut Context<Self>) {
+        self.startup.reset();
+        self.delay_logo(Instant::now(), cx);
         self.menu_open = false;
         self.menu_confirm = false;
         self.status_open = false;
@@ -686,15 +692,17 @@ impl HomeView {
         .detach();
     }
 
-    fn finish_load(&mut self, result: Result<HomeData, RestoreError>, cx: &mut Context<Self>) {
+    pub(crate) fn finish_load(&mut self, result: Result<HomeData, RestoreError>, cx: &mut Context<Self>) {
         self.load = match result {
-            Ok(data) => {
+            Ok(mut data) => {
+                self.adopt_cached_state(&mut data);
                 // Feature gates use the shared subscription store from the first signed-in frame.
                 self.stores.subscription = data.me.subscription.clone().filter(serde_json::Value::is_object);
                 self.drafts = crate::drafts::Drafts::load(crate::store::drafts_path(&crate::api::base_url(), data.me.id));
                 Load::Ready(data)
             }
             Err(RestoreError::NoSession) => {
+                self.startup.reset();
                 self.auth.show_accounts(cx);
                 Load::SignedOut
             }
@@ -768,6 +776,7 @@ impl HomeView {
 
     /// Shows the sign-in screen after logging out.
     pub fn sign_out_screen(&mut self, cx: &mut Context<Self>) {
+        self.startup.reset();
         self.menu_open = false;
         self.menu_confirm = false;
         self.status_open = false;
@@ -1351,7 +1360,7 @@ impl HomeView {
                         .and_then(|state| this.data().and_then(|data| data.dms.get(state.index)))
                         .map(|dm| dm.channel_id.clone());
                     if let Some(data) = this.data_mut() {
-                        data.dms = dms;
+                        crate::startup::reconcile(&mut data.dms, dms, |row| row.channel_id.clone());
                     }
                     this.merge_dm_pins();
                     this.merge_dm_notifications(cx);
@@ -1377,6 +1386,7 @@ impl HomeView {
                             this.open_dm_by_user(index, cx);
                         }
                     }
+                    this.schedule_startup_save(cx);
                     cx.notify();
                 }
             });
@@ -1384,8 +1394,9 @@ impl HomeView {
         .detach();
     }
 
-    /// Reloads the friends list from the server and replaces the in-memory list.
+    /// Only the same account and connection may apply this response.
     pub(crate) fn reload_friends(&mut self, cx: &mut Context<Self>) {
+        let generation = self.realtime.generation;
         let Some(session) = self.data().map(|d| d.session.clone()) else {
             return;
         };
@@ -1396,10 +1407,12 @@ impl HomeView {
         cx.spawn(async move |this, cx| {
             let result = work.await;
             let _ = this.update(cx, |this, cx| {
+                if this.realtime.generation != generation { return; }
                 if let Ok(friends) = result {
                     if let Some(data) = this.data_mut() {
-                        data.friends = friends;
+                        crate::startup::reconcile(&mut data.friends, friends, |row| row.friend_id);
                     }
+                    this.schedule_startup_save(cx);
                     cx.notify();
                 }
             });
@@ -2617,6 +2630,7 @@ mod font_tests {
 impl Render for HomeView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         crate::media::begin_frame(cx);
+        self.startup.first_frame();
         self.social_window_actions(window, cx);
         self.voice_sync_window_fullscreen(window);
         self.name_style_pump(cx);
@@ -2927,36 +2941,12 @@ impl HomeView {
             .children(call_layer)
             .children(oauth_layer)
             .children(update_dialog);
-        let message = |text: SharedString| {
-            div()
-                .flex()
-                .size_full()
-                .items_center()
-                .justify_center()
-                .bg(Theme::surface_base())
-                .text_color(Theme::text_muted())
-                .child(text)
-        };
         match &self.load {
-            Load::Loading => crate::ui::LoadingSpinner::new().into_any_element(),
+            Load::Loading | Load::Failed(_) => self.startup_view(cx),
             Load::SignedOut => self.login_view(window, cx),
-            Load::Failed(error) => message(error.clone().into()).into_any_element(),
             Load::Ready(_) if moderation_blocked => root.into_any_element(),
             Load::Ready(_) if !self.realtime.snapshot_ready || self.realtime.error.is_some() => {
-                let mut spinner = crate::ui::LoadingSpinner::new();
-                if let Some(error) = self.realtime.error.clone() {
-                    spinner = spinner
-                        .child(div().text_color(Theme::text_muted()).child(error))
-                        .child(
-                            crate::ui::Button::new("retry-gateway", crate::i18n::tr("common.retry"))
-                                .variant(crate::ui::ButtonVariant::Secondary)
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    this.start_gateway(cx);
-                                    cx.notify();
-                                })),
-                        );
-                }
-                spinner.into_any_element()
+                self.startup_view(cx)
             }
             Load::Ready(_) => {
                 let menu = self.menu_open.then(|| self.user_menu(window, cx));

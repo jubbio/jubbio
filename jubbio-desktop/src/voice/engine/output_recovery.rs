@@ -28,11 +28,22 @@ pub(super) struct Recovery {
     failures: watch::Receiver<()>,
     due: Option<Instant>,
     retry: u8,
+    missing: bool,
 }
 
 impl Recovery {
     pub(super) fn new() -> Self {
-        Self { failures: FAILURES.subscribe(), due: None, retry: 0 }
+        Self { failures: FAILURES.subscribe(), due: None, retry: 0, missing: false }
+    }
+
+    // A failed device selection can leave the ADM stopped without a render
+    // thread to report an error. Sample on the existing two-second stats tick.
+    // Give a new subscription time to start, and never infer a fault from silence.
+    pub(super) fn observe_playout(&mut self, missing: bool) {
+        if self.due.is_none() && self.missing && missing {
+            self.due = Some(Instant::now());
+        }
+        self.missing = missing;
     }
 
     // Keep the deadline on the session, not the select! future. An unrelated
@@ -52,6 +63,7 @@ impl Recovery {
     }
 
     pub(super) fn complete(&mut self, success: bool) {
+        self.missing = false;
         if success {
             self.due = None;
             self.retry = 0;
@@ -92,9 +104,28 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn missing_playout_needs_two_consecutive_checks_and_respects_backoff() {
+        let mut recovery = Recovery::new();
+        for missing in [false, true, false, true] {
+            recovery.observe_playout(missing);
+            assert!(recovery.due.is_none());
+        }
+        recovery.observe_playout(true);
+        recovery.ready().await;
+        recovery.complete(false);
+        let retry = recovery.due.unwrap();
+        recovery.observe_playout(true);
+        recovery.observe_playout(true);
+        assert_eq!(recovery.due, Some(retry));
+        recovery.complete(true);
+        recovery.observe_playout(true);
+        assert!(recovery.due.is_none());
+    }
+
+    #[tokio::test]
     async fn burst_is_coalesced_and_a_retry_survives_other_events() {
         let (tx, failures) = watch::channel(());
-        let mut recovery = Recovery { failures, due: None, retry: 0 };
+        let mut recovery = Recovery { failures, ..Recovery::new() };
         tx.send(()).unwrap();
         let _ = tokio::time::timeout(Duration::from_millis(5), recovery.ready()).await;
         assert!(recovery.due.is_some());

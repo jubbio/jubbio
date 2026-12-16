@@ -213,6 +213,13 @@ try {
     }
     $test = [Diagnostics.Process]::Start($testInfo)
     try {
+        if ($OutputRecovery) {
+            # Exercise a late join into an occupied room, even on slow machines.
+            do {
+                $line = $test.StandardOutput.ReadLineAsync()
+                if (!$line.Wait(20000) -or $null -eq $line.Result) { throw 'Publishers did not start speaking' }
+            } until ($line.Result -like '*PTT peer audible*')
+        }
         $report = $test.StandardOutput.ReadToEndAsync()
         if ($OutputRecovery) {
             # Only the isolated listener is interrupted. All tokens belong

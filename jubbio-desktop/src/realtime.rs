@@ -207,6 +207,7 @@ impl HomeView {
         self.message_ui.deletes_pending.clear();
         self.open_menu = None;
         self.stores.profiles.cancel_pending();
+        self.stores.emoji_requests.clear();
         self.store_oauth = None;
         self.realtime.generation = self.realtime.generation.wrapping_add(1);
         self.realtime.message_receipts.clear();
@@ -579,6 +580,7 @@ impl HomeView {
         self.message_ui.permission_cache = None;
         let mut changed = false;
         let mut dm_sidebar_changed = false;
+        let voice_revision = self.stores.voice_revision;
         for event in batch {
             if let GatewayEvent::Dispatch { event_type, data } = &event {
                 let kind = event_type.to_ascii_lowercase();
@@ -888,7 +890,10 @@ impl HomeView {
                     if data["ready_supplemental_version"] != 2
                         && (data.get("guilds").is_some() || data.get("private_channels").is_some())
                     {
-                        self.account_snapshot(&data, &Default::default(), cx);
+                        if self.account_snapshot(&data, &Default::default(), cx) {
+                            self.seed_account_stores(&data);
+                            self.startup_ready(cx);
+                        }
                     }
                     changed = true;
                 }
@@ -898,13 +903,7 @@ impl HomeView {
                     }
                     self.app_notifications_sync(cx);
                     let me = self.data().map(|data| data.me.id.to_string());
-                    self.stores.snapshot(&core);
-                    self.unread.seed(&core);
-                    for row in core["read_states"].as_array().into_iter().flatten() {
-                        if let Some(channel) = crate::wire::id(&row["channel_id"]).filter(|id| !id.is_empty()) {
-                            self.stores.set_read(&channel, row);
-                        }
-                    }
+                    self.seed_account_stores(&core);
                     self.refresh_inbox(false,cx);
                     for (kind, part) in &parts {
                         // Guild rosters and DM calls are fetched independently. A failed
@@ -913,6 +912,7 @@ impl HomeView {
                             self.stores.dispatch(kind, part, me.as_deref());
                         }
                     }
+                    self.startup_ready(cx);
                     changed = true;
                 }
                 GatewayEvent::Dispatch { event_type, data }
@@ -1195,7 +1195,10 @@ impl HomeView {
                     if kind == "friend_request_responded" {
                         self.add_accepted_friend(&data);
                     }
-                    self.stores.dispatch(&kind, &data, me.as_deref());
+                    // The direct op 4 acknowledgement is uppercase. The guild-wide
+                    // lowercase broadcast only updates mute/deaf settings.
+                    let store_kind = if event_type == "VOICE_STATE_UPDATE" { &event_type } else { &kind };
+                    self.stores.dispatch(store_kind, &data, me.as_deref());
                     if matches!(kind.as_str(), "member_update" | "member_updated" | "guild_member_updated")
                         && data["changes"].get("timeout_until").is_some()
                         && me.is_some() && crate::wire::id(&data["user_id"]) == me
@@ -1273,11 +1276,32 @@ impl HomeView {
                 _ => {}
             }
         }
+        if self.stores.voice_revision != voice_revision {
+            if let Some(panes) = &self.panes { panes.invalidate_rail(cx); }
+        }
         if dm_sidebar_changed {
             self.invalidate_dm_sidebar(cx);
         }
+        if changed || dm_sidebar_changed {
+            self.schedule_startup_save(cx);
+        }
         if changed {
             cx.notify();
+        }
+    }
+
+    fn seed_account_stores(&mut self, core: &serde_json::Value) {
+        self.stores.snapshot(core);
+        self.unread.seed(core);
+        if let Some(states) = core["read_states"].as_array() {
+            let mut seen = std::collections::HashSet::with_capacity(states.len());
+            for row in states {
+                if let Some(channel) = crate::wire::id(&row["channel_id"]).filter(|id| !id.is_empty()) {
+                    self.stores.set_read(&channel, row);
+                    seen.insert(channel);
+                }
+            }
+            self.stores.reads.retain(|id, _| seen.contains(id));
         }
     }
 
@@ -1298,7 +1322,7 @@ impl HomeView {
             .as_ref()
             .and_then(|state| data.dms.get(state.index))
             .map(|dm| dm.channel_id.clone());
-        let parsed = match crate::realtime_data::snapshot(core, parts, data.me.id) {
+        let mut parsed = match crate::realtime_data::snapshot(core, parts, data.me.id) {
             Ok(value) => value,
             Err(error) => {
                 eprintln!("{error}");
@@ -1308,6 +1332,7 @@ impl HomeView {
                 return false;
             }
         };
+        parsed.keep_missing_parts(core, parts, data);
         if let Some(joined) = &parsed.guilds {
             let joined: std::collections::HashSet<_> = joined.iter().map(|row| row.id.as_str()).collect();
             let lost: Vec<_> = data.guilds.iter().filter(|row| !joined.contains(row.id.as_str()))
@@ -1324,13 +1349,13 @@ impl HomeView {
         }
         let Some(data) = self.data_mut() else { return false };
         if let Some(rows) = parsed.guilds {
-            data.guilds = rows;
+            crate::startup::reconcile(&mut data.guilds, rows, |row| row.id.clone());
         }
         if let Some(rows) = parsed.dms {
-            data.dms = rows;
+            crate::startup::reconcile(&mut data.dms, rows, |row| row.channel_id.clone());
         }
         if let Some(rows) = parsed.friends {
-            data.friends = rows;
+            crate::startup::reconcile(&mut data.friends, rows, |row| row.friend_id);
         }
         let guild_index = guild.and_then(|id| data.guilds.iter().position(|guild| guild.id == id));
         let dm_index = dm.and_then(|id| data.dms.iter().position(|dm| dm.channel_id == id));
