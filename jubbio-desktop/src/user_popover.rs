@@ -20,6 +20,9 @@ use gpui::{
 const CARD_WIDTH: f32 = 320.0;
 const CARD_RADIUS: f32 = 16.0;
 
+#[cfg(test)]
+mod tests;
+
 pub struct UserPopoverState {
     pub user_id: i64,
     pub is_self: bool,
@@ -322,6 +325,7 @@ impl HomeView {
         // React puts the name row `mt-3` below the avatar row; without it the avatar and the
         // display name touch (the 28px spacer row already ends at the avatar's bottom edge).
         let name_block = div()
+            .debug_selector(|| "user-popover-name-row".into())
             .px(px(16.0))
             .pt(px(12.0))
             .pb(px(if !is_self && !is_bot && (badges_loading || !badges.is_empty()) { 4.0 } else { 12.0 }))
@@ -330,6 +334,7 @@ impl HomeView {
             .gap(px(8.0))
             .child(
                 div()
+                    .debug_selector(|| "user-popover-identity".into())
                     .flex_1()
                     .min_w_0()
                     .flex()
@@ -342,6 +347,7 @@ impl HomeView {
                             .gap(px(6.0))
                             .child(
                                 div()
+                                    .min_w_0()
                                     .truncate()
                                     .text_size(px(16.0))
                                     .line_height(px(24.0))
@@ -673,6 +679,7 @@ impl HomeView {
 
         let card = div()
             .id("user-popover-card")
+            .debug_selector(|| "user-popover-card".into())
             .relative()
             .w(px(CARD_WIDTH))
             .max_h(px(max_height))

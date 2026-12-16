@@ -1116,6 +1116,7 @@ impl HomeView {
                       right_r: f32| {
             let mut b = div()
                 .id(id_str)
+                .debug_selector(|| id_str.into())
                 .h(px(28.0))
                 .flex()
                 .items_center()
@@ -1134,6 +1135,7 @@ impl HomeView {
             if let Some(label) = label {
                 b = b.child(
                     div()
+                        .when(popover_style, |label| label.whitespace_nowrap())
                         .text_size(px(11.0))
                         .font(crate::theme::inter(FontWeight::MEDIUM))
                         .text_color(ink)
@@ -1143,7 +1145,9 @@ impl HomeView {
             b.hover(move |s| s.bg(palette.hover_from(fill)))
         };
 
-        let mut row = div().flex().items_center();
+        // The popover's identity column yields space to the whole button group,
+        // including the menu trigger and any translated request label.
+        let mut row = div().flex().items_center().when(popover_style, |row| row.flex_none());
         if friend.is_friend {
             let p = person.clone();
             row = row.child(
@@ -1190,9 +1194,10 @@ impl HomeView {
         row = row.child(
             crate::ui::anchor::anchored(
                 "pm-fa-more",
+                // Share the separator in both themes. A negative margin here
+                // makes Taffy underestimate the group's intrinsic width.
                 button("pm-fa-more", None, "icons/solar-menu-dots-bold.svg", 16.0, palette.overlay, palette.ink, Some(palette.line), 0.0, 6.0)
-                    .when(raised, |d| d.ml(px(-1.0)))
-                    .when(!raised, |d| d.border_l_0())
+                    .border_l_0()
                     .simple_tooltip("pm-fa-more-tip", crate::i18n::tr("friends.moreOptions")),
             )
             .on_click(cx.listener(move |this, event: &gpui::ClickEvent, window, cx| {
