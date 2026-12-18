@@ -527,7 +527,12 @@ pub struct NexusState {
 impl HomeView {
     /// Account-wide Nexus access. All local feature gates use this store, never the login snapshot.
     pub(crate) fn has_nexus(&self) -> bool {
-        let Some(subscription) = &self.stores.subscription else { return false };
+        Self::nexus_active(self.stores.subscription.as_ref())
+    }
+
+    /// The banner can use a cached value for display. Access checks always call has_nexus.
+    pub(crate) fn nexus_active(subscription: Option<&serde_json::Value>) -> bool {
+        let Some(subscription) = subscription else { return false };
         let slug = subscription["plan"]["slug"]
             .as_str()
             .or_else(|| subscription["plan_id"].as_str())

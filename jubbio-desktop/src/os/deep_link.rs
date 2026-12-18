@@ -15,6 +15,7 @@ static PENDING: Mutex<Vec<String>> = Mutex::new(Vec::new());
 #[derive(Debug, PartialEq, Eq)]
 pub enum DeepLink {
     Invite(String),
+    StickerPack(String),
     Template(String),
     /// `jubbio://checkout/success`: the web checkout finished.
     CheckoutSuccess,
@@ -146,6 +147,9 @@ pub fn drain_file() {
 pub fn parse(url: &str) -> Option<DeepLink> {
     let url = url.trim();
     let native = url.starts_with("jubbio:");
+    if !native && url.contains("/sticker-pack/") {
+        return crate::chat::stickers::links::pack_link_token(url).map(DeepLink::StickerPack);
+    }
     let rest = if let Some(rest) = url.strip_prefix("jubbio:") {
         rest.trim_start_matches('/')
     } else {
@@ -189,6 +193,8 @@ pub fn parse(url: &str) -> Option<DeepLink> {
         return None;
     }
     match kind.to_ascii_lowercase().as_str() {
+        "sticker-pack" if native && parts.next().is_none() =>
+            crate::chat::stickers::links::pack_token(&code).map(DeepLink::StickerPack),
         "invite" => is_code(&code).then(|| DeepLink::Invite(code)),
         "template" => is_code(&code).then(|| DeepLink::Template(code)),
         "checkout" if code == "success" => Some(DeepLink::CheckoutSuccess),
@@ -221,6 +227,7 @@ fn query_code(url: &str) -> Option<String> {
 pub fn apply(home: &mut HomeView, url: &str, cx: &mut gpui::Context<HomeView>) {
     match parse(url) {
         Some(DeepLink::Invite(code)) => home.open_invite_modal(code, cx),
+        Some(DeepLink::StickerPack(token)) => home.open_shared_pack(token, cx),
         Some(DeepLink::Template(code)) => {
             home.open_create_server(cx);
             if let Some(state) = home.create_server.as_mut() {
@@ -266,7 +273,7 @@ pub fn drain_and_apply(home: &mut HomeView, cx: &mut gpui::Context<HomeView>) ->
             push(url.clone());
             continue;
         }
-        if (matches!(link, Some(DeepLink::OAuth(_) | DeepLink::CheckoutSuccess)) && home.data().is_none())
+        if (matches!(link, Some(DeepLink::OAuth(_) | DeepLink::CheckoutSuccess | DeepLink::StickerPack(_))) && home.data().is_none())
             || (matches!(link, Some(DeepLink::OAuth(_))) && home.oauth_consent_open())
         {
             push(url.clone());

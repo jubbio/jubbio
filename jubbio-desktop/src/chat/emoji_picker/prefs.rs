@@ -84,3 +84,23 @@ pub fn add_recent_guild(id: &str) {
         doc["recent_guild"] = json!(list);
     });
 }
+
+pub(crate) fn sticker_preferences(user: i64) -> (Vec<String>, HashSet<String>) {
+    let doc = read();
+    let recent = strings(&doc, &format!("recent_stickers_{user}")).into_iter().take(12).collect();
+    let collapsed = strings(&doc, &format!("collapsed_stickers_{user}")).into_iter().take(256).collect();
+    (recent, collapsed)
+}
+
+pub(crate) fn save_collapsed_stickers(user: i64, keys: &HashSet<String>) {
+    update(|doc| doc[format!("collapsed_stickers_{user}")] = json!(keys.iter().take(256).collect::<Vec<_>>()));
+}
+
+pub(crate) fn remember_stickers(user: i64, ids: Vec<String>) {
+    update(|doc| {
+        let key = format!("recent_stickers_{user}");
+        let mut list = strings(doc, &key);
+        list.retain(|id| !ids.contains(id));
+        doc[key] = json!(ids.into_iter().chain(list).take(12).collect::<Vec<_>>());
+    });
+}

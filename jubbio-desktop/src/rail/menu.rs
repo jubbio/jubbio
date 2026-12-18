@@ -47,7 +47,7 @@ impl HomeView {
         if access.can_invite() {
             entries.push(
                 MenuEntry::item("invite", tr("server.inviteToServer"))
-                    .icon("icons/solar-user-plus-bold-duotone.svg")
+                    .icon("icons/lucide-user-plus.svg")
                     .accent(),
             );
             entries.push(MenuEntry::separator());

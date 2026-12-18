@@ -190,7 +190,12 @@ impl HomeView {
             .display_name
             .filter(|name| !name.is_empty())
             .unwrap_or(author.username);
-        let snippet = message.content.lines().next().unwrap_or("").chars().take(80).collect();
+        let content = if message.content.trim().is_empty() && !message.sticker_items.is_empty() {
+            message.sticker_items.iter().map(|s| s.name.as_str()).collect::<Vec<_>>().join(", ")
+        } else {
+            message.content.clone()
+        };
+        let snippet = content.lines().next().unwrap_or("").chars().take(80).collect();
         let is_own = self
             .data()
             .is_some_and(|data| message.author_id == data.me.id.to_string());
@@ -198,7 +203,7 @@ impl HomeView {
             id: message.id.clone(),
             author: name,
             snippet,
-            content: message.content.clone(),
+            content,
             mentions: message.mentions.clone(),
             is_own,
         });

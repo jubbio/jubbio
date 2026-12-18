@@ -186,8 +186,6 @@ fn write_image_to_clipboard(item: &Image) -> Result<()> {
         }
         ImageFormat::Png => {
             set_data_to_clipboard(item.bytes(), *CLIPBOARD_PNG_FORMAT)?;
-            let png_bytes = convert_image_to_png_format(item.bytes(), ImageFormat::Png)?;
-            set_data_to_clipboard(&png_bytes, *CLIPBOARD_PNG_FORMAT)?;
         }
         ImageFormat::Jpeg => {
             set_data_to_clipboard(item.bytes(), *CLIPBOARD_JPG_FORMAT)?;

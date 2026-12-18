@@ -708,7 +708,7 @@ impl HomeView {
                         .rounded(px(6.0))
                         .cursor_pointer()
                         .hover(|s| s.bg(alpha(Theme::danger(), 0.1)))
-                        .child(icon("icons/window-close.svg", 12.0, Theme::text_muted()))
+                        .child(icon("icons/lucide-x.svg", 12.0, Theme::text_muted()))
                         .on_click(cx.listener(move |this, _, _, cx| this.voice_clear_shortcut(kind, cx))),
                 );
             }

@@ -46,6 +46,35 @@ impl StatusSurface {
 }
 
 impl HomeView {
+    pub(crate) fn profile_preview_cover(
+        &mut self,
+        banner: Option<&str>,
+        upload: Option<&std::sync::Arc<gpui::RenderImage>>,
+        cx: &mut Context<Self>,
+    ) -> gpui::Div {
+        let corner = px(crate::ui::setting_panel::PREVIEW_INNER_RADIUS);
+        let fallback = gpui::linear_gradient(
+            135.0,
+            gpui::linear_color_stop(alpha(Theme::accent_primary(), 0.4), 0.0),
+            gpui::linear_color_stop(alpha(Theme::accent_primary(), 0.1), 1.0),
+        );
+        let picture = match upload {
+            Some(image) => Some(crate::media::cover_crop(image, 16.0 / 6.0)),
+            None => banner.filter(|url| url.starts_with("http"))
+                .and_then(|url| self.images.get_cover_playing(url, 548, 206, true, cx)),
+        };
+        let mut cover = crate::user_settings_profile::banner_surface(banner, corner, fallback)
+            .relative()
+            .w_full()
+            .overflow_hidden()
+            .children(picture.map(|image| {
+                crate::media::picture(image, "profile-preview-cover")
+                    .absolute().inset_0().size_full().rounded_t(corner).object_fit(gpui::ObjectFit::Fill)
+            }));
+        cover.style().aspect_ratio = Some(16.0 / 6.0);
+        cover
+    }
+
     pub(crate) fn profile_preview_card(&mut self, cx: &mut Context<Self>) -> AnyElement {
         let Some(draft) = self.settings.as_ref().and_then(|s| s.profile.as_ref()) else {
             return div().into_any_element();
@@ -58,13 +87,11 @@ impl HomeView {
         let avatar_removed = draft.avatar_removed;
         let avatar_pick = draft.avatar_preview.clone();
         let banner_pick = draft.banner_preview.clone();
-        let banner_removed = draft.banner_removed;
         let status = self.self_custom_status();
-        let Some((username, avatar_url, banner_url, created, user_id)) = self.data().map(|d| {
+        let Some((username, avatar_url, created, user_id)) = self.data().map(|d| {
             (
                 d.me.username.clone(),
                 d.me.avatar_url.clone(),
-                d.me.banner_url.clone(),
                 d.me.created_at.clone().unwrap_or_default(),
                 d.me.id,
             )
@@ -75,37 +102,7 @@ impl HomeView {
         let display = if typed_name.is_empty() { username.clone() } else { typed_name };
         let letters: String = display.split(' ').filter_map(|w| w.chars().next()).take(2).collect::<String>().to_uppercase();
 
-        // ---- cover (aspect 16/6) ----
-        // Corner radii must sit on the PAINTING elements: GPUI's overflow_hidden does not clip
-        // absolutely-positioned children at the corners, and the card's inner frame is 14 — 12
-        // left a square sliver of the cover poking out of the card's top corners.
-        let cover_corner = px(14.0);
-        let fill = super::user_settings_profile::banner_fill(&banner);
-        let cover_inner: AnyElement = if let Some(image) = banner_pick {
-            img(crate::media::cover_crop(&image, 16.0 / 6.0)).absolute().inset_0().size_full().rounded_t(cover_corner).object_fit(gpui::ObjectFit::Fill).into_any_element()
-        } else if let Some(stops) = &fill {
-            // the fill box paints multi-stop presets as in-flow halves: clip them here
-            div().absolute().inset_0().rounded_t(cover_corner).overflow_hidden().child(super::user_settings_profile::fill_box(stops)).into_any_element()
-        } else if let Some(url) = banner_url.as_deref().filter(|u| !banner_removed && u.starts_with("http") && banner == *u) {
-            match self.images.get_cover_playing(url, 548, 206, true, cx) {
-                Some(image) => crate::media::picture(image, "profile-preview-cover").absolute().inset_0().size_full().rounded_t(cover_corner).object_fit(gpui::ObjectFit::Fill).into_any_element(),
-                None => div().into_any_element(),
-            }
-        } else {
-            div().into_any_element()
-        };
-        let mut cover = div()
-            .relative()
-            .w_full()
-            .rounded_t(cover_corner)
-            .overflow_hidden()
-            .bg(gpui::linear_gradient(
-                135.0,
-                gpui::linear_color_stop(alpha(Theme::accent_primary(), 0.4), 0.0),
-                gpui::linear_color_stop(alpha(Theme::accent_primary(), 0.1), 1.0),
-            ))
-            .child(cover_inner);
-        cover.style().aspect_ratio = Some(16.0 / 6.0);
+        let cover = self.profile_preview_cover(Some(&banner), banner_pick.as_ref(), cx);
 
         // ---- avatar + presence ----
         let url = if avatar_removed { None } else { avatar_url.as_deref() };
@@ -480,5 +477,60 @@ impl HomeView {
             crate::media::picture(image, "profile-status-emoji").size(px(16.0)).object_fit(gpui::ObjectFit::Contain)
         });
         Some(div().size(px(16.0)).flex_none().children(picture).into_any_element())
+    }
+}
+
+#[cfg(test)]
+mod banner_tests {
+    use super::*;
+    use crate::user_settings_profile::banner_surface;
+
+    #[test]
+    fn profile_banner_paints_black_and_presets_on_the_rounded_surface() {
+        let corner = px(15.0);
+        let fallback = gpui::Background::from(gpui::rgb(0xabcdef));
+        let mut black = banner_surface(Some("#000000"), corner, fallback);
+        assert_eq!(black.style().background, Some(gpui::Fill::from(gpui::rgb(0))));
+        assert_eq!(black.style().corner_radii.top_left, Some(corner.into()));
+        assert_eq!(black.style().corner_radii.top_right, Some(corner.into()));
+        let mut ocean = banner_surface(Some("ocean"), corner, fallback);
+        assert_ne!(ocean.style().background, Some(gpui::Fill::from(fallback)));
+        for value in [None, Some(""), Some("https://cdn.jubbio.com/banner.png")] {
+            let mut surface = banner_surface(value, corner, fallback);
+            assert_eq!(surface.style().background, Some(gpui::Fill::from(fallback)));
+        }
+    }
+
+    #[gpui::test]
+    fn profile_banner_uses_current_account_unless_the_server_has_its_own(cx: &mut gpui::TestAppContext) {
+        cx.update(|cx| {
+            jubbio_ui::init(cx);
+            crate::input::bind_keys(cx);
+            let view = cx.new(|cx| HomeView::create(cx, false));
+            view.update(cx, |view, cx| {
+                view.bench_start("chat-history".into(), cx);
+                let me = &mut view.data_mut().unwrap().me;
+                me.banner_url = Some("#000000".into());
+                let id = me.id;
+                let guild = view.channel_sidebar_guild().unwrap();
+                view.stores.profiles.users.entry(id).or_default().member_details.insert(
+                    guild.clone(), serde_json::json!({"banner_url": "ocean"}),
+                );
+                let person = view.participant_from_any(id).unwrap();
+                assert_eq!(person.banner_url.as_deref(), Some("#000000"));
+                let mut preview = view.profile_preview_cover(person.banner_url.as_deref(), None, cx);
+                assert_eq!(preview.style().background, Some(gpui::Fill::from(gpui::rgb(0))));
+                let corner = px(crate::ui::setting_panel::PREVIEW_INNER_RADIUS);
+                assert_eq!(preview.style().corner_radii.top_left, Some(corner.into()));
+                assert_eq!(preview.style().corner_radii.top_right, Some(corner.into()));
+
+                let url = "https://cdn.jubbio.com/server-banner.png";
+                view.stores.users.insert(id.to_string(), serde_json::json!({"banner_url": "#000000"}));
+                view.stores.profiles.users.get_mut(&id).unwrap().member_details.insert(
+                    guild, serde_json::json!({"server_profile": {"banner_url": url}}),
+                );
+                assert_eq!(view.participant_from_any(id).unwrap().banner_url.as_deref(), Some(url));
+            });
+        });
     }
 }

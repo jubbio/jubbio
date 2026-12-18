@@ -15,6 +15,12 @@ dosya okuma, işletim sistemi kimlik bilgisi deposu, GPUI çizimi ve ağı kapsa
 GPUI testleri görünür önbelleği, geciken bağlantı logosunu, hesap ayrımını,
 geç dönen sonuçları ve listelerdeki ekleme, silme ve sıralama değişikliklerini kontrol eder.
 
+`cached friends GPUI test layout` satırı, test penceresinin 1280 × 800 boyutuna
+geçişinde geçen süreyi verir. Bu ölçüme uygulamanın başlatılması ve fiziksel ekrana
+sunum dahil değildir. Testler, Nexus tanıtım şeridinin göründüğü ve gizlendiği
+durumlarda başlık, gelen kutusu, arkadaşlar paneli ve DM satırının bağlantı öncesi
+ve sonrasındaki konum ve boyutlarını karşılaştırır.
+
 ## Gerçek uygulama açılışı
 
 Uygulama sistem tepsisinde açıksa önce normal şekilde çıkın. İkinci işlem
@@ -43,8 +49,9 @@ açarak en az beş kez ölçün. Her aşama için ortancayı ve en yavaş sonucu
 | `ready` | İlk geçerli soket verisi uygulandı. |
 
 Normal bağlantıda ve geçici olarak çevrimdışıyken yeniden açılışı karşılaştırın.
-Geçerli bir kayıt varsa 850 ms geçtikten sonra içerik görünür kalır.
-Kayıt yoksa bağlantı sürdüğü sürece ortadaki logo gösterilir. Ağ hatasında
+Geçerli bir kayıt varsa normal Arkadaşlar ekranı görünür kalır. Bağlantı sırasında
+seçilen sunucu veya DM, güncel listede kimliği hâlâ varsa açılır.
+Kayıt yoksa 850 ms sonra bağlantı sürdüğü sürece ortadaki logo gösterilir. Ağ hatasında
 yeniden deneme düğmesi görünür. Oturum reddedilirse önceki hesap ekranda kalmaz.
 
 Yeni bağlantıda sunucu tam READY verisi gönderir. İstemci kayıtları kimlikleriyle

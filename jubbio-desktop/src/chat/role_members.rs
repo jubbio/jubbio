@@ -95,7 +95,7 @@ impl HomeView {
                 div().id(("chat-role-user", index)).w_full().flex().items_center().gap(px(12.0)).px(px(16.0)).py(px(10.0))
                     .cursor_pointer().hover(|row| row.bg(Theme::interactive_muted())).child(picture)
                     .child(div().flex_1().min_w_0().flex().flex_col()
-                        .child(div().truncate().text_size(px(14.0)).font(crate::theme::inter(FontWeight::MEDIUM)).text_color(Theme::text_secondary())
+                        .child(div().truncate().text_size(px(14.0)).line_height(px(20.0)).font(crate::theme::inter(FontWeight::MEDIUM)).text_color(Theme::text_secondary())
                             .child(crate::name_style::name(id, name)))
                         .child(div().truncate().text_size(px(12.0)).text_color(Theme::text_muted()).child(format!("@{}", member.username))))
                     .children(owner_crown)

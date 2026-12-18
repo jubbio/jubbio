@@ -301,7 +301,7 @@ impl HomeView {
                 .icon("icons/solar-lock-bold-duotone.svg"),
                 MenuEntry::separator(),
                 MenuEntry::item("open", tr("forum.status.open")).icon("icons/solar-check-circle-bold-duotone.svg").icon_color(crate::theme::tw::green_400()),
-                MenuEntry::item("closed", tr("forum.status.closed")).icon("icons/solar-close-circle-bold-duotone.svg").icon_color(crate::theme::tw::red_400()),
+                MenuEntry::item("closed", tr("forum.status.closed")).icon("icons/lucide-circle-x.svg").icon_color(crate::theme::tw::red_400()),
                 MenuEntry::item("resolved", tr("forum.status.resolved")).icon("icons/solar-check-circle-bold-duotone.svg").icon_color(crate::theme::tw::blue_400()),
                 MenuEntry::separator(),
                 MenuEntry::item("archive", tr("forum.archive")).icon("icons/lucide-archive.svg").icon_color(crate::theme::tw::amber_400()),

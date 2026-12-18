@@ -153,6 +153,44 @@ mod tests {
     }
 
     #[gpui::test]
+    fn role_completion_shows_the_guild_role_name_and_preserves_the_wire_token(cx: &mut gpui::TestAppContext) {
+        use crate::home::HomeView;
+        use serde_json::json;
+
+        cx.update(|cx| {
+            jubbio_ui::init(cx);
+            crate::input::bind_keys(cx);
+        });
+        let (view, cx) = cx.add_window_view(|_, cx| {
+            let mut view = HomeView::create(cx, false);
+            view.bench_start("chat-history".into(), cx);
+            view.bench = None;
+            view
+        });
+        cx.update(|window, cx| view.update(cx, |view, cx| {
+            let guild = view.open_scope().unwrap().0.unwrap();
+            view.guild_rows.insert(guild.clone(), json!({
+                "guild_roles": [
+                    {"id": "548015323215831040", "name": "Geliştirici Ekibi", "mentionable": true},
+                    {"id": 42, "name": "Moderatör"}
+                ],
+                "roles": ["548015323215831040"]
+            }));
+            view.composer.update(cx, |input, cx| input.set_text("@geli", cx));
+            view.choose_composer_completion(0, window, cx);
+            let text = view.composer.read(cx).text();
+            assert_eq!(text, "<@&548015323215831040> ");
+            assert_eq!(view.composer_mention_labels(text)["<@&548015323215831040>"], "@Geliştirici Ekibi");
+
+            view.stores.guild_roles.entry(guild).or_default().insert("77".into(), json!({"name": "Destek"}));
+            let labels = view.composer_mention_labels("<@&42> <@&77> <@&404>");
+            assert_eq!(labels["<@&42>"], "@Moderatör");
+            assert_eq!(labels["<@&77>"], "@Destek");
+            assert!(!labels.contains_key("<@&404>"));
+        }));
+    }
+
+    #[gpui::test]
     fn clicking_an_author_keeps_their_name_even_without_a_cached_member(cx: &mut gpui::TestAppContext) {
         use crate::home::HomeView;
 
@@ -344,8 +382,10 @@ impl HomeView {
             }
             ':' => {
                 let nexus = self.has_nexus();
+                let external = guild.is_none() || self.message_channel_permission(crate::permissions::USE_EXTERNAL_EMOJIS);
                 let guilds = self.data().map(|data| data.guilds.clone()).unwrap_or_default();
                 for (owner, emojis) in &self.stores.guild_emojis {
+                    if !external && guild.as_ref() != Some(owner) {continue;}
                     let locked = !nexus && guild.as_ref() != Some(owner);
                     let owner_guild = guilds.iter().find(|row| &row.id == owner).map(|row| (row.name.clone(), row.avatar_url.clone()));
                     for (id, emoji) in emojis {
@@ -417,13 +457,28 @@ impl HomeView {
         cx.notify();
     }
 
-    /// The server's roles as (id, role) rows: the READY guild row's `guild_roles` (kept current by the role events), which
-    /// is what React's guild roles store is filled from; the gateway store as a fallback.
+    /// READY can carry both `guild_roles` definitions and the current member's role IDs in `roles`.
+    fn guild_role_definitions(&self, guild: &str) -> Option<&[serde_json::Value]> {
+        let row = self.guild_rows.get(guild)?;
+        row["guild_roles"].as_array().or_else(|| row["roles"].as_array()).map(Vec::as_slice)
+    }
+
     pub(crate) fn guild_role_rows(&self, guild: &str) -> Vec<(String, serde_json::Value)> {
-        if let Some(rows) = self.guild_rows.get(guild).and_then(|row| row["guild_roles"].as_array().or_else(|| row["roles"].as_array())) {
+        if let Some(rows) = self.guild_role_definitions(guild) {
             return rows.iter().filter_map(|role| Some((crate::wire::id(&role["id"])?, role.clone()))).collect();
         }
         self.stores.guild_roles.get(guild).into_iter().flatten().map(|(id, role)| (id.clone(), role.clone())).collect()
+    }
+
+    /// Resolve against the same roles as autocomplete without cloning the whole list on each render.
+    fn composer_role_name(&self, guild: &str, id: &str) -> Option<&str> {
+        self.guild_role_definitions(guild).unwrap_or_default().iter()
+            .find(|role| match role["id"].as_str() {
+                Some(role_id) => role_id == id,
+                None => crate::wire::id(&role["id"]).as_deref() == Some(id),
+            })
+            .and_then(|role| role["name"].as_str())
+            .or_else(|| self.stores.guild_roles.get(guild)?.get(id)?["name"].as_str())
     }
 
     /// React `insertMention` (the message author name was clicked): `<@id> ` at the caret, composer focused.
@@ -671,9 +726,7 @@ impl HomeView {
                     .or_else(|| id.parse::<i64>().ok().and_then(|id| self.mention_user_name(id, false)))
                     .map(|name| format!("@{name}")),
                 '&' => guild
-                    .and_then(|guild| self.stores.guild_roles.get(guild))
-                    .and_then(|roles| roles.get(id))
-                    .and_then(|role| role["name"].as_str())
+                    .and_then(|guild| self.composer_role_name(guild, id))
                     .map(|name| format!("@{name}")),
                 _ => guild
                     .and_then(|guild| self.known_channels(guild))

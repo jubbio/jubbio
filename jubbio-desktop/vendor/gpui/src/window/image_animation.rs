@@ -6,7 +6,10 @@ use crate::{AtlasTile, ImageId};
 use std::sync::Mutex;
 
 #[derive(Clone)]
-pub(crate) struct ImagePlayback(Arc<Mutex<Playback>>);
+pub(crate) struct ImagePlayback {
+    state: Arc<Mutex<Playback>>,
+    pub(crate) play_during_scroll: bool,
+}
 
 struct Playback {
     source: Arc<RenderImage>,
@@ -44,6 +47,17 @@ mod tests {
             4,
             image::Rgba([value, 0, 0, 255]),
         ))]))
+    }
+
+    #[test]
+    fn scroll_playback_still_requires_an_active_window() {
+        let mut animation = ImagePlayback::new(still(10), Instant::now());
+        assert!(animation.can_play(true, false));
+        assert!(!animation.can_play(true, true));
+        animation.play_during_scroll = true;
+        assert!(animation.can_play(true, true));
+        assert!(!animation.can_play(false, true));
+        assert!(!animation.can_play(false, false));
     }
 
     struct ClippedImage {
@@ -373,31 +387,36 @@ mod tests {
 
 impl ImagePlayback {
     pub(crate) fn new(source: Arc<RenderImage>, now: Instant) -> Self {
-        Self(Arc::new(Mutex::new(Playback {
+        let state = Arc::new(Mutex::new(Playback {
             image: source.clone(),
             source,
             frame: 0,
             last_frame: now,
             next_frame: None,
             sampled_id: None,
-        })))
+        }));
+        Self { state, play_during_scroll: false }
+    }
+
+    fn can_play(&self, active: bool, scrolling: bool) -> bool {
+        (active && (!scrolling || self.play_during_scroll)) || self.is_live_video()
     }
 
     pub(crate) fn source_id(&self) -> ImageId {
-        self.0.lock().unwrap().source.id
+        self.state.lock().unwrap().source.id
     }
 
     fn deadline(&self) -> Option<Instant> {
-        self.0.lock().unwrap().next_frame
+        self.state.lock().unwrap().next_frame
     }
 
     fn is_live_video(&self) -> bool {
-        let state = self.0.lock().unwrap();
+        let state = self.state.lock().unwrap();
         state.source.planar().is_some() && state.source.stream().is_some()
     }
 
     pub(crate) fn sample(&self, now: Instant, playing: bool) -> (Arc<RenderImage>, usize) {
-        let mut state = self.0.lock().unwrap();
+        let mut state = self.state.lock().unwrap();
         if let Some(stream) = state.source.stream() {
             let sample = stream.frame(now, playing);
             if state.sampled_id != Some(sample.image.id) {
@@ -451,7 +470,10 @@ impl Window {
         let Some(bounds) = self.image_paint_bounds(bounds) else {
             return Ok(());
         };
-        let (image, frame) = playback.sample(Instant::now(), playback.is_live_video() || !self.image_animations_paused());
+        // Paint can precede the first focus event. Seed the initial deadline
+        // here and let the scheduler decide whether the window can advance it.
+        let playing = !self.image_animations_paused() || playback.play_during_scroll || playback.is_live_video();
+        let (image, frame) = playback.sample(Instant::now(), playing);
         let start = self.next_frame.scene.len();
         self.paint_image_with_bounds(bounds, radii, image.clone(), frame, grayscale)?;
         if self.next_frame.scene.len() > start {
@@ -499,20 +521,17 @@ impl Window {
 
     pub(super) fn schedule_image_animations(&mut self, cx: &App) {
         self.clean_image_animation_textures();
-        let live_video = self.rendered_frame.scene.image_animations.values().any(ImagePlayback::is_live_video);
-        if (!self.active.get() || self.image_animations_paused()) && !live_video {
-            self.image_animations.task = None;
-            return;
-        }
+        let active = self.active.get();
+        let scrolling = self.image_animations_paused();
         let image_deadline = self
             .rendered_frame
             .scene
             .image_animations
             .values()
-            .filter(|animation| animation.is_live_video() || (self.active.get() && !self.image_animations_paused()))
+            .filter(|animation| animation.can_play(active, scrolling))
             .filter_map(ImagePlayback::deadline)
             .min();
-        let paint_deadline = (!self.rendered_frame.scene.paint_animations.is_empty())
+        let paint_deadline = (active && !scrolling && !self.rendered_frame.scene.paint_animations.is_empty())
             .then(|| Instant::now() + Duration::from_millis(16));
         let Some(deadline) = image_deadline.into_iter().chain(paint_deadline).min() else {
             self.image_animations.task = None;
@@ -537,12 +556,10 @@ impl Window {
                 if window.invalidator.is_dirty() {
                     return;
                 }
-                if (window.active.get() && !window.image_animations_paused()) || window.rendered_frame.scene.image_animations.values().any(ImagePlayback::is_live_video) {
-                    if window.active.get() && !window.image_animations_paused() {
-                        window.advance_image_animations(Instant::now());
-                    } else {
-                        window.advance_image_animations_filtered(Instant::now(), true);
-                    }
+                if window.active.get() && !window.image_animations_paused() {
+                    window.advance_image_animations(Instant::now());
+                } else {
+                    window.advance_image_animations_filtered(Instant::now(), true);
                 }
                 window.schedule_image_animations(cx);
             });
@@ -554,13 +571,13 @@ impl Window {
         self.advance_image_animations_filtered(now, false);
     }
 
-    fn advance_image_animations_filtered(&mut self, now: Instant, live_video_only: bool) {
+    fn advance_image_animations_filtered(&mut self, now: Instant, restricted: bool) {
         let bindings: Vec<_> = self
             .rendered_frame
             .scene
             .image_animations
             .iter()
-            .filter(|(_, animation)| !live_video_only || animation.is_live_video())
+            .filter(|(_, animation)| !restricted || animation.can_play(self.active.get(), true))
             .filter(|(_, animation)| animation.deadline().is_some_and(|deadline| now >= deadline))
             .map(|(index, animation)| (*index, animation.clone()))
             .collect();
@@ -600,7 +617,7 @@ impl Window {
             .scene
             .paint_animations
             .iter()
-            .filter(|_| !live_video_only)
+            .filter(|_| !restricted)
             .map(|(index, animation)| (*index, animation.clone()))
             .collect();
         for (index, animation) in &paint_bindings {

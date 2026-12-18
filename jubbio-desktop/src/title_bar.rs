@@ -83,7 +83,7 @@ fn win_button(kind: Control, maximized: bool, height: f32, _cx: &mut Context<Hom
                     .absolute()
                     .size_full()
                     .group_hover("win-close-group", |s| s.opacity(0.0))
-                    .child(icon("icons/window-close.svg", 10.0, overlay_symbol())),
+                    .child(icon("icons/lucide-x.svg", 10.0, overlay_symbol())),
             )
             .child(
                 div()
@@ -91,7 +91,7 @@ fn win_button(kind: Control, maximized: bool, height: f32, _cx: &mut Context<Hom
                     .size_full()
                     .opacity(0.0)
                     .group_hover("win-close-group", |s| s.opacity(1.0))
-                    .child(icon("icons/window-close.svg", 10.0, tw::white())),
+                    .child(icon("icons/lucide-x.svg", 10.0, tw::white())),
             )
             .into_any_element(),
     };
@@ -285,6 +285,7 @@ impl HomeView {
 
         let bar = div()
             .id("title-bar")
+            .debug_selector(|| "app-title-bar".into())
             .window_control_area(WindowControlArea::Drag)
             .w_full()
             .h(px(height))
@@ -316,7 +317,8 @@ impl HomeView {
         let page_face = self
             .page_header_guild()
             .map(|(url, name)| self.avatar_shaped(url.as_deref(), &name, 20.0, 10.0, Some(6.0), cx));
-        let (can_back, can_forward) = (self.can_go(false), self.can_go(true));
+        let interactive = !self.startup_shell();
+        let (can_back, can_forward) = (interactive && self.can_go(false), interactive && self.can_go(true));
         bar.pl(px(leading))
             .child(
                 div()
@@ -400,9 +402,9 @@ impl HomeView {
                                 Theme::text_primary(),
                                 "feedback-button",
                             ))
-                            .on_click(|_, _, cx| {
+                            .on_click(move |_, _, cx| {
                                 cx.stop_propagation();
-                                cx.open_url(FEEDBACK_URL);
+                                if interactive { cx.open_url(FEEDBACK_URL); }
                             }),
                     )
                     .child(
@@ -411,7 +413,10 @@ impl HomeView {
                             .debug_selector(|| "inbox-button".into())
                             .relative()
                             .child(crate::ui::anchor::surface_probe("inbox-button"))
-                            .on_click(cx.listener(|this,_,_,cx|{cx.stop_propagation();this.toggle_inbox(cx);}))
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                cx.stop_propagation();
+                                if interactive { this.toggle_inbox(cx); }
+                            }))
                             .occlude()
                             .size(px(28.0))
                             .rounded(px(6.0))

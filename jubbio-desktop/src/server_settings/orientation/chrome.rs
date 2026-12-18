@@ -230,7 +230,7 @@ pub(super) fn add_button(id: impl Into<gpui::ElementId>, label: &str, disabled: 
             d.cursor_pointer()
                 .hover(|s| s.bg(Theme::surface_inset()).border_color(Theme::border_strong()).text_color(Theme::text_primary()))
         })
-        .child(icon("icons/solar-add-circle-bold-duotone.svg", 20.0, Theme::text_secondary()))
+        .child(icon("icons/lucide-plus.svg", 20.0, Theme::text_secondary()))
         .child(SharedString::from(label.to_owned()))
 }
 

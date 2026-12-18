@@ -210,7 +210,7 @@ impl HomeView {
                         )
                     }),
             )
-            .child(icon(if open { "icons/solar-alt-arrow-up-linear.svg" } else { "icons/solar-alt-arrow-down-linear.svg" }, 16.0, Theme::text_primary()));
+            .child(icon(if open { "icons/lucide-chevron-up.svg" } else { "icons/lucide-chevron-down.svg" }, 16.0, Theme::text_primary()));
         let mut card = div()
             .w_full()
             .p(px(16.0))
@@ -351,7 +351,7 @@ impl HomeView {
                 .text_color(Theme::text_secondary())
                 .when(add_disabled, |d| d.opacity(0.4).cursor_not_allowed())
                 .when(!add_disabled, |d| d.cursor_pointer().hover(|s| s.bg(Theme::surface_inset()).text_color(Theme::text_primary())))
-                .child(icon("icons/solar-add-circle-bold-duotone.svg", 20.0, Theme::text_secondary()))
+                .child(icon("icons/lucide-plus.svg", 20.0, Theme::text_secondary()))
                 .child(tr("orientation.addAnswerButton"));
             if add_disabled {
                 button.into_any_element()
@@ -622,7 +622,7 @@ impl HomeView {
                                 let ids = current.iter().filter(|v| **v != remove_value).cloned().collect();
                                 apply(roles, ids, cx, this)
                             }))
-                            .child(icon("icons/solar-close-circle-bold.svg", 16.0, Theme::text_muted())),
+                            .child(icon("icons/lucide-x.svg", 16.0, Theme::text_muted())),
                     ),
             );
         }

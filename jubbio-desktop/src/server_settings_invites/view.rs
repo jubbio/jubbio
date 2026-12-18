@@ -577,9 +577,9 @@ impl HomeView {
                     let (path, ink) = if sort.0 != key {
                         ("icons/solar-sort-bold-duotone.svg", Theme::text_muted())
                     } else if sort.1 {
-                        ("icons/solar-alt-arrow-down-bold.svg", Theme::accent_primary_text())
+                        ("icons/lucide-chevron-down.svg", Theme::accent_primary_text())
                     } else {
-                        ("icons/solar-alt-arrow-up-bold.svg", Theme::accent_primary_text())
+                        ("icons/lucide-chevron-up.svg", Theme::accent_primary_text())
                     };
                     cell = cell
                         .cursor_pointer()

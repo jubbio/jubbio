@@ -190,7 +190,7 @@ impl HomeView {
                     .justify_center()
                     .rounded_full()
                     .bg(alpha(tw::white(), if open { 0.08 } else { 0.06 }))
-                    .child(icon(if open { "icons/solar-alt-arrow-up-bold.svg" } else { "icons/solar-alt-arrow-down-bold.svg" }, 14.0, Theme::text_muted())),
+                    .child(icon(if open { "icons/lucide-chevron-up.svg" } else { "icons/lucide-chevron-down.svg" }, 14.0, Theme::text_muted())),
             )
             .on_click(cx.listener(|this, _, window, cx| {
                 let focus = this.nexus.as_mut().map(|state| {

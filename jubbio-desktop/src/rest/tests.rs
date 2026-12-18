@@ -865,6 +865,34 @@ fn slash_command_numbers_remain_numbers_in_both_directions() {
 }
 
 #[test]
+fn role_icon_update_sends_a_file_or_explicit_removal() {
+    use super::guilds::{update_guild_role, UpdateRolePayload};
+    let (api, server) = mock_response(json!({"role":{"id":"20","icon_url":"saved.png"}}), |request, headers, body| {
+        assert!(request.starts_with("PATCH /api/v1/guilds/10/roles/20 "));
+        assert!(headers.to_ascii_lowercase().contains("multipart/form-data; boundary="));
+        let body = String::from_utf8(body).unwrap();
+        assert!(body.contains("name=\"payload\"\r\n\r\n{\"hoist\":false}"));
+        assert!(body.contains("name=\"icon\"; filename=\"icon.png\""));
+        assert!(body.contains("file bytes"));
+    });
+    let payload = UpdateRolePayload {
+        icon: Some(super::Upload::new("icon.png", "image/png", b"file bytes".to_vec())),
+        hoist: Some(false),
+        ..Default::default()
+    };
+    let result = update_guild_role(&api, "10", "20", &payload).unwrap();
+    assert_eq!(result.role.icon_url.as_deref(), Some("saved.png"));
+    server.join().unwrap();
+
+    let (api, server) = mock_response(json!({"role":{"id":"20"}}), |_, _, body| {
+        assert_eq!(serde_json::from_slice::<serde_json::Value>(&body).unwrap(), json!({"unicode_emoji":""}));
+    });
+    let clear = UpdateRolePayload { unicode_emoji: Some(String::new()), ..Default::default() };
+    assert!(update_guild_role(&api, "10", "20", &clear).unwrap().role.icon_url.is_none());
+    server.join().unwrap();
+}
+
+#[test]
 fn dm_message_with_files_chooses_multipart_and_keeps_the_file_metadata() {
     let (api, server) = mock_response(json!({"id": "123", "content": "hello"}), |request, headers, body| {
         assert!(request.starts_with("POST /api/v1/messages/dm/20 "));

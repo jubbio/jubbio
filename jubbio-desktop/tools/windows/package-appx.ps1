@@ -61,6 +61,24 @@ if ($split) { [void]$xml.resources.RemoveChild($split) }
 $xml.Save($config)
 Invoke-Tool $makepri @('new', '/pr', $stage, '/cf', $config, '/mn', (Join-Path $stage 'AppxManifest.xml'), '/of', (Join-Path $stage 'resources.pri'), '/o')
 
+# Windows resolves the taskbar icon through the manifest's logical logo in the PRI.
+# Checking the PNG filenames alone would also pass for a package with no usable index.
+$dump = Join-Path $work 'resources.xml'
+Invoke-Tool $makepri @('dump', '/if', (Join-Path $stage 'resources.pri'), '/of', $dump, '/dt', 'detailed', '/o')
+$index = [xml](Get-Content -LiteralPath $dump -Raw)
+$metadata = ([xml]$manifest).Package
+$visuals = $metadata.Applications.Application.VisualElements
+$logo = $visuals.Square44x44Logo.Replace('\', '/')
+$icons = $index.SelectSingleNode("//NamedResource[@uri='ms-resource://$($metadata.Identity.Name)/Files/$logo']")
+if (-not $icons -or $visuals.BackgroundColor -ne 'transparent') { throw "Invalid Store icon: $logo" }
+foreach ($size in 16, 20, 24, 30, 32, 36, 40, 44, 48, 60, 64, 72, 80, 96, 256) {
+    $candidates = $icons.SelectNodes("Candidate/QualifierSet[Qualifier[@name='TargetSize' and @value='$size']]")
+    foreach ($form in '', 'UNPLATED', 'LIGHTUNPLATED') {
+        $found = $candidates | Where-Object { [string]$_.SelectSingleNode("Qualifier[@name='AlternateForm']").value -eq $form }
+        if (-not $found) { throw "Missing Store icon in resources.pri ($size px, '$form'). Run cargo run --example gen-icon -- --appx" }
+    }
+}
+
 New-Item -ItemType Directory -Force $Out | Out-Null
 $package = Join-Path $Out "Jubbio-$version-x64.appx"
 Invoke-Tool $makeappx @('pack', '/d', $stage, '/p', $package, '/o')

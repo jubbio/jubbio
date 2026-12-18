@@ -13,6 +13,7 @@ use wry::Rect;
 #[cfg(windows)]
 use wry::{WebView, WebViewBuilder};
 pub(crate) mod app_host;
+pub(crate) mod sticker_preview;
 pub(crate) mod stream_scroll;
 #[cfg(target_os = "macos")]
 #[path = "video_macos.rs"]
@@ -281,6 +282,9 @@ fn page(request: &wry::http::Request<Vec<u8>>) -> Response<Cow<'static, [u8]>> {
             .body(Cow::Owned(crate::voice::watch_together::player_state(key).to_string().into_bytes()))
             .unwrap_or_default();
     }
+    if let Some(key) = path.strip_prefix("sticker-preview/").and_then(|id| id.parse().ok()) {
+        return sticker_preview::serve(key, request);
+    }
     if let Some(id) = path.strip_prefix("local/") {
         return serve_local(request, id);
     }
@@ -297,6 +301,9 @@ fn page(request: &wry::http::Request<Vec<u8>>) -> Response<Cow<'static, [u8]>> {
         .and_then(|query| query.split('&').find_map(|pair| pair.strip_prefix("u=")))
         .map(decode)
         .unwrap_or_default();
+    if let Some(key) = source.strip_prefix("sticker-video:").and_then(|id| id.parse().ok()) {
+        return sticker_preview::html(key);
+    }
     if let Some(key) = source.strip_prefix("chat-watch:").and_then(|key| key.parse::<u64>().ok()) {
         let html = include_str!("../tools/watch-together.html").replace("__WATCH_KEY__", &key.to_string());
         return Response::builder().header("Content-Type", "text/html; charset=utf-8")
@@ -580,7 +587,7 @@ pub(crate) fn finish_chat_media_frame() {
         return;
     }
     if LAST.with(|last| last.borrow().as_ref().is_some_and(|(source, _)| {
-        source.starts_with("chat-changelog:")
+        source.starts_with("chat-changelog:") || source.starts_with("sticker-video:")
     })) {
         hide();
     }

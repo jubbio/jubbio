@@ -98,13 +98,13 @@ enum Size {
 }
 
 impl Size {
-    /// avatar, info bar inset, info padding (x, y), info icon, info text, name max width
-    fn config(self) -> (f32, f32, (f32, f32), f32, f32, f32) {
+    /// avatar, info bar inset, info padding (x, y), info icon, info text (size, line height), name max width
+    fn config(self) -> (f32, f32, (f32, f32), f32, (f32, f32), f32) {
         match self {
-            Size::Sm => (56.0, 4.0, (6.0, 2.0), 14.0, 12.0, 90.0),
-            Size::Md => (80.0, 6.0, (8.0, 4.0), 16.0, 12.0, 140.0),
-            Size::Lg => (96.0, 8.0, (10.0, 4.0), 18.0, 14.0, 200.0),
-            Size::Xl => (128.0, 12.0, (12.0, 6.0), 20.0, 16.0, 280.0),
+            Size::Sm => (56.0, 4.0, (6.0, 2.0), 14.0, (12.0, 16.0), 90.0),
+            Size::Md => (80.0, 6.0, (8.0, 4.0), 16.0, (12.0, 16.0), 140.0),
+            Size::Lg => (96.0, 8.0, (10.0, 4.0), 18.0, (14.0, 20.0), 200.0),
+            Size::Xl => (128.0, 12.0, (12.0, 6.0), 20.0, (16.0, 24.0), 280.0),
         }
     }
 }
@@ -577,7 +577,7 @@ impl HomeView {
                     .child(
                         div().w_full().child(
                             crate::ui::Btn::new("voice-placeholder-join", tr("server.joinRoom"))
-                                .icon("icons/solar-arrow-right-linear.svg")
+                                .icon("icons/lucide-arrow-right.svg")
                                 .on_click(cx.listener(move |this, _, _, cx| {
                                     this.sidebar_join_voice(g.clone(), c.clone(), n.clone(), cx)
                                 })),
@@ -1044,7 +1044,7 @@ impl HomeView {
     // --- the tile (CustomParticipantTile) --------------------------------------------------------------------------
 
     fn voice_tile(&mut self, tile: &Tile, size: Size, fill: bool, radius: f32, cx: &mut Context<Self>) -> AnyElement {
-        let (avatar_size, inset, (pad_x, pad_y), icon_size, text_size, name_max) = size.config();
+        let (avatar_size, inset, (pad_x, pad_y), icon_size, (text_size, line_height), name_max) = size.config();
         if tile.ringing {
             // `ringingPeer`: a pulsing raised tile with the called person, no info bar
             let face: AnyElement = match tile.avatar_url.as_deref().filter(|url| !url.is_empty()) {
@@ -1073,7 +1073,7 @@ impl HomeView {
                     .gap(px(8.0))
                     .p(px(16.0))
                     .child(face)
-                    .child(div().max_w_full().truncate().text_size(px(14.0)).text_color(Theme::text_primary()).child(crate::name_style::name(tile.user_id.parse::<i64>().ok(), tile.name.clone()))),
+                    .child(div().max_w_full().truncate().text_size(px(14.0)).line_height(px(20.0)).text_color(Theme::text_primary()).child(crate::name_style::name(tile.user_id.parse::<i64>().ok(), tile.name.clone()))),
                 gpui::PaintAnimation::Pulse { duration: std::time::Duration::from_secs(2), min_opacity: 0.5 },
             )
             .into_any_element();
@@ -1152,6 +1152,7 @@ impl HomeView {
                             .items_center()
                             .gap(px(4.0))
                             .text_size(px(text_size))
+                            .line_height(px(line_height))
                             .font(crate::theme::inter(FontWeight::MEDIUM))
                             .text_color(Theme::text_secondary())
                             .child(div().max_w(px(name_max)).truncate().child(crate::name_style::name(tile.user_id.parse::<i64>().ok(), tile.name.clone())))
@@ -1195,7 +1196,7 @@ impl HomeView {
                             .text_size(px(12.0))
                             .font(crate::theme::inter(FontWeight::MEDIUM))
                             .text_color(Theme::text_primary())
-                            .child(icon("icons/solar-add-circle-bold-duotone.svg", 16.0, Theme::text_primary()))
+                            .child(icon("icons/lucide-plus.svg", 16.0, Theme::text_primary()))
                             .child(tr("voice.addStream"))
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 cx.stop_propagation();
@@ -1294,6 +1295,7 @@ impl HomeView {
                                     .max_w(px(name_max))
                                     .truncate()
                                     .text_size(px(text_size))
+                                    .line_height(px(line_height))
                                     .font(crate::theme::inter(FontWeight::SEMIBOLD))
                                     .text_color(tw::white())
                                     .child(crate::name_style::name(tile.user_id.parse::<i64>().ok(), tile.name.clone()))
@@ -1543,6 +1545,7 @@ impl HomeView {
                                 .max_w(px(200.0))
                                 .truncate()
                                 .text_size(px(14.0))
+                                .line_height(px(20.0))
                                 .font(crate::theme::inter(FontWeight::SEMIBOLD))
                                 .text_color(tw::white())
                                 .child(crate::name_style::name(tile.user_id.parse::<i64>().ok(), tile.name.clone())),

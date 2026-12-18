@@ -40,6 +40,9 @@ for (const file of walk(native)) {
 for (const file of fs.readdirSync(path.join(web, 'i18n/locales'))) {
   mirror(path.join(web, 'i18n/locales', file), path.join(output, 'shared/i18n/locales', file))
 }
+for (const file of fs.readdirSync(path.join(web, 'data/stickers'))) {
+  mirror(path.join(web, 'data/stickers', file), path.join(output, 'shared/data/stickers', file))
+}
 for (const file of ['terms-of-service.json', 'privacy-policy.json']) {
   mirror(path.join(web, 'data/legal', file), path.join(output, 'shared/data/legal', file))
 }

@@ -391,6 +391,7 @@ impl HomeView {
         let is_all = role.is_all() || role.position == 0;
         let admin = role.permissions & perms::ADMINISTRATOR != 0;
         let role_for_edit = role.clone();
+        let role_icon = role.icon.as_ref().filter(|_| !is_all).map(|icon| self.role_icon_picture(icon, 16.0, cx));
         let role_id = role.id.clone();
         let original = originals.iter().position(|id| *id == role.id);
         let changed = reordering && original.is_some_and(|old| old != index);
@@ -540,6 +541,7 @@ impl HomeView {
                         .flex()
                         .items_center()
                         .gap(px(8.0))
+                        .children(role_icon)
                         .child(
                             div()
                                 .truncate()

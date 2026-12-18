@@ -404,7 +404,7 @@ impl HomeView {
                 crate::i18n::tr("partnership.settings.status.approved"),
             ),
             _ => (
-                "icons/solar-close-circle-bold-duotone.svg",
+                "icons/lucide-circle-x.svg",
                 Theme::status_error(),
                 Theme::status_error_subtle(),
                 crate::i18n::tr("partnership.settings.status.rejected"),

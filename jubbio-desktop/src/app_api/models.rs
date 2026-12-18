@@ -191,6 +191,7 @@ pub struct CurrentUser {
     /// `email_verified` / `google_linked` / `created_at` of `GET /auth/me` (profile settings).
     pub email_verified: Option<bool>,
     pub google_linked: bool,
+    pub apple_linked: bool,
     pub has_password: Option<bool>,
     pub created_at: Option<String>,
 }
@@ -358,6 +359,10 @@ pub struct Attachment {
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(default)]
 pub struct Message {
+    #[serde(deserialize_with = "de_null_vec")]
+    pub author_role_ids: Vec<String>,
+    #[serde(deserialize_with = "de_null_vec")]
+    pub sticker_items: Vec<super::stickers::Sticker>,
     #[serde(deserialize_with = "null_default")]
     pub deferred: bool,
     #[serde(deserialize_with = "de_opt_id")]

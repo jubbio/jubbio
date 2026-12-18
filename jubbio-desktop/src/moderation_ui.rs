@@ -640,7 +640,7 @@ impl HomeView {
                             .font(crate::theme::inter(FontWeight::MEDIUM))
                             .text_color(Theme::accent_primary())
                             .child(icon(
-                                if open { "icons/solar-alt-arrow-up-bold.svg" } else { "icons/solar-alt-arrow-down-bold.svg" },
+                                if open { "icons/lucide-chevron-up.svg" } else { "icons/lucide-chevron-down.svg" },
                                 14.0,
                                 Theme::accent_primary(),
                             ))

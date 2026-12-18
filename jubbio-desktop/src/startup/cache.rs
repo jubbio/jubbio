@@ -43,6 +43,8 @@ impl Write for Bounded<'_> {
 pub(super) struct Snapshot {
     pub me: CurrentUser,
     pub guilds: Vec<GuildSummary>,
+    #[serde(skip)]
+    pub expanded: std::collections::HashSet<String>,
     pub dms: Vec<DMChannel>,
     pub friends: Vec<Friend>,
     pub stores: GatewayStores,
@@ -60,6 +62,7 @@ impl Snapshot {
         Some(Self {
             me: data.me.clone(),
             guilds: data.guilds.clone(),
+            expanded: Default::default(),
             dms: data.dms.clone(),
             friends: data.friends.clone(),
             stores: view.stores.clone(),
@@ -194,8 +197,12 @@ impl Snapshot {
         let key = store::startup_key(base, account.user_id, false)?;
         let mut bytes = Vec::with_capacity(len as usize);
         file.take(LIMIT + 1).read_to_end(&mut bytes).ok()?;
-        let snapshot = Self::decode(&mut bytes, &key, &scope(base, account))?;
-        (snapshot.me.id == account.user_id).then_some(snapshot)
+        let mut snapshot = Self::decode(&mut bytes, &key, &scope(base, account))?;
+        if snapshot.me.id != account.user_id {
+            return None;
+        }
+        snapshot.expanded = crate::rail::load_expanded(account.user_id);
+        Some(snapshot)
     }
 
     pub fn save(self, epoch: u64) -> Option<()> {

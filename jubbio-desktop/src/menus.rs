@@ -16,7 +16,9 @@ pub enum Owner {
     /// Server rail: guild id and its index in `HomeData::guilds`.
     Rail(String, usize),
     GuildInvite,
-    Message(Message),
+    Message(Message, Option<crate::app_api::stickers::Sticker>),
+    Sticker(crate::app_api::stickers::Sticker),
+    StickerPack(String),
     /// A friend (user id) of the friends page.
     Friend(i64),
     /// The DM profile panel's 3-dot "more" menu (participant user id).
@@ -30,7 +32,7 @@ pub enum Owner {
     /// A channel row's right-click menu: (channel id, name, channel_type).
     Channel(String, String, String),
     ChannelNotifications(String, String),
-    SidebarMember(crate::members_sidebar::MemberSurface, i64),
+    SidebarMember(crate::members_sidebar::MemberSurface, i64, Option<String>),
     SettingsMember(String, i64),
     /// A category header's right-click menu: (category id, name).
     Category(String, String),
@@ -109,6 +111,9 @@ impl HomeView {
     ) {
         let restore = self.open_menu.as_ref().and_then(|open| open.menu.read(cx).restore_target()).or_else(|| window.focused(cx));
         let menu = Menu::open_with(at, entries, quick, window, cx);
+        if matches!(&owner, Owner::Sticker(_) | Owner::Message(_, Some(_))) {
+            menu.update(cx, |menu,_| menu.set_width(274.0_f32.min(f32::from(window.viewport_size().width)-24.0)));
+        }
         if matches!(&owner, Owner::Composer) {
             let trigger = crate::ui::anchor::bounds("composer-attach");
             menu.update(cx, |menu,_| {
@@ -150,16 +155,20 @@ impl HomeView {
         }
         if matches!(&owner, Owner::VoiceTile(..)) { menu.update(cx, |menu, _| menu.set_width(264.0)); }
         if matches!(&owner, Owner::VoiceQuick | Owner::VoiceView | Owner::VoiceSharePreview | Owner::VoiceCamera | Owner::VoiceStream | Owner::VoiceLeave) { menu.update(cx, |menu, _| menu.set_width(256.0)); }
-        if matches!(&owner, Owner::Message(_)) { menu.update(cx, |menu, _| { menu.set_width(208.0); menu.set_restore_target(restore); }); }
-        cx.subscribe(&menu, |this, menu, event: &MenuEvent, cx| match event {
+        if matches!(&owner, Owner::Message(..) | Owner::Sticker(_)) {
+            let width = if matches!(&owner, Owner::Message(_, None)) { 208.0 } else { 244.0 };
+            menu.update(cx, |menu, _| { menu.set_width(width); menu.set_restore_target(restore.clone()); });
+        }
+        if matches!(&owner, Owner::StickerPack(_)) { menu.update(cx, |menu, _| menu.set_restore_target(restore)); }
+        cx.subscribe_in(&menu, window, |this, menu, event: &MenuEvent, window, cx| match event {
             MenuEvent::Picked(action) => {
                 if this.open_menu.as_ref().is_some_and(|open| open.menu.entity_id() == menu.entity_id()) {
-                    this.menu_picked(action.to_string(), menu, cx);
+                    this.menu_picked(action.to_string(), menu.clone(), window, cx);
                 }
             }
             MenuEvent::Changed(action, value) => {
                 if this.open_menu.as_ref().is_some_and(|open| open.menu.entity_id() == menu.entity_id()) {
-                    this.menu_slider_changed(action.to_string(), *value, menu, cx);
+                    this.menu_slider_changed(action.to_string(), *value, menu.clone(), cx);
                 }
             }
             MenuEvent::Closed => {
@@ -174,7 +183,7 @@ impl HomeView {
         cx.notify();
     }
 
-    fn menu_picked(&mut self, action: String, menu: Entity<Menu>, cx: &mut Context<Self>) {
+    fn menu_picked(&mut self, action: String, menu: Entity<Menu>, window: &mut Window, cx: &mut Context<Self>) {
         let Some(owner) = self.open_menu.as_ref().map(|open| open.owner.clone()) else { return };
         match owner {
             Owner::DmCard(channel) => self.dm_card_picked(channel, &action, cx),
@@ -182,7 +191,14 @@ impl HomeView {
             Owner::Folder(id) => self.folder_menu_picked(id, &action, cx),
             Owner::Restriction => self.moderation_action_picked(&action, cx),
             Owner::GuildInvite => self.guild_invite_option(&action, cx),
-            Owner::Message(message) => self.message_picked(message, &action, &menu, cx),
+            Owner::Sticker(item) | Owner::Message(_, Some(item)) if action == "copy-sticker" => self.copy_sticker(item, cx),
+            Owner::Sticker(item) | Owner::Message(_, Some(item)) if action == "favorite-sticker" => self.favorite_sticker(item, cx),
+            Owner::Sticker(_) => {}
+            Owner::StickerPack(id) => {
+                // The menu releases focus before the rename field requests it.
+                cx.defer_in(window, move |this, window, cx| this.pack_menu_picked(&id, &action, window, cx));
+            }
+            Owner::Message(message, _) => self.message_picked(message, &action, &menu, cx),
             Owner::Friend(id) => self.friend_picked(id, &action, &menu, cx),
             Owner::DmProfile(id) => self.dm_profile_picked(id, &action, cx),
             Owner::ProfileModal(id) => self.profile_modal_picked(id, &action, cx),
@@ -190,7 +206,7 @@ impl HomeView {
             Owner::ForumFilter => self.forum_filter_picked(&action, cx),
             Owner::Channel(id, name, kind) => self.channel_menu_picked(id, name, kind, &action, cx),
             Owner::ChannelNotifications(guild, channel) => self.channel_notification_picked(guild, channel, &action, cx),
-            Owner::SidebarMember(surface, user) => self.sidebar_member_picked(surface, user, &action, cx),
+            Owner::SidebarMember(surface, user, guild) => self.sidebar_member_picked(surface, user, guild, &action, cx),
             Owner::SettingsMember(guild, user) => self.ss_member_menu_picked(&guild, user, &action, cx),
             Owner::Category(id, name) => self.category_menu_picked(id, name, &action, cx),
             Owner::ChannelSidebar => self.channel_sidebar_menu_picked(&action, cx),

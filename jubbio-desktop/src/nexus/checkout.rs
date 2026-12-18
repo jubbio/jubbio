@@ -305,7 +305,7 @@ impl HomeView {
                                 .justify_center()
                                 .rounded(px(8.0))
                                 .bg(alpha(Theme::accent_primary(), 0.2))
-                                .child(icon("icons/solar-calendar-add-bold-duotone.svg", 20.0, Theme::accent_primary())),
+                                .child(icon("icons/lucide-calendar-plus.svg", 20.0, Theme::accent_primary())),
                         )
                         .child(
                             div()

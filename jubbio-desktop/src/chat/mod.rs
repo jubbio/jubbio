@@ -22,6 +22,7 @@ mod slash;
 mod invite;
 mod role_members;
 pub(crate) mod emoji_picker;
+pub(crate) mod stickers;
 pub(crate) mod voice_message;
 pub(crate) mod gif_favorites;
 

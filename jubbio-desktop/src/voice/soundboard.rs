@@ -46,7 +46,7 @@ pub fn play(url: &str, gain: f32) {
             .and_then(|bytes| decode(&bytes));
         if let Some((samples, rate, channels)) = result {
             if generation == STOP_GENERATION.load(Ordering::Acquire) {
-                let _ = output(samples, rate, channels, gain.clamp(0.0, 1.0), generation);
+                let _ = output(&samples, rate, channels, gain.clamp(0.0, 1.0), || generation != STOP_GENERATION.load(Ordering::Acquire));
             }
         }
         VOICES.fetch_sub(1, Ordering::AcqRel);
@@ -58,6 +58,10 @@ pub fn play(url: &str, gain: f32) {
 
 /// Decodes the first audio track into interleaved `f32` samples: (samples, rate, channels).
 fn decode(bytes: &[u8]) -> Option<(Vec<f32>, u32, usize)> {
+    decode_limited(bytes, None)
+}
+
+fn decode_limited(bytes: &[u8], max_seconds: Option<usize>) -> Option<(Vec<f32>, u32, usize)> {
     let source = MediaSourceStream::new(
         Box::new(std::io::Cursor::new(bytes.to_vec())),
         MediaSourceStreamOptions::default(),
@@ -90,6 +94,9 @@ fn decode(bytes: &[u8]) -> Option<(Vec<f32>, u32, usize)> {
                 channels = spec.channels.count().max(1);
                 let mut buffer = SampleBuffer::<f32>::new(decoded.capacity() as u64, spec);
                 buffer.copy_interleaved_ref(decoded);
+                if max_seconds.is_some_and(|s| samples.len() + buffer.samples().len() > s * channels * rate as usize) {
+                    return None;
+                }
                 samples.extend_from_slice(buffer.samples());
             }
             Err(SymphoniaError::DecodeError(_)) => continue,
@@ -106,13 +113,13 @@ pub(super) fn duration_ms(bytes: &[u8]) -> Option<i64> {
 }
 
 /// Plays the buffer on the default output device and blocks until it has been consumed.
-fn output(samples: Vec<f32>, rate: u32, channels: usize, gain: f32, generation: usize) -> Result<(), String> {
+fn output(samples: &[f32], rate: u32, channels: usize, gain: f32, stopped: impl Fn() -> bool) -> Result<(), String> {
     let host = cpal::default_host();
     let device = host.default_output_device().ok_or("no output device")?;
     let supported = device.default_output_config().map_err(|error| error.to_string())?;
     let out_rate = supported.sample_rate().0;
     let out_channels = supported.channels() as usize;
-    let mixed = remix(&samples, channels, rate, out_channels, out_rate, gain);
+    let mixed = remix(samples, channels, rate, out_channels, out_rate, gain);
     let total = mixed.len() / out_channels.max(1);
     let buffer = Arc::new(mixed);
     let position = Arc::new(Mutex::new(0usize));
@@ -126,7 +133,7 @@ fn output(samples: Vec<f32>, rate: u32, channels: usize, gain: f32, generation: 
     stream.play().map_err(|error| error.to_string())?;
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs_f64(total as f64 / f64::from(out_rate) + 5.0);
     while *position.lock().map_err(|error| error.to_string())? < total {
-        if std::time::Instant::now() > deadline || generation != STOP_GENERATION.load(Ordering::Acquire) {
+        if std::time::Instant::now() > deadline || stopped() {
             break;
         }
         std::thread::sleep(std::time::Duration::from_millis(80));
@@ -225,3 +232,6 @@ mod tests {
         assert!(remix(&[], 2, 48_000, 2, 48_000, 1.0).is_empty());
     }
 }
+
+mod sticker_audio;
+pub(crate) use sticker_audio::play_sticker;

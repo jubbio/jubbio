@@ -1,0 +1,17 @@
+[
+  {"id": "1", "name": "Hello", "emoji": "👋", "description": "Jubik waving hello with a wink"},
+  {"id": "2", "name": "Love", "emoji": "😍", "description": "Heart eyes as Fasül hugs a giant heart"},
+  {"id": "3", "name": "LOL", "emoji": "😂", "description": "Topalak laughing with tears and slapping the table"},
+  {"id": "4", "name": "Cool", "emoji": "😎", "description": "Jubik wearing sunglasses and sipping Turkish tea"},
+  {"id": "5", "name": "Wow", "emoji": "😮", "description": "A message catches Fasül by surprise"},
+  {"id": "6", "name": "Sleepy", "emoji": "😴", "description": "Topalak fast asleep on the keyboard"},
+  {"id": "7", "name": "Sad", "emoji": "😭", "description": "Fasül crying a pond for a rubber duck"},
+  {"id": "8", "name": "Yay", "emoji": "🥳", "description": "Jubik celebrating with confetti and a party horn"},
+  {"id": "9", "name": "Groove", "emoji": "🎧", "description": "DJ Topalak scratching a record and nodding to the music", "animated": true},
+  {"id": "10", "name": "Sprint", "emoji": "💨", "description": "Jubik running late at full speed", "animated": true},
+  {"id": "11", "name": "Panic", "emoji": "🚨", "description": "Fasül smashing the emergency button", "animated": true},
+  {"id": "12", "name": "Popcorn", "emoji": "🍿", "description": "Topalak watching the drama and eating popcorn", "animated": true},
+  {"id": "13", "name": "Peek", "emoji": "👀", "description": "Jubik peeking over a wall", "animated": true},
+  {"id": "14", "name": "Salute", "emoji": "🫡", "description": "Captain Fasül reporting for duty", "animated": true},
+  {"id": "15", "name": "Typing", "emoji": "💻", "description": "Topalak typing furiously on a laptop", "animated": true}
+]

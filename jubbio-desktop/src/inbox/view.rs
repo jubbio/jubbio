@@ -6,7 +6,7 @@ use crate::{
 use gpui::{div, px, AnyElement, FontWeight, SharedString, Window};
 impl HomeView {
     pub(crate) fn inbox_badge(&self) -> Option<AnyElement> {
-        let count = self.inbox.rows.iter().filter(|row| !row.read).count();
+        let count = self.display_inbox().iter().filter(|row| !row.read).count();
         if count == 0 {
             return None;
         }

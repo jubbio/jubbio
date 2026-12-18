@@ -319,7 +319,7 @@ impl HomeView {
                 let (ink, fill, path, key) = if approve {
                     (tw::green_400(), tw::green_500(), "icons/solar-check-circle-bold.svg", "serverSettings.onboarding.approve")
                 } else {
-                    (tw::red_400(), tw::red_500(), "icons/solar-close-circle-bold.svg", "serverSettings.onboarding.reject")
+                    (tw::red_400(), tw::red_500(), "icons/lucide-circle-x.svg", "serverSettings.onboarding.reject")
                 };
                 let base = div()
                     .id(SharedString::from(format!("application-{id}-{approve}")))

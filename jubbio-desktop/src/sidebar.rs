@@ -120,8 +120,10 @@ impl HomeView {
     /// (`HomeSidebar.tsx`: "Scrollable Content"), so they scroll away with the list rather than
     /// staying pinned. This is item 0 of the sidebar's virtualized `list`.
     pub fn sidebar_nav(&mut self, cx: &mut Context<Self>) -> AnyElement {
-        self.ensure_sidebar_data(cx);
-        let pending = self.stores.incoming_requests.len();
+        if !self.startup_shell() {
+            self.ensure_sidebar_data(cx);
+        }
+        let pending = self.display_stores().incoming_requests.len();
         let nav_width = self.panel_width(self.viewport_w, self.nav_vertical(), false) - if self.nav_vertical() { 72.0 } else { 0.0 } - 24.0;
         let tasks_indicator = self.sidebar_new_tasks() && nav_width > 135.0;
         let route = self.active_route();
@@ -261,7 +263,7 @@ impl HomeView {
             .child(div().h(px(8.0)))
             .child(div().h(px(1.0)).mx(px(4.0)).bg(Theme::border_subtle()))
             .child(section.mt(px(8.0)))
-            .when(self.data().is_some_and(|data| !data.dms.iter().any(|dm| dm.is_group || dm.participant.is_some())), |sidebar| {
+            .when(self.display_me().is_some() && !self.display_dms().iter().any(|dm| dm.is_group || dm.participant.is_some()), |sidebar| {
                 sidebar.child(div().py(px(48.0)).px(px(4.0)).w_full().flex().flex_col().items_center().gap(px(4.0))
                     .child(div().size(px(56.0)).mb(px(12.0)).rounded(px(16.0)).bg(Theme::surface_inset()).flex().items_center().justify_center()
                         .child(icon("icons/solar-chat-round-bold-duotone.svg", 28.0, Theme::text_muted())))

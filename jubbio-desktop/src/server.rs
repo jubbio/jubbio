@@ -677,6 +677,7 @@ pub enum Line {
 
 #[derive(Clone)]
 pub struct Member {
+    pub role_ids: Vec<String>,
     pub user_id: i64,
     pub is_bot: bool,
     pub username: String,
@@ -711,6 +712,8 @@ pub(crate) fn member_of(row: &Value, status: &str, color: u32) -> Member {
         .or_else(|| crate::profile_store::custom_status_patch(&row["user_metadata"], None))
         .unwrap_or_default();
     Member {
+        role_ids: crate::wire::rows(&row["roles"]).iter()
+            .filter_map(|role| crate::wire::id(role.get("id").or_else(|| role.get("role_id")).unwrap_or(role))).collect(),
         user_id: id_of("user_id").or_else(|| id_of("id")).unwrap_or(0),
         is_bot: row["is_bot"].as_bool().unwrap_or(false),
         username: pick(&["username"]).unwrap_or_default(),
@@ -1283,6 +1286,7 @@ impl HomeView {
                             .min_w_0()
                             .truncate()
                             .text_size(px(13.0))
+                            .line_height(px(18.0))
                             .font_weight(FontWeight::MEDIUM)
                             .text_color(if person.speaking { Theme::text_primary() } else { Theme::text_secondary() })
                             .child(crate::name_style::name(person.user_id.parse::<i64>().ok(), label.clone())),

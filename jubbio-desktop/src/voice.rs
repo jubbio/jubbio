@@ -25,7 +25,7 @@ mod preview;
 pub(crate) mod panel;
 pub(crate) mod sfx;
 mod sounds;
-mod soundboard;
+pub(crate) mod soundboard;
 mod soundboard_manage;
 pub(crate) mod ui;
 pub(crate) mod watch_together;
@@ -1945,7 +1945,7 @@ impl HomeView {
             if !targets.is_empty() {
                 entries.push(
                     MenuEntry::item("voice-move", crate::i18n::tr("server.moveToChannel"))
-                        .icon("icons/solar-arrow-right-linear.svg")
+                        .icon("icons/lucide-arrow-right.svg")
                         .submenu(
                             targets
                                 .into_iter()

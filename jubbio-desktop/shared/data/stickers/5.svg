@@ -1,0 +1,49 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 320" width="320" height="320">
+<g transform="translate(8 17) scale(.95) rotate(4 160 160)">
+<g stroke="#282343" stroke-width="7" stroke-linecap="round" stroke-linejoin="round">
+<path d="M83 252L73 125C68 53 113 29 164 33C229 38 225 109 233 175L250 260Q244 287 179 291Q97 290 83 252Z" fill="#fff" stroke-width="23" stroke="#fff"/>
+<path d="M31 192L73 176Q87 171 92 185L119 252Q124 266 110 271L68 287Q54 292 49 278L22 211Q17 197 31 192Z" fill="#fff" stroke-width="23" stroke="#fff"/>
+<path d="M237 81L261 34L282 48L253 87L292 77L293 102L240 104Z" fill="#fff" stroke-width="23" stroke="#fff"/>
+<path d="M208 236Q252 259 255 212C255 183 238 181 246 168Q253 159 264 180Q269 151 281 159Q287 164 282 185Q300 176 300 191Q300 201 283 215Q284 278 244 278Q202 282 190 253" fill="#fff" stroke-width="23" stroke="#fff"/>
+<path d="M34 139L23 126M49 114L42 98" fill="none" stroke-width="23" stroke="#fff"/>
+<path d="M61 98Q84 75 110 95L136 160L78 171Q38 139 61 98Z" fill="#fff" stroke-width="23" stroke="#fff"/>
+<g transform="translate(133 40) rotate(-13) scale(0.77)">
+<path d="M-64 21Q-101 -1 -78 -24Q-36 -48 19 -43Q80 -44 86 -24Q96 -2 64 19L61 30Q0 39 -62 27Z" fill="#fff" stroke-width="23" stroke="#fff"/>
+</g>
+<path d="M83 252L73 125C68 53 113 29 164 33C229 38 225 109 233 175L250 260Q244 287 179 291Q97 290 83 252Z" fill="#ff5749"/>
+<path d="M197 53Q214 70 215 130L221 209Q218 264 158 287Q246 286 246 256L229 174Q224 78 197 53Z" fill="#d83545" stroke="none"/>
+<path d="M95 91Q100 76 119 71" fill="none" stroke="#fff"/>
+<path d="M237 81L261 34L282 48L253 87L292 77L293 102L240 104Z" fill="#ffdf57" stroke-width="6"/>
+<path d="M87 79Q105 67 120 76M161 54Q181 50 196 67" fill="none"/>
+<ellipse cx="185" cy="125" rx="50" ry="49" fill="#fff" stroke="none"/>
+<ellipse cx="185" cy="125" rx="50" ry="49" fill="none"/>
+<ellipse cx="103" cy="128" rx="45" ry="41" fill="#fff"/>
+<ellipse cx="98" cy="144" rx="9" ry="9" fill="#282343" stroke="none"/>
+<ellipse cx="164" cy="141" rx="9" ry="9" fill="#282343" stroke="none"/>
+<ellipse cx="146" cy="205" rx="15" ry="22" fill="#282343" stroke="none"/>
+<path d="M137 216Q146 203 155 215Q147 231 137 216Z" fill="#ff809c" stroke="none"/>
+<path d="M86 188L82 197M101 187L97 196M192 184L188 194M207 182L203 192" fill="none" stroke-width="6" stroke="#ffb39d"/>
+<path d="M208 236Q252 259 255 212C255 183 238 181 246 168Q253 159 264 180Q269 151 281 159Q287 164 282 185Q300 176 300 191Q300 201 283 215Q284 278 244 278Q202 282 190 253" fill="#ff5749"/>
+<path d="M264 180L264 191M282 185L279 194" fill="none" stroke-width="5"/>
+<path d="M31 192L73 176Q87 171 92 185L119 252Q124 266 110 271L68 287Q54 292 49 278L22 211Q17 197 31 192Z" fill="#7f68ee"/>
+<path d="M47 262L109 239L116 254Q119 264 109 267L66 283Q56 286 53 276Z" fill="#5448be" stroke="none"/>
+<path d="M34 210A10 10 0 0 1 53 203L59 219A10 10 0 0 1 40 226Z" fill="#282343" stroke-width="3"/>
+<ellipse cx="43.5" cy="206.5" rx="5" ry="5" fill="#56ebf3" stroke="none"/>
+<ellipse cx="49.5" cy="222.5" rx="5" ry="5" fill="#56ebf3" stroke="none"/>
+<ellipse cx="64" cy="199" rx="3.8" ry="3.8" fill="#fff9ea" stroke="none"/>
+<path d="M74 187L79 185" fill="none" stroke-width="4" stroke="#fff"/>
+<path d="M130 276Q95 277 87 244Q83 228 99 226Q91 205 108 207Q120 208 127 230L134 250" fill="#ff5749" stroke-width="6"/>
+<path d="M99 226L104 237" fill="none" stroke-width="5"/>
+<path d="M34 139L23 126M49 114L42 98" fill="none"/>
+<g transform="translate(133 40) rotate(-13) scale(0.77)">
+<path d="M-64 21Q-101 -1 -78 -24Q-36 -48 19 -43Q80 -44 86 -24Q96 -2 64 19L61 30Q0 39 -62 27Z" fill="#fff9ea"/>
+<path d="M-81 -14Q-80 12 -48 8L-45 19H-61Q-88 5 -81 -14Z" fill="#dedbf5" stroke="none"/>
+<path d="M-62 17Q-15 27 63 17Q49 43 2 42Q-43 40 -62 17Z" fill="#282343"/>
+<path d="M-63 7Q0 15 64 6L62 22Q-2 33 -61 21Z" fill="#ffdf57" stroke-width="6"/>
+<ellipse cx="0" cy="5" rx="24" ry="24" fill="#282343" stroke="none"/>
+<ellipse cx="0" cy="-5" rx="4" ry="4" fill="#ffdf57" stroke="none"/>
+<path d="M0 0V17M-12 8Q0 26 12 8M-7 2H7" fill="none" stroke-width="4.5" stroke="#ffdf57"/>
+</g>
+</g>
+</g>
+</svg>

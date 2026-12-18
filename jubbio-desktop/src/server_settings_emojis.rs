@@ -11,6 +11,7 @@ use crate::{
 };
 use gpui::{div, prelude::*, px, AnyElement, Context, Entity, SharedString, Window};
 use std::sync::Arc;
+pub(crate) mod expression;
 mod upload;
 mod view;
 

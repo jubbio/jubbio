@@ -55,6 +55,8 @@ pub struct ForwardState {
     pub author_name: String,
     pub author_avatar: Option<String>,
     pub content: String,
+    has_stickers: bool,
+        sticker_sources: Vec<String>,
     /// Search box (lower-cased query mirrored on each edit).
     pub search: Entity<TextInput>,
     pub query: String,
@@ -76,6 +78,8 @@ impl ForwardState {
         author_name: String,
         author_avatar: Option<String>,
         content: String,
+        has_stickers: bool,
+        sticker_sources: Vec<String>,
         cx: &mut Context<HomeView>,
     ) -> Self {
         let search = cx.new(|cx| {
@@ -96,6 +100,8 @@ impl ForwardState {
             author_name,
             author_avatar,
             content,
+            has_stickers,
+            sticker_sources,
             search,
             query: String::new(),
             guild: None,
@@ -131,6 +137,8 @@ impl HomeView {
             author_name,
             author_avatar,
             message.content.clone(),
+            !message.sticker_items.is_empty(),
+            message.sticker_items.iter().filter_map(|s| s.source_guild().map(str::to_owned)).collect(),
             cx,
         ));
         cx.notify();
@@ -725,6 +733,9 @@ impl HomeView {
     fn forward_channel_body(&mut self, guild_id: &str, query: &str, cx: &mut Context<Self>) -> AnyElement {
         let source_channel = self.forward.as_ref().map(|s| s.source_channel_id.clone()).unwrap_or_default();
         let source_guild = self.forward.as_ref().map(|s| s.source_guild_id.clone()).unwrap_or_default();
+        let needs_sticker_permission = self.forward.as_ref().is_some_and(|s| s.has_stickers)
+            && !self.guild_permission(guild_id, crate::permissions::ADMINISTRATOR);
+        let needs_external = needs_sticker_permission && self.forward.as_ref().is_some_and(|s| s.sticker_sources.iter().any(|source|source != guild_id));
         let categories = self.known_channels(guild_id).unwrap_or_default();
 
         // Build (category_name, Vec<(channel_id, name)>) preserving category order, keeping only
@@ -738,6 +749,12 @@ impl HomeView {
                     continue;
                 }
                 if channel.channel_type == "voice" || channel.channel_type == "stage" {
+                    continue;
+                }
+                if needs_external && !crate::chat::message_policy::channel_has_permission(channel.effective_permissions, crate::permissions::USE_EXTERNAL_STICKERS) { continue; }
+                if needs_sticker_permission && !crate::chat::message_policy::channel_has_permission(
+                    channel.effective_permissions, crate::permissions::SEND_STICKERS,
+                ) {
                     continue;
                 }
                 if !query.is_empty() && !channel.name.to_lowercase().contains(query) {

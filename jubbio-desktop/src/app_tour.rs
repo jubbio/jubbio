@@ -33,7 +33,7 @@ impl Target {
                 "icons/solar-users-group-rounded-bold-duotone.svg",
                 tw::blue_400(),
             ),
-            Self::AddFriend => ("addFriend", "icons/solar-user-plus-bold-duotone.svg", tw::emerald_400()),
+            Self::AddFriend => ("addFriend", "icons/lucide-user-plus.svg", tw::emerald_400()),
             Self::FriendsList => (
                 "friendsArea",
                 "icons/solar-users-group-rounded-bold-duotone.svg",
@@ -215,7 +215,7 @@ impl HomeView {
                     window.focus(&self.focus_handle);
                 }
                 self.app_tour.active = None;
-                self.invalidate_tour_panes(cx);
+                self.invalidate_home_panes(cx);
             } else {
                 self.reveal_rail_target(window, cx);
             }
@@ -286,7 +286,7 @@ impl HomeView {
             // jump: the tour card already glides to the target, an eased scroll would only delay it.
             // The rail is a cached pane: it must render again to show the new offset.
             rail.set_offset(target);
-            self.invalidate_tour_panes(cx);
+            self.invalidate_home_panes(cx);
             cx.notify();
         }
     }
@@ -353,7 +353,7 @@ impl HomeView {
     }
 
     fn tour_changed(&self, cx: &mut Context<Self>) {
-        self.invalidate_tour_panes(cx);
+        self.invalidate_home_panes(cx);
         cx.notify();
     }
 

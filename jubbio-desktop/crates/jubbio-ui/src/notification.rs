@@ -73,7 +73,7 @@ impl RenderOnce for NotificationItem {
     fn render(self, _window: &mut Window, _cx: &mut App) -> impl IntoElement {
         let (icon_path, icon_bg, icon_color, border, bar) = match self.kind {
             NotificationKind::FriendRequest => (
-                "icons/solar-user-plus-bold-duotone.svg",
+                "icons/lucide-user-plus.svg",
                 Theme::accent_subtle(),
                 Theme::accent_primary_text(),
                 Theme::accent_border(),

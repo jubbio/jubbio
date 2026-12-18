@@ -31,6 +31,7 @@ impl ChatScope<'_> {
 /// Body of a text send. `content` must already use `:shortcodes:`.
 #[derive(Debug, Clone, Default)]
 pub struct OutgoingMessage {
+    pub sticker_ids: Vec<String>,
     pub content: String,
     pub reply_to_id: Option<String>,
     pub nonce: Option<String>,
@@ -65,6 +66,7 @@ impl AppApi {
         if let Some(nonce) = &message.nonce {
             body["nonce"] = json!(nonce);
         }
+        if !message.sticker_ids.is_empty() { body["sticker_ids"] = json!(message.sticker_ids); }
         if let Some(gif) = &message.gif {
             body["gif"] = gif.clone();
         }

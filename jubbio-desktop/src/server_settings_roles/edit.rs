@@ -55,7 +55,7 @@ impl HomeView {
         (text_input(crate::i18n::tr("roles.searchPermission"), cx), gpui::ScrollHandle::new())
     }
 
-    fn ss_role_form_mut(&mut self) -> Option<&mut RoleForm> {
+    pub(super) fn ss_role_form_mut(&mut self) -> Option<&mut RoleForm> {
         self.server_settings.as_mut().and_then(|s| s.roles.as_mut()).and_then(|r| r.form.as_mut())
     }
 
@@ -403,10 +403,11 @@ impl HomeView {
                         .child(tr("roles.allRoleNameInfo")),
                 )
             });
+        let icon_section = (!is_all).then(|| self.ss_role_icon_section(cx));
         let name_card = self.ss_role_card(
             tr("roles.roleName"),
             tr("roles.roleNameDescription"),
-            div().p(px(16.0)).child(name_box).child(counter).into_any_element(),
+            div().child(div().p(px(16.0)).child(name_box).child(counter)).children(icon_section).into_any_element(),
             None,
         );
 
@@ -846,7 +847,7 @@ impl HomeView {
         let granted: Vec<&'static perms::Perm> = if is_admin {
             vec![admin]
         } else {
-            perms::PERMS.iter().filter(|p| mask & p.bit != 0).collect()
+            perms::CATEGORIES.iter().flat_map(|group| group.perms).filter_map(|key| perms::find(key)).filter(|p| mask & p.bit != 0).collect()
         };
         let granted_box = (!granted.is_empty() && !searching).then(|| {
             let mut badges = div().flex().flex_wrap().gap(px(8.0));
@@ -870,9 +871,7 @@ impl HomeView {
                         .on_click(cx.listener(move |this, _, _, cx| this.ss_role_set_permission(bit, false, cx)))
                         .child(SharedString::from(perms::label(p)))
                         .child(
-                            div()
-                                .text_color(alpha(if Theme::is_dark() { tw::emerald_400() } else { tw::emerald_600() }, 0.6))
-                                .child("×"),
+                            icon("icons/lucide-x.svg", 14.0, alpha(if Theme::is_dark() { tw::emerald_400() } else { tw::emerald_600() }, 0.6)),
                         ),
                 );
             }

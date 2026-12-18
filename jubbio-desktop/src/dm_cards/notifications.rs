@@ -15,10 +15,11 @@ use gpui::{div, prelude::*, px, AnyElement, Context, SharedString};
 use serde_json::Value;
 use std::time::Duration;
 
-const BELL: &str = "icons/solar-bell-bold-duotone.svg";
+pub(super) const BELL: &str = "icons/solar-bell-bold-duotone.svg";
 const OFF: &str = "icons/solar-bell-off-bold-duotone.svg";
 const AT: &str = "icons/lucide-at-sign.svg";
-const PHONE: &str = "icons/solar-phone-bold.svg";
+const CALLS_MUTED: &str = "icons/solar-call-cancel-bold.svg";
+const VOLUME_CROSS: &str = "icons/solar-volume-cross-bold-duotone.svg";
 const BUTTON: &str = "dm-header-notifications";
 const DURATIONS: [(i64, &str); 5] = [
     (900, "notifications.duration15min"),
@@ -34,7 +35,7 @@ pub(super) fn indicator(settings: DMNotificationSettings) -> Option<&'static str
     } else if settings.notification_level == 1 {
         Some(AT)
     } else {
-        settings.calls_muted.then_some(PHONE)
+        settings.calls_muted.then_some(CALLS_MUTED)
     }
 }
 
@@ -159,7 +160,7 @@ impl HomeView {
             choices.push(MenuEntry::separator());
             choices.push(
                 MenuEntry::item("dm-notify-calls", tr("dm.muteCalls"))
-                    .icon(PHONE)
+                    .icon(CALLS_MUTED)
                     .checked(settings.calls_muted)
                     .disabled(busy),
             );
@@ -178,22 +179,22 @@ impl HomeView {
                 })
                 .unwrap_or_else(|| tr("notifications.mutedIndefinitely").to_owned());
             MenuEntry::item("dm-notify-unmute", tr("notifications.unmute"))
-                .icon(BELL)
+                .icon(VOLUME_CROSS)
                 .description(description)
                 .disabled(busy)
         } else {
-            let durations = DURATIONS
-                .into_iter()
-                .map(|(seconds, key)| {
-                    MenuEntry::item(format!("dm-notify-mute-{seconds}"), tr(key)).icon(if seconds > 0 {
-                        "icons/lucide-clock-tooltip.svg"
-                    } else {
-                        OFF
-                    })
-                })
-                .collect();
+            let mut durations = Vec::with_capacity(DURATIONS.len() + 1);
+            for (seconds, key) in DURATIONS {
+                let item = MenuEntry::item(format!("dm-notify-mute-{seconds}"), tr(key));
+                if seconds == -1 {
+                    durations.push(MenuEntry::separator());
+                    durations.push(item.icon(VOLUME_CROSS).destructive());
+                } else {
+                    durations.push(item.icon("icons/solar-clock-circle-bold-duotone.svg"));
+                }
+            }
             MenuEntry::item("dm-mute", tr("dm.muteConversation"))
-                .icon(OFF)
+                .icon("icons/solar-volume-bold-duotone.svg")
                 .disabled(busy)
                 .submenu_width(208.0)
                 .submenu(durations)
@@ -266,7 +267,11 @@ impl HomeView {
                 crate::ui::tooltip::Side::Bottom,
             )
             .child(crate::ui::anchor::surface_probe(BUTTON))
-            .child(icon(if off { OFF } else { BELL }, 20., Theme::text_tertiary()))
+            .child(icon(
+                if off { OFF } else { BELL },
+                20.,
+                if off { Theme::text_muted() } else { Theme::text_tertiary() },
+            ))
             .on_click(cx.listener(move |this, event: &gpui::ClickEvent, window, cx| {
                 let Some(dm) = this
                     .data()

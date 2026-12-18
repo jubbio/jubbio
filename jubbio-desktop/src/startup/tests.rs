@@ -116,6 +116,95 @@ fn cold_start_preview_is_not_a_session_or_permission_grant(cx: &mut gpui::TestAp
 }
 
 #[gpui::test]
+fn cold_start_cached_home_matches_ready_and_only_queues_navigation(cx: &mut gpui::TestAppContext) {
+    check_cached_home(cx, true);
+}
+
+#[gpui::test]
+fn cold_start_promo_banner_reserves_its_final_height(cx: &mut gpui::TestAppContext) {
+    check_cached_home(cx, false);
+}
+
+fn check_cached_home(cx: &mut gpui::TestAppContext, subscribed: bool) {
+    use gpui::{px, size, Modifiers};
+    cx.update(jubbio_ui::init);
+    let (view, visual) = cx.add_window_view(|_, cx| {
+        let mut view = HomeView::create(cx, false);
+        let mut cached = local();
+        if subscribed {
+            cached.stores.subscription = Some(json!({"plan_id":"premium", "status":"active"}));
+        }
+        cached.me.settings = json!({"appearance": {"navigationLayout": "vertical"}});
+        cached.dms.push(crate::app_api::DMChannel {
+            id: "41".into(),
+            channel_id: "42".into(),
+            participant: Some(crate::app_api::DMParticipant {
+                user_id: 9,
+                username: "friend".into(),
+                ..Default::default()
+            }),
+            ..Default::default()
+        });
+        cached.friends = serde_json::from_value(json!([
+            {"friend_id": 8, "friend_metadata": {"username": "offline"}},
+            {"friend_id": 9, "friend_metadata": {"username": "friend"}, "presence": {"status": "online"}}
+        ])).unwrap();
+        cached.stores.incoming_requests.insert("7".into(), json!({"id": "7", "username": "new"}));
+        view.restore_event(Event::Cached(Box::new(cached)), cx);
+        view.startup.slow = true;
+        view
+    });
+    let viewport = size(px(1280.), px(800.));
+    let before = Instant::now();
+    visual.simulate_resize(viewport);
+    eprintln!("cached friends GPUI test layout: {:?}", before.elapsed());
+    let page = visual.debug_bounds("friends-page").unwrap();
+    let row = visual.debug_bounds("dm-card-42-preview").unwrap();
+    let inbox = visual.debug_bounds("inbox-button").unwrap();
+    let body = visual.debug_bounds("startup-cache").unwrap();
+    let title = visual.debug_bounds("app-title-bar").unwrap();
+    assert_eq!(title.size.height, px(40.));
+    if subscribed {
+        assert_eq!(body.origin.y, title.bottom());
+    } else {
+        assert!(body.origin.y > title.bottom());
+    }
+    assert_eq!(page.origin.y, body.origin.y + px(1.)); // normal shell's top border
+    assert!(row.origin.y > page.origin.y);
+    assert!(inbox.bottom() <= page.origin.y);
+    visual.simulate_click(inbox.center(), Modifiers::none());
+    visual.simulate_click(row.center(), Modifiers::none());
+    view.update(visual, |view, cx| {
+        assert!(!view.inbox.open && view.dm.is_none() && view.data().is_none());
+        assert_eq!(view.startup.selection.take(), Some(crate::navigation::Route::Dm("42".into())));
+        let lists = view.friends_lists();
+        assert_eq!(lists.selected, "online");
+        assert_eq!(lists.friends, vec![1]);
+        assert_eq!(lists.tabs.iter().map(|t| t.count).collect::<Vec<_>>(), [1, 1, 2]);
+        assert!(view.stores.incoming_requests.is_empty());
+        assert!(!view.has_nexus(), "a cached plan must not unlock features");
+        let mut data = online(45);
+        data.me.settings = view.display_me().unwrap().settings.clone();
+        view.adopt_cached_state(&mut data);
+        view.load = Load::Ready(data);
+        cx.notify();
+    });
+    visual.simulate_resize(size(px(1281.), px(801.)));
+    assert!(view.read_with(visual, |view, _| view.startup_shell()));
+    view.update(visual, |view, cx| {
+        view.realtime.snapshot_ready = true;
+        view.startup_ready(cx);
+        cx.notify();
+    });
+    visual.simulate_resize(viewport);
+    assert_eq!(visual.debug_bounds("app-title-bar"), Some(title));
+    assert_eq!(visual.debug_bounds("friends-page"), Some(page));
+    assert_eq!(visual.debug_bounds("dm-card-42-preview"), Some(row));
+    assert_eq!(visual.debug_bounds("inbox-button"), Some(inbox));
+    assert!(!view.read_with(visual, |view, _| view.startup_shell()));
+}
+
+#[gpui::test]
 fn cold_start_account_boundary_and_authoritative_ready(cx: &mut gpui::TestAppContext) {
     let view = cx.new(|cx| HomeView::create(cx, false));
     view.update(cx, |view, cx| {

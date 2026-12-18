@@ -2,9 +2,7 @@
 //! external URL (`components/app/LinkDialog.tsx` via `components/shared/ConfirmDialog.tsx`,
 //! `jubbio-native/ui/profile_modal.slint` `ProfileLinkDialog`).
 //!
-//! React opens this on EVERY link click (chat message links, profile/bio links); there is no
-//! trusted-domain allow-list — the only special case is a Jubbio invite link, which is routed to
-//! the invite modal instead. Every other external URL sets
+//! Pack and invite links open an in-app preview. Other external links set
 //! `HomeView::pending_external_url` instead of calling `cx.open_url`, and "Open" opens it while
 //! "Cancel" / the backdrop / the X close dismiss it.
 //!
@@ -19,6 +17,10 @@ impl HomeView {
     /// Queue an external URL for confirmation: opens the leave-site warning dialog. Called by link
     /// click handlers in place of `cx.open_url`.
     pub fn confirm_external_url(&mut self, url: String, cx: &mut Context<Self>) {
+        if let Some(key) = crate::chat::stickers::links::pack_link_token(&url) {
+            self.open_shared_pack(key, cx);
+            return;
+        }
         if let Some(code) = extract_invite_code(&url) {
             self.open_invite_modal(code, cx);
             return;

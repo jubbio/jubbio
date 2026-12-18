@@ -163,17 +163,35 @@ pub struct RegenerateBackupCodesResponse {
     pub backup_codes: Vec<String>,
 }
 
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
-#[serde(default)]
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct DeleteAccountResponse {
-    #[serde(deserialize_with = "crate::rest::lenient::string")]
-    pub message: String,
-    #[serde(deserialize_with = "crate::rest::lenient::bool")]
-    pub success: bool,
-    #[serde(rename = "deletionDate", default, deserialize_with = "crate::rest::lenient::string")]
-    pub deletion_date: String,
-    #[serde(rename = "auditTrailKept", default, deserialize_with = "crate::rest::lenient::bool")]
-    pub audit_trail_kept: bool,
+    success: bool,
+    deletion_date: Option<String>,
+    audit_trail_kept: Option<bool>,
+    #[serde(rename = "requires2FA")]
+    requires_2fa: Option<bool>,
+    two_factor_method: Option<String>,
+}
+
+#[derive(Debug, PartialEq)]
+pub enum Deletion {
+    Confirmed,
+    Challenge(String),
+}
+
+impl DeleteAccountResponse {
+    fn outcome(self) -> Result<Deletion, ApiError> {
+        if self.success && self.deletion_date.is_some_and(|date| !date.is_empty()) && self.audit_trail_kept.is_some() {
+            return Ok(Deletion::Confirmed)
+        }
+        if !self.success && self.requires_2fa == Some(true) {
+            if let Some(method) = self.two_factor_method.filter(|s| matches!(s.as_str(), "email" | "app")) {
+                return Ok(Deletion::Challenge(method))
+            }
+        }
+        Err(ApiError::local(crate::i18n::tr("privacy.deleteAccountModal.failed")))
+    }
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -314,18 +332,36 @@ pub fn regenerate_backup_codes(api: &AppApi, password: &str) -> Result<Regenerat
 }
 
 /// `POST /api/v1/auth/privacy/delete-account`
-pub fn delete_account(
-    api: &AppApi,
-    password: &str,
-    two_factor_code: Option<&str>,
-) -> Result<DeleteAccountResponse, ApiError> {
-    let mut args = serde_json::Map::new();
-    args.insert("password".into(), to_json(&password));
-    if let Some(value) = two_factor_code {
-        args.insert("twoFactorCode".into(), to_json(&value));
+pub fn delete_account(api: &AppApi, proof: Value, two_factor_code: Option<&str>) -> Result<Deletion, ApiError> {
+    let mut body = proof;
+    if let Some(code) = two_factor_code {
+        body["twoFactorCode"] = Value::String(code.to_ascii_uppercase());
     }
-    let response = api.execute_args_body("2fa.deleteAccount#1", &Value::Object(args), Target::Gateway, None)?;
-    response.json()
+    api.request_json::<DeleteAccountResponse>(reqwest::Method::POST, "/api/v1/auth/privacy/delete-account", &body)?.outcome()
+}
+
+pub fn start_apple_deletion(api: &AppApi) -> Result<(String,String),ApiError> {
+    let data: Value = api.request_json(reqwest::Method::POST, "/api/v1/auth/privacy/apple/start", &serde_json::json!({}))?;
+    let url = data["url"].as_str().unwrap_or_default();
+    let challenge = data["challenge"].as_str().unwrap_or_default();
+    if !url.starts_with("https://appleid.apple.com/auth/authorize?") || challenge.is_empty() {
+        return Err(ApiError::local(crate::i18n::tr("privacy.deleteAccountModal.failed")));
+    }
+    Ok((url.to_owned(),challenge.to_owned()))
+}
+
+#[cfg(test)]
+mod deletion_tests {
+    use super::*;
+    use serde_json::json;
+    #[test]
+    fn deletion_needs_explicit_confirmation() {
+        let decode = |data| serde_json::from_value::<DeleteAccountResponse>(data).unwrap().outcome();
+        assert_eq!(decode(json!({"success":false,"requires2FA":true,"twoFactorMethod":"email"})).unwrap(),Deletion::Challenge("email".to_owned()));
+        assert!(decode(json!({"success":false,"deletionDate":"date","auditTrailKept":true})).is_err());
+        assert!(decode(json!({"success":true})).is_err());
+        assert_eq!(decode(json!({"success":true,"deletionDate":"date","auditTrailKept":true})).unwrap(),Deletion::Confirmed);
+    }
 }
 
 /// `GET /api/v1/auth/2fa/status`

@@ -247,6 +247,39 @@ fn cache_file(pool: &Pool, url: &str) -> Option<PathBuf> {
     pool.directory.as_ref().map(|directory| directory.join(name))
 }
 
+// Sticker audio uses the same bounded, age-swept disk cache as media. Prefixing
+// the key keeps audio out of image decoders. Called only on explicit playback.
+pub(crate) fn sticker_audio_bytes(url: &str, fetch: impl FnOnce() -> Option<Vec<u8>>) -> Option<Vec<u8>> {
+    let file = cache_file(pool(), &format!("sticker-audio:{url}"));
+    if let Some(path) = &file {
+        if let Ok(bytes) = std::fs::read(path) {
+            if valid_sticker_clip(&bytes) {
+                disk::touch(path);
+                return Some(bytes);
+            }
+            let _ = std::fs::remove_file(path);
+        }
+    }
+    let bytes = fetch()?;
+    if !valid_sticker_clip(&bytes) { return None; }
+    if let Some(path) = file {
+        if let Some(dir) = path.parent() {
+            let part = dir.join(format!("jubbio-image-{}-{:016x}.part", std::process::id(), rand::random::<u64>()));
+            if std::fs::write(&part, &bytes).and_then(|_| std::fs::rename(&part, &path)).is_ok() {
+                disk::stored(dir, bytes.len() as u64);
+            } else {
+                let _ = std::fs::remove_file(part);
+            }
+        }
+    }
+    Some(bytes)
+}
+
+fn valid_sticker_clip(bytes: &[u8]) -> bool {
+    (45..=240044).contains(&bytes.len()) && bytes.starts_with(b"RIFF") && &bytes[8..12] == b"WAVE"
+        && u32::from_le_bytes(bytes[4..8].try_into().unwrap()) as usize == bytes.len() - 8
+}
+
 /// The most a picture (or an SVG) fetched from the network may be.
 const MAX_IMAGE_BYTES: u64 = 64 * 1024 * 1024;
 /// The most an SVG document may be (a vector badge is a few kilobytes).
@@ -375,7 +408,10 @@ pub(crate) fn bench_stats(cx: &App) {
         let posters: usize = store.animation_used.keys().filter_map(|key| {
             store.cache.get(key)?.as_ref()?.as_bytes(0).map(<[u8]>::len)
         }).sum();
-        eprintln!("bench-media still={} posters={} buffered={} streams={} queued={} misses={}",
+        let advanced = store.streams.iter().filter(|(key, player)| {
+            store.cache.get(*key).and_then(Option::as_ref).is_some_and(|poster| !player.holds_poster(poster))
+        }).count();
+        eprintln!("bench-media still={} posters={} buffered={} streams={} queued={} misses={} advanced={advanced}",
             store.still_bytes, posters, buffered, store.streams.len(), store.queued.len(), store.failed_at.len());
     }
 }
@@ -392,6 +428,17 @@ pub(crate) fn seed_test_image(url: &str, dimensions: Option<(u32, u32)>, cx: &mu
             }
         }
     }
+}
+
+/// A fixture with no still fallback, for testing consumers of the original animation.
+#[cfg(test)]
+pub(crate) fn seed_test_animation(url: &str, cx: &mut App) {
+    seed_test_image(url, None, cx);
+    let frames = [20, 80].map(|ms| image::Frame::from_parts(
+        image::RgbaImage::new(32, 32), 0, 0, image::Delay::from_numer_denom_ms(ms, 1),
+    ));
+    let animation = Arc::new(RenderImage::new(Vec::from(frames)));
+    cx.default_global::<Store>().cache.insert(key_of(url, 32, false, true), Some(animation));
 }
 
 impl Store {

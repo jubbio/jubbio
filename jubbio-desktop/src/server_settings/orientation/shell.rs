@@ -252,7 +252,7 @@ impl HomeView {
                             }
                         }))
                     })
-                    .child(icon("icons/solar-alt-arrow-left-linear.svg", 16.0, Blue::SECONDARY))
+                    .child(icon("icons/lucide-chevron-left.svg", 16.0, Blue::SECONDARY))
                     .child(tr("orientation.previous")),
             )
             .child(
@@ -288,7 +288,7 @@ impl HomeView {
                     "ss-orientation-next",
                     tr(if last { "orientation.preview" } else { "orientation.next" }),
                     None,
-                    Some(if last { "icons/solar-eye-bold-duotone.svg" } else { "icons/solar-alt-arrow-right-linear.svg" }),
+                    Some(if last { "icons/solar-eye-bold-duotone.svg" } else { "icons/lucide-chevron-right.svg" }),
                     false,
                 )
                 .on_click(cx.listener(move |this, _, _, cx| {
@@ -754,7 +754,7 @@ impl HomeView {
                         }))
                         .child(icon("icons/solar-danger-circle-bold-duotone.svg", 16.0, tw::amber_500()))
                         .child(div().flex_1().min_w_0().child(tr(key)))
-                        .child(icon("icons/solar-alt-arrow-right-linear.svg", 16.0, Theme::text_muted())),
+                        .child(icon("icons/lucide-chevron-right.svg", 16.0, Theme::text_muted())),
                 );
             }
             panel = panel.child(setup_block(false, false).child(list));

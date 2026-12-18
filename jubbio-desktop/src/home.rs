@@ -357,6 +357,7 @@ pub struct HomeView {
     pub(crate) moderation: Option<crate::moderation_ui::ModerationState>,
     /// "Verify e-mail" request in flight (`banners.rs`).
     pub(crate) email_verification_sending: bool,
+    pub(crate) promo_dismissed: Option<(i64, Option<u64>)>,
     /// "What is new" slides (`changelog_ui.rs`).
     pub(crate) changelog: Option<crate::changelog_ui::ChangelogState>,
     /// The reaction-detail dialog (`chat/reactions_dialog.rs`): `Some` while open.
@@ -619,6 +620,7 @@ impl HomeView {
             timeout_modal_timer: None,
             moderation: None,
             email_verification_sending: false,
+            promo_dismissed: None,
             changelog: None,
             reactions_dialog: None,
             dm_list: ListState::new(0, ListAlignment::Top, px(0.0)),
@@ -696,6 +698,7 @@ impl HomeView {
         self.load = match result {
             Ok(mut data) => {
                 self.adopt_cached_state(&mut data);
+                self.invalidate_home_panes(cx);
                 // Feature gates use the shared subscription store from the first signed-in frame.
                 self.stores.subscription = data.me.subscription.clone().filter(serde_json::Value::is_object);
                 self.drafts = crate::drafts::Drafts::load(crate::store::drafts_path(&crate::api::base_url(), data.me.id));
@@ -703,6 +706,7 @@ impl HomeView {
             }
             Err(RestoreError::NoSession) => {
                 self.startup.reset();
+                self.invalidate_home_panes(cx);
                 self.auth.show_accounts(cx);
                 Load::SignedOut
             }
@@ -873,11 +877,15 @@ impl HomeView {
 
     /// Posts the composer's draft and shows a local row until the server confirms it.
     pub(crate) fn send(&mut self, cx: &mut Context<Self>) {
+        self.send_with_stickers(Vec::new(), cx);
+    }
+
+    pub(crate) fn send_with_stickers(&mut self, stickers: Vec<crate::app_api::stickers::Sticker>, cx: &mut Context<Self>) {
         if self.composer_is_restricted() || self.composer_retry_remaining().is_some()
             || !self.message_channel_permission(crate::chat::message_policy::SEND_MESSAGES) {
             return;
         }
-        if self.send_composer_command(cx) { return; }
+        if stickers.is_empty() && self.send_composer_command(cx) { return; }
         let text = self.composer.read(cx).text().trim().to_owned();
         let content = crate::chat::emoji::to_shortcodes(&text);
         let limit = self.composer_message_limit();
@@ -888,13 +896,14 @@ impl HomeView {
         }
         let Some((guild, channel)) = self.open_scope() else { return };
         if self.message_ui.composer_sending.contains_key(&channel) { return; }
+        if !stickers.is_empty() && (self.editing.is_some() || self.composer_attachments.get(&channel).is_some_and(|files| !files.is_empty())) { return; }
         // Keep the preview visible with upload progress until the request settles.
         let from_preview = self.editing.is_none() && self.preview_open_for(&channel)
             && self.composer_attachments.get(&channel).is_some_and(|files| !files.is_empty());
         let files = if self.editing.is_some() { Vec::new() }
             else if from_preview { self.composer_attachments.get(&channel).cloned().unwrap_or_default() }
             else { self.composer_attachments.remove(&channel).unwrap_or_default() };
-        if text.is_empty() && files.is_empty() { return; }
+        if text.is_empty() && files.is_empty() && stickers.is_empty() { return; }
         if from_preview { self.message_ui.preview_sends.insert(channel.clone()); } else { self.dismiss_attachment_preview(cx); }
         let filenames = files.iter().filter_map(|path| {
             self.message_ui.attachment_names.get(&(channel.clone(), path.clone()))
@@ -923,7 +932,7 @@ impl HomeView {
             ..Default::default()
         });
         let draft = crate::chat::composer::PendingSend {
-            text, content, files, filenames, reply, editing, expiry, mentions,
+            text, content, files, filenames, reply, editing, expiry, mentions, stickers,
             ..crate::chat::composer::PendingSend::new()
         };
         self.send_chat_draft(guild, channel, draft, cx);
@@ -937,7 +946,7 @@ impl HomeView {
             .is_some_and(|rows| rows.iter().any(|failed| failed.id == draft.id));
         let preview = (!retrying && draft.editing.is_none())
             .then(|| Rc::new(draft.preview(&data.me, &channel, guild.as_deref())));
-        let crate::chat::composer::PendingSend { content, files, filenames, editing, expiry, nonce, direct, mentions, gif, .. } = draft.clone();
+        let crate::chat::composer::PendingSend { content, files, filenames, editing, expiry, nonce, direct, mentions, gif, stickers, .. } = draft.clone();
         let gif_share_session = gif.is_some().then(|| session.clone());
         let reply_to_id = draft.reply.as_ref().map(|reply| reply.id.clone());
         let progress = (!files.is_empty()).then(|| std::sync::Arc::new(std::sync::atomic::AtomicU8::new(0)));
@@ -1009,6 +1018,7 @@ impl HomeView {
                 None => api.post_message(
                     scope,
                     &OutgoingMessage {
+                        sticker_ids: stickers.into_iter().map(|item| item.id).collect(),
                         content,
                         reply_to_id,
                         expires_in_seconds: expiry.0,
@@ -1848,7 +1858,7 @@ impl HomeView {
         }
     }
 
-    pub(crate) fn invalidate_tour_panes(&self, cx: &mut Context<Self>) {
+    pub(crate) fn invalidate_home_panes(&self, cx: &mut Context<Self>) {
         if let Some(panes) = &self.panes {
             panes.invalidate_rail(cx);
             panes.invalidate_dm_sidebar(cx);
@@ -1933,9 +1943,8 @@ impl HomeView {
     /// and stop the mouse-down so only their own action fires.
     pub fn user_panel(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
         let (name, avatar) = self
-            .data()
-            .map(|data| {
-                let me = &data.me;
+            .display_me()
+            .map(|me| {
                 (
                     me.display_name
                         .clone()
@@ -1947,7 +1956,8 @@ impl HomeView {
             .unwrap_or_default();
         // `self.status` is the API value (1 online, 2 dnd, 3 idle, 4 invisible); the badge expects
         // 1 online, 2 idle, 3 dnd, 0 no dot.
-        let presence = match self.status {
+        let status = self.display_status();
+        let presence = match status {
             1 => 1,
             2 => 3,
             3 => 2,
@@ -2085,7 +2095,7 @@ impl HomeView {
                                         .line_height(px(20.0))
                                         .font(crate::theme::inter(FontWeight::MEDIUM))
                                         .truncate()
-                                        .child(crate::name_style::name(self.me_id().and_then(|id| id.parse::<i64>().ok()), name)),
+                                        .child(self.display_name(self.display_me().map(|me| me.id), name)),
                                 )
                                 .child(match own_activity {
                                     Some(activity) => crate::activity::activity_line(&activity, None),
@@ -2094,7 +2104,7 @@ impl HomeView {
                                         .line_height(px(16.0))
                                         .text_color(Theme::text_tertiary())
                                         .truncate()
-                                        .child(SharedString::from(crate::user_menu::status_label(self.status)))
+                                        .child(SharedString::from(crate::user_menu::status_label(status)))
                                         .into_any_element(),
                                 }),
                         ),
@@ -2629,6 +2639,7 @@ mod font_tests {
 
 impl Render for HomeView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.stop_inactive_sticker();
         crate::media::begin_frame(cx);
         self.startup.first_frame();
         self.social_window_actions(window, cx);
@@ -2729,12 +2740,14 @@ impl Render for HomeView {
         self.update_app_tour(in_app, window, cx);
         // A settings panel covers the title bar; only the window buttons stay on top of it.
         let bar_under_panel = in_app && self.settings_overlay_open();
+        let preview = !moderation_blocked && self.startup_shell();
+        let banners = if in_app || preview { self.top_banners(cx) } else { Vec::new() };
         let body = self.render_body(window, moderation_blocked, bar_under_panel, cx);
         self.sync_crop_preview_atlas(window);
         let message_overlay = in_app.then(|| self.message_overlay_layer(window, cx)).flatten();
         let controls_over_panel = bar_under_panel.then(|| self.window_controls_overlay(window, cx));
         // the bar stays in the layout (the page behind the panel does not move); the body is pulled up over it
-        let bar = Some(self.title_bar(in_app, window, cx));
+        let bar = Some(self.title_bar(in_app || preview, window, cx));
         if let Some(started) = started {
             eprintln!("render: {:.1} ms", started.elapsed().as_secs_f64() * 1000.0);
         }
@@ -2853,7 +2866,7 @@ impl Render for HomeView {
                     }),
                 )
                 .children(bar)
-                .children(self.top_banners(cx))
+                .children(banners)
                 .child(div().relative().flex_1().min_h_0().w_full().when(bar_under_panel, |d| d.mt(px(-TITLE_BAR_IN_APP))).child(body).child(crate::ui::scrollbar::drag_guard()))
                 .children(tip_layer)
                 .children(controls_over_panel)
@@ -2873,6 +2886,21 @@ impl Render for HomeView {
                         .absolute().size_0()
                 ).with_priority(320))
                 .child(gpui::canvas(|_, _, _| (), |_, _, _, _| crate::video::app_host::finish_frame()).absolute().size_0())
+                .into_any_element()
+        } else if preview {
+            // Reserve exactly the same title-bar space as the interactive home.
+            div()
+                .size_full()
+                .flex()
+                .flex_col()
+                .bg(Theme::surface_base())
+                .font(crate::theme::inter(gpui::FontWeight::NORMAL))
+                .track_focus(&self.focus_handle)
+                .children(bar)
+                .children(banners.into_iter().map(|banner| {
+                    div().relative().w_full().flex_none().child(banner).child(div().absolute().inset_0().occlude())
+                }))
+                .child(div().relative().flex_1().min_h_0().w_full().child(body))
                 .into_any_element()
         } else {
             home_window_root()
@@ -2942,11 +2970,11 @@ impl HomeView {
             .children(oauth_layer)
             .children(update_dialog);
         match &self.load {
-            Load::Loading | Load::Failed(_) => self.startup_view(cx),
+            Load::Loading | Load::Failed(_) => self.startup_view(window, cx),
             Load::SignedOut => self.login_view(window, cx),
             Load::Ready(_) if moderation_blocked => root.into_any_element(),
             Load::Ready(_) if !self.realtime.snapshot_ready || self.realtime.error.is_some() => {
-                self.startup_view(cx)
+                self.startup_view(window, cx)
             }
             Load::Ready(_) => {
                 let menu = self.menu_open.then(|| self.user_menu(window, cx));

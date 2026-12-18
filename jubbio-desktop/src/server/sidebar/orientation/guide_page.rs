@@ -496,7 +496,7 @@ impl HomeView {
                                         ))
                                 })),
                         )
-                        .child(crate::ui::icon("icons/solar-arrow-right-linear.svg", 16.0, cream.muted)),
+                        .child(crate::ui::icon("icons/lucide-arrow-right.svg", 16.0, cream.muted)),
                 );
             }
             card(
@@ -577,7 +577,7 @@ impl HomeView {
                                     div().max_h(px(36.0)).overflow_hidden().text_size(px(12.0)).line_height(px(18.0)).text_color(peach.secondary).child(SharedString::from(m.description.clone()))
                                 })),
                         )
-                        .child(crate::ui::icon("icons/solar-arrow-right-linear.svg", 16.0, peach.muted)),
+                        .child(crate::ui::icon("icons/lucide-arrow-right.svg", 16.0, peach.muted)),
                 );
             }
             card(

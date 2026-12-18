@@ -48,6 +48,10 @@ pub(crate) struct State {
     /// The Nexus state was created for the settings' Subscription tab, not by opening the Nexus page.
     pub(crate) nexus_embedded: bool,
     pub gif_favorites: crate::chat::gif_favorites::Favorites,
+    pub sticker_prefs: super::stickers::Preferences,
+    pub sticker_panel: Option<super::stickers::Panel>,
+    pub sticker_catalog: Option<super::stickers::Catalog>,
+    pub sticker_audio: Option<super::stickers::Playing>,
     pub emoji_picker: Option<crate::chat::emoji_picker::EmojiPickerState>,
     pub moderation: Option<Moderation>,
     serial: u64,
@@ -199,6 +203,7 @@ mod moderation;
 
 impl HomeView {
     pub(crate) fn dismiss_message_overlay(&mut self, cx: &mut Context<Self>) -> bool {
+        if self.dismiss_shared_pack(cx) { return true; }
         if self.fuel_escape(cx) || self.close_quick_switcher(cx) || self.close_shortcuts(cx) || self.close_folder_modal(cx) || self.close_timeout_modal(cx) || self.close_moderation_dialog(cx) || self.close_changelog(cx) {
             return true;
         }
@@ -237,6 +242,7 @@ impl HomeView {
             cx.notify();
             return true;
         }
+        if self.message_ui.emoji_picker.is_some() && self.close_sticker_dialog(false, cx) { return true; }
         if self.message_ui.emoji_picker.take().is_some() {
             cx.notify();
             return true;
@@ -278,6 +284,7 @@ impl HomeView {
             .or_else(|| self.chat_role_members_layer(cx))
             .or_else(|| self.message_component_modal(window, cx))
             .or_else(|| self.message_component_popup(cx))
+            .or_else(|| self.shared_pack_dialog(window, cx))
             .or_else(|| self.emoji_picker_layer(window, cx))
             .or_else(|| self.message_moderation_layer(window, cx))
     }

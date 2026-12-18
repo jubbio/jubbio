@@ -84,6 +84,7 @@ for (const file of files) {
   fs.chmodSync(destination, fs.statSync(source).mode & 0o777)
 }
 fs.cpSync(path.join(monorepo, 'src/i18n/locales'), path.join(output, 'shared/i18n/locales'), { recursive: true })
+fs.cpSync(path.join(monorepo, 'src/data/stickers'), path.join(output, 'shared/data/stickers'), { recursive: true })
 fs.mkdirSync(path.join(output, 'shared/data/legal'), { recursive: true })
 for (const name of ['terms-of-service.json', 'privacy-policy.json']) {
   fs.copyFileSync(path.join(monorepo, 'src/data/legal', name), path.join(output, 'shared/data/legal', name))

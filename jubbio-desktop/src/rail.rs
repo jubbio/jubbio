@@ -136,19 +136,6 @@ fn sorted_list(stores: &crate::gw_stores::GatewayStores, ids: &[String]) -> Vec<
     entries
 }
 
-/// Match the stored rail order, including servers inside folders, before
-/// the interactive rail is allowed to subscribe to live account data.
-pub(crate) fn startup_order<'a>(
-    stores: &crate::gw_stores::GatewayStores,
-    guilds: &'a [crate::app_api::GuildSummary],
-) -> impl Iterator<Item = &'a crate::app_api::GuildSummary> {
-    let ids = guilds.iter().map(|g| g.id.clone()).collect::<Vec<_>>();
-    let by_id: HashMap<_, _> = guilds.iter().map(|g| (g.id.as_str(), g)).collect();
-    sorted_list(stores, &ids).into_iter()
-        .flat_map(|entry| entry.guild.into_iter().chain(entry.children))
-        .filter_map(move |id| by_id.get(id.as_str()).copied())
-}
-
 // ---- rows ----
 
 /// The marks of a server: unread messages, mentions and the voice badge (0 none, 1 voice, 2 video, 3 screen).
@@ -206,10 +193,10 @@ fn voice_badge(users: &[&Value]) -> i32 {
 
 impl HomeView {
     fn marks_of(&self, guild: &str) -> Marks {
-        let read = self.unread.guild(guild);
+        let read = self.display_unread().guild(guild);
         // A muted server hides its unread count; its mentions still count.
         let muted = self
-            .stores
+            .display_stores()
             .guild_notifications
             .get(guild)
             .is_some_and(|row| row["muted"].as_bool() == Some(true));
@@ -222,7 +209,7 @@ impl HomeView {
     }
 
     fn server_tip(&self, index: usize) -> Vec<String> {
-        let Some(guild) = self.data().and_then(|data| data.guilds.get(index)) else {
+        let Some(guild) = self.display_guilds().get(index) else {
             return Vec::new();
         };
         let mut lines = vec![guild.name.clone()];
@@ -244,39 +231,34 @@ impl HomeView {
     }
 
     fn rail_rows(&self) -> Vec<Row> {
-        self.rail_rows_with(&self.expanded)
+        self.rail_rows_with(self.display_expanded())
     }
 
     /// The rows with the folders open as `expanded` says (the overlay keeps its own open folders).
     pub(crate) fn rail_rows_with(&self, expanded_folders: &HashSet<String>) -> Vec<Row> {
-        let Some(data) = self.data() else { return Vec::new() };
+        let guilds = self.display_guilds();
         let ids: Vec<String> = {
             let mut seen = HashSet::new();
-            data.guilds
+            guilds
                 .iter()
                 .map(|guild| guild.id.clone())
                 .filter(|id| !id.trim().is_empty() && seen.insert(id.clone()))
                 .collect()
         };
-        let index_of: HashMap<&str, usize> = data
-            .guilds
+        let index_of: HashMap<&str, usize> = guilds
             .iter()
             .enumerate()
             .map(|(index, guild)| (guild.id.as_str(), index))
             .collect();
         let mut rows = vec![Row::Home {
-            mentions: self.unread.direct(),
+            mentions: self.display_unread().direct(),
         }];
-        let folders: HashMap<String, Value> = self
-            .stores
-            .guild_folders
-            .iter()
-            .map(|(id, folder)| (id.clone(), folder.clone()))
-            .collect();
-        for entry in sorted_list(&self.stores, &ids) {
+        let stores = self.display_stores();
+        let folders = &stores.guild_folders;
+        for entry in sorted_list(stores, &ids) {
             if let Some(guild) = &entry.guild {
                 if let Some(&index) = index_of.get(guild.as_str()) {
-                    let guild = &data.guilds[index];
+                    let guild = &guilds[index];
                     rows.push(Row::Server {
                         index,
                         tint: None,
@@ -299,7 +281,7 @@ impl HomeView {
                 .collect();
             let mut total = Marks::default();
             for &child in &members {
-                let marks = self.marks_of(&data.guilds[child].id);
+                let marks = self.marks_of(&guilds[child].id);
                 total.unread |= marks.unread;
                 total.mentions += marks.mentions;
                 total.voice = total.voice.max(marks.voice);
@@ -308,7 +290,7 @@ impl HomeView {
             let previews = members
                 .iter()
                 .take(4)
-                .map(|&child| (data.guilds[child].avatar_url.clone(), data.guilds[child].name.clone()))
+                .map(|&child| (guilds[child].avatar_url.clone(), guilds[child].name.clone()))
                 .collect();
             // Open folders show their servers instead of a badge.
             let shown = if expanded { Marks::default() } else { total };
@@ -322,7 +304,7 @@ impl HomeView {
             });
             if expanded {
                 for &child in &members {
-                    let guild = &data.guilds[child];
+                    let guild = &guilds[child];
                     rows.push(Row::Server {
                         index: child,
                         tint: Some(color),
@@ -442,25 +424,21 @@ impl HomeView {
     /// The conversations with unread messages as tiles (UnreadDMCard).
     fn unread_dm_tiles(&mut self, horizontal: bool, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let unread: Vec<(usize, String, Option<String>, u64, String)> = self
-            .data()
-            .map(|data| {
-                data.dms
-                    .iter()
-                    .enumerate()
-                    .filter_map(|(index, dm)| {
-                        let count = self.unread.channel(&dm.channel_id).unread;
-                        (count > 0).then(|| {
-                            let avatar = if dm.is_group {
-                                dm.icon.clone()
-                            } else {
-                                dm.participant.as_ref().and_then(|user| user.avatar_url.clone())
-                            };
-                            (index, crate::home::dm_title(dm), avatar, count, dm.channel_id.clone())
-                        })
-                    })
-                    .collect()
+            .display_dms()
+            .iter()
+            .enumerate()
+            .filter_map(|(index, dm)| {
+                let count = self.display_unread().channel(&dm.channel_id).unread;
+                (count > 0).then(|| {
+                    let avatar = if dm.is_group {
+                        dm.icon.clone()
+                    } else {
+                        dm.participant.as_ref().and_then(|user| user.avatar_url.clone())
+                    };
+                    (index, crate::home::dm_title(dm), avatar, count, dm.channel_id.clone())
+                })
             })
-            .unwrap_or_default();
+            .collect();
         let (cell_w, cell_h, tile_x, tile_y) = if horizontal {
             (44.0, 64.0, 0.0, 10.0)
         } else {
@@ -527,7 +505,10 @@ impl HomeView {
                         },
                     )
                     .press_scale(true)
-            .on_mouse_down(MouseButton::Right, cx.listener(move |this, event: &gpui::MouseDownEvent, window, cx| {
+                    .when(self.startup_shell(), |tile| {
+                        tile.child(self.startup_target(crate::navigation::Route::Dm(channel.clone()), cx))
+                    })
+                    .on_mouse_down(MouseButton::Right, cx.listener(move |this, event: &gpui::MouseDownEvent, window, cx| {
                         cx.stop_propagation();
                         this.open_dm_card_menu(&channel, event.position, window, cx);
                     }))
@@ -770,8 +751,10 @@ impl HomeView {
         horizontal: bool,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let rich_tip=index.and_then(|index|self.server_tooltip(index,slot,cx));
-        let guild=index.and_then(|index|self.data()?.guilds.get(index));
+        let rich_tip = index.filter(|_| !self.startup_shell()).and_then(|i| self.server_tooltip(i, slot, cx));
+        let guild = index.and_then(|i| self.display_guilds().get(i));
+        let pending = guild.filter(|_| self.startup_shell())
+            .map(|g| crate::navigation::Route::Guild(g.id.clone(), None));
         let live=guild.is_some_and(|g|g.is_live==Some(true));
         let timeout=guild.is_some_and(|g|self.stores.member_timeouts.get(&g.id).is_some_and(|t|t.until>chrono::Utc::now().timestamp().max(0) as u64));
         // Feed and Nexus are opened from the Home sidebar.
@@ -912,6 +895,7 @@ impl HomeView {
                 match rich_tip {Some((title,label))=>tile.rich_tooltip(format!("rail-tile-{slot}"),title,side,label),None=>tile.simple_tooltip_at(format!("rail-tile-{slot}"),tip.clone(),side)}
             })
             .press_scale(true)
+            .children(pending.map(|route| self.startup_target(route, cx)))
             .on_click(cx.listener(move |this, _, _, cx| this.select_by_user(target, cx)))
             .on_mouse_down(
                 MouseButton::Right,

@@ -23,7 +23,8 @@ impl HomeView {
                 ),
                 None => ("", 0x5865F2, 0, false, false, false, false),
             };
-            f.name.read(cx).text() != name
+            f.icon_dirty()
+                || f.name.read(cx).text() != name
                 || f.color != color
                 || f.permissions != permissions
                 || f.hoist != hoist
@@ -62,6 +63,7 @@ impl HomeView {
         };
         if let Some(f) = rs.form.as_mut() {
             let base = f.orig.clone().unwrap_or(Role {
+                icon: None,
                 id: String::new(),
                 name: String::new(),
                 color: 0x5865F2,
@@ -74,6 +76,9 @@ impl HomeView {
             });
             f.name.update(cx, |input, cx| input.set_text(&base.name, cx));
             f.color = base.color_hex();
+            f.icon = base.icon;
+            f.icon_upload = None;
+            f.icon_request = 0;
             f.permissions = base.permissions;
             f.hoist = base.hoist;
             f.mentionable = base.mentionable;
@@ -135,6 +140,7 @@ impl HomeView {
             }
             let base = rows.iter().find(|r| r.id == id).cloned();
             let mut role = base.unwrap_or(Role {
+                icon: None,
                 id: id.clone(),
                 name: String::new(),
                 color: 0,
@@ -145,6 +151,10 @@ impl HomeView {
                 is_default: false,
                 is_primary: false,
             });
+            let icon_changed = patch.get("unicode_emoji").is_some() || patch.get("icon_url").is_some();
+            if icon_changed {
+                role.icon = RoleIcon::new(patch["unicode_emoji"].as_str(), patch["icon_url"].as_str());
+            }
             if let Some(v) = patch["name"].as_str() {
                 role.name = crate::server_settings::decode_entities(v);
             }
@@ -197,6 +207,7 @@ impl HomeView {
                 if patch.get("is_primary").is_some() {
                     f.is_primary = role.is_primary;
                 }
+                if icon_changed && !f.icon_dirty() { f.icon = role.icon.clone(); }
                 f.orig = Some(role);
             }
         }

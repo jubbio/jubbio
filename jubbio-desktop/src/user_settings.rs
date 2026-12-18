@@ -1717,6 +1717,7 @@ impl HomeView {
                             .child(
                                 div()
                                     .text_size(px(15.0))
+                                    .line_height(px(22.0))
                                     .font(crate::theme::inter(FontWeight::MEDIUM))
                                     .text_color(Theme::text_primary())
                                     .truncate()
@@ -1835,6 +1836,7 @@ impl HomeView {
                 div()
                     .max_w(px(188.0))
                     .text_size(px(15.0))
+                    .line_height(px(22.0))
                     .text_color(if selected { Theme::accent_primary_text() } else { Theme::text_primary() })
                     .truncate()
                     .child(label),

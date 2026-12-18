@@ -273,10 +273,17 @@ impl HomeView {
             return;
         };
         if index < 2 {
-            state.general_upload_picker = Some(index);
+            state.upload_picker = Some(UploadTarget::General(index));
             cx.notify();
         } else {
             self.ss_general_pick_media(index, false, cx);
+        }
+    }
+
+    pub(super) fn ss_pick_upload(&mut self, target: UploadTarget, animated: bool, cx: &mut Context<Self>) {
+        match target {
+            UploadTarget::General(index) => self.ss_general_pick_media(index, animated, cx),
+            UploadTarget::RoleIcon => self.ss_role_pick_icon(animated, cx),
         }
     }
 
@@ -301,7 +308,7 @@ impl HomeView {
         }
         let request = crate::navigation::next_request_epoch();
         self.server_settings.as_mut().unwrap().general.media[index].request = request;
-        self.server_settings.as_mut().unwrap().general_upload_picker = None;
+        self.server_settings.as_mut().unwrap().upload_picker = None;
         let prompt = cx.prompt_for_paths(gpui::PathPromptOptions {
             files: true,
             directories: false,

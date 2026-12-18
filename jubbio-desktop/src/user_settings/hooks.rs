@@ -38,6 +38,7 @@ impl HomeView {
                 draft.guild.is_some()
                     && (draft.nickname.read(cx).text() != draft.orig_nickname
                         || draft.bio.read(cx).text() != draft.orig_bio
+                        || draft.theme != draft.orig_theme
                         || draft.files_changed())
             }),
             Tab::Privacy => {

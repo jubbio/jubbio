@@ -247,23 +247,21 @@ impl HomeView {
         let banner_height = inner_width * 6.0 / 16.0;
 
         // ---- banner ----
-        let banner_picture = person
-            .banner_url
-            .as_deref()
-            .filter(|url| !url.is_empty())
+        let value = person.banner_url.as_deref();
+        let banner_picture = value
+            .filter(|url| url.starts_with("http"))
             .and_then(|url| self.images.get_cover_playing(url, inner_width as u32, banner_height.round() as u32, true, cx));
-        let banner = div()
+        let fallback = gpui::linear_gradient(
+            135.0,
+            gpui::linear_color_stop(alpha(tw::lime_400(), 0.15), 0.0),
+            gpui::linear_color_stop(Theme::surface_base(), 1.0),
+        );
+        let banner = crate::user_settings_profile::banner_surface(value, px(inner_radius), fallback)
             .relative()
             .w_full()
             .h(px(banner_height))
             .flex_none()
             .overflow_hidden()
-            .rounded_t(px(inner_radius))
-            .bg(gpui::linear_gradient(
-                135.0,
-                gpui::linear_color_stop(alpha(tw::lime_400(), 0.15), 0.0),
-                gpui::linear_color_stop(Theme::surface_base(), 1.0),
-            ))
             .children(banner_picture.map(|picture| {
                 crate::media::picture(picture,format!("user-popover-banner-{}",person.user_id)).absolute().inset_0().size_full().object_fit(ObjectFit::Fill).rounded_t(px(inner_radius))
             }));
@@ -535,7 +533,7 @@ impl HomeView {
             if let Some(joined) = &guild_joined {
                 let mark = match server.as_ref().and_then(|(_, url)| url.as_deref()).and_then(|url| self.images.get(url, 16, cx)) {
                     Some(picture) => img(picture).size(px(16.0)).flex_none().object_fit(ObjectFit::Cover).rounded_full().into_any_element(),
-                    None => icon("icons/solar-square-arrow-right-up-bold-duotone.svg", 16.0, palette.tertiary()).into_any_element(),
+                    None => icon("icons/lucide-square-arrow-out-up-right.svg", 16.0, palette.tertiary()).into_any_element(),
                 };
                 let tip = server.as_ref().map(|(name, _)| name.clone()).unwrap_or_else(|| crate::i18n::tr("userDetailsPopover.serverJoin").to_owned());
                 row = row.child(div().flex().items_center().gap(px(4.0))

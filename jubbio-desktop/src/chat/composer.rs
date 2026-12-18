@@ -10,6 +10,7 @@ pub(super) struct TemporaryAttachment(pub(super) std::path::PathBuf);
 
 #[derive(Clone, Default)]
 pub(crate) struct PendingSend {
+    pub stickers: Vec<crate::app_api::stickers::Sticker>,
     pub id: u64,
     pub text: String,
     pub content: String,
@@ -83,6 +84,7 @@ impl PendingSend {
                     avatar_url: me.avatar_url.clone(),
                     ..Default::default()
                 }),
+                sticker_items: self.stickers.clone(),
                 content: self.content.clone(),
                 created_at: now.to_rfc3339(),
                 reply_to,

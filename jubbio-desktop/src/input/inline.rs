@@ -215,11 +215,20 @@ mod tests {
 
     #[test]
     fn mentions_show_their_label_and_map_offsets_both_ways() {
-        let source: SharedString = "hi <@145> and <#7> @here!".into();
-        let labels = [("<@145>".to_owned(), "@Atlas Belli".to_owned()), ("<#7>".to_owned(), "#genel".to_owned())].into();
+        let source: SharedString = "hi <@145> and <@&548015323215831040> <#7> @here!".into();
+        let labels = [
+            ("<@145>".to_owned(), "@Atlas Belli".to_owned()),
+            ("<@&548015323215831040>".to_owned(), "@Geliştirici Ekibi".to_owned()),
+            ("<#7>".to_owned(), "#genel".to_owned()),
+        ].into();
         let display = Display::build(source.clone(), &Default::default(), &labels, false);
-        assert_eq!(display.text, "hi \u{200A}@Atlas Belli\u{200A} and \u{200A}#genel\u{200A} @here!");
-        assert_eq!(display.styled.len(), 3);
+        assert_eq!(display.text, "hi \u{200A}@Atlas Belli\u{200A} and \u{200A}@Geliştirici Ekibi\u{200A} \u{200A}#genel\u{200A} @here!");
+        assert_eq!(display.styled.len(), 4);
+        assert_eq!(display.styled[1].tone, Tone::Mention);
+        let role = &display.spans[1].0;
+        assert_eq!(&source[role.clone()], "<@&548015323215831040>");
+        assert_eq!(display.unit_around(role.start + 3), Some(role));
+        assert_eq!(display.to_source(display.to_shown(role.end)), role.end);
         let token = display.spans[0].0.clone();
         assert_eq!(&source[token.clone()], "<@145>");
         assert_eq!(display.to_source(display.to_shown(token.end)), token.end);

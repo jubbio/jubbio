@@ -128,7 +128,7 @@ impl HomeView {
                             .text_xs()
                             .text_color(Theme::text_tertiary())
                             .cursor_pointer()
-                            .child("×")
+                            .child(icon("icons/lucide-x.svg", 14.0, Theme::text_tertiary()))
                             .on_click(cx.listener(|this, _, _, cx| this.cancel_voice_recording(cx))),
                     )
                     .into_any_element(),

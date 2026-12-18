@@ -21,6 +21,31 @@ impl Session for OfflineSession {
     fn sign_out(&self) {}
 }
 
+/// Only the isolated sticker fixture accepts requests, with a synthetic session.
+struct StickerSession;
+impl Session for StickerSession {
+    fn base(&self) -> String { "http://127.0.0.1:17889".into() }
+    fn access(&self) -> Result<Access, crate::api::ApiError> {
+        Ok(Access { token: "fixture".into(), revision: 1 })
+    }
+    fn refresh(&self, _: u64) -> Result<Access, crate::api::ApiError> {
+        Err(crate::api::ApiError::local("bench: offline"))
+    }
+    fn sign_out(&self) {}
+}
+
+/// Check only the known fixture immediately after the copy action, without
+/// printing clipboard contents or writing anything to a real conversation.
+#[cfg(debug_assertions)]
+pub(crate) fn verify_sticker_copy(cx: &gpui::App, original: &[u8]) {
+    let same = cx.read_from_clipboard().is_some_and(|item| {
+        item.entries().iter().any(|entry| matches!(entry,
+            gpui::ClipboardEntry::Image(image) if image.bytes.starts_with(original)
+        ))
+    });
+    eprintln!("sticker fixture: original APNG preserved = {same}");
+}
+
 /// Frame bookkeeping kept in the view while the bench runs.
 pub struct Bench {
     page: String,
@@ -86,7 +111,8 @@ impl HomeView {
             });
         }
         let media_case = matches!(screen, "media-history" | "voice-media");
-        let chat_case = media_case || matches!(screen, "chat-history" | "chat-search");
+        let emoji_case = screen == "emoji-picker";
+        let chat_case = emoji_case || media_case || matches!(screen, "chat-history" | "chat-search" | "stickers");
         let scroll_case = matches!(screen, "forum-list" | "forum-gallery" | "channel-list");
         let voice_case = matches!(screen, "voice-room" | "voice-media");
         let guilds = if chat_case || scroll_case || voice_case || screen == "server-settings" || screen.contains('/') { vec![crate::app_api::GuildSummary { id: "qa-guild".into(), name: "Jubbio Tasarım".into(), is_owner: Some(true), ..Default::default() }] } else { Vec::new() };
@@ -101,7 +127,12 @@ impl HomeView {
                 });
             }
         }
-        self.load = Load::Ready(HomeData { session: std::sync::Arc::new(OfflineSession), me, guilds, dms, friends: Vec::new() });
+        let session: crate::C = if screen == "stickers" {
+            std::sync::Arc::new(StickerSession)
+        } else {
+            std::sync::Arc::new(OfflineSession)
+        };
+        self.load = Load::Ready(HomeData { session, me, guilds, dms, friends: Vec::new() });
         self.realtime.snapshot_ready = true;
         self.nav = crate::navigation::History::starting_at(crate::navigation::Route::Friends);
         // `shell` measures the application behind the panel alone
@@ -121,7 +152,28 @@ impl HomeView {
             self.start_voice_engine("ws://127.0.0.1:17880".into(), token, std::sync::Arc::new(OfflineSession), false, cx);
         } else if chat_case {
             self.bench_server_background("text", cx);
-            if !media_case { self.bench_chat(screen == "chat-search", false); }
+            if !media_case { self.bench_chat(screen == "chat-search", false, screen == "stickers"); }
+            if screen == "stickers" && std::env::var_os("JUBBIO_BENCH_PERSONAL").is_some() {
+                cx.spawn(async move |view, cx| {
+                    cx.background_executor().timer(Duration::from_millis(300)).await;
+                    let _ = view.update(cx, |view, cx| {
+                        view.toggle_composer_picker(crate::chat::emoji_picker::Mode::Stickers, cx);
+                    });
+                }).detach();
+            }
+            if emoji_case {
+                // Use tools/sticker-fixture.mjs for animated server emoji without a signed-in account.
+                let rows = (1..=20).map(|n| serde_json::json!({
+                    "id": (1000 + n).to_string(), "name": format!("wave{n:02}"),
+                    "animated": true, "available": true,
+                    "image_url": format!("http://127.0.0.1:17889/stickers/{n}.png")
+                })).collect();
+                crate::gw_stores::replace(self.stores.guild_emojis.entry("qa-guild".to_owned()).or_default(), &serde_json::Value::Array(rows), "id");
+                cx.spawn(async move |view, cx| {
+                    cx.background_executor().timer(Duration::from_millis(300)).await;
+                    let _ = view.update(cx, |view, cx| view.toggle_composer_picker(crate::chat::emoji_picker::Mode::Emoji, cx));
+                }).detach();
+            }
         } else if scroll_case {
             self.bench_server_background("text", cx);
             self.bench_scroll_fixture(screen, cx);
@@ -145,7 +197,7 @@ impl HomeView {
             self.settings_select_tab(tab, cx);
         }
         if media_case {
-            self.bench_chat(false, true);
+            self.bench_chat(false, true, false);
             // Drive the real virtual list by wall time, independent of frame rate.
             // Visit the attachments in both directions. Leave the last view idle
             // to measure reclamation without synthesizing further scrolling.
@@ -221,7 +273,7 @@ impl HomeView {
                     cx.background_executor().timer(Duration::from_secs(1)).await;
                     let counts = (gpui::draw_stats().0, gpui::present_count());
                     if view.update(cx, |view, cx| {
-                        if media_case { crate::media::bench_stats(cx); }
+                        if media_case || emoji_case { crate::media::bench_stats(cx); }
                         eprintln!("bench-idle draws={} presents={} joined={} participants={}",
                             counts.0 - last.0, counts.1 - last.1,
                             view.voice.status == crate::voice::VoiceStatus::Joined, view.voice.room_members().len());
@@ -300,10 +352,10 @@ impl HomeView {
         }
     }
 
-    fn bench_chat(&mut self, search: bool, media: bool) {
+    fn bench_chat(&mut self, search: bool, media: bool, stickers: bool) {
         use crate::app_api::{Message, UserMeta};
         use crate::rest::search::{SearchMessage, SearchMessageAuthor, SearchResponse, SearchResultItem};
-        let count = if media { 60 } else if search { 120 } else { 500 };
+        let count = if stickers { 4 } else if media { 60 } else if search { 120 } else { 500 };
         let rows: Vec<_> = (0..count)
             .map(|index| {
                 let author_id = 100 + if media { index % 30 } else { index / 3 % 12 } as i64;
@@ -323,6 +375,16 @@ impl HomeView {
                 } else { Vec::new() };
                 Message {
                     attachments,
+                    sticker_items: if stickers {
+                        [9, 54321, 54322].into_iter().map(|id| crate::app_api::stickers::Sticker {
+                            id: id.to_string(),
+                            name: if id == 9 { "Groove".into() } else { format!("Test {id}") },
+                            standard: id == 9,
+                            animated: true,
+                            image_url: format!("http://127.0.0.1:17889/stickers/{id}.png"),
+                            ..Default::default()
+                        }).collect()
+                    } else { Vec::new() },
                     id: index.to_string(),
                     channel_id: "qa-lobby".into(),
                     author_id: author_id.to_string(),
@@ -333,7 +395,7 @@ impl HomeView {
                         ..Default::default()
                     }),
                     created_at: format!("2026-11-{:02}T10:{:02}:00Z", 10 + index / 60, index % 60),
-                    content: format!("Mesaj {index} · {}", "Kaydırma sırasında metin ve satır ölçümü. ".repeat(index % 4 + 1)),
+                    content: if stickers { String::new() } else { format!("Mesaj {index} · {}", "Kaydırma sırasında metin ve satır ölçümü. ".repeat(index % 4 + 1)) },
                     ..Default::default()
                 }
             })

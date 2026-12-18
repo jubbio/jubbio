@@ -435,7 +435,7 @@ impl HomeView {
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.journey_close(cx);
                     }))
-                    .child(icon("icons/solar-arrow-left-linear.svg", 16.0, ink))
+                    .child(icon("icons/lucide-arrow-left.svg", 16.0, ink))
                     .child(tr("orientation.backToSettings")),
             )
             .child(
@@ -599,7 +599,7 @@ impl HomeView {
                                     }
                                 }))
                                 .child(t_format("orientation.selected", &[("count", &chosen.len().to_string())]))
-                                .child(icon(if open { "icons/solar-alt-arrow-up-linear.svg" } else { "icons/solar-alt-arrow-down-linear.svg" }, 16.0, Theme::text_tertiary())),
+                                .child(icon(if open { "icons/lucide-chevron-up.svg" } else { "icons/lucide-chevron-down.svg" }, 16.0, Theme::text_tertiary())),
                         )
                         .children(open.then_some(options))
                         .into_any_element()
@@ -849,7 +849,7 @@ impl HomeView {
                                                 cx.notify();
                                             }
                                         }))
-                                        .child(icon("icons/solar-arrow-left-linear.svg", 16.0, Theme::text_secondary()))
+                                        .child(icon("icons/lucide-arrow-left.svg", 16.0, Theme::text_secondary()))
                                         .child(tr("orientation.previous"))
                                 }))
                                 .child(
@@ -873,7 +873,7 @@ impl HomeView {
                                             }))
                                         })
                                         .child(tr(if finish { "orientation.finish" } else { "orientation.next" }))
-                                        .child(icon(if finish { "icons/lucide-check.svg" } else { "icons/solar-arrow-right-linear.svg" }, 16.0, ink)),
+                                        .child(icon(if finish { "icons/lucide-check.svg" } else { "icons/lucide-arrow-right.svg" }, 16.0, ink)),
                                 ),
                         ),
                 )
@@ -1055,7 +1055,7 @@ impl HomeView {
                                     d.child(div().text_size(px(12.0)).text_color(tone.muted()).child(tr("orientation.taskDoneMessage")))
                                 }),
                         )
-                        .child(icon("icons/solar-alt-arrow-right-linear.svg", 16.0, tone.tertiary())),
+                        .child(icon("icons/lucide-chevron-right.svg", 16.0, tone.tertiary())),
                 );
             }
             guide_body = guide_body.child(tasks);
@@ -1105,7 +1105,7 @@ impl HomeView {
                                     div().truncate().text_size(px(12.0)).text_color(tone.tertiary()).child(SharedString::from(m.description.clone()))
                                 })),
                         )
-                        .child(icon("icons/solar-alt-arrow-right-linear.svg", 16.0, tone.tertiary())),
+                        .child(icon("icons/lucide-chevron-right.svg", 16.0, tone.tertiary())),
                 );
             }
             guide_body = guide_body.child(list);

@@ -32,10 +32,9 @@ impl HomeView {
         if let Ok(forced) = std::env::var("JUBBIO_NAV") {
             return forced == "vertical";
         }
-        self.data()
-            .and_then(|data| {
-                data.me
-                    .settings
+        self.display_me()
+            .and_then(|me| {
+                me.settings
                     .pointer("/appearance/navigationLayout")
                     .and_then(|v| v.as_str().map(str::to_owned))
             })
@@ -304,9 +303,8 @@ impl HomeView {
         use crate::ui::SimpleTooltip;
         use crate::voice::VoiceStatus;
         let (name, handle, avatar) = self
-            .data()
-            .map(|data| {
-                let me = &data.me;
+            .display_me()
+            .map(|me| {
                 (
                     me.display_name
                         .clone()

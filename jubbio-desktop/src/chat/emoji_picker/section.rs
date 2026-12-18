@@ -15,7 +15,6 @@ use gpui::{
 
 use std::collections::HashSet;
 
-const COLS: usize = 8;
 const ROW_HEIGHT: f32 = 46.75;
 const HEADER_HEIGHT: f32 = 36.0;
 const DISPLAY_SIZE: f32 = 32.0;
@@ -39,6 +38,16 @@ pub(super) struct GuildEmojiItem {
 }
 
 impl GuildEmojiItem {
+    // Share the inline emoji stream and its playback clock across the grid and preview.
+    fn picture(&self, images: &mut crate::media::Images, size: f32, cx: &mut gpui::App) -> Option<AnyElement> {
+        let image = images.get_fit_playing(&self.image_url, DISPLAY_SIZE as u32, self.animated, cx)?;
+        Some(crate::media::picture(image, format!("picker-emoji-{}", self.id))
+            .play_during_scroll()
+            .size(px(size))
+            .object_fit(gpui::ObjectFit::Contain)
+            .into_any_element())
+    }
+
     fn format(&self) -> String {
         format!("{}{}:{}>", if self.animated { "<a:" } else { "<:" }, self.name, self.id)
     }
@@ -212,9 +221,13 @@ impl HomeView {
     pub(super) fn emoji_section(&mut self, width: f32, _height: f32, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let current_guild = self.message_ui.emoji_picker.as_ref().and_then(|p| p.guild.clone());
         let has_nexus = self.has_nexus();
-        let groups = self.picker_guild_groups(current_guild.as_deref());
-        let hidpi_sheet = self.scale_factor > 1.25;
-        let _ = hidpi_sheet;
+        let mut groups = self.picker_guild_groups(current_guild.as_deref());
+        if let Some(guild) = &current_guild {
+            if !self.message_channel_permission(crate::permissions::USE_EXTERNAL_EMOJIS) {
+                groups.retain(|group| &group.id == guild);
+            }
+        }
+        let columns = if width >= 550.0 { 10 } else { 8 };
         let guild_lookup: std::collections::HashMap<String, GuildEmojiItem> = groups
             .iter()
             .flat_map(|g| g.emojis.iter().map(|e| (e.id.clone(), e.clone())))
@@ -256,11 +269,11 @@ impl HomeView {
             if !(sprite_hits.is_empty() && guild_hits.is_empty()) {
                 offsets.push(("search".to_owned(), 0.0));
                 push_header(&mut rows, &mut y, "search".into(), crate::i18n::tr("chat.searchResults").to_owned(), None);
-                for chunk in guild_hits.chunks(COLS) {
+                for chunk in guild_hits.chunks(columns) {
                     rows.push(Row::Guild { emojis: chunk.to_vec(), guild: None });
                     y += ROW_HEIGHT;
                 }
-                for chunk in sprite_hits.chunks(COLS) {
+                for chunk in sprite_hits.chunks(columns) {
                     rows.push(Row::Sprites(chunk.to_vec()));
                     y += ROW_HEIGHT;
                 }
@@ -270,11 +283,11 @@ impl HomeView {
                 offsets.push(("recent".to_owned(), y));
                 push_header(&mut rows, &mut y, "recent".into(), recent_label.to_owned(), None);
                 if !section.collapsed.contains("recent") {
-                    for chunk in recent_guild.chunks(COLS) {
+                    for chunk in recent_guild.chunks(columns) {
                         rows.push(Row::Guild { emojis: chunk.to_vec(), guild: None });
                         y += ROW_HEIGHT;
                     }
-                    for chunk in recent_sprites.chunks(COLS) {
+                    for chunk in recent_sprites.chunks(columns) {
                         rows.push(Row::Sprites(chunk.to_vec()));
                         y += ROW_HEIGHT;
                     }
@@ -289,7 +302,7 @@ impl HomeView {
                 offsets.push((key.clone(), y));
                 push_header(&mut rows, &mut y, key.clone(), group.name.clone(), Some((group.icon.clone(), group.name.chars().next().map(|c| c.to_uppercase().to_string()).unwrap_or_default())));
                 if !section.collapsed.contains(&key) {
-                    for chunk in group.emojis.chunks(COLS) {
+                    for chunk in group.emojis.chunks(columns) {
                         rows.push(Row::Guild { emojis: chunk.to_vec(), guild: Some(group.id.clone()) });
                         y += ROW_HEIGHT;
                     }
@@ -302,7 +315,7 @@ impl HomeView {
                 offsets.push((category.key.to_owned(), y));
                 push_header(&mut rows, &mut y, category.key.to_owned(), crate::i18n::tr(category.name).to_owned(), None);
                 if !section.collapsed.contains(category.key) {
-                    for chunk in category.emojis.chunks(COLS) {
+                    for chunk in category.emojis.chunks(columns) {
                         rows.push(Row::Sprites(chunk.iter().collect()));
                         y += ROW_HEIGHT;
                     }
@@ -351,7 +364,7 @@ impl HomeView {
         let skin_open = section.skin_open;
         let searching_empty = searching && rows.is_empty();
 
-        let cell_w = (width - 2.0 - 48.0 - 1.0 - 12.0 - 4.0) / COLS as f32;
+        let cell_w = (width - 2.0 - 48.0 - 1.0 - 12.0 - 4.0) / columns as f32;
 
         // ---- sprite helper ----
         let sheet = sprites::Sheet::for_display(window.scale_factor() > 1.25, cx);
@@ -469,7 +482,7 @@ impl HomeView {
                         grid_row = grid_row.child(
                             div()
                                 .id(ElementId::Name(SharedString::from(format!("emoji-{index}-{i}"))))
-                                .size(px(cell_w))
+                                .w(px(cell_w)).h(px(ROW_HEIGHT))
                                 .flex_none()
                                 .flex()
                                 .items_center()
@@ -491,13 +504,13 @@ impl HomeView {
                     for (i, emoji) in emojis.iter().enumerate() {
                         let owner = guild.clone().or_else(|| emoji_guild.get(&emoji.id).cloned());
                         let locked = !has_nexus && owner.is_some() && owner != current_guild;
-                        let image = self.images.get(&emoji.image_url, 32, cx);
+                        let image = emoji.picture(&mut self.images, DISPLAY_SIZE, cx);
                         let (hover_emoji, click_emoji) = (emoji.clone(), emoji.clone());
                         let owner_info = owner.as_ref().and_then(|id| groups.iter().find(|g| g.id == *id)).map(|g| (g.name.clone(), g.icon.clone()));
                         grid_row = grid_row.child(
                             div()
                                 .id(ElementId::Name(SharedString::from(format!("emoji-guild-{index}-{i}"))))
-                                .size(px(cell_w - 4.0 / COLS as f32))
+                                .w(px(cell_w - 4.0 / columns as f32)).h(px(ROW_HEIGHT))
                                 .flex_none()
                                 .flex()
                                 .items_center()
@@ -505,7 +518,7 @@ impl HomeView {
                                 .rounded(px(6.0))
                                 .when(locked || !emoji.available, |d| d.opacity(if locked { 0.4 } else { 0.5 }))
                                 .when(locked || emoji.available, |d| d.cursor_pointer().hover(|s| s.bg(alpha(Theme::surface_inset(), 0.4))))
-                                .children(image.map(|image| img(image).size(px(32.0))))
+                                .children(image)
                                 .on_hover(cx.listener(move |this, over: &bool, _, cx| {
                                     this.emoji_hover(over.then(|| Hovered::Guild { emoji: hover_emoji.clone(), guild: owner_info.clone() }), cx)
                                 }))
@@ -592,7 +605,6 @@ impl HomeView {
         }
 
         // ---- search row ----
-        let focused = search_input.read(cx).is_focused(window);
         let wave = sprites::find_native("👋");
         let skin_button = div()
             .id("emoji-skin-btn")
@@ -602,7 +614,7 @@ impl HomeView {
             .flex()
             .items_center()
             .justify_center()
-            .rounded(px(6.0))
+            .rounded(px(8.0))
             .border_1()
             .border_color(gpui::transparent_black())
             .bg(Theme::surface_overlay())
@@ -619,33 +631,9 @@ impl HomeView {
                     cx.notify();
                 }
             }));
-        let search_row = div()
-            .flex_none()
-            .p(px(12.0))
-            .border_b_1()
-            .border_color(Theme::border_default())
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(8.0))
-                    .child(
-                        div()
-                            .flex_1()
-                            .h(px(36.0))
-                            .px(px(10.0))
-                            .flex()
-                            .items_center()
-                            .gap(px(8.0))
-                            .rounded(px(8.0))
-                            .border_1()
-                            .border_color(if focused { alpha(Theme::accent_primary(), 0.25) } else { Theme::border_subtle() })
-                            .bg(alpha(Theme::surface_inset(), if focused { 0.4 } else { 0.3 }))
-                            .child(icon("icons/solar-magnifer-bold-duotone.svg", 16.0, if focused { Theme::text_secondary() } else { Theme::text_muted() }))
-                            .child(div().flex_1().min_w_0().child(search_input.clone())),
-                    )
-                    .child(skin_button),
-            );
+        let search_row = super::picker_header()
+            .child(super::picker_search(&search_input, None, window, cx))
+            .child(skin_button);
 
         // ---- scroll area ----
         let scroll_area: AnyElement = if searching_empty {
@@ -700,9 +688,9 @@ impl HomeView {
                         .child(SharedString::from(format!(":{}:", emoji.name))),
                 ),
             Some(Hovered::Guild { emoji, guild }) => {
-                let picture = self.images.get(&emoji.image_url, 28, cx);
+                let picture = emoji.picture(&mut self.images, 28.0, cx);
                 let mut bar = preview
-                    .children(picture.map(|image| img(image).size(px(28.0))))
+                    .children(picture)
                     .child(
                         div()
                             .ml(px(4.0))
@@ -883,4 +871,19 @@ impl HomeView {
             cx.notify();
         }
     }
+}
+
+#[gpui::test]
+fn animated_guild_emoji_uses_the_original_in_grid_and_preview_without_hover(cx: &mut gpui::TestAppContext) {
+    cx.update(|cx| {
+        let mut emoji = guild_item("27", &serde_json::json!({
+            "name": "wave", "image_url": "https://example.org/wave.gif", "animated": true
+        })).unwrap();
+        crate::media::seed_test_animation(&emoji.image_url, cx);
+        let mut images = crate::media::Images;
+        assert!(emoji.picture(&mut images, DISPLAY_SIZE, cx).is_some());
+        assert!(emoji.picture(&mut images, 28.0, cx).is_some());
+        emoji.animated = false;
+        assert!(emoji.picture(&mut images, DISPLAY_SIZE, cx).is_none());
+    });
 }

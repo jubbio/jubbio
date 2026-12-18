@@ -91,6 +91,12 @@ pub struct GeneralForm {
     pub base_notification_level: i64,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum UploadTarget {
+    General(usize),
+    RoleIcon,
+}
+
 /// Open/close + transient UI state of the server settings panel.
 pub struct ServerSettingsState {
     pub instance: u64,
@@ -112,7 +118,7 @@ pub struct ServerSettingsState {
     pub desc: Entity<TextInput>,
     pub general: GeneralForm,
     pub general_crop: Option<crate::user_settings_profile_dialogs::CropState>,
-    pub general_upload_picker: Option<usize>,
+    pub upload_picker: Option<UploadTarget>,
     pub tier_error: Option<String>,
     pub general_members: Option<(i64, i64)>,
     pub general_revision: u64,
@@ -213,7 +219,7 @@ impl ServerSettingsState {
             desc,
             general: GeneralForm::default(),
             general_crop: None,
-            general_upload_picker: None,
+            upload_picker: None,
             tier_error: None,
             general_members: None,
             general_revision: 0,
@@ -261,12 +267,13 @@ impl ServerSettingsState {
             Tab::new("members", tr("serverSettings.tabs.members"), "icons/solar-users-group-rounded-bold-duotone.svg", g_members),
             Tab::new("roles", tr("serverSettings.tabs.roles"), "icons/solar-shield-bold-duotone.svg", g_members),
             Tab::new("bans", tr("serverSettings.tabs.bans"), "icons/solar-forbidden-bold-duotone.svg", g_members),
+            Tab::new("stickers", tr("stickers.title"), "icons/sticker.svg", g_custom),
             Tab::new("emojis", tr("serverSettings.tabs.emojis"), "icons/solar-emoji-funny-circle-bold.svg", g_custom),
             Tab::new("theme", tr("serverSettings.tabs.theme"), "icons/solar-palette-bold-duotone.svg", g_custom).premium(),
             Tab::new("audit-log", tr("serverSettings.tabs.auditLog"), "icons/solar-shield-bold-duotone.svg", tr("serverSettings.groups.auditSecurity")),
-            Tab::new("invites", tr("serverSettings.tabs.invites"), "icons/solar-user-plus-bold-duotone.svg", g_access),
+            Tab::new("invites", tr("serverSettings.tabs.invites"), "icons/lucide-user-plus.svg", g_access),
             Tab::new("template", tr("serverSettings.tabs.template"), "icons/solar-layers-bold-duotone.svg", g_access),
-            Tab::new("onboarding", tr("serverSettings.tabs.onboarding"), "icons/solar-user-plus-bold-duotone.svg", g_access),
+            Tab::new("onboarding", tr("serverSettings.tabs.onboarding"), "icons/lucide-user-plus.svg", g_access),
             Tab::new("orientation", tr("serverSettings.tabs.orientation"), "icons/solar-book-bookmark-bold-duotone.svg", g_access),
             Tab::new("partnership", tr("serverSettings.tabs.partnership"), "icons/solar-users-group-rounded-bold-duotone.svg", g_access),
         ];
@@ -284,6 +291,7 @@ impl ServerSettingsState {
             "bans" => self.access.has(1 << 2),
             "audit-log" => self.access.has(1 << 7),
             "emojis" => self.access.has(1 << 42),
+            "stickers" => self.access.has(1 << 42),
             "invites" => self.access.has(1),
             "general"|"community"|"members"|"onboarding"|"theme" => self.access.has(1 << 5),
             _ => false,
@@ -344,7 +352,7 @@ impl HomeView {
         self.stores.guild_fuel.insert("qa-guild".into(), serde_json::json!({"boost_tier":3}));
         self.ss_bans_fixture(cx); self.ss_audit_fixture(cx); self.ss_emojis_fixture(cx);
         self.ss_roles_ensure_loaded(cx);
-        if let Some(rs) = self.server_settings.as_mut().and_then(|s|s.roles.as_mut()) { rs.request = crate::navigation::next_request_epoch(); rs.roles = Some(vec![crate::server_settings_roles::Role { id: "everyone".into(), name: "all".into(), color: 0, position: 0, permissions: 1024, hoist: false, mentionable: false, is_default: true, is_primary: false }]); }
+        if let Some(rs) = self.server_settings.as_mut().and_then(|s|s.roles.as_mut()) { rs.request = crate::navigation::next_request_epoch(); rs.roles = Some(vec![crate::server_settings_roles::Role { icon: None, id: "everyone".into(), name: "all".into(), color: 0, position: 0, permissions: 1024, hoist: false, mentionable: false, is_default: true, is_primary: false }]); }
         self.server_settings.as_mut().unwrap().community = Some(crate::server_settings_community::CommunityState { loaded: true, error: None, text_channels: Vec::new(), rules_channel: None, is_community: false, system_channel_id: None, system_flags: 0, boost_channel_id: None, base_is_community: false, base_system_channel_id: None, base_system_flags: 0, base_boost_channel_id: None, saving: false });
     }
     /// Opens the server settings panel for `guild_id` on the General tab and loads its data.
@@ -434,7 +442,7 @@ impl HomeView {
         state.general.media = Default::default();
         state.general.error = None;
         state.general_crop = None;
-        state.general_upload_picker = None;
+        state.upload_picker = None;
         cx.notify();
     }
 
@@ -684,6 +692,9 @@ impl HomeView {
             freeze_content = true;
         }
         if let Some(dialog) = self.ss_bans_dialog(cx) { panel = panel.overlay(dialog); }
+        if active == "stickers" {
+            if let Some(dialog) = self.sticker_dialog(true, cx) { panel = panel.overlay(dialog); }
+        }
         if let Some(dialog) = self.ss_emoji_dialog(cx) {
             panel = panel.overlay(dialog);
             freeze_content = true;
@@ -755,6 +766,7 @@ impl HomeView {
         if self.ss_sensitive_close(cx) { return true; }
         if self.ss_ownership_close_picker(cx) { return true; }
         if self.ss_bans_close_overlay(cx) { return true; }
+        if self.server_settings.as_ref().is_some_and(|s| s.active == "stickers") && self.close_sticker_dialog(true, cx) { return true; }
         if self.ss_emoji_close(cx) { return true; }
         if self.ss_audit_close_filter(cx) { return true; }
         if self.ss_template_close_overlay(cx) { return true; }
@@ -771,7 +783,7 @@ impl HomeView {
             self.profile_close_dialog(cx);
             return true;
         }
-        if self.server_settings.as_mut().is_some_and(|s| s.general_upload_picker.take().is_some()) {
+        if self.server_settings.as_mut().is_some_and(|s| s.upload_picker.take().is_some()) {
             cx.notify();
             return true;
         }

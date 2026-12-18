@@ -65,7 +65,7 @@ impl HomeView {
                         .font(crate::theme::inter(FontWeight::SEMIBOLD))
                         .when(busy, |d| d.opacity(0.6))
                         .when(!busy, |d| d.cursor_pointer().hover(|s| s.bg(alpha(Theme::accent_primary(), 0.9))))
-                        .child(crate::ui::icon("icons/solar-add-circle-bold.svg", 16.0, Theme::on_accent_button()))
+                        .child(crate::ui::icon("icons/lucide-plus.svg", 16.0, Theme::on_accent_button()))
                         .child(SharedString::from(tr("orientation.addToList")))
                         .on_click(cx.listener(move |this, _, _, cx| this.not_in_list_follow(guild.clone(), channel.clone(), cx))),
                 )

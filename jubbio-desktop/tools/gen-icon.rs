@@ -1,15 +1,30 @@
-// Rebuild assets/jubbio.ico or the macOS ICNS from assets/desktop-app-logo.png:
+// Rebuild desktop icons from assets/desktop-app-logo.png:
 // cargo run --offline --example gen-icon
 // cargo run --offline --example gen-icon -- --macos
+// cargo run --offline --example gen-icon -- --appx
 // Sizes must match the previous ICO (tray picks the largest, Windows scales).
 // Corners are rounded at 25% radius with transparency; Windows does not mask icons.
-use image::{RgbaImage};
+use image::RgbaImage;
 
 fn main() {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
     let source = image::open(root.join("assets/desktop-app-logo.png")).expect("source PNG").into_rgba8();
     let source = square(&source);
-    if std::env::args().nth(1).as_deref() == Some("--macos") {
+    let format = std::env::args().nth(1);
+    if format.as_deref() == Some("--appx") {
+        let assets = root.join("packaging/windows/appx/Assets");
+        // The shell looks up three separate resources even when the artwork is identical.
+        // https://learn.microsoft.com/windows/apps/design/iconography/app-icon-construction
+        for size in [16, 20, 24, 30, 32, 36, 40, 44, 48, 60, 64, 72, 80, 96, 256] {
+            let png = encode_png(&icon_frame(&source, size));
+            for suffix in ["", "_altform-unplated", "_altform-lightunplated"] {
+                let name = format!("Square44x44Logo.targetsize-{size}{suffix}.png");
+                std::fs::write(assets.join(name), &png).expect("write AppX icon");
+            }
+        }
+        return;
+    }
+    if format.as_deref() == Some("--macos") {
         let output = root.join("packaging/macos/icon.icns");
         std::fs::write(&output, encode_icns(&source)).expect("write macOS icon");
         println!("wrote {}", output.display());

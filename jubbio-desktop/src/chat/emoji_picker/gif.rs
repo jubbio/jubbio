@@ -1,4 +1,4 @@
-//! The GIF section of the picker (web `GifPicker.tsx`): a GIF / Favorites tab bar, the search box,
+//! The GIF section of the picker (web `GifPicker.tsx`): the search box, favorites,
 //! the category and trending start page, and two-column masonry results with the favourite
 //! controls of every GIF. Choosing a GIF sends it as a message.
 use super::EmojiPickerState;
@@ -63,7 +63,7 @@ fn masonry(cells: Vec<Cell>) -> [Vec<Cell>; 2] {
 impl GifSection {
     pub(super) fn new(cx: &mut Context<HomeView>) -> Self {
         let search = cx.new(|cx| {
-            TextInput::new(crate::i18n::tr("chat.searchGif"), false, cx)
+            TextInput::new(crate::i18n::tr("chat.searchGif"), false, cx).with_text_size(13.0)
         });
         cx.subscribe(&search, |this, _, _: &Edited, cx| this.gif_query_edited(cx)).detach();
         Self {
@@ -134,6 +134,8 @@ impl HomeView {
         if text.is_empty() {
             gif.initial = true;
             gif.query.clear();
+            gif.next.clear();
+            gif.scroll.set_offset(gpui::point(px(0.0), px(0.0)));
             gif.loading = false;
             gif.is_typing = false;
             cx.notify();
@@ -160,19 +162,6 @@ impl HomeView {
         let search = gif.search.clone();
         search.update(cx, |input, cx| input.set_text(&term, cx));
         self.gif_fetch(term, false, cx);
-    }
-
-    fn gif_back(&mut self, cx: &mut Context<Self>) {
-        let Some(gif) = self.gif_state() else { return };
-        gif.epoch += 1;
-        gif.initial = true;
-        gif.query.clear();
-        gif.next.clear();
-        gif.loading = false;
-        gif.scroll.set_offset(gpui::point(px(0.0), px(0.0)));
-        let search = gif.search.clone();
-        search.update(cx, |input, cx| input.set_text("", cx));
-        cx.notify();
     }
 
     fn gif_fetch(&mut self, query: String, more: bool, cx: &mut Context<Self>) {
@@ -255,7 +244,7 @@ impl HomeView {
         self.toggle_favorite_gif(AddFavoriteGifPayload { gif_id, gif_url, preview_url: Some(preview), title: Some(title), width: Some(width), height: Some(height) }, cx);
     }
 
-    pub(super) fn gif_section(&mut self, width: f32, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn gif_section(&mut self, width: f32, window: &gpui::Window, cx: &mut Context<Self>) -> AnyElement {
         let favorites = self.message_ui.gif_favorites.rows.clone();
         // Endless scroll (web `handleScroll`): the next page loads within 350px of the end.
         let near_end = self.gif_state().is_some_and(|gif| {
@@ -269,7 +258,6 @@ impl HomeView {
         let Some(gif) = self.gif_state() else { return div().into_any_element() };
         let favorites_tab = gif.favorites_tab;
         let initial = gif.initial;
-        let query_active = !gif.search.read(cx).text().is_empty();
         let favorite_ids: std::collections::HashSet<String> = favorites.iter().map(|fav| fav.gif_id.clone()).collect();
         let favorite_count = favorites.len();
         let (loading, loading_more, is_typing, initial_loading) = (gif.loading, gif.loading_more, gif.is_typing, gif.initial_loading);
@@ -320,140 +308,54 @@ impl HomeView {
         let col_w = (content_w - 8.0) / 2.0;
         let t = crate::i18n::tr;
 
-        // ---- header ----
-        let tab = |id: &'static str, active: bool, favorites: bool, cx: &mut Context<Self>| {
-            div()
-                .id(id)
-                .flex_1()
-                .py(px(6.0))
-                .flex()
-                .items_center()
-                .justify_center()
-                .gap(px(6.0))
-                .rounded(px(6.0))
-                .cursor_pointer()
-                .text_size(px(14.0))
-                .font(crate::theme::inter(FontWeight::MEDIUM))
-                .text_color(if active { Theme::text_primary() } else { Theme::text_tertiary() })
-                .when(active, |d| d.bg(Theme::surface_inset()))
-                .when(!active, |d| d.hover(|s| s.text_color(Theme::text_secondary()).bg(alpha(Theme::surface_inset(), 0.4))))
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    if let Some(gif) = this.gif_state() {
-                        gif.favorites_tab = favorites;
-                        gif.scroll.set_offset(gpui::point(px(0.0), px(0.0)));
-                        cx.notify();
-                    }
-                }))
-        };
-        let favorites_label = div()
-            .flex()
-            .items_center()
-            .gap(px(6.0))
-            .child(icon("icons/solar-heart-bold-duotone.svg", 16.0, crate::theme::tw::red_400()))
-            .child(t("chat.favorites"))
-            .when(favorite_count > 0, |d| {
-                d.child(
-                    div()
-                        .min_w(px(17.0))
-                        .h(px(17.0))
-                        .px(px(4.0))
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .rounded(px(2.0))
-                        .bg(crate::theme::tw::red_500())
-                        .text_size(px(12.0))
-                        .font(crate::theme::inter(FontWeight::BOLD))
-                        .text_color(crate::theme::tw::white())
-                        .child(if favorite_count > 9 { "9+".to_owned() } else { favorite_count.to_string() }),
-                )
-            });
-        let back = (!favorites_tab && !initial).then(|| {
-            div()
-                .id("gif-back")
-                .flex_none()
-                .size(px(36.0))
-                .flex()
-                .items_center()
-                .justify_center()
-                .rounded(px(8.0))
-                .bg(alpha(Theme::surface_overlay(), 0.5))
-                .cursor_pointer()
-                .hover(|s| s.bg(alpha(Theme::surface_inset(), 0.6)))
-                .child(icon("icons/lucide-arrow-left.svg", 18.0, Theme::text_tertiary()))
-                .on_click(cx.listener(|this, _, _, cx| this.gif_back(cx)))
-        });
-        let tabs = div()
-            .flex()
-            .flex_1()
-            .gap(px(4.0))
-            .p(px(2.0))
-            .rounded(px(8.0))
-            .bg(alpha(Theme::surface_overlay(), 0.5))
-            .child(tab("gif-tab-browse", !favorites_tab, false, cx).child("GIF"))
-            .child(tab("gif-tab-favorites", favorites_tab, true, cx).child(favorites_label));
-        let search_box = (!favorites_tab).then(|| {
-            div()
-                .relative()
-                .child(crate::ui::Field::new("gif-search", &search).box_height(48.0))
-                .child(
-                    div()
-                        .absolute()
-                        .top_0()
-                        .bottom_0()
-                        .right(px(12.0))
-                        .flex()
-                        .items_center()
-                        .gap(px(6.0))
-                        .when(is_typing, |d| d.child(crate::ui::spinner("gif-typing", 16.0, Theme::text_tertiary())))
-                        .when(!is_typing, |d| {
-                            d.child(
-                                div()
-                                    .flex()
-                                    .flex_col()
-                                    .items_end()
-                                    .child(div().text_size(px(8.0)).line_height(px(8.0)).font(crate::theme::inter(FontWeight::MEDIUM)).text_color(Theme::text_muted()).child("powered"))
-                                    .child(div().mt(px(-1.0)).text_size(px(10.0)).line_height(px(10.0)).font(crate::theme::inter(FontWeight::SEMIBOLD)).text_color(Theme::text_tertiary()).child("by")),
-                            )
-                            .child(svg().path("icons/tenor-logo.svg").w(px(50.0)).h(px(16.0)).text_color(Theme::text_secondary()))
-                            .when(query_active, |d| {
-                                d.child(
-                                    div()
-                                        .id("gif-clear")
-                                        .size(px(24.0))
-                                        .flex()
-                                        .items_center()
-                                        .justify_center()
-                                        .rounded(px(6.0))
-                                        .cursor_pointer()
-                                        .hover(|s| s.bg(alpha(Theme::surface_inset(), 0.6)))
-                                        .child(icon("icons/lucide-x.svg", 16.0, Theme::text_tertiary()))
-                                        .on_click(cx.listener(|this, _, _, cx| {
-                                            if let Some(gif) = this.gif_state() {
-                                                gif.epoch += 1;
-                                                gif.initial = true;
-                                                gif.query.clear();
-                                                let search = gif.search.clone();
-                                                search.update(cx, |input, cx| input.set_text("", cx));
-                                                cx.notify();
-                                            }
-                                        })),
-                                )
-                            })
-                        }),
-                )
-        });
-        let header = div()
+        let switch = div()
+            .id("gif-favorites-toggle")
             .flex_none()
-            .p(px(12.0))
-            .pb(px(8.0))
-            .bg(linear_gradient(
-                180.0,
-                linear_color_stop(alpha(Theme::surface_base(), 0.8), 0.0),
-                linear_color_stop(gpui::transparent_black(), 1.0),
-            ))
-            .child(div().flex().gap(px(8.0)).mb(px(8.0)).children(back).child(tabs))
-            .children(search_box);
+            .flex()
+            .h(px(36.0))
+            .px(px(10.0))
+            .items_center()
+            .justify_center()
+            .gap(px(6.0))
+            .rounded(px(8.0))
+            .cursor_pointer()
+            .bg(Theme::surface_inset())
+            .text_size(px(12.0))
+            .font(crate::theme::inter(FontWeight::SEMIBOLD))
+            .text_color(Theme::text_secondary())
+            .hover(|s| s.text_color(Theme::text_primary()))
+            .on_click(cx.listener(move |this, _, _, cx| {
+                if let Some(gif) = this.gif_state() {
+                    gif.favorites_tab = !favorites_tab;
+                    gif.scroll.set_offset(gpui::point(px(0.0), px(0.0)));
+                    cx.notify();
+                }
+            }));
+        let header = if favorites_tab {
+            super::picker_header()
+                .child(switch.child(icon("icons/lucide-arrow-left.svg", 16.0, Theme::text_secondary())))
+                .text_size(px(13.0))
+                .text_color(Theme::text_secondary())
+                .child(t("chat.favorites"))
+                .child(div().text_color(Theme::text_muted()).child(favorite_count.to_string()))
+        } else {
+            let branding = if is_typing {
+                Some(crate::ui::spinner("gif-typing", 16.0, Theme::text_tertiary()).into_any_element())
+            } else if width >= 390.0 {
+                Some(div().flex().flex_none().items_center().gap(px(6.0))
+                    .child(div().flex().flex_col()
+                        .child(div().text_size(px(8.0)).line_height(px(8.0)).text_color(Theme::text_muted()).child("powered"))
+                        .child(div().text_size(px(10.0)).line_height(px(10.0)).text_color(Theme::text_tertiary()).child("by")))
+                    .child(svg().path("icons/tenor-logo.svg").w(px(50.0)).h(px(16.0)).text_color(Theme::text_secondary()))
+                    .into_any_element())
+            } else {
+                None
+            };
+            super::picker_header()
+                .child(super::picker_search(&search, branding, window, cx))
+                .child(switch.child(icon("icons/solar-heart-bold.svg", 16.0, crate::theme::tw::red_400()))
+                    .when(width >= 420.0, |s| s.child(t("chat.favorites"))))
+        };
 
         // ---- masonry cells ----
         let pictures: std::collections::HashMap<String, Option<std::sync::Arc<gpui::RenderImage>>> =
@@ -733,7 +635,6 @@ impl HomeView {
             .size_full()
             .flex()
             .flex_col()
-            .bg(alpha(Theme::surface_raised(), 0.5))
             .child(header)
             .child(
                 div()
@@ -747,7 +648,8 @@ impl HomeView {
                             .overflow_y_scroll()
                             .track_scroll(&scroll)
                             .px(px(12.0))
-                            .pb(px(12.0))
+                            .pt(px(12.0))
+                            .pb(px(super::TAB_CLEARANCE))
                             .child(body),
                     )
                     .child(crate::ui::scrollbar::div_scrollbar("gif-scrollbar", &scroll)),

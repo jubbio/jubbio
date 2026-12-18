@@ -228,8 +228,8 @@ pub(crate) struct Dm {
 impl HomeView {
     fn dm_data(&self, index: usize, dm: &DMChannel) -> Dm {
         let person = dm.participant.as_ref();
-        let me = self.data().map(|data| data.me.id);
-        let me_name = self.data().map(|data| data.me.username.clone());
+        let me = self.display_me().map(|me| me.id);
+        let me_name = self.display_me().map(|me| me.username.clone());
         let avatar = if dm.is_group { dm.icon.clone() } else { person.and_then(|p| p.avatar_url.clone()) };
         let blocked_by_me = person.is_some_and(|p| p.is_blocked_by_me == Some(true));
         let blocking_me = person.is_some_and(|p| p.is_blocking_me == Some(true));
@@ -238,7 +238,7 @@ impl HomeView {
         // The activity row is drawn separately (gamepad + italic), like the friend cards.
         let activity = (!dm.is_group && !blocked_by_me && !blocking_me)
             .then(|| {
-                let live = person.and_then(|p| self.stores.presence.get(&p.user_id.to_string()));
+                let live = person.and_then(|p| self.display_stores().presence.get(&p.user_id.to_string()));
                 crate::friends::status::status_line(live, None, None)
             })
             .filter(|line| line.activity);
@@ -289,7 +289,7 @@ impl HomeView {
             activity: activity.is_some(),
             activity_name,
             time: dm.last_message_at.as_deref().map(time_label).unwrap_or_default(),
-            unread: self.unread.channel(&dm.channel_id).unread,
+            unread: self.display_unread().channel(&dm.channel_id).unread,
             tint: tint(&dm.channel_id),
             channel_id: dm.channel_id.clone(),
         }
@@ -298,7 +298,7 @@ impl HomeView {
     /// Order the source indices without formatting previews or resolving profiles
     /// for conversations outside the viewport.
     pub(crate) fn dm_row_indices(&mut self) -> Rc<Vec<usize>> {
-        let channels = self.data().map_or(&[][..], |data| data.dms.as_slice());
+        let channels = self.display_dms();
         if !self.dm_row_order.matches(channels) {
             self.dm_row_order = DmRowOrder::new(channels);
         }
@@ -306,7 +306,7 @@ impl HomeView {
     }
 
     pub(crate) fn dm_row_data(&self, index: usize) -> Option<Dm> {
-        let dm = self.data()?.dms.get(index)?;
+        let dm = self.display_dms().get(index)?;
         Some(self.dm_data(index, dm))
     }
 
@@ -536,7 +536,7 @@ impl HomeView {
                     .line_height(px(20.0 * k))
                     .font(crate::theme::inter(if dm.unread > 0 { FontWeight::SEMIBOLD } else { FontWeight::MEDIUM }))
                     .text_color(if dm.blocked { Theme::text_tertiary() } else { Theme::text_primary() })
-                    .child(crate::name_style::name(dm.person_id, dm.name.clone())),
+                    .child(self.display_name(dm.person_id, dm.name.clone())),
             )
             .when(dm.bot, |row| {
                 row.child(
@@ -671,7 +671,7 @@ impl HomeView {
                     .justify_center()
                     .rounded_full()
                     .bg(dm.tint.0)
-                    .child(icon("icons/chat/arrow-right.svg", 14.0 * k, dm.tint.1));
+                    .child(icon("icons/lucide-arrow-right.svg", 14.0 * k, dm.tint.1));
                 col.child(if active {
                     arrow
                 } else {
@@ -721,7 +721,10 @@ impl HomeView {
                     .on_click(cx.listener(move |this, _, _, cx| this.open_dm_by_user(index, cx)))
                     .child(avatar)
                     .child(text)
-                    .child(side),
+                    .child(side)
+                    .when(self.startup_shell(), |row| {
+                        row.child(self.startup_target(crate::navigation::Route::Dm(dm.channel_id.clone()), cx))
+                    }),
             )
             .into_any_element()
     }

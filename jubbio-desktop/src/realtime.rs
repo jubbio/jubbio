@@ -1179,6 +1179,7 @@ impl HomeView {
                 GatewayEvent::Dispatch { event_type, data } if !event_type.eq_ignore_ascii_case("message_ack") => {
                     let me = self.data().map(|data| data.me.id.to_string());
                     let kind = event_type.to_ascii_lowercase();
+                    if kind == "guild_stickers_update" { self.message_ui.sticker_catalog = None; }
                     if matches!(kind.as_str(), "guild_created" | "guild_create") {
                         if let Some(home) = self.data_mut() {
                             crate::realtime_data::add_joined_guild(&mut home.guilds, &data, home.me.id);
@@ -1683,7 +1684,8 @@ pub(crate) fn dm_last_message_from_event(raw: &serde_json::Value) -> crate::app_
     let attachments = raw["attachments"].as_array().is_some_and(|rows| !rows.is_empty());
     DMLastMessage {
         id: crate::wire::id(&raw["message_id"]).or_else(|| crate::wire::id(&raw["id"])).unwrap_or_default(),
-        content: raw["content"].as_str().unwrap_or_default().to_owned(),
+        content: raw["content"].as_str().filter(|s| !s.is_empty())
+            .or_else(|| raw["sticker_items"][0]["name"].as_str()).unwrap_or_default().to_owned(),
         message_type: text(&raw["type"]).unwrap_or_else(|| "default".to_owned()),
         created_at: raw.get("created_at").filter(|value| !value.is_null()).cloned().unwrap_or_else(|| serde_json::json!(chrono::Utc::now().timestamp_millis())),
         has_attachments: Some(raw["has_attachments"].as_bool().unwrap_or(false) || attachments),
@@ -1817,6 +1819,9 @@ pub(crate) fn fill_reply_from_rows(message: &mut Message, rows: &[Message]) {
     let Some(quoted) = rows.iter().find(|row| row.id == id) else { return };
     if !has_content {
         reply.insert("content".into(), serde_json::Value::String(quoted.content.chars().take(80).collect()));
+        if !quoted.sticker_items.is_empty() {
+            reply.insert("sticker_items".into(), serde_json::json!(quoted.sticker_items));
+        }
         if !quoted.mentions.is_null() {
             reply.entry("mentions").or_insert_with(|| quoted.mentions.clone());
         }

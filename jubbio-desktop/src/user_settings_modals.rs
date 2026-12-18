@@ -10,8 +10,7 @@
 //! so the enable flow shows the copyable secret key instead of the QR (the user types it into their
 //! authenticator). The Google-link flow is not ported (needs the Google OAuth popup).
 //!
-//! `DeleteAccountModal` calls the delete API (wired on the user's explicit go-ahead). It needs the
-//! password, a typed confirm word and (when set) the 2FA code, then signs the app out.
+//! The server must confirm account deletion before the client signs out.
 use crate::home::HomeView;
 use crate::input::TextInput;
 use crate::theme::{alpha, tw, Theme};
@@ -29,7 +28,7 @@ pub enum SettingsModal {
     BackupCodes(BackupCodesState),
     /// Change email: new email + password -> OTP verify.
     ChangeEmail(ChangeEmailState),
-    /// Delete account confirm (UI only; the delete call is NOT wired).
+    /// Account deletion with a password or a linked identity and optional 2FA.
     DeleteAccount(DeleteAccountState),
 }
 
@@ -64,6 +63,8 @@ pub struct CodeGate {
     pub busy: bool,
     pub tick: Option<gpui::Task<()>>,
     pub delete: bool,
+    pub provider: Option<&'static str>,
+    pub proof: Option<String>,
 }
 
 pub type TwoFaDisableState = CodeGate;
@@ -136,9 +137,18 @@ impl HomeView {
         };
         let password = cx.new(|cx| TextInput::new(crate::i18n::tr(if delete { "privacy.deleteAccountModal.enterPassword" } else { "privacy.twoFADisable.enterPassword" }).to_owned(), true, cx));
         let code = cx.new(|cx| TextInput::new("", false, cx).with_digits_only().with_max_len(6));
-        let backup = cx.new(|cx| TextInput::new("", false, cx).with_digits_only().with_max_len(8));
+        let backup = cx.new(|cx| TextInput::new("", false, cx).with_char_filter(|c| c.is_ascii_hexdigit()).with_max_len(8));
         let email = kind.as_deref() == Some("email");
-        let gate = CodeGate { password, code, backup, use_backup: false, kind, sending: false, cooldown: 0, busy: false, tick: None, delete };
+        let provider = self.data().and_then(|d| {
+            if !delete || d.me.has_password == Some(true) { None }
+            else if d.me.google_linked { Some("google") }
+            else if d.me.apple_linked { Some("apple") }
+            else { None }
+        });
+        for input in [&password, &code, &backup] {
+            cx.subscribe(input, |_, _, _: &crate::input::Edited, cx| cx.notify()).detach();
+        }
+        let gate = CodeGate { password, code, backup, use_backup: false, kind, sending: false, cooldown: 0, busy: false, tick: None, delete, provider, proof: None };
         self.set_modal(if delete { SettingsModal::DeleteAccount(gate) } else { SettingsModal::TwoFaDisable(gate) }, cx);
         if email {
             self.gate_send_code(cx);
@@ -477,7 +487,8 @@ impl HomeView {
         let ns = if delete { "privacy.deleteAccountModal" } else { "privacy.twoFADisable" };
         let key = |name: &str| SharedString::from(crate::i18n::tr_dynamic(&format!("{ns}.{name}")).to_owned());
 
-        let valid = !password.read(cx).text().trim().is_empty()
+        let identity_ready = if gate.provider.is_some() { gate.proof.is_some() } else { !password.read(cx).text().trim().is_empty() };
+        let valid = identity_ready
             && (kind.is_none() || if use_backup { backup.read(cx).text().chars().count() == 8 } else { code.read(cx).text().chars().count() == 6 });
 
         let toggle = |label: SharedString, id: &'static str, cx: &mut Context<Self>| {
@@ -537,19 +548,26 @@ impl HomeView {
                 "icons/solar-danger-triangle-bold-duotone.svg",
                 true,
                 key("criticalWarning"),
-                key(if kind.is_some() { "criticalWarningDesc2FA" } else { "criticalWarningDesc" }),
+                key(if gate.provider.is_some() { "providerWarning" } else if kind.is_some() { "criticalWarningDesc2FA" } else { "criticalWarningDesc" }),
             )
         } else {
             tint_card(Tint::Red, "icons/solar-danger-triangle-bold-duotone.svg", true, key("securityWarning"), key("securityWarningDesc"))
         });
-        form = form.child(
-            div()
-                .flex()
-                .flex_col()
-                .gap(px(8.0))
+        if let Some(provider) = gate.provider {
+            let label = match (provider, identity_ready) {
+                ("google", false) => key("googleStart"),
+                ("google", true) => tr("privacy.googleVerified"),
+                (_, false) => key("appleStart"),
+                (_, true) => key("appleRestart"),
+            };
+            form = form.child(crate::ui::Btn::new("verify-delete", label)
+                .disabled(busy).on_click(cx.listener(|this, _, _, cx| this.gate_provider(cx))));
+        } else {
+            form = form.child(div().flex().flex_col().gap(px(8.0))
                 .child(field_caption(key("accountPassword")))
-                .child(crate::ui::Field::new(if delete { "delete-password" } else { "disable-password" }, &password).icon("icons/solar-lock-password-bold-duotone.svg").password().box_height(40.0)),
-        );
+                .child(crate::ui::Field::new(if delete { "delete-password" } else { "disable-password" }, &password)
+                    .icon("icons/solar-lock-password-bold-duotone.svg").password().box_height(40.0)));
+        }
         if kind.is_some() {
             form = form.child(
                 div()
@@ -1188,7 +1206,8 @@ impl HomeView {
                         }));
                     }
                 }
-                if let Err(_) = result {
+                if let Err(error) = result {
+                    if error.status.is_none() { this.toast(crate::auth::ToastKind::Error, &error.message, "", cx); }
                 }
                 cx.notify();
             });
@@ -1196,7 +1215,43 @@ impl HomeView {
         .detach();
     }
 
-    /// `handleDisable` / `handleDelete`.
+    fn gate_provider(&mut self, cx: &mut Context<Self>) {
+        let Some(session) = self.data().map(|data| data.session.clone()) else { return };
+        let Some(gate) = self.gate_mut() else { return };
+        if gate.busy { return }
+        let Some(provider) = gate.provider else { return };
+        let owner = gate.password.entity_id();
+        gate.busy = true;
+        gate.proof = None;
+        cx.notify();
+        let work = cx.background_spawn(async move {
+            if provider == "google" {
+                let api = crate::api::Api::new().map_err(|e| e.to_string())?;
+                let flow = crate::google::start()?;
+                let code = flow.result.recv_timeout(std::time::Duration::from_secs(180)).map_err(|_| "timeout".to_string())??;
+                api.google_exchange(&code, &flow.redirect_uri, &flow.verifier).map_err(|e| e.message)
+            } else {
+                let api = crate::app_api::AppApi::for_session(session, 0).map_err(|e| e.message)?;
+                let (url, challenge) = crate::rest::two_fa::start_apple_deletion(&api).map_err(|e| e.message)?;
+                crate::google::open_in_browser(&url)?;
+                Ok(challenge)
+            }
+        });
+        cx.spawn(async move |this, cx| {
+            let result = work.await;
+            let _ = this.update(cx, |this, cx| {
+                let Some(gate) = this.gate_mut().filter(|g| g.password.entity_id() == owner) else {return};
+                gate.busy = false;
+                match result {
+                    Ok(token) => gate.proof = Some(token),
+                    Err(_) => this.toast(crate::auth::ToastKind::Error, crate::i18n::tr("privacy.deleteAccountModal.failed"), "", cx),
+                }
+                cx.notify();
+            });
+        }).detach();
+    }
+
+    /// Sign out only after explicit confirmation from the service.
     fn gate_submit(&mut self, cx: &mut Context<Self>) {
         let Some(gate) = self.gate_mut() else { return };
         if gate.busy {
@@ -1207,10 +1262,16 @@ impl HomeView {
         let password = password_input.read(cx).text().to_owned();
         let ns = if delete { "privacy.deleteAccountModal" } else { "privacy.twoFADisable" };
         let fail = |this: &mut Self, message: String, cx: &mut Context<Self>| this.toast(crate::auth::ToastKind::Error, &message, "", cx);
-        if password.trim().is_empty() {
+        let proof = match (gate.provider, &gate.proof) {
+            (Some("google"), Some(token)) => serde_json::json!({"googleIdToken":token}),
+            (Some("apple"), Some(challenge)) => serde_json::json!({"appleChallenge":challenge}),
+            (Some(_), _) => return,
+            (None, _) => serde_json::json!({"password":password}),
+        };
+        if gate.provider.is_none() && password.trim().is_empty() {
             return fail(self, crate::i18n::tr_dynamic(&format!("{ns}.enterPasswordFirst")).to_owned(), cx);
         }
-        let code = if use_backup { backup_input.read(cx).text().to_owned() } else { code_input.read(cx).text().to_owned() };
+        let code = if use_backup { backup_input.read(cx).text().to_ascii_uppercase() } else { code_input.read(cx).text().to_owned() };
         if kind.is_some() {
             let expected = if use_backup { 8 } else { 6 };
             if code.chars().count() != expected {
@@ -1228,22 +1289,33 @@ impl HomeView {
         let work = cx.background_spawn(async move {
             let api = crate::app_api::AppApi::for_session(session, 0)?;
             if delete {
-                crate::rest::two_fa::delete_account(&api, &password, kind.is_some().then_some(code.as_str())).map(|_| ())
+                crate::rest::two_fa::delete_account(&api, proof, kind.is_some().then_some(code.as_str())).map(Some)
             } else {
-                crate::rest::two_fa::disable_two_fa(&api, &password, &code).map(|_| ())
+                crate::rest::two_fa::disable_two_fa(&api, &password, &code).map(|_| None)
             }
         });
         cx.spawn(async move |this, cx| {
             let result = work.await;
             let _ = this.update(cx, |this, cx| match result {
-                Ok(()) if delete => {
+                Ok(Some(crate::rest::two_fa::Deletion::Challenge(method))) => {
+                    let email = method == "email";
+                    if let Some(gate) = this.gate_mut().filter(|g| g.password == password_input) {
+                        gate.kind = Some(method);
+                        gate.busy = false;
+                        gate.use_backup = false;
+                        gate.code.update(cx, |input,cx| input.clear(cx));
+                        if email { this.gate_send_code(cx); }
+                        cx.notify();
+                    }
+                }
+                Ok(Some(crate::rest::two_fa::Deletion::Confirmed)) => {
                     // `handleDeleteAccount`: log out and return to the sign-in screen.
                     let work = cx.background_spawn(async move { signing_out.sign_out() });
                     cx.spawn(async move |_, _| work.await).detach();
                     this.settings = None;
                     this.sign_out_screen(cx);
                 }
-                Ok(()) => {
+                Ok(None) => {
                     if let Some(crate::home::Fetch::Ready(resp)) = this.settings.as_mut().and_then(|state| state.privacy.as_mut()) {
                         resp.privacy_settings.two_factor_enabled = false;
                         resp.privacy_settings.two_factor_type = None;
@@ -1251,8 +1323,12 @@ impl HomeView {
                     this.close_modal(cx);
                     this.toast(crate::auth::ToastKind::Success, crate::i18n::tr("privacy.twoFactorDisabled"), "", cx);
                 }
-                Err(_) => {
-                    if let Some(gate) = this.gate_mut() {
+                Err(error) => {
+                    if error.status.is_none() {
+                        this.toast(crate::auth::ToastKind::Error, &error.message, "", cx);
+                    }
+                    cx.notify();
+                    if let Some(gate) = this.gate_mut().filter(|g| g.password == password_input) {
                         gate.busy = false;
                         gate.code.update(cx, |input, cx| input.clear(cx));
                         gate.backup.update(cx, |input, cx| input.clear(cx));

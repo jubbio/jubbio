@@ -311,7 +311,7 @@ impl HomeView {
         } else {
             let mut durations: Vec<_> = MUTE_DURATIONS
                 .iter()
-                .map(|(action, key, _)| MenuEntry::item(*action, tr(key)).icon("icons/lucide-clock-tooltip.svg"))
+                .map(|(action, key, _)| MenuEntry::item(*action, tr(key)).icon("icons/solar-clock-circle-bold-duotone.svg"))
                 .collect();
             durations.push(MenuEntry::separator());
             durations.push(
@@ -321,7 +321,7 @@ impl HomeView {
             );
             entries.push(
                 MenuEntry::item("mute", tr("server.muteChannel"))
-                    .icon(BELL)
+                    .icon("icons/solar-volume-bold-duotone.svg")
                     .disabled(pending)
                     .submenu_width(208.0)
                     .submenu(durations),

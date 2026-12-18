@@ -58,7 +58,7 @@ impl HomeView {
         ];
         let (choices, mute) = self.dm_notification_entries(&dm);
         rows.push(MenuEntry::item("dm-notifications", crate::i18n::tr("notifications.settings"))
-            .icon("icons/solar-bell-bold-duotone.svg").submenu_width(256.0).submenu(choices));
+            .icon(super::notifications::BELL).submenu_width(256.0).submenu(choices));
         rows.push(mute);
         rows.push(MenuEntry::separator());
         if !dm.is_group {

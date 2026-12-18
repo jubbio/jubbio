@@ -295,7 +295,7 @@ impl HomeView {
                                     .rounded(px(12.0))
                                     .bg(alpha(Theme::surface_overlay(), 0.7))
                                     .child(icon(
-                                        if gain { "icons/solar-arrow-left-down-bold-duotone.svg" } else { "icons/solar-arrow-right-up-bold-duotone.svg" },
+                                        if gain { "icons/lucide-arrow-down-left.svg" } else { "icons/lucide-arrow-up-right.svg" },
                                         16.0,
                                         Theme::text_secondary(),
                                     )),

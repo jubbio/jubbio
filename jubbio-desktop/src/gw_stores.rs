@@ -140,8 +140,10 @@ impl GatewayStores {
                     self.stale_emojis.remove(&guild);
                     self.emoji_requests.remove(&guild);
                 }
-                if row["roles"].as_array().is_some_and(|list| list.iter().all(|role| role.get("id").is_some())) {
-                    replace(self.guild_roles.entry(guild.clone()).or_default(), &row["roles"], "id");
+                // READY uses roles for the user's assignments and guild_roles for the full catalog.
+                let catalog = row.get("guild_roles").filter(|v| v.is_array()).unwrap_or(&row["roles"]);
+                if catalog.as_array().is_some_and(|list| list.iter().all(|role| role.get("id").is_some())) {
+                    replace(self.guild_roles.entry(guild.clone()).or_default(), catalog, "id");
                 }
                 if row["onboarding"].is_object() && self.onboarding.get(&guild) != Some(&row["onboarding"]) {
                     self.onboarding.insert(guild.clone(), row["onboarding"].clone());
@@ -448,11 +450,18 @@ impl GatewayStores {
                     self.voice_event(kind, data, guild, user, local_confirmation);
                 }
             }
-            "member_update" | "member_updated" | "guild_member_updated" if user.as_deref().is_some() && user.as_deref() == me => {
-                if let Some(guild) = guild {
+            "member_update" | "member_updated" | "guild_member_updated" => {
+                if let Some((guild, user)) = guild.zip(user) {
                     let patch = &data["changes"];
-                    self.set_timeout(&guild, patch);
-                    merge_entry(&mut self.server_profiles, &guild, &patch["server_profile"]);
+                    if patch["server_profile"].is_object() {
+                        if let Ok(id) = user.parse() {
+                            self.profiles.invalidate_member(id, &guild);
+                        }
+                    }
+                    if me == Some(user.as_str()) {
+                        self.set_timeout(&guild, patch);
+                        merge_entry(&mut self.server_profiles, &guild, &patch["server_profile"]);
+                    }
                 }
             }
             "onboarding_member_updated" | "channel_prefs_updated" => {

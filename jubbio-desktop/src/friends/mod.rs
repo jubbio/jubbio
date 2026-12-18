@@ -137,11 +137,8 @@ pub(crate) struct Tab {
 
 #[derive(Default)]
 pub(crate) struct Lists {
-    pub all: Vec<Card>,
-    pub online: Vec<Card>,
-    pub blocked: Vec<Card>,
-    pub incoming: Vec<RequestCard>,
-    pub outgoing: Vec<RequestCard>,
+    pub friends: Vec<usize>,
+    pub requests: Vec<RequestCard>,
     pub tabs: Vec<Tab>,
     pub selected: String,
 }
@@ -161,25 +158,24 @@ impl HomeView {
     fn status_for(&self, friend: &Friend) -> status::StatusLine {
         let user = friend.friend_id;
         let id = user.to_string();
-        let dm = self.data().and_then(|data| {
-            data.dms
+        let dm = {
+            self.display_dms()
                 .iter()
                 .filter_map(|dm| dm.participant.as_ref())
                 .find(|person| person.user_id == user)
                 .and_then(|person| person.custom_status.as_ref())
                 .or(friend.custom_status.as_ref())
                 .map(|custom| serde_json::json!({ "custom_status": custom }))
-        });
-        status::status_line(self.stores.presence.get(&id), self.stores.users.get(&id), dm.as_ref())
+        };
+        let stores = self.display_stores();
+        status::status_line(stores.presence.get(&id), stores.users.get(&id), dm.as_ref())
     }
 
     fn card_of(&self, friend: &Friend) -> Card {
         let user = &friend.friend_metadata;
         let name = if user.display_name.is_empty() { &user.username } else { &user.display_name };
-        let existing = self.data().is_some_and(|data| {
-            data.dms.iter().any(|dm| {
-                !dm.is_group && dm.participant.as_ref().is_some_and(|peer| peer.user_id == friend.friend_id)
-            })
+        let existing = self.display_dms().iter().any(|dm| {
+            !dm.is_group && dm.participant.as_ref().is_some_and(|peer| peer.user_id == friend.friend_id)
         });
         let favorite = match self.friends_ui.favorites.get(&friend.friend_id) {
             Some(Some(optimistic)) => *optimistic,
@@ -224,44 +220,59 @@ impl HomeView {
 
     /// Projects friends, requests and blocks into the tabs of the page.
     pub(crate) fn friends_lists(&mut self) -> Lists {
+        // Count all tabs, but only sort the selected one. GPUI requests the
+        // actual cards (including DM/status lookups) for visible rows only.
         let query = self.friends_ui.query.clone();
-        let mut friends: Vec<Friend> = self.data().map(|data| data.friends.clone()).unwrap_or_default();
-        // Stable sorting keeps the server order inside each favourite group.
-        friends.sort_by_key(|friend| {
-            !match self.friends_ui.favorites.get(&friend.friend_id) {
-                Some(Some(optimistic)) => *optimistic,
-                _ => friend.is_favorite,
+        let mut counts = [0usize; 5];
+        let mut filtered = [0usize; 5];
+        for friend in self.display_friends() {
+            let person = &friend.friend_metadata;
+            let hit = usize::from(matches(&query, &person.display_name, &person.username));
+            let tab = if friend.is_blocked { 4 } else { 2 };
+            counts[tab] += 1;
+            filtered[tab] += hit;
+            if !friend.is_blocked && presence_of(friend.presence.as_ref()) != 0 {
+                counts[0] += 1;
+                filtered[0] += hit;
             }
-        });
-        let active: Vec<&Friend> = friends.iter().filter(|friend| !friend.is_blocked).collect();
-        let online: Vec<&Friend> =
-            active.iter().copied().filter(|friend| presence_of(friend.presence.as_ref()) != 0).collect();
-        let blocked: Vec<&Friend> = friends.iter().filter(|friend| friend.is_blocked).collect();
-        let incoming_rows = self.request_rows(true);
-        let outgoing_rows = self.request_rows(false);
-        let counts = [online.len(), incoming_rows.len(), active.len(), outgoing_rows.len(), blocked.len()];
+        }
+        let stores = self.display_stores();
+        let request_matches = |row: &Value| {
+            matches(&query, row["display_name"].as_str().unwrap_or_default(), row["username"].as_str().unwrap_or_default())
+        };
+        for (tab, rows) in [(1, &stores.incoming_requests), (3, &stores.outgoing_requests)] {
+            for row in rows.values().filter(|row| request_id(row).is_some()) {
+                counts[tab] += 1;
+                filtered[tab] += usize::from(request_matches(row));
+            }
+        }
         self.friends_ui.select_available(&counts);
-
-        let filter_friends = |this: &Self, rows: &[&Friend]| -> Vec<Card> {
-            rows.iter()
-                .filter(|friend| matches(&query, &friend.friend_metadata.display_name, &friend.friend_metadata.username))
-                .map(|friend| this.card_of(friend))
-                .collect()
-        };
-        let filter_requests = |rows: &[Value]| -> Vec<RequestCard> {
-            rows.iter()
-                .filter(|row| {
-                    matches(&query, row["display_name"].as_str().unwrap_or_default(), row["username"].as_str().unwrap_or_default())
-                })
-                .filter_map(Self::request_of)
-                .collect()
-        };
-        let all = filter_friends(self, &active);
-        let online = filter_friends(self, &online);
-        let blocked = filter_friends(self, &blocked);
-        let incoming = filter_requests(&incoming_rows);
-        let outgoing = filter_requests(&outgoing_rows);
-        let filtered = [online.len(), incoming.len(), all.len(), outgoing.len(), blocked.len()];
+        let selected = self.friends_ui.selected.as_str();
+        let mut friends = Vec::new();
+        let mut requests = Vec::new();
+        if matches!(selected, "pending" | "sent") {
+            let stores = self.display_stores();
+            let source = if selected == "pending" { &stores.incoming_requests } else { &stores.outgoing_requests };
+            requests.extend(source.values().filter(|row| request_matches(row)).filter_map(Self::request_of));
+            requests.sort_by(|a, b| a.request_id.cmp(&b.request_id));
+        } else {
+            let rows = self.display_friends();
+            for (index, friend) in rows.iter().enumerate() {
+                let in_tab = match selected {
+                    "online" => !friend.is_blocked && presence_of(friend.presence.as_ref()) != 0,
+                    "blocked" => friend.is_blocked,
+                    _ => !friend.is_blocked,
+                };
+                let person = &friend.friend_metadata;
+                if in_tab && matches(&query, &person.display_name, &person.username) {
+                    friends.push(index);
+                }
+            }
+            friends.sort_by_key(|&index| {
+                let friend = &rows[index];
+                !self.friends_ui.favorites.get(&friend.friend_id).copied().flatten().unwrap_or(friend.is_favorite)
+            });
+        }
         let labels = [
             crate::i18n::tr("common.online"),
             crate::i18n::tr("friends.pending"),
@@ -275,7 +286,7 @@ impl HomeView {
             .filter(|(index, _)| counts[*index] > 0)
             .map(|(index, id)| Tab { id, label: labels[index], count: filtered[index] })
             .collect();
-        Lists { all, online, blocked, incoming, outgoing, tabs, selected: self.friends_ui.selected.clone() }
+        Lists { friends, requests, tabs, selected: self.friends_ui.selected.clone() }
     }
 
     // ----- menu --------------------------------------------------------------------------------

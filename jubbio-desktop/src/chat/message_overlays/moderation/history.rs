@@ -94,7 +94,7 @@ impl HomeView {
                                     .text_color(Theme::text_secondary())
                                     .hover(|style| style.bg(alpha(Theme::surface_overlay(), 0.5)))
                                     .child(tr("search.jumpToMessage"))
-                                    .child(icon("icons/solar-arrow-right-up-bold.svg", 16.0, Theme::text_secondary()))
+                                    .child(icon("icons/lucide-arrow-up-right.svg", 16.0, Theme::text_secondary()))
                                     .on_click(cx.listener(move |this, _, _, cx| {
                                         this.mod_jump_to(channel_id.clone(), message_id.clone(), cx)
                                     })),

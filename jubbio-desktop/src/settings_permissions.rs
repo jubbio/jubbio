@@ -86,7 +86,7 @@ impl HomeView {
         let kind = if scope == Scope::Channel {
             self.channel_settings.as_ref().unwrap().channel_type.as_str()
         } else {
-            "text"
+            "category"
         }
         .to_owned();
         let mut targets = Vec::new();

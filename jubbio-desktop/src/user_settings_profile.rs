@@ -3,6 +3,7 @@
 //! visibility, account info, profile info, account details) and the sticky 280px preview card on the
 //! right (`lg:grid-cols-[minmax(0,1fr)_280px] gap-8`).
 use crate::home::HomeView;
+use crate::user_settings::Tab;
 use crate::theme::{alpha, tw, Theme};
 use crate::ui::icon;
 use gpui::{
@@ -51,23 +52,29 @@ pub(crate) fn banner_fill(value: &str) -> Option<Vec<Rgba>> {
         .map(|(_, _, stops)| stops.iter().map(|c| gpui::rgb(*c)).collect())
 }
 
-/// A box painted with a banner fill: solid, or a 135deg gradient (three-stop presets are drawn as
-/// two joined halves because GPUI gradients take two stops).
-pub(crate) fn fill_box(stops: &[Rgba]) -> gpui::Div {
+// GPUI clips overflow to a rectangle. Round the layer that actually paints each corner.
+fn fill_box(stops: &[Rgba], corner: gpui::Pixels) -> gpui::Div {
     use gpui::{linear_color_stop, linear_gradient};
+    let gradient = |a: Rgba, b: Rgba| linear_gradient(135.0, linear_color_stop(a, 0.0), linear_color_stop(b, 1.0));
+    let surface = div().rounded_t(corner);
     match stops {
-        [] => div(),
-        [one] => div().bg(*one),
-        [from, to] => div().bg(linear_gradient(135.0, linear_color_stop(*from, 0.0), linear_color_stop(*to, 1.0))),
-        [from, mid, to] => div()
-            .flex()
-            .child(div().flex_1().h_full().bg(linear_gradient(135.0, linear_color_stop(*from, 0.0), linear_color_stop(*mid, 1.0))))
-            .child(div().flex_1().h_full().bg(linear_gradient(135.0, linear_color_stop(*mid, 0.0), linear_color_stop(*to, 1.0)))),
-        [from, .., to] => div().bg(linear_gradient(135.0, linear_color_stop(*from, 0.0), linear_color_stop(*to, 1.0))),
+        [] => surface,
+        [one] => surface.bg(*one),
+        [from, mid, to] => surface.child(
+            div().absolute().inset_0().size_full().flex()
+                .child(div().flex_1().h_full().rounded_tl(corner).bg(gradient(*from, *mid)))
+                .child(div().flex_1().h_full().rounded_tr(corner).bg(gradient(*mid, *to))),
+        ),
+        [from, .., to] => surface.bg(gradient(*from, *to)),
     }
 }
 
-
+pub(crate) fn banner_surface(value: Option<&str>, corner: gpui::Pixels, fallback: gpui::Background) -> gpui::Div {
+    match value.and_then(banner_fill) {
+        Some(stops) => fill_box(&stops, corner),
+        None => div().rounded_t(corner).bg(fallback),
+    }
+}
 
 /// A round swatch of a banner fill. The overflow mask is a rectangle, so the corners come from the
 /// quads themselves: a three-stop preset is a full circle plus a second full circle clipped to the right
@@ -191,8 +198,8 @@ impl HomeView {
         let Some(draft) = self.settings.as_ref().and_then(|s| s.profile.as_ref()) else {
             return div().into_any_element();
         };
-        let (name_input, bio_input, banner, theme, show_email) =
-            (draft.display_name.clone(), draft.bio.clone(), draft.banner.clone(), draft.theme.clone(), draft.show_email);
+        let (name_input, bio_input, banner, show_email) =
+            (draft.display_name.clone(), draft.bio.clone(), draft.banner.clone(), draft.show_email);
         let name_len = name_input.read(cx).text().chars().count();
         let bio_len = bio_input.read(cx).text().chars().count();
         let shown_name = {
@@ -286,7 +293,7 @@ impl HomeView {
             let preview_banner: AnyElement = if let Some(preview) = banner_pick.clone() {
                 img(crate::media::cover_crop(&preview, 20.0 / 6.0)).absolute().inset_0().size_full().rounded_t(px(15.0)).object_fit(gpui::ObjectFit::Fill).into_any_element()
             } else if let Some(stops) = &fill {
-                fill_box(stops).absolute().inset_0().rounded_t(px(15.0)).into_any_element()
+                fill_box(stops, px(15.0)).absolute().inset_0().size_full().into_any_element()
             } else if let Some(url) = me_banner.as_deref().filter(|u| u.starts_with("http")) {
                 // the picture is cropped to the box ratio so that Fill rounds the visible corners
                 match self.images.get_cover_playing(url, 760, 228, true, cx) {
@@ -384,6 +391,7 @@ impl HomeView {
                                         .items_center()
                                         .justify_center()
                                         .gap(px(8.0))
+                                        .rounded_t(px(15.0))
                                         .bg(alpha(tw::black(), 0.0))
                                         .group_hover("profile-banner", |s| s.bg(alpha(tw::black(), 0.4)))
                                         .child(
@@ -756,7 +764,7 @@ impl HomeView {
         };
         let theme_section = {
             let block = crate::user_settings::page::cull(window, cx, "profile-theme_section");
-            let body = block.visible.then(|| self.profile_theme_section(&theme, cx).into_any_element());
+            let body = block.visible.then(|| self.profile_theme_section(cx));
             block.wrap_isolated(body)
         };
         let name_style = {
@@ -815,18 +823,49 @@ pub(crate) enum ColorTarget {
 }impl HomeView {
     /// The Profile Theme (Nexus) section: the two colour swatches around the gradient bar, the hex
     /// readout and the action buttons; locked behind Nexus with the unlock overlay.
-    fn profile_theme_section(&mut self, theme: &str, cx: &mut Context<Self>) -> AnyElement {
+    // The picker edits the active draft. An empty server override inherits the account colours.
+    pub(crate) fn edited_profile_theme(&self) -> Option<&str> {
+        let state = self.settings.as_ref()?;
+        match state.active {
+            Tab::Profile => Some(&state.profile.as_ref()?.theme),
+            Tab::ServerProfiles if self.has_nexus() => {
+                let theme = &state.server_profile.as_ref()?.theme;
+                if theme.is_empty() { self.data()?.me.profile_theme.as_deref() } else { Some(theme) }
+            }
+            _ => None,
+        }
+    }
+
+    fn theme_banner(&self) -> Option<(String, Option<std::sync::Arc<gpui::RenderImage>>)> {
+        let state = self.settings.as_ref()?;
+        match state.active {
+            Tab::Profile => {
+                let draft = state.profile.as_ref()?;
+                Some((draft.banner.clone(), draft.banner_preview.clone()))
+            }
+            Tab::ServerProfiles => {
+                let draft = state.server_profile.as_ref()?;
+                let url = draft.banner.clone().filter(|_| !draft.banner_removed)
+                    .or_else(|| self.data()?.me.banner_url.clone()).unwrap_or_default();
+                Some((url, draft.banner_upload.as_ref().map(|p| p.preview.clone())))
+            }
+            _ => None,
+        }
+    }
+
+    pub(crate) fn profile_theme_section(&mut self, cx: &mut Context<Self>) -> AnyElement {
+        let theme = self.edited_profile_theme().unwrap_or_default();
+        let can_remove = self.settings.as_ref().is_some_and(|state| match state.active {
+            Tab::ServerProfiles => state.server_profile.as_ref().is_some_and(|p| !p.theme.is_empty()),
+            _ => !theme.is_empty(),
+        });
         let has_nexus = self.has_nexus();
         let (c1, c2) = theme.split_once('|').map(|(a, b)| (a.to_owned(), b.to_owned())).unwrap_or_default();
         let top = if c1.is_empty() { "#1a1a2e".to_owned() } else { c1 };
         let bottom = if c2.is_empty() { "#16213e".to_owned() } else { c2 };
         let parse = |hex: &str| banner_fill(hex).and_then(|v| v.first().copied()).unwrap_or(gpui::rgb(0x1a1a2e));
         let (left, right) = (parse(&top), parse(&bottom));
-        let has_banner = self
-            .settings
-            .as_ref()
-            .and_then(|s| s.profile.as_ref())
-            .is_some_and(|p| !p.banner.is_empty() || p.banner_preview.is_some());
+        let has_banner = self.theme_banner().is_some_and(|(url, picked)| !url.is_empty() || picked.is_some());
         let swatch = |id: &'static str, color: Rgba, target: ColorTarget, left_side: bool, cx: &mut Context<Self>| {
             let round = move |d: gpui::Div| if left_side { d.rounded_l(px(13.0)) } else { d.rounded_r(px(13.0)) };
             round(div())
@@ -906,7 +945,7 @@ pub(crate) enum ColorTarget {
                                 small_button("profile-theme-random", "icons/lucide-refresh-cw.svg", Theme::text_tertiary(), false)
                                     .on_click(cx.listener(|this, _, _, cx| this.profile_theme_random(cx))),
                             )
-                            .children((!theme.is_empty()).then(|| {
+                            .children(can_remove.then(|| {
                                 small_button("profile-theme-remove", "icons/solar-trash-bin-minimalistic-bold-duotone.svg", tw::red_400(), true)
                                     .on_click(cx.listener(|this, _, _, cx| this.profile_set_theme(String::new(), cx)))
                             })),
@@ -955,8 +994,15 @@ pub(crate) enum ColorTarget {
 
     /// Sets the profile theme (`#rrggbb|#rrggbb` or empty).
     pub(crate) fn profile_set_theme(&mut self, theme: String, cx: &mut Context<Self>) {
-        if let Some(draft) = self.settings.as_mut().and_then(|s| s.profile.as_mut()) {
-            draft.theme = theme;
+        if !self.has_nexus() { return; }
+        let Some(state) = self.settings.as_mut() else { return };
+        let target = match state.active {
+            Tab::Profile => state.profile.as_mut().map(|p| &mut p.theme),
+            Tab::ServerProfiles => state.server_profile.as_mut().filter(|p| !p.loading).map(|p| &mut p.theme),
+            _ => None,
+        };
+        if let Some(target) = target {
+            *target = theme;
             cx.notify();
         }
     }
@@ -972,7 +1018,14 @@ pub(crate) enum ColorTarget {
 
     /// `generateThemeFromBanner` for a colour or preset banner.
     fn profile_theme_from_banner(&mut self, cx: &mut Context<Self>) {
-        let banner = self.settings.as_ref().and_then(|s| s.profile.as_ref()).map(|p| p.banner.clone()).unwrap_or_default();
+        if !self.has_nexus() { return; }
+        let Some((banner, picked)) = self.theme_banner() else { return };
+        if let Some(image) = picked {
+            if let Some(theme) = sample_banner_theme(&image) {
+                self.profile_set_theme(theme, cx);
+            }
+            return;
+        }
         if let Some(stops) = banner_fill(&banner) {
             let (first, last) = (stops[0], *stops.last().unwrap_or(&stops[0]));
             let hex = |c: Rgba, factor: f32| format!("#{:02x}{:02x}{:02x}", (c.r * 255.0 * factor).round() as u8, (c.g * 255.0 * factor).round() as u8, (c.b * 255.0 * factor).round() as u8);
@@ -980,14 +1033,17 @@ pub(crate) enum ColorTarget {
             self.profile_set_theme(format!("{}|{}", hex(first, top_factor), hex(last, bottom_factor)), cx);
             return;
         }
-        let Some(draft) = self.settings.as_ref().and_then(|s| s.profile.as_ref()) else { return };
-        let (editor, original_theme, picked) = (draft.display_name.entity_id(), draft.theme.clone(), draft.banner_preview.clone());
+        let Some(state) = self.settings.as_ref() else { return };
+        let (page, epoch) = (state.page_instance, state.fetch_epoch);
+        let original_theme = self.edited_profile_theme().map(str::to_owned);
         cx.spawn(async move |this, cx| {
             for _ in 0..100 {
                 let done = this.update(cx, |this, cx| {
-                    let Some(draft) = this.settings.as_ref().and_then(|s| s.profile.as_ref()) else { return true };
-                    if draft.display_name.entity_id() != editor || draft.banner != banner || draft.theme != original_theme { return true; }
-                    let image = picked.clone().or_else(|| this.images.get_fit_animated(&banner, 760, cx));
+                    let Some(state) = this.settings.as_ref() else { return true };
+                    if state.page_instance != page || state.fetch_epoch != epoch
+                        || this.edited_profile_theme() != original_theme.as_deref()
+                        || !matches!(this.theme_banner(), Some((url, None)) if url == banner) { return true; }
+                    let image = this.images.get_fit_animated(&banner, 760, cx);
                     let Some(theme) = image.as_deref().and_then(sample_banner_theme) else { return false };
                     this.profile_set_theme(theme, cx);
                     true

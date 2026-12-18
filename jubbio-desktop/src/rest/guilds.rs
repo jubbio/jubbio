@@ -748,6 +748,8 @@ pub struct GetGuildMemberDetailOpts {
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct GuildMemberDetail {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub server_profile: Option<ServerProfile>,
     #[serde(deserialize_with = "crate::rest::lenient::string")]
     pub id: String,
     #[serde(deserialize_with = "crate::rest::lenient::int")]
@@ -1088,6 +1090,10 @@ pub struct DeleteGuildThemeResponse {
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Role {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub unicode_emoji: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub icon_url: Option<String>,
     #[serde(deserialize_with = "crate::rest::lenient::string")]
     pub id: String,
     #[serde(deserialize_with = "crate::rest::lenient::string")]
@@ -1138,6 +1144,10 @@ pub struct GetGuildRolesResponse {
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct GetGuildRolesResponseRolesItem {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub unicode_emoji: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub icon_url: Option<String>,
     #[serde(deserialize_with = "crate::rest::lenient::bool")]
     pub managed: bool,
     #[serde(deserialize_with = "crate::rest::lenient::string")]
@@ -1165,6 +1175,10 @@ pub struct GetGuildRolesResponseRolesItem {
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct CreateRolePayload {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub unicode_emoji: Option<String>,
+    #[serde(skip)]
+    pub icon: Option<crate::rest::Upload>,
     #[serde(deserialize_with = "crate::rest::lenient::string")]
     pub name: String,
     #[serde(deserialize_with = "crate::rest::lenient::int")]
@@ -1206,6 +1220,10 @@ pub struct CreateRolePayload {
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct UpdateRolePayload {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub unicode_emoji: Option<String>,
+    #[serde(skip)]
+    pub icon: Option<crate::rest::Upload>,
     // community-service/internal/guild/handlers/roles.go: UpdateGuildRole.
     // Absent fields must stay absent: false and zero are meaningful PATCH values.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -1730,6 +1748,8 @@ pub struct MutualGuildItem {
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ServerProfile {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub profile_theme: Option<String>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -1867,6 +1887,8 @@ pub struct GetServerProfileResponse {
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct UpdateServerProfilePayload {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub profile_theme: Option<String>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -2392,7 +2414,9 @@ pub fn create_guild_role(api: &AppApi, guild_id: &str, payload: &CreateRolePaylo
     let mut args = serde_json::Map::new();
     args.insert("guildId".into(), to_json(&guild_id));
     args.insert("payload".into(), to_json(&payload));
-    let response = api.execute_args_body("guilds.createGuildRole#1", &Value::Object(args), Target::Gateway, None)?;
+    let body = payload.icon.as_ref().map(|file| crate::rest::Multipart::new()
+        .text("payload", args["payload"].to_string()).file("icon", file.clone()).body());
+    let response = api.execute_args_body("guilds.createGuildRole#1", &Value::Object(args), Target::Gateway, body)?;
     response.json()
 }
 
@@ -2407,7 +2431,9 @@ pub fn update_guild_role(
     args.insert("guildId".into(), to_json(&guild_id));
     args.insert("roleId".into(), to_json(&role_id));
     args.insert("payload".into(), to_json(&payload));
-    let response = api.execute_args_body("guilds.updateGuildRole#1", &Value::Object(args), Target::Gateway, None)?;
+    let body = payload.icon.as_ref().map(|file| crate::rest::Multipart::new()
+        .text("payload", args["payload"].to_string()).file("icon", file.clone()).body());
+    let response = api.execute_args_body("guilds.updateGuildRole#1", &Value::Object(args), Target::Gateway, body)?;
     response.json()
 }
 
@@ -2667,6 +2693,7 @@ pub fn update_server_profile(
 ) -> Result<ServerProfileResponse, ApiError> {
     let form = crate::rest::Multipart::new()
         .optional_text("nickname", data.nickname.as_ref())
+        .optional_text("profile_theme", data.profile_theme.as_ref())
         .optional_text("bio", data.bio.as_ref())
         .optional_file("avatar", data.avatar.as_ref())
         .optional_file("banner", data.banner.as_ref())
@@ -3026,6 +3053,10 @@ pub struct GuildMemberRow {
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct RoleSaved {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub unicode_emoji: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub icon_url: Option<String>,
     #[serde(deserialize_with = "crate::rest::lenient::string")]
     pub id: String,
     #[serde(deserialize_with = "crate::rest::lenient::string")]

@@ -89,6 +89,7 @@ impl HomeView {
                     .child(
                         div()
                             .text_size(px(13.0))
+                            .line_height(px(18.0))
                             .font(crate::theme::inter(FontWeight::MEDIUM))
                             .text_color(Theme::text_secondary())
                             .truncate()

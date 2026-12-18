@@ -1,5 +1,5 @@
 //! The "Sunucu Profilleri" tab (web `user/settings/ServerProfileSettings.tsx`): the server select,
-//! then for the chosen server the avatar, banner, nickname, bio and reset sections on the left
+//! then for the chosen server the avatar, banner, theme, nickname, bio and reset sections on the left
 //! (`space-y-8`) and the sticky 280px preview card on the right.
 use super::{tr, HomeView};
 use crate::theme::{alpha, tw, Theme};
@@ -8,7 +8,6 @@ use gpui::{div, img, prelude::*, px, AnyElement, Context, FontWeight, RenderImag
 use std::sync::Arc;
 
 const CHANGE_SERVER_PROFILE: u64 = 17_592_186_044_416;
-const MANAGE_NICKNAMES: u64 = 35_184_372_088_832;
 const NICKNAME_MAX: usize = 50;
 const BIO_MAX: usize = 500;
 
@@ -31,6 +30,8 @@ pub struct ServerProfileDraft {
     pub bio: gpui::Entity<crate::input::TextInput>,
     pub orig_nickname: String,
     pub orig_bio: String,
+    pub theme: String,
+    pub orig_theme: String,
     /// The stored server avatar / banner of the chosen server.
     pub avatar: Option<String>,
     pub banner: Option<String>,
@@ -105,6 +106,8 @@ impl HomeView {
             bio,
             orig_nickname: String::new(),
             orig_bio: String::new(),
+            theme: String::new(),
+            orig_theme: String::new(),
             avatar: None,
             banner: None,
             avatar_upload: None,
@@ -120,9 +123,17 @@ impl HomeView {
         let Some(data) = self.data() else { return Vec::new() };
         data.guilds
             .iter()
-            .filter(|guild| self.guild_permission(&guild.id, CHANGE_SERVER_PROFILE | MANAGE_NICKNAMES))
+            .filter(|guild| self.guild_permission(&guild.id, CHANGE_SERVER_PROFILE))
             .map(|guild| (guild.id.clone(), guild.name.clone(), guild.avatar_url.clone()))
             .collect()
+    }
+
+    pub(crate) fn open_server_profile_settings(&mut self, guild: String, cx: &mut Context<Self>) {
+        self.open_settings(cx);
+        self.settings_select_tab(crate::user_settings::Tab::ServerProfiles, cx);
+        if self.guild_permission(&guild, CHANGE_SERVER_PROFILE) {
+            self.settings_pick_server_profile(guild, cx);
+        }
     }
 
     /// Loads the user's profile of `guild` into the editors (React effect on `selectedGuildId`).
@@ -130,6 +141,7 @@ impl HomeView {
         let Some(state) = self.settings.as_mut() else { return };
         if state.saving { return; }
         let Some(draft) = state.server_profile.as_mut() else { return };
+        state.profile_dialog = None;
         draft.guild = Some(guild.clone());
         draft.loading = true;
         draft.clear_files();
@@ -152,6 +164,8 @@ impl HomeView {
                 match result {
                     Ok(detail) => {
                         let profile = detail.server_profile;
+                        draft.orig_theme = profile.as_ref().and_then(|p| p.profile_theme.clone()).unwrap_or_default();
+                        draft.theme.clone_from(&draft.orig_theme);
                         draft.avatar = profile.as_ref().and_then(|p| p.avatar_url.clone()).filter(|u| !u.is_empty());
                         draft.banner = profile.as_ref().and_then(|p| p.banner_url.clone()).filter(|u| !u.is_empty());
                         draft.orig_nickname = profile.as_ref().and_then(|p| p.nickname.clone()).unwrap_or_default();
@@ -162,6 +176,7 @@ impl HomeView {
                         bio.update(cx, |input, cx| input.set_text(&bio_text, cx));
                     }
                     Err(_) => {
+                        draft.guild = None;
                         this.toast(crate::auth::ToastKind::Error, crate::i18n::tr("profile.serverProfileLoadError"), "", cx);
                     }
                 }
@@ -184,6 +199,8 @@ impl HomeView {
             return;
         }
         let (nickname, bio) = (draft.nickname.read(cx).text().to_owned(), draft.bio.read(cx).text().to_owned());
+        if draft.loading || (draft.theme != draft.orig_theme && !self.has_nexus()) { return; }
+        let theme = draft.theme.clone();
         let upload = |picked: &Picked| crate::rest::Upload {
             file_name: picked.file.0.clone(),
             content_type: "image/png".into(),
@@ -192,6 +209,7 @@ impl HomeView {
         let mut payload = crate::rest::guilds::UpdateServerProfilePayload {
             nickname: (nickname != draft.orig_nickname).then(|| nickname.clone()),
             bio: (bio != draft.orig_bio).then(|| bio.clone()),
+            profile_theme: (theme != draft.orig_theme).then(|| theme.clone()),
             ..Default::default()
         };
         if draft.avatar_removed && draft.avatar.is_some() {
@@ -206,6 +224,7 @@ impl HomeView {
         }
         if payload.nickname.is_none()
             && payload.bio.is_none()
+            && payload.profile_theme.is_none()
             && payload.avatar.is_none()
             && payload.banner.is_none()
             && payload.avatar_url.is_none()
@@ -229,6 +248,9 @@ impl HomeView {
             let result = work.await;
             let _ = this.update(cx, |this, cx| {
                 if this.data().map(|d| d.me.id) != Some(owner) || this.realtime.generation != generation { return; }
+                if result.is_ok() {
+                    this.stores.profiles.invalidate_member(owner, &guild);
+                }
                 let mut failed = false;
                 if let Some(state) = this.settings.as_mut().filter(|s| s.page_instance == instance) {
                     state.saving = false;
@@ -238,6 +260,10 @@ impl HomeView {
                                 let profile = &response.server_profile;
                                 draft.orig_nickname = profile.nickname.clone().unwrap_or_default();
                                 draft.orig_bio = profile.bio.clone().unwrap_or_default();
+                                draft.orig_theme = profile.profile_theme.clone().unwrap_or_default();
+                                if draft.theme == theme {
+                                    draft.theme.clone_from(&draft.orig_theme);
+                                }
                                 if draft.nickname.read(cx).text() == nickname {
                                     draft.nickname.update(cx, |input, cx| input.set_text(&draft.orig_nickname, cx));
                                 }
@@ -254,6 +280,7 @@ impl HomeView {
                     }
                 }
                 if failed {
+                    this.toast(crate::auth::ToastKind::Error, tr("settings.saveError").as_ref(), "", cx);
                 }
                 cx.notify();
             });
@@ -265,6 +292,7 @@ impl HomeView {
     pub(crate) fn settings_revert_server_profile(&mut self, cx: &mut Context<Self>) {
         let reset = self.settings.as_mut().and_then(|s| s.server_profile.as_mut()).map(|d| {
             d.clear_files();
+            d.theme.clone_from(&d.orig_theme);
             (d.nickname.clone(), d.bio.clone(), d.orig_nickname.clone(), d.orig_bio.clone())
         });
         if let Some((nickname, bio, nick_text, bio_text)) = reset {
@@ -305,6 +333,8 @@ impl HomeView {
                             draft.banner = None;
                             draft.orig_nickname.clear();
                             draft.orig_bio.clear();
+                            draft.theme.clear();
+                            draft.orig_theme.clear();
                             let (nickname, bio) = (draft.nickname.clone(), draft.bio.clone());
                             nickname.update(cx, |input, cx| input.set_text("", cx));
                             bio.update(cx, |input, cx| input.set_text("", cx));
@@ -312,6 +342,7 @@ impl HomeView {
                     }
                 }
                 if ok {
+                    this.stores.profiles.invalidate_member(owner, &guild);
                     this.toast(crate::auth::ToastKind::Success, crate::i18n::tr("profile.serverProfileResetSuccess"), "", cx);
                 } else {
                     this.toast(crate::auth::ToastKind::Error, crate::i18n::tr("profile.serverProfileLoadError"), "", cx);
@@ -360,7 +391,7 @@ impl HomeView {
         let selected_guild = self.data().and_then(|data| {
             let id = selected.as_deref()?;
             let guild = data.guilds.iter().find(|guild| guild.id == id)?;
-            self.guild_permission(id, CHANGE_SERVER_PROFILE | MANAGE_NICKNAMES)
+            self.guild_permission(id, CHANGE_SERVER_PROFILE)
                 .then(|| (guild.id.clone(), guild.name.clone(), guild.avatar_url.clone()))
         });
         let guilds = self.server_profile_guilds();
@@ -792,6 +823,11 @@ impl HomeView {
             block.wrap(body)
         };
 
+        let theme_section = {
+            let block = crate::user_settings::page::cull(window, cx, "server-profile-theme");
+            let body = block.visible.then(|| self.profile_theme_section(cx));
+            block.wrap_isolated(body)
+        };
         let scroll_handle = self.settings.as_ref().map(|s| s.content_scroll.clone()).unwrap_or_default();
         let columns = self.settings_profile_columns();
         let editor = div()
@@ -808,7 +844,7 @@ impl HomeView {
                     .culled(avatar_section)
                     .child(separator())
                     .child(div().w_full().min_w_0().flex().flex_col().gap(px(16.0))
-                        .child(banner_section).child(separator()).child(nickname_section))
+                        .child(banner_section).child(separator()).child(theme_section).child(separator()).child(nickname_section))
                     .culled(bio_section)
                     .child(separator())
                     .culled(danger_section),
@@ -869,6 +905,7 @@ impl HomeView {
         if draft.guild.is_none() || draft.loading {
             return None;
         }
+        let palette = crate::profile_theme::Palette::new(self.edited_profile_theme());
         let nickname = draft.nickname.read(cx).text().trim().to_owned();
         let bio = draft.bio.read(cx).text().trim().to_owned();
         let avatar_pick = draft.avatar_upload.as_ref().map(|p| p.preview.clone());
@@ -890,28 +927,7 @@ impl HomeView {
         let name = if nickname.is_empty() { own_name.clone() } else { nickname };
         let letters = own_name.chars().next().map(|c| c.to_uppercase().to_string()).unwrap_or_default();
 
-        // Banner (aspect 16/6): upload, server banner, else the account banner, over the accent wash.
-        let banner_url = server_banner.or(own_banner).filter(|u| u.starts_with("http"));
-        let banner_el: Option<AnyElement> = if let Some(preview) = banner_pick {
-            Some(img(preview).absolute().inset_0().size_full().rounded_t(px(15.0)).object_fit(gpui::ObjectFit::Cover).into_any_element())
-        } else {
-            banner_url
-                .as_deref()
-                .and_then(|u| self.images.get_fit_animated(u, 560, cx))
-                .map(|image| img(image).absolute().inset_0().size_full().rounded_t(px(15.0)).object_fit(gpui::ObjectFit::Cover).into_any_element())
-        };
-        let mut cover = div()
-            .relative()
-            .w_full()
-            .rounded_t(px(15.0))
-            .bg(gpui::linear_gradient(
-                135.0,
-                gpui::linear_color_stop(alpha(Theme::accent_primary(), 0.4), 0.0),
-                gpui::linear_color_stop(alpha(Theme::accent_primary(), 0.1), 1.0),
-            ))
-            .overflow_hidden()
-            .children(banner_el);
-        cover.style().aspect_ratio = Some(16.0 / 6.0);
+        let cover = self.profile_preview_cover(server_banner.or(own_banner).as_deref(), banner_pick.as_ref(), cx);
 
         // Avatar: `size-17 ring-5 ring-surface-raised border`, with the presence badge.
         let face: AnyElement = if let Some(preview) = avatar_pick {
@@ -920,7 +936,7 @@ impl HomeView {
             let url = server_avatar.or(own_avatar);
             self.avatar(url.as_deref(), &letters, 60.0, 18.0, cx)
         };
-        let raised = Theme::surface_raised();
+        let raised = palette.at(0.4).raised;
         let status_value = self.status;
         let avatar = div()
             .relative()
@@ -950,27 +966,16 @@ impl HomeView {
                     cx,
                     "server-profile-preview-bio",
                     &crate::server_settings::decode_entities(&bio),
-                    crate::chat::text::Style { size: 12.0, color: Theme::text_tertiary(), flat_headers: true, ..crate::chat::text::Style::body() },
+                    crate::chat::text::Style { size: 12.0, color: palette.at(0.9).soft, flat_headers: true, ..crate::chat::text::Style::body() },
                     16.0,
                 )),
             )
         });
-        Some(
+        Some(crate::ui::setting_panel::preview_card(
             div()
                 .w_full()
                 .flex()
                 .flex_col()
-                .rounded(px(16.0))
-                .border_1()
-                .border_color(Theme::border_default())
-                .bg(alpha(Theme::surface_raised(), 0.95))
-                .shadow(vec![gpui::BoxShadow {
-                    color: gpui::hsla(0.0, 0.0, 0.0, 0.35),
-                    offset: gpui::point(px(0.0), px(8.0)),
-                    blur_radius: px(32.0),
-                    spread_radius: px(0.0),
-                }])
-                .overflow_hidden()
                 .child(cover)
                 .child(
                     div()
@@ -987,7 +992,7 @@ impl HomeView {
                                         .text_size(px(14.0))
                                         .line_height(px(20.0))
                                         .font(crate::theme::inter(FontWeight::SEMIBOLD))
-                                        .text_color(Theme::text_primary())
+                                        .text_color(palette.at(0.67).ink)
                                         .child(SharedString::from(name)),
                                 )
                                 .child(
@@ -995,13 +1000,13 @@ impl HomeView {
                                         .truncate()
                                         .text_size(px(12.0))
                                         .line_height(px(16.0))
-                                        .text_color(Theme::text_tertiary())
+                                        .text_color(palette.at(0.76).soft)
                                         .child(SharedString::from(format!("@{own_username}"))),
                                 ),
                         ),
                 )
-                .children(bio_el)
-                .into_any_element(),
-        )
+                .children(bio_el),
+            &palette,
+        ))
     }
 }

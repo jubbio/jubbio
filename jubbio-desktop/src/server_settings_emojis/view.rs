@@ -1,10 +1,9 @@
-//! EmojiManagement.tsx + VirtualEmojiGrid.tsx: the two slot grids and the upload / edit / delete dialogs.
+//! Emoji management uses the same grid and upload controls as stickers.
 use super::*;
 use crate::theme::tw;
 use gpui::{linear_color_stop, linear_gradient, FontWeight, ObjectFit};
 
-const COLS: usize = 5;
-const ROW_HEIGHT: f32 = 72.0;
+use expression::{COLS, ROW_HEIGHT};
 
 impl HomeView {
     /// A custom emoji picture, whole, animated while shown (React renders it with a plain `<img>`).
@@ -19,85 +18,6 @@ impl HomeView {
             }
             None => div().size(px(size)).flex_none().into_any_element(),
         }
-    }
-
-    fn ss_emoji_header(&self, animated: bool, count: usize, max: usize) -> AnyElement {
-        let tr = crate::i18n::tr;
-        let (tile_bg, tile_border, tile_icon, ink) = if animated {
-            (
-                Theme::accent_subtle(),
-                Theme::accent_border(),
-                "icons/solar-stars-bold-duotone.svg",
-                Theme::accent_primary_text(),
-            )
-        } else {
-            (
-                alpha(tw::blue_500(), 0.1),
-                alpha(tw::blue_500(), 0.2),
-                "icons/solar-gallery-bold-duotone.svg",
-                tw::blue_400(),
-            )
-        };
-        div()
-            .px(px(4.0))
-            .flex()
-            .items_center()
-            .justify_between()
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(10.0))
-                    .child(
-                        div()
-                            .size(px(32.0))
-                            .rounded(px(10.0))
-                            .border_1()
-                            .border_color(tile_border)
-                            .bg(tile_bg)
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .child(icon(tile_icon, 16.0, ink)),
-                    )
-                    .child(
-                        div()
-                            .child(
-                                div()
-                                    .text_size(px(14.0))
-                                    .line_height(px(20.0))
-                                    .font(crate::theme::inter(FontWeight::SEMIBOLD))
-                                    .text_color(Theme::text_primary())
-                                    .child(tr(if animated {
-                                        "serverSettings.emojis.animatedEmojis"
-                                    } else {
-                                        "serverSettings.emojis.staticEmojis"
-                                    })),
-                            )
-                            .child(
-                                div()
-                                    .text_size(px(12.0))
-                                    .line_height(px(16.0))
-                                    .text_color(Theme::text_muted())
-                                    .child(if animated { "GIF • 512KB max" } else { "PNG • 512KB max" }),
-                            ),
-                    ),
-            )
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(6.0))
-                    .text_size(px(14.0))
-                    .child(
-                        div()
-                            .font(crate::theme::inter(FontWeight::SEMIBOLD))
-                            .text_color(Theme::text_primary())
-                            .child(count.to_string()),
-                    )
-                    .child(div().text_color(Theme::text_muted()).child(format!("/ {max}"))),
-            )
-            .into_any_element()
     }
 
     pub(crate) fn ss_emojis(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
@@ -179,10 +99,7 @@ impl HomeView {
                         grid = grid.border_b_1().border_color(Theme::border_default());
                     }
                     for col in 0..COLS {
-                        let mut cell = div().flex_1().min_w_0().h_full().relative();
-                        if col != COLS - 1 {
-                            cell = cell.border_r_1().border_color(Theme::border_default());
-                        }
+                        let mut cell = expression::cell(col);
                         let Some(slot) = row.get(col) else {
                             grid = grid.child(cell);
                             continue;
@@ -246,19 +163,7 @@ impl HomeView {
                                                 .opacity(0.0)
                                                 .group_hover(actions_group, |style| style.opacity(1.0))
                                                 .child(
-                                                    Button::frame(SharedString::from(format!("ss-emoji-edit-{}", e.id)))
-                                                        .size(px(24.0))
-                                                        .rounded(px(6.0))
-                                                        .flex()
-                                                        .items_center()
-                                                        .justify_center()
-                                                        .bg(Theme::surface_inset())
-                                                        .hover(|style| style.bg(Theme::interactive_active()))
-                                                        .child(icon(
-                                                            "icons/solar-pen-bold-duotone.svg",
-                                                            12.0,
-                                                            Theme::text_secondary(),
-                                                        ))
+                                                    expression::action(format!("ss-emoji-edit-{}", e.id), false)
                                                         .on_click(cx.listener(move |this, _, window, cx| {
                                                             cx.stop_propagation();
                                                             this.ss_emoji_open_edit(
@@ -270,19 +175,7 @@ impl HomeView {
                                                         })),
                                                 )
                                                 .child(
-                                                    Button::frame(SharedString::from(format!("ss-emoji-del-{}", e.id)))
-                                                        .size(px(24.0))
-                                                        .rounded(px(6.0))
-                                                        .flex()
-                                                        .items_center()
-                                                        .justify_center()
-                                                        .bg(alpha(tw::red_500(), 0.8))
-                                                        .hover(|style| style.bg(tw::red_500()))
-                                                        .child(icon(
-                                                            "icons/solar-trash-bin-trash-bold-duotone.svg",
-                                                            12.0,
-                                                            Theme::text_primary(),
-                                                        ))
+                                                    expression::action(format!("ss-emoji-del-{}", e.id), true)
                                                         .on_click(cx.listener(move |this, _, _, cx| {
                                                             cx.stop_propagation();
                                                             if let Some(es) = this
@@ -301,26 +194,8 @@ impl HomeView {
                             }
                             None => {
                                 let group = SharedString::from(format!("ss-emoji-slot-{index}-{row_index}-{col}"));
-                                let plus_group = group.clone();
                                 cell = cell.child(
-                                    Button::frame(group.clone())
-                                        .group(group)
-                                        .absolute()
-                                        .inset_0()
-                                        .flex()
-                                        .items_center()
-                                        .justify_center()
-                                        .hover(|style| style.bg(alpha(Theme::surface_overlay(), 0.5)))
-                                        .child(
-                                            div()
-                                                .text_color(Theme::text_tertiary())
-                                                .group_hover(plus_group, |style| style.text_color(Theme::text_muted()))
-                                                .child(icon(
-                                                    "icons/lucide-plus.svg",
-                                                    20.0,
-                                                    Theme::text_tertiary(),
-                                                )),
-                                        )
+                                    expression::add_slot(group)
                                         .on_click(cx.listener(move |this, _, _, cx| this.ss_emoji_pick(animated, cx))),
                                 );
                             }
@@ -348,17 +223,13 @@ impl HomeView {
                     .flex()
                     .flex_col()
                     .gap(px(12.0))
-                    .child(self.ss_emoji_header(animated, emojis.len(), slots))
+                    .child(expression::header(
+                        crate::i18n::tr(if animated { "serverSettings.emojis.animatedEmojis" } else { "serverSettings.emojis.staticEmojis" }),
+                        if animated { "GIF • 512KB max" } else { "PNG • 512KB max" },
+                        animated.then_some("icons/solar-stars-bold-duotone.svg"), emojis.len(), slots,
+                    ))
                     .child(
-                        div()
-                            .relative()
-                            .w_full()
-                            .h(px(box_height))
-                            .overflow_hidden()
-                            .rounded(px(14.0))
-                            .border_1()
-                            .border_color(Theme::border_default())
-                            .bg(alpha(Theme::surface_raised(), 0.5))
+                        expression::grid(box_height)
                             .child(list)
                             .child(crate::ui::scrollbar(
                                 if animated { "ss-emoji-animated-scrollbar" } else { "ss-emoji-static-scrollbar" },
@@ -617,141 +488,18 @@ impl HomeView {
         let es = self.server_settings.as_ref().unwrap().emojis.as_ref().unwrap();
         let busy = es.busy;
         let (_, preview, input) = es.upload.clone().unwrap();
-        let empty = input.read(cx).text().is_empty();
-        let close = cx.entity();
-        let footer_button = |id: &'static str, label: SharedString, primary: bool, disabled: bool| {
-            let base = div()
-                .id(id)
-                .flex_1()
-                .h(px(36.0))
-                .flex()
-                .items_center()
-                .justify_center()
-                .gap(px(6.0))
-                .rounded(px(10.0))
-                .text_size(px(14.0))
-                .child(label);
-            let base = if primary {
-                base.bg(Theme::accent_primary())
-                    .text_color(tw::black())
-                    .font(crate::theme::inter(FontWeight::SEMIBOLD))
-                    .hover(|style| style.bg(alpha(Theme::accent_primary(), 0.9)))
-            } else {
-                base.bg(alpha(Theme::surface_overlay(), 0.5))
-                    .text_color(Theme::text_secondary())
-                    .font(crate::theme::inter(FontWeight::MEDIUM))
-                    .hover(|style| style.bg(alpha(Theme::surface_inset(), 0.5)))
-            };
-            if disabled { base.opacity(0.5).cursor_not_allowed() } else { base.cursor_pointer() }
-        };
-        let colon = || div().text_size(px(14.0)).text_color(Theme::text_muted()).child(":");
-        Dialog::new("ss-emoji-editor")
-            .plain()
-            .show_close(false)
-            .max_width(384.0)
-            .on_dismiss(move |_, cx| {
-                close.update(cx, |this, cx| {
-                    this.ss_emoji_close(cx);
-                })
-            })
-            .child(
-                div()
-                    .px(px(16.0))
-                    .py(px(12.0))
-                    .border_b_1()
-                    .border_color(Theme::border_default())
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .child(
-                        div()
-                            .text_size(px(16.0))
-                            .font(crate::theme::inter(FontWeight::SEMIBOLD))
-                            .text_color(Theme::text_primary())
-                            .child(tr("serverSettings.emojis.uploadTitle")),
-                    )
-                    .child(
-                        div()
-                            .id("ss-emoji-upload-x")
-                            .p(px(4.0))
-                            .rounded(px(10.0))
-                            .cursor_pointer()
-                            .hover(|style| style.bg(Theme::surface_overlay()))
-                            .child(icon("icons/lucide-x.svg", 16.0, Theme::text_tertiary()))
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.ss_emoji_close(cx);
-                            })),
-                    ),
-            )
-            .child(
-                div()
-                    .p(px(16.0))
-                    .flex()
-                    .flex_col()
-                    .gap(px(16.0))
-                    .child(
-                        div().flex().justify_center().child(
-                            div()
-                                .p(px(16.0))
-                                .rounded(px(14.0))
-                                .border_1()
-                                .border_color(Theme::border_default())
-                                .bg(alpha(Theme::surface_overlay(), 0.5))
-                                .child(gpui::img(preview).size(px(64.0)).object_fit(ObjectFit::Contain)),
-                        ),
-                    )
-                    .child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .gap(px(6.0))
-                            .child(
-                                div()
-                                    .text_size(px(12.0))
-                                    .font(crate::theme::inter(FontWeight::MEDIUM))
-                                    .text_color(Theme::text_secondary())
-                                    .child(tr("serverSettings.emojis.nameLabel")),
-                            )
-                            .child(
-                                div()
-                                    .h(px(36.0))
-                                    .px(px(12.0))
-                                    .flex()
-                                    .items_center()
-                                    .gap(px(4.0))
-                                    .rounded(px(10.0))
-                                    .border_1()
-                                    .border_color(Theme::border_default())
-                                    .bg(alpha(Theme::surface_overlay(), 0.5))
-                                    .child(colon())
-                                    .child(div().flex_1().min_w_0().child(input.clone()))
-                                    .child(colon()),
-                            ),
-                    ),
-            )
-            .child(
-                div()
-                    .px(px(16.0))
-                    .py(px(12.0))
-                    .border_t_1()
-                    .border_color(Theme::border_default())
-                    .flex()
-                    .gap(px(8.0))
-                    .child(footer_button("ss-emoji-cancel", tr("common.cancel").into(), false, busy).on_click(
-                        cx.listener(|this, _, _, cx| {
-                            this.ss_emoji_close(cx);
-                        }),
-                    ))
-                    .child(
-                        footer_button(
-                            "ss-emoji-save",
-                            tr(if busy { "common.loading" } else { "serverSettings.emojis.upload" }).into(),
-                            true,
-                            busy || empty,
-                        )
-                        .on_click(cx.listener(|this, _, _, cx| this.ss_emoji_commit(cx))),
-                    ),
-            )
-            .into_any_element()
+        expression::UploadDialog {
+            id: "ss-emoji-editor",
+            title: tr("serverSettings.emojis.uploadTitle"),
+            action: tr("serverSettings.emojis.upload"),
+            busy,
+            valid: !input.read(cx).text().is_empty(),
+            close: |this, cx| { this.ss_emoji_close(cx); },
+            save: Self::ss_emoji_commit,
+        }.render(
+            gpui::img(preview).size(px(64.0)).object_fit(ObjectFit::Contain).into_any_element(),
+            expression::input_field(tr("serverSettings.emojis.nameLabel"), &input, true),
+            cx,
+        )
     }
 }

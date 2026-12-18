@@ -217,16 +217,14 @@ impl HomeView {
     }
 
     pub(crate) fn profile_open_color_picker(&mut self, target: ColorTarget, at: gpui::Point<gpui::Pixels>, cx: &mut Context<Self>) {
-        let current = self
-            .settings
-            .as_ref()
-            .and_then(|s| s.profile.as_ref())
-            .map(|p| match target {
-                ColorTarget::Banner => if p.banner.starts_with('#') { p.banner.clone() } else { "#6366f1".to_owned() },
-                ColorTarget::ThemeTop => p.theme.split('|').next().filter(|c| !c.is_empty()).unwrap_or("#1a1a2e").to_owned(),
-                ColorTarget::ThemeBottom => p.theme.split('|').nth(1).filter(|c| !c.is_empty()).unwrap_or("#16213e").to_owned(),
-            })
-            .unwrap_or_else(|| "#6366f1".to_owned());
+        if target != ColorTarget::Banner && !self.has_nexus() { return; }
+        let theme = self.edited_profile_theme().unwrap_or_default();
+        let current = match target {
+            ColorTarget::Banner => self.settings.as_ref().and_then(|s| s.profile.as_ref())
+                .map(|p| p.banner.as_str()).filter(|v| v.starts_with('#')).unwrap_or("#6366f1"),
+            ColorTarget::ThemeTop => theme.split('|').next().filter(|c| !c.is_empty()).unwrap_or("#1a1a2e"),
+            ColorTarget::ThemeBottom => theme.split('|').nth(1).filter(|c| !c.is_empty()).unwrap_or("#16213e"),
+        }.to_owned();
         let (hue, sat, val) = hex_to_hsv(&current);
         let hex = cx.new(|cx| {
             let mut input = crate::input::TextInput::new("#rrggbb", false, cx).with_max_len(7);
@@ -259,19 +257,20 @@ impl HomeView {
         let Some(ProfileDialog::Color(color)) = self.settings.as_ref().and_then(|s| s.profile_dialog.as_ref()) else { return };
         let hex = hsv_to_hex(color.hue, color.sat, color.val);
         let target = color.target;
-        let Some(draft) = self.settings.as_mut().and_then(|s| s.profile.as_mut()) else { return };
         match target {
             ColorTarget::Banner => {
+                let Some(draft) = self.settings.as_mut().and_then(|s| s.profile.as_mut()) else { return };
                 draft.banner = hex;
                 draft.banner_upload = None;
                 draft.banner_preview = None;
                 draft.banner_removed = true;
             }
             ColorTarget::ThemeTop | ColorTarget::ThemeBottom => {
-                let mut parts = draft.theme.split('|').map(str::to_owned);
+                let mut parts = self.edited_profile_theme().unwrap_or_default().split('|').map(str::to_owned);
                 let top = parts.next().filter(|c| !c.is_empty()).unwrap_or_else(|| "#1a1a2e".to_owned());
                 let bottom = parts.next().filter(|c| !c.is_empty()).unwrap_or_else(|| "#16213e".to_owned());
-                draft.theme = if target == ColorTarget::ThemeTop { format!("{hex}|{bottom}") } else { format!("{top}|{hex}") };
+                let theme = if target == ColorTarget::ThemeTop { format!("{hex}|{bottom}") } else { format!("{top}|{hex}") };
+                self.profile_set_theme(theme, cx);
             }
         }
         cx.notify();
@@ -361,7 +360,7 @@ impl HomeView {
         };
         let normal = card(
             "upload-normal",
-            "icons/solar-gallery-add-bold-duotone.svg",
+            "icons/lucide-image-plus.svg",
             t("profile.normalImage"),
             t("profile.normalImageDesc"),
             &["JPG", "PNG", "WebP"],

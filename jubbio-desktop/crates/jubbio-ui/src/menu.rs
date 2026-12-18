@@ -339,6 +339,18 @@ impl Menu {
     pub fn place_below_end(&mut self, trigger: gpui::Bounds<Pixels>, gap: f32) {
         self.position = gpui::point(trigger.right() - px(self.width), trigger.bottom() + px(gap));
     }
+    /// Prefer the bottom edge and flip when there is more room above the trigger.
+    pub fn place_dropdown_end(&mut self, trigger: gpui::Bounds<Pixels>, gap: f32, window: &Window) {
+        let quick = if self.quick.is_empty() { 0.0 } else { QUICK_HEIGHT };
+        let height = (self.entries.iter().map(MenuEntry::height).sum::<f32>() + PANEL_PADDING * 2.0 + quick).min(MAX_HEIGHT);
+        let below = window.viewport_size().height - trigger.bottom();
+        if below < px(height + gap + 8.0) && trigger.top() > below {
+            self.place_above_end(trigger, gap, window);
+        } else {
+            self.place_below_end(trigger, gap);
+        }
+    }
+
     pub fn restore_target(&self) -> Option<FocusHandle> { self.restore_focus.clone() }
     pub fn set_restore_target(&mut self, focus: Option<FocusHandle>) { self.restore_focus = focus; }
     pub fn picked_shift(&self) -> bool { self.picked_shift }

@@ -171,9 +171,10 @@ impl HomeView {
                 {
                     self.startup.preview = None;
                     self.startup.selection = None;
+                    self.invalidate_home_panes(cx);
+                    cx.notify();
                 }
                 self.startup.account = Some(account);
-                cx.notify();
                 false
             }
             Event::Moderation(rx) => {
@@ -181,6 +182,9 @@ impl HomeView {
                 false
             }
             Event::Cached(snapshot) => {
+                if self.startup.account.as_ref().is_some_and(|a| a.user_id != snapshot.me.id) {
+                    return false;
+                }
                 if let Load::Ready(data) = &self.load {
                     // Fast /auth/me or a slow keyring. Never replace a live
                     // snapshot, newer profile, or subscription with disk data.
@@ -197,6 +201,7 @@ impl HomeView {
                         self.startup.hydrated = true;
                         self.merge_dm_pins();
                         self.merge_dm_notifications(cx);
+                        self.invalidate_home_panes(cx);
                         self.startup.trace("cache-after-profile");
                         cx.notify();
                     }
@@ -210,6 +215,7 @@ impl HomeView {
                     crate::theme::system_is_light(cx.window_appearance()),
                 );
                 self.startup.preview = Some(snapshot);
+                self.invalidate_home_panes(cx);
                 self.startup.trace("cache");
                 cx.notify();
                 matches!(self.load, Load::Failed(_))
@@ -239,7 +245,7 @@ impl HomeView {
         self.startup.timer = Some(cx.spawn(async move |this, cx| {
             cx.background_executor().timer(delay).await;
             let _ = this.update(cx, |view, cx| {
-                if !view.realtime.snapshot_ready && matches!(view.load, Load::Loading | Load::Ready(_)) {
+                if !view.realtime.snapshot_ready && !view.startup_shell() && matches!(view.load, Load::Loading | Load::Ready(_)) {
                     view.startup.slow = true;
                     cx.notify();
                 }
@@ -249,6 +255,8 @@ impl HomeView {
 
     pub(crate) fn startup_ready(&mut self, cx: &mut Context<Self>) {
         self.startup.trace("ready");
+        // Replace the cached, read-only hit targets even if every row is unchanged.
+        self.invalidate_home_panes(cx);
         self.startup.timer = None;
         self.startup.started = None;
         self.startup.hydrated = true;

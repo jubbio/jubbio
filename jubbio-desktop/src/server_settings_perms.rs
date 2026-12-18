@@ -1,7 +1,7 @@
 //! Guild permission bit flags and their grouped UI metadata
 //! (`components/app/server/settings/constants/permissions.ts`).
 //!
-//! The web stores a role's permissions as a single integer bitfield; the highest flag is `1 << 50`,
+//! The web stores a role's permissions as a single integer bitfield; the highest flag is `1 << 52`,
 //! so the mask is a `u64` here (the React code widens to `BigInt` for the same reason). Labels and
 //! descriptions come from the i18n catalog (`roles.permLabel.*` / `roles.permDesc.*`).
 
@@ -38,7 +38,8 @@ pub const PERMS: &[Perm] = &[
     perm!("EMBED_LINKS", 16384),
     perm!("ATTACH_FILES", 32768),
     perm!("READ_MESSAGE_HISTORY", 65536),
-    perm!("USE_EXTERNAL_EMOJIS", 131072),
+    perm!("USE_EXTERNAL_EMOJIS", crate::permissions::USE_EXTERNAL_EMOJIS),
+    perm!("USE_EXTERNAL_STICKERS", crate::permissions::USE_EXTERNAL_STICKERS),
     perm!("USE_SLASH_COMMANDS", 262144),
     perm!("MENTION_EVERYONE", 524288),
     perm!("CONNECT", 1048576),
@@ -64,6 +65,7 @@ pub const PERMS: &[Perm] = &[
     perm!("MODERATE_MEMBERS", 1099511627776),
     perm!("MANAGE_ROLES", 2199023255552),
     perm!("MANAGE_EMOJIS", 4398046511104),
+    perm!("SEND_STICKERS", crate::permissions::SEND_STICKERS),
     perm!("PRIORITY_SPEAKER", 8796093022208),
     perm!("CHANGE_SERVER_PROFILE", 17592186044416),
     perm!("MANAGE_NICKNAMES", 35184372088832),
@@ -86,17 +88,17 @@ pub const CATEGORIES: &[Category] = &[
     Category {
         key: "important",
         label_key: "roles.catImportant",
-        perms: &["MANAGE_GUILD", "MANAGE_ROLES", "MANAGE_CHANNELS", "ADMINISTRATOR", "MANAGE_EMOJIS", "MANAGE_WEBHOOKS"],
+        perms: &["MANAGE_GUILD", "MANAGE_ROLES", "MANAGE_CHANNELS", "MANAGE_EMOJIS", "MANAGE_WEBHOOKS"],
     },
     Category {
         key: "members",
         label_key: "roles.catMembers",
-        perms: &["KICK_MEMBERS", "BAN_MEMBERS", "MANAGE_MESSAGES", "MODERATE_MEMBERS", "ADD_MEMBERS", "REMOVE_MEMBERS", "CHANGE_SERVER_PROFILE", "MANAGE_NICKNAMES"],
+        perms: &["KICK_MEMBERS", "BAN_MEMBERS", "MODERATE_MEMBERS", "CHANGE_SERVER_PROFILE", "MANAGE_NICKNAMES"],
     },
     Category {
         key: "messages",
         label_key: "roles.catMessages",
-        perms: &["SEND_MESSAGES", "SEND_TTS_MESSAGES", "READ_MESSAGE_HISTORY", "EMBED_LINKS", "ATTACH_FILES", "ADD_REACTIONS", "USE_EXTERNAL_EMOJIS", "USE_SLASH_COMMANDS", "MENTION_EVERYONE", "SEND_POLLS"],
+        perms: &["SEND_MESSAGES", "READ_MESSAGE_HISTORY", "MANAGE_MESSAGES", "EMBED_LINKS", "ATTACH_FILES", "SEND_POLLS", "SEND_STICKERS", "USE_EXTERNAL_STICKERS", "USE_EXTERNAL_EMOJIS", "ADD_REACTIONS", "USE_SLASH_COMMANDS", "MENTION_EVERYONE"],
     },
     Category {
         key: "threads",
@@ -106,27 +108,22 @@ pub const CATEGORIES: &[Category] = &[
     Category {
         key: "voice",
         label_key: "roles.catVoice",
-        perms: &["CONNECT", "SPEAK", "PRIORITY_SPEAKER", "MUTE_MEMBERS", "DEAFEN_MEMBERS", "MOVE_MEMBERS", "USE_VAD", "STREAM", "CHANGE_CODEC", "AUDIO_QUALITY_ADMIN"],
+        perms: &["CONNECT", "SPEAK", "PRIORITY_SPEAKER", "MUTE_MEMBERS", "DEAFEN_MEMBERS", "MOVE_MEMBERS", "USE_VAD"],
     },
     Category {
         key: "video",
         label_key: "roles.catVideo",
-        perms: &["VIDEO_CALL", "SHARE_SCREEN", "SHARE_CAMERA", "CONTROL_QUALITY", "REQUEST_TO_SPEAK"],
+        perms: &["STREAM", "SHARE_CAMERA"],
     },
     Category {
         key: "channels",
         label_key: "roles.catChannels",
-        perms: &["VIEW_CHANNEL", "VIEW_AUDIT_LOG", "VIEW_GUILD_INSIGHTS", "CREATE_INSTANT_INVITE"],
+        perms: &["VIEW_CHANNEL", "VIEW_AUDIT_LOG", "CREATE_INSTANT_INVITE"],
     },
     Category {
         key: "events",
         label_key: "roles.catEvents",
-        perms: &["MANAGE_EVENTS", "USE_ACTIVITIES"],
-    },
-    Category {
-        key: "groups",
-        label_key: "roles.catGroups",
-        perms: &["MANAGE_GROUP", "CHANGE_GROUP_ICON", "CHANGE_DM_SETTINGS"],
+        perms: &["MANAGE_EVENTS"],
     },
 ];
 

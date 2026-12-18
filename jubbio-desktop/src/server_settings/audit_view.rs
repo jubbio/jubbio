@@ -183,7 +183,7 @@ fn diff_row(label: String, before: AnyElement, after: AnyElement, last: bool) ->
                 .child(SharedString::from(label)),
         )
         .child(div().max_w(relative_percent(0.4)).truncate().text_color(alpha(tw::red_400(), 0.8)).line_through().child(before))
-        .child(div().flex_none().text_color(Theme::text_muted()).child("→"))
+        .child(div().flex_none().text_color(Theme::text_muted()).child(icon("icons/lucide-arrow-right.svg", 14.0, Theme::text_muted())))
         .child(div().max_w(relative_percent(0.4)).truncate().text_color(tw::green_400()).child(after))
         .into_any_element()
 }
@@ -410,7 +410,7 @@ impl HomeView {
                             .gap(px(4.0))
                             .children(actor_avatar)
                             .child(div().text_size(px(12.0)).line_height(px(16.0)).text_color(Theme::text_muted()).child(SharedString::from(actor_name(entry))))
-                            .child(div().text_size(px(12.0)).text_color(Theme::text_muted()).child("→")),
+                            .child(div().text_size(px(12.0)).text_color(Theme::text_muted()).child(icon("icons/lucide-arrow-right.svg", 14.0, Theme::text_muted()))),
                     )
                 })
                 .when(has_target, |row| {
@@ -557,7 +557,7 @@ impl HomeView {
                             .gap(px(8.0))
                             .child(div().flex().items_center().gap(px(4.0)).children(actor_avatar).child(small(actor_name(entry))))
                             .when(has_target, |line| {
-                                line.child(small("→".into())).child(
+                                line.child(icon("icons/lucide-arrow-right.svg", 14.0, Theme::text_muted())).child(
                                     div()
                                         .flex()
                                         .items_center()
@@ -571,7 +571,7 @@ impl HomeView {
                     ),
             )
             .child(icon(
-                if open { "icons/solar-alt-arrow-down-bold.svg" } else { "icons/solar-alt-arrow-right-bold.svg" },
+                if open { "icons/lucide-chevron-down.svg" } else { "icons/lucide-chevron-right.svg" },
                 16.0,
                 Theme::text_muted(),
             ))
@@ -643,7 +643,7 @@ impl HomeView {
                     .children(icon_path.map(|path| icon(path, 14.0, Theme::text_muted())))
                     .child(div().truncate().child(SharedString::from(title))),
             )
-            .child(icon("icons/solar-alt-arrow-down-bold.svg", 14.0, Theme::text_muted()))
+            .child(icon("icons/lucide-chevron-down.svg", 14.0, Theme::text_muted()))
             .into_any_element()
     }
 

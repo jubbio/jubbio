@@ -6,7 +6,7 @@
 //! latin-ext and the `lkay` of latin) came out half in the style and half in the interface font.
 use super::StyleDef;
 use gpui::{
-    AbsoluteLength, App, AvailableSpace, Bounds, Element, ElementId, FontStyle, FontWeight, GlobalElementId, InspectorElementId, IntoElement, LayoutId,
+    App, AvailableSpace, Bounds, Element, ElementId, FontStyle, FontWeight, GlobalElementId, InspectorElementId, IntoElement, LayoutId,
     Pixels, SharedString, ShapedLine, Size, Style, TextOverflow, TextRun, Window,
 };
 use std::cell::RefCell;
@@ -91,10 +91,12 @@ impl Element for NameText {
         super::ensure_fonts(self.style, cx);
         let inherited = window.text_style();
         let rem = window.rem_size();
-        // `font-size: {scale}em`, and the line height follows the new size like a unitless CSS line-height
-        let base = inherited.font_size.to_pixels(rem) * self.style.scale;
-        let size = base * gpui::text_scale();
-        let line_height = (inherited.line_height.to_pixels(AbsoluteLength::Pixels(base), rem) * gpui::text_scale()).round();
+        // Match GPUI's plain text layout, including fractional heights, before the style loads and after.
+        // Only the glyphs use the name font's size adjustment.
+        let base = inherited.font_size.to_pixels(rem);
+        let text_scale = gpui::text_scale();
+        let line_height = inherited.line_height.to_pixels(base.into(), rem) * text_scale;
+        let size = base * self.style.scale * text_scale;
         let pieces: Vec<Piece> = self
             .pieces(inherited.color, &inherited.font())
             .into_iter()
@@ -151,6 +153,33 @@ impl Element for NameText {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[gpui::test]
+    fn all_name_styles_keep_the_plain_text_line_height(cx: &mut gpui::TestAppContext) {
+        use gpui::{div, px, size, TextStyleRefinement};
+
+        let space = size(AvailableSpace::MaxContent, AvailableSpace::MaxContent);
+        cx.add_empty_window().draw(Default::default(), space, |window, cx| {
+            for (font_size, height) in [(14., Some(20.)), (15., Some(22.)), (15., Some(22.5)), (12., None)] {
+                let style = TextStyleRefinement {
+                    font_size: Some(px(font_size).into()),
+                    line_height: height.map(|h| px(h).into()),
+                    ..Default::default()
+                };
+                window.with_text_style(Some(style), |window| {
+                    let mut name = SharedString::from("İlkay");
+                    let (id, plain) = name.request_layout(None, None, window, cx);
+                    window.compute_layout(id, space, cx);
+                    for style in super::super::styles::ALL {
+                        let mut styled = NameText::new(name.clone(), style);
+                        let (_, shaped) = styled.request_layout(None, None, window, cx);
+                        assert_eq!(shaped.borrow().line_height, plain.line_height(), "{}", style.id);
+                    }
+                });
+            }
+            div()
+        });
+    }
 
     #[test]
     fn unsupported_name_style_glyphs_use_the_surrounding_font() {

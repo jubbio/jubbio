@@ -21,12 +21,12 @@ impl HomeView {
     pub(crate) fn top_banners(&mut self, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let mut out = Vec::new();
         // the language saved on the account (login, another device) drives the running UI
-        if let Some(saved) = self.data().and_then(|d| d.me.settings.pointer("/appearance/language").and_then(|v| v.as_str()).map(str::to_owned)) {
-            if crate::i18n::set_language(&saved) {
+        if let Some(saved) = self.display_me().and_then(|me| me.settings.pointer("/appearance/language")?.as_str()) {
+            if crate::i18n::set_language(saved) {
                 cx.notify();
             }
         }
-        let Some((user, unverified)) = self.data().map(|d| (d.me.id, d.me.email_verified == Some(false))) else {
+        let Some((user, unverified)) = self.display_me().map(|me| (me.id, me.email_verified == Some(false))) else {
             return out;
         };
         if unverified {
@@ -68,8 +68,19 @@ impl HomeView {
             );
         }
         let now = chrono::Utc::now().timestamp().max(0) as u64;
-        let dismissed = dismissed_at(user).is_some_and(|at| now.saturating_sub(at) < NEXUS_DISMISS_SECONDS);
-        if !self.has_nexus() && !dismissed {
+        if Self::nexus_active(self.display_stores().subscription.as_ref()) {
+            return out;
+        }
+        // Dismissal is local to this account. Avoid disk I/O on every frame.
+        let last = match self.promo_dismissed {
+            Some((owner, at)) if owner == user => at,
+            _ => {
+                let at = dismissed_at(user);
+                self.promo_dismissed = Some((user, at));
+                at
+            }
+        };
+        if !last.is_some_and(|at| now.saturating_sub(at) < NEXUS_DISMISS_SECONDS) {
             out.push(
                 div()
                     .id("nexus-promo-banner")
@@ -115,14 +126,15 @@ impl HomeView {
                             .child(icon("icons/lucide-x.svg", 14.0, alpha(Theme::accent_primary_text(), 0.5)))
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 cx.stop_propagation();
+                                let now = chrono::Utc::now().timestamp().max(0) as u64;
+                                this.promo_dismissed = Some((user, Some(now)));
                                 if let Some(path) = dismissed_path(user) {
                                     if let Some(parent) = path.parent() {
                                         let _ = std::fs::create_dir_all(parent);
                                     }
-                                    let _ = std::fs::write(path, chrono::Utc::now().timestamp().to_string());
+                                    let _ = std::fs::write(path, now.to_string());
                                 }
                                 cx.notify();
-                                let _ = this;
                             })),
                     )
                     .on_click(cx.listener(|this, _, _, cx| this.open_nexus_by_user(cx)))

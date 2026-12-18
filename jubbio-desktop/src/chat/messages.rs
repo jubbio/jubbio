@@ -393,6 +393,7 @@ pub(crate) fn notification_labels(message: &Message) -> String {
     if message.poll.as_ref().is_some_and(|poll| !poll.is_null()) {
         labels.push(tr("search.poll"));
     }
+    if !message.sticker_items.is_empty(){ labels.push(tr("stickers.title")); }
     labels.dedup();
     if labels.is_empty() && message.content.trim().is_empty() {
         // a bot's embed-only message: its title or description
@@ -723,6 +724,7 @@ impl HomeView {
             .child(
                 div()
                     .text_size(px(12.0))
+                    .line_height(px(16.0))
                     .text_color(Theme::text_muted())
                     .min_w_0()
                     .overflow_hidden()
@@ -1193,7 +1195,7 @@ impl HomeView {
             .unwrap_or("?")
             .to_string();
         let avatar_url = author["avatar_url"].as_str().filter(|s| !s.is_empty());
-        let content = reply["content"].as_str().unwrap_or("");
+        let content = reply["content"].as_str().filter(|s| !s.is_empty()).or_else(|| reply["sticker_items"][0]["name"].as_str()).unwrap_or("");
 
         // 16px avatar (static frame for a GIF when the row is not hovered — GPUI plays GIFs only
         // while hovered, so this already matches React's behaviour without the canvas dance).
@@ -1258,6 +1260,7 @@ impl HomeView {
         let name_el = div()
             .flex_none()
             .text_size(px(12.0))
+            .line_height(px(16.0))
             .font(crate::theme::inter(FontWeight::SEMIBOLD))
             .text_color(Theme::text_secondary())
             .child(crate::name_style::name(author["id"].as_i64(), name));
@@ -2427,6 +2430,7 @@ impl HomeView {
             body = body.child(Self::forward_header());
         }
 
+        body = body.children(self.message_stickers(message, cx));
         let attachments = self.attachments_block(message, cx);
         let has_attachments = attachments.is_some();
         body = body.children(attachments);
@@ -2774,10 +2778,14 @@ impl HomeView {
         let compact = self.data().is_some_and(|data| data.me.settings.pointer("/appearance/messageDensity").and_then(|value| value.as_str()) == Some("compact"));
         // Compact layout: the name is the first inline item of the text, so a wrapped line starts at the left edge under it
         // (the web's `<span>name:</span> text`). Rows with attachments, embeds, a poll... keep the name beside the block.
-        let compact_block = compact && (pending_files.is_some() || !message.attachments.is_empty() || message.forwarded_from.is_some()
+        let compact_block = compact && (pending_files.is_some() || !message.sticker_items.is_empty() || !message.attachments.is_empty() || message.forwarded_from.is_some()
             || message.embeds.as_array().is_some_and(|embeds| !embeds.is_empty())
             || message.components.as_ref().is_some_and(|nodes| !nodes.is_empty())
             || message.poll.as_ref().is_some_and(|poll| !poll.is_null()));
+        let msg_key = format!("msg-{}", message.id);
+        let mut role_icon = if (compact || !grouped) && author_clickable && !message.author_role_ids.is_empty() {
+            self.member_role_icon(&message.guild_id, message.author_role_ids.iter().map(String::as_str), None, &msg_key, cx)
+        } else { None };
         let compact_name: Option<AnyElement> = if compact {
         let mention_name = display.clone();
         let name = div().id(SharedString::from(format!("compact-name-{}", message.id)))
@@ -2788,6 +2796,7 @@ impl HomeView {
             // the member's name style (font, effects) as in the cozy layout, then the colon
             .child(div().flex().items_start()
                 .child(crate::name_style::name(Some(author_id).filter(|id| *id > 0 && message.webhook_id.is_none()), display.clone()))
+                .children(role_icon.take())
                 .child(":"))
             .when(message.webhook_id.is_some(), |name| name.child(Self::message_badge(
                 "HOOK", tw::purple_400(), alpha(tw::purple_500(), 0.15),
@@ -2819,7 +2828,6 @@ impl HomeView {
         }
 
         let menu_message = message.clone();
-        let msg_key = format!("msg-{}", message.id);
         let compact = self.data().is_some_and(|data| data.me.settings.pointer("/appearance/messageDensity").and_then(|value| value.as_str()) == Some("compact"));
         let forum_post = self.server.as_ref().and_then(|state| state.forum.as_ref()).and_then(|forum| forum.post.as_ref());
         let answer = forum_post.is_some_and(|post| post.answer_message_id.as_deref() == Some(&message.id));
@@ -2943,7 +2951,7 @@ impl HomeView {
             } else {
                 name_base.into_any_element()
             };
-            let mut head = div().flex().items_center().line_height(px(22.0)).gap(px(8.0)).child(name_el);
+            let mut head = div().flex().items_center().line_height(px(22.0)).gap(px(8.0)).child(name_el).children(role_icon);
             // Identity badges (React: HOOK for webhooks, BOT for bots/applications), after the name.
             if message.webhook_id.is_some() {
                 head = head.child(Self::message_badge(
@@ -4131,6 +4139,7 @@ impl HomeView {
             .when(!send_disabled, |button| button.on_click(cx.listener(|this, _, _, cx| this.send(cx))));
         let picker_mode = self.message_ui.emoji_picker.as_ref().filter(|p| matches!(p.source, crate::chat::emoji_picker::Source::Compose)).map(|p| p.mode);
         let emoji_open = picker_mode == Some(crate::chat::emoji_picker::Mode::Emoji);
+        let sticker_open = picker_mode == Some(crate::chat::emoji_picker::Mode::Stickers);
         let gif_open = picker_mode == Some(crate::chat::emoji_picker::Mode::Gif);
         let (expiry_active, expiry_label) = self.composer_expiry_label();
         let expiry_ink = if expiry_active { Theme::accent_primary_text() } else { Theme::text_tertiary() };
@@ -4227,6 +4236,14 @@ impl HomeView {
                                 this.toggle_composer_picker(crate::chat::emoji_picker::Mode::Gif, cx);
                             })),
                     )
+                    .when(self.editing.is_none() && !sending && self.message_channel_permission(crate::permissions::SEND_STICKERS), |row| row.child(
+                        Self::composer_button("composer-stickers", "icons/sticker.svg", 22.0, sticker_open)
+                            .when(sticker_open, |b| b.bg(Theme::accent_subtle()))
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                cx.stop_propagation();
+                                this.toggle_composer_picker(crate::chat::emoji_picker::Mode::Stickers, cx);
+                            })),
+                    ))
                     .when(self.editing.is_none() && !sending, |row| row.child(expiry.flex_none()))
                     .child(tail),
             )

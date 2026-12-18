@@ -22,6 +22,8 @@ use gpui::{div, prelude::*, px, AnyElement, Context, Entity, FontWeight, Rgba, S
 mod edit;
 mod list;
 mod hooks;
+mod icons;
+pub(crate) use icons::{role_gif_description, role_icon_limits, RoleIcon};
 pub use edit::{BulkRemove, MemberAssigner};
 
 const ROLE_NAME_MAX: usize = 32;
@@ -33,6 +35,7 @@ const PRESET_COLORS: &[u32] = &[
 /// One role as held in the list (React `Role`).
 #[derive(Clone)]
 pub struct Role {
+    pub icon: Option<RoleIcon>,
     pub id: String,
     pub name: String,
     pub color: i64,
@@ -47,6 +50,7 @@ pub struct Role {
 impl Role {
     fn from_api(r: &GetGuildRolesResponseRolesItem) -> Self {
         Self {
+            icon: RoleIcon::new(r.unicode_emoji.as_deref(), r.icon_url.as_deref()),
             id: r.id.clone(),
             name: crate::server_settings::decode_entities(&r.name),
             color: r.color,
@@ -67,12 +71,15 @@ impl Role {
         }
     }
     fn is_all(&self) -> bool {
-        matches!(self.name.as_str(), "all" | "@all" | "@everyone")
+        self.position == 0 || matches!(self.name.as_str(), "all" | "@all" | "@everyone")
     }
 }
 
 /// Editing-form state (React `formState` + `rolePermissions`).
 pub struct RoleForm {
+    pub icon: Option<RoleIcon>,
+    pub icon_upload: Option<(crate::rest::Upload, std::sync::Arc<gpui::Image>)>,
+    pub icon_request: u64,
     pub editing_id: Option<String>, // None = creating
     pub name: Entity<TextInput>,
     pub color: u32,
@@ -176,6 +183,10 @@ impl HomeView {
                 match result {
                     Ok(response) => {
                         rs.roles = Some(response.roles.iter().map(Role::from_api).collect());
+                        let roles = this.stores.guild_roles.entry(guild.clone()).or_default();
+                        for role in &response.roles {
+                            roles.insert(role.id.clone(), serde_json::json!(role));
+                        }
                         rs.error = None;
                     }
                     Err(error) => rs.error = Some(error.message),
@@ -190,6 +201,9 @@ impl HomeView {
     fn ss_role_open_create(&mut self, cx: &mut Context<Self>) {
         let extras = self.ss_role_form_extras(cx);
         let form = RoleForm {
+            icon: None,
+            icon_upload: None,
+            icon_request: 0,
             editing_id: None,
             name: self.ss_role_name_input("", cx),
             color: 0x5865F2,
@@ -223,6 +237,9 @@ impl HomeView {
     fn ss_role_open_edit(&mut self, role: Role, cx: &mut Context<Self>) {
         let extras = self.ss_role_form_extras(cx);
         let form = RoleForm {
+            icon: role.icon.clone(),
+            icon_upload: None,
+            icon_request: 0,
             editing_id: Some(role.id.clone()),
             name: self.ss_role_name_input(&role.name, cx),
             color: role.color_hex(),
@@ -308,6 +325,7 @@ impl HomeView {
         let role_count = rs.roles.as_ref().map(|r| r.len()).unwrap_or(0);
         let orig = form.orig.clone();
         let is_all = orig.as_ref().map(|o| o.is_all()).unwrap_or(false);
+        let (unicode_emoji, icon) = form.icon_changes();
 
         if editing_id.is_none() && name.is_empty() {
             return;
@@ -330,6 +348,8 @@ impl HomeView {
                 match &editing_id {
                     None => {
                         let payload = CreateRolePayload {
+                            unicode_emoji,
+                            icon,
                             name,
                             color,
                             permissions,
@@ -345,7 +365,7 @@ impl HomeView {
                     Some(role_id) => {
                         // Only send changed fields (React diff). @all cannot change name/color/hoist.
                         let o = orig.as_ref();
-                        let mut payload = UpdateRolePayload::default();
+                        let mut payload = UpdateRolePayload { unicode_emoji, icon, ..Default::default() };
                         if !is_all && o.map(|o| o.name != name).unwrap_or(true) {
                             payload.name = Some(name);
                         }
@@ -390,7 +410,7 @@ impl HomeView {
                         }
                         this.ss_load_roles(guild_id, cx);
                     }
-                    Err(_) => {}
+                    Err(err) => this.toast(crate::auth::ToastKind::Error, crate::i18n::tr("settings.saveError"), &err.message, cx),
                 }
                 cx.notify();
             },

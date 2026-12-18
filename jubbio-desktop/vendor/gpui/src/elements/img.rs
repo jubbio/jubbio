@@ -126,6 +126,7 @@ where
 
 /// The style of an image element.
 pub struct ImageStyle {
+    play_during_scroll: bool,
     grayscale: bool,
     object_fit: ObjectFit,
     loading: Option<Box<dyn Fn() -> AnyElement>>,
@@ -135,6 +136,7 @@ pub struct ImageStyle {
 impl Default for ImageStyle {
     fn default() -> Self {
         Self {
+            play_during_scroll: false,
             grayscale: false,
             object_fit: ObjectFit::Contain,
             loading: None,
@@ -147,6 +149,12 @@ impl Default for ImageStyle {
 pub trait StyledImage: Sized {
     /// Get a mutable [ImageStyle] from the element.
     fn image_style(&mut self) -> &mut ImageStyle;
+
+    /// Keep this animation running during scroll gestures while it is visible.
+    fn play_during_scroll(mut self) -> Self {
+        self.image_style().play_during_scroll = true;
+        self
+    }
 
     /// Set the image to be displayed in grayscale.
     fn grayscale(mut self, grayscale: bool) -> Self {
@@ -469,7 +477,8 @@ impl Element for Img {
                             if playback.source_id() != data.id {
                                 *playback = crate::window::image_animation::ImagePlayback::new(data.clone(), Instant::now());
                             }
-                            let playback = playback.clone();
+                            let mut playback = playback.clone();
+                            playback.play_during_scroll = self.style.play_during_scroll;
                             (playback, global_id.map(|_| state))
                         });
                         window.paint_image_playback(new_bounds, corner_radii, playback, self.style.grayscale).log_err();

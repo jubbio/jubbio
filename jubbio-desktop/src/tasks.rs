@@ -655,7 +655,7 @@ impl HomeView {
                     .child(s(crate::i18n::tr("tasks.exploreTasks"))),
             )
             .child(icon(
-                "icons/solar-arrow-right-up-bold-duotone.svg",
+                "icons/lucide-arrow-up-right.svg",
                 14.0,
                 gpui::rgb(0x20310f),
             ))
@@ -1102,7 +1102,7 @@ impl HomeView {
                         .child(s(label)),
                 )
                 .child(icon(
-                    "icons/solar-arrow-right-up-bold-duotone.svg",
+                    "icons/lucide-arrow-up-right.svg",
                     14.0,
                     Theme::text_tertiary(),
                 ))
@@ -2073,7 +2073,7 @@ impl HomeView {
                                     if gain {
                                         "icons/solar-stars-bold-duotone.svg"
                                     } else {
-                                        "icons/solar-arrow-right-up-bold-duotone.svg"
+                                        "icons/lucide-arrow-up-right.svg"
                                     },
                                     15.0,
                                     Theme::text_tertiary(),

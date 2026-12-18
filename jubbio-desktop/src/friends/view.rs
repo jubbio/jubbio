@@ -298,7 +298,7 @@ impl HomeView {
                         .line_height(px(20.0))
                         .font(crate::theme::inter(FontWeight::MEDIUM))
                         .text_color(Theme::text_primary())
-                        .child(crate::name_style::name(card.id, card.name.clone())),
+                        .child(self.display_name(card.id, card.name.clone())),
                 ),
             )
             .children(status_block)
@@ -553,7 +553,7 @@ impl HomeView {
                             .line_height(px(20.0))
                             .font(crate::theme::inter(FontWeight::MEDIUM))
                             .text_color(Theme::text_tertiary())
-                            .child(crate::name_style::name(card.id, card.name.clone())),
+                            .child(self.display_name(card.id, card.name.clone())),
                     )
                     .when(!card.username.is_empty(), |d| {
                         d.child(
@@ -921,7 +921,7 @@ impl HomeView {
 
         let content: AnyElement = match lists.selected.as_str() {
             tab @ ("online" | "all") => {
-                let rows = if tab == "online" { lists.online.clone() } else { lists.all.clone() };
+                let rows = lists.friends;
                 if rows.is_empty() {
                     let title = if searching {
                         crate::i18n::tr("invite.friendNotFound")
@@ -947,7 +947,11 @@ impl HomeView {
                         "friends-list",
                         rows.len(),
                         cx.processor(move |this, range: std::ops::Range<usize>, _window, cx| {
-                            range.map(|i| this.friend_card(&rows[i], cx)).collect::<Vec<_>>()
+                            range.map(|i| {
+                                let Some(friend) = this.display_friends().get(rows[i]) else { return div().into_any_element() };
+                                let card = this.card_of(friend);
+                                this.friend_card(&card, cx)
+                            }).collect::<Vec<_>>()
                         }),
                     )
                     .track_scroll(self.friends_ui.list_scroll.clone())
@@ -958,7 +962,7 @@ impl HomeView {
             }
             "pending" | "sent" => {
                 let incoming = lists.selected == "pending";
-                let rows = if incoming { lists.incoming.clone() } else { lists.outgoing.clone() };
+                let rows = lists.requests;
                 if rows.is_empty() {
                     let (kind, title, description) = if incoming {
                         ("pending", crate::i18n::tr("friends.noPending"), crate::i18n::tr("friends.noPendingDesc"))
@@ -990,7 +994,7 @@ impl HomeView {
                 }
             }
             _ => {
-                let rows = lists.blocked.clone();
+                let rows = lists.friends;
                 if rows.is_empty() {
                     if searching {
                         Self::friends_empty("search", crate::i18n::tr("chat.userNotFound"), different)
@@ -1003,7 +1007,11 @@ impl HomeView {
                         "blocked-list",
                         rows.len(),
                         cx.processor(move |this, range: std::ops::Range<usize>, _window, cx| {
-                            range.map(|i| this.blocked_card(&rows[i], cx)).collect::<Vec<_>>()
+                            range.map(|i| {
+                                let Some(friend) = this.display_friends().get(rows[i]) else { return div().into_any_element() };
+                                let card = this.card_of(friend);
+                                this.blocked_card(&card, cx)
+                            }).collect::<Vec<_>>()
                         }),
                     )
                     .track_scroll(self.friends_ui.list_scroll.clone())
@@ -1018,6 +1026,7 @@ impl HomeView {
             .flex_1()
             .min_w_0()
             .h_full()
+            .debug_selector(|| "friends-page".into())
             .p(px(12.0))
             .bg(Theme::surface_base())
             .child(

@@ -23,7 +23,9 @@ pub(crate) struct State {
 
 #[derive(Default, serde::Serialize, serde::Deserialize)]
 pub(crate) struct CachedSidebar {
-    suggestions: Vec<FriendSuggestion>,
+    pub(super) suggestions: Vec<FriendSuggestion>,
+    #[serde(default)]
+    seen: Vec<String>,
     summary: Option<ReferralSummary>,
     companion: Option<CompanionState>,
 }
@@ -32,13 +34,14 @@ impl State {
     pub(crate) fn cached(&self) -> CachedSidebar {
         CachedSidebar {
             suggestions: self.suggestions.clone(),
+            seen: self.seen.clone(),
             summary: self.summary.clone(),
             companion: self.companion.clone(),
         }
     }
 
     pub(crate) fn restore(owner: i64, cache: CachedSidebar) -> Self {
-        Self { owner: Some(owner), suggestions: cache.suggestions, summary: cache.summary,
+        Self { owner: Some(owner), suggestions: cache.suggestions, summary: cache.summary, seen: cache.seen,
             companion: cache.companion, ..Default::default() }
     }
 }
@@ -61,7 +64,7 @@ impl HomeView {
     }
 
     pub(super) fn show_sidebar_suggestions(&self) -> bool {
-        self.data().is_none_or(|data| crate::home_data::show_friend_suggestions(&data.me.settings))
+        self.display_me().is_none_or(|me| crate::home_data::show_friend_suggestions(&me.settings))
     }
 
     pub(super) fn ensure_sidebar_data(&mut self, cx: &mut Context<Self>) {
@@ -71,7 +74,7 @@ impl HomeView {
         if self.home_sidebar.owner != Some(owner) || self.home_sidebar.generation != generation || self.home_sidebar.refresh.is_none() {
             let old = std::mem::take(&mut self.home_sidebar);
             let cached = if old.owner == Some(owner) {
-                CachedSidebar { suggestions: old.suggestions, summary: old.summary, companion: old.companion }
+                CachedSidebar { suggestions: old.suggestions, summary: old.summary, companion: old.companion, seen: old.seen }
             } else {
                 CachedSidebar::default()
             };
@@ -134,7 +137,11 @@ impl HomeView {
     }
 
     pub(super) fn sidebar_new_tasks(&self) -> bool {
-        self.home_sidebar.summary.as_ref().is_some_and(|s| revisions(s).iter().any(|id| !self.home_sidebar.seen.contains(id)))
+        let (summary, seen) = match self.display_sidebar() {
+            Some(cache) => (&cache.summary, &cache.seen),
+            None => (&self.home_sidebar.summary, &self.home_sidebar.seen),
+        };
+        summary.as_ref().is_some_and(|s| revisions(s).iter().any(|id| !seen.contains(id)))
     }
 
     pub(crate) fn cached_sidebar_tasks(&self) -> Option<ReferralSummary> {

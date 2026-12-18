@@ -1432,7 +1432,7 @@ impl HomeView {
                         div()
                             .flex_1()
                             .min_w_0()
-                            .child(div().truncate().text_size(px(14.0)).font(crate::theme::inter(FontWeight::MEDIUM)).text_color(Theme::text_primary()).child(crate::name_style::name(booster.user_id, display)))
+                            .child(div().truncate().text_size(px(14.0)).line_height(px(20.0)).font(crate::theme::inter(FontWeight::MEDIUM)).text_color(Theme::text_primary()).child(crate::name_style::name(booster.user_id, display)))
                             .children(booster.username.clone().filter(|name| !name.is_empty()).map(|name| {
                                 div().truncate().text_size(px(12.0)).text_color(Theme::text_muted()).child(SharedString::from(format!("@{name}")))
                             })),

@@ -9,6 +9,7 @@ mod auth_tests;
 mod endpoints;
 pub mod expr;
 mod messaging;
+pub mod stickers;
 mod models;
 pub mod react;
 

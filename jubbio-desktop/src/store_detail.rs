@@ -1108,7 +1108,7 @@ impl HomeView {
                     ),
             )
             .child(icon(
-                "icons/solar-arrow-right-up-bold-duotone.svg",
+                "icons/lucide-arrow-up-right.svg",
                 16.0,
                 Theme::text_muted(),
             ))

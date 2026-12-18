@@ -145,6 +145,15 @@ impl ProfileStore {
     pub fn cancel_pending(&mut self) {
         self.pending.clear();
     }
+    pub fn invalidate_member(&mut self, user: i64, guild: &str) {
+        let key = (user, Section::MemberDetails(guild.to_owned()));
+        self.pending.remove(&key);
+        self.updated.remove(&key);
+        if let Some(profile) = self.users.get_mut(&user) {
+            profile.member_details.remove(guild);
+        }
+    }
+
     pub fn invalidate_relations(&mut self) {
         self.updated
             .retain(|(_, section), _| !matches!(section, Section::Friends | Section::Guilds));

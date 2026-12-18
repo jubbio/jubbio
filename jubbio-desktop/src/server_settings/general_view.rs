@@ -995,11 +995,13 @@ impl HomeView {
         div().w_full().flex_none().flex().flex_col().child(first).child(rest).into_any_element()
     }
 
-    /// `ServerUploadTypePicker`: the normal / animated card pair of the icon and banner upload.
+    /// Shared upload dialog for the server icon, banner and role icons.
     pub(super) fn ss_general_type_picker(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let state = self.server_settings.as_ref()?;
-        let index = state.general_upload_picker?;
-        let required = if index == 0 { 1 } else { 3 };
+        let target = state.upload_picker?;
+        let role = target == UploadTarget::RoleIcon;
+        let banner = target == UploadTarget::General(1);
+        let required = if banner { 3 } else { 1 };
         let tier = self
             .stores
             .guild_fuel
@@ -1064,21 +1066,35 @@ impl HomeView {
                 .border_color(alpha(Theme::border_default(), 0.8))
                 .overflow_hidden()
         };
+        let normal_desc = tr(if role { "roles.iconStatic" } else { "serverSettings.general.normalImageDesc" });
+        let animated_desc = if role {
+            crate::server_settings_roles::role_gif_description(has_tier)
+        } else {
+            tr("serverSettings.general.animatedImageDesc").to_owned()
+        };
+        let limits = if role {
+            crate::server_settings_roles::role_icon_limits()
+        } else {
+            tr("serverSettings.general.maxFileSize").to_owned()
+        };
         let normal = card_base("ss-upload-normal")
             .bg(alpha(Theme::surface_inset(), 0.3))
             .cursor_pointer()
             .hover(|style| style.bg(alpha(Theme::surface_inset(), 0.5)))
-            .on_click(cx.listener(move |this, _, _, cx| this.ss_general_pick_media(index, false, cx)))
-            .child(icon("icons/solar-gallery-add-bold-duotone.svg", 32.0, Theme::text_tertiary()))
-            .child(titles(tr("serverSettings.general.normalImage"), tr("serverSettings.general.normalImageDesc")))
+            .on_click(cx.listener(move |this, _, _, cx| {
+                this.ss_pick_upload(target, false, cx);
+            }))
+            .child(icon("icons/lucide-image-plus.svg", 32.0, Theme::text_tertiary()))
+            .child(titles(tr("serverSettings.general.normalImage"), normal_desc))
             .child(
                 div()
                     .flex()
                     .flex_wrap()
+                    .mt_auto()
                     .items_center()
                     .justify_center()
                     .gap(px(4.0))
-                    .child(chip(".jpg"))
+                    .when(!role, |row| row.child(chip(".jpg")))
                     .child(chip(".png"))
                     .child(chip(".webp")),
             );
@@ -1089,13 +1105,15 @@ impl HomeView {
                 32.0,
                 if has_tier { Theme::text_tertiary() } else { Theme::text_muted() },
             ))
-            .child(titles(tr("serverSettings.general.animatedImage"), tr("serverSettings.general.animatedImageDesc")))
-            .child(div().flex().items_center().justify_center().child(chip(".gif")));
+            .child(titles(tr("serverSettings.general.animatedImage"), &animated_desc))
+            .child(div().mt_auto().flex().items_center().justify_center().child(chip(".gif")));
         if has_tier {
             animated = animated
                 .cursor_pointer()
                 .hover(|style| style.bg(alpha(Theme::surface_inset(), 0.5)))
-                .on_click(cx.listener(move |this, _, _, cx| this.ss_general_pick_media(index, true, cx)));
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.ss_pick_upload(target, true, cx);
+                }));
         } else {
             animated = animated
                 .child(
@@ -1160,7 +1178,7 @@ impl HomeView {
                 .on_dismiss(move |_, cx| {
                     close.update(cx, |this, cx| {
                         if let Some(s) = this.server_settings.as_mut() {
-                            s.general_upload_picker = None;
+                            s.upload_picker = None;
                         }
                         cx.notify();
                     })
@@ -1172,7 +1190,7 @@ impl HomeView {
                         .pb(px(16.0))
                         .gap(px(6.0))
                         .child(crate::ui::dialog::dialog_title(
-                            tr(if index == 0 {
+                            tr(if !banner {
                                 "serverSettings.general.chooseIconType"
                             } else {
                                 "serverSettings.general.chooseBannerType"
@@ -1193,7 +1211,7 @@ impl HomeView {
                         .text_size(px(11.0))
                         .line_height(px(16.5))
                         .text_color(Theme::text_muted())
-                        .child(tr("serverSettings.general.maxFileSize")),
+                        .child(SharedString::from(limits)),
                 )
                 .into_any_element(),
         )

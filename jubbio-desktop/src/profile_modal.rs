@@ -109,29 +109,8 @@ pub(crate) fn banner_colors(value: &str) -> Option<(Rgba, Rgba)> {
     if let Some(color) = hex_color(value) {
         return Some((color, color));
     }
-    let pair = |a: u32, b: u32| Some((gpui::rgb(a), gpui::rgb(b)));
-    match value {
-        "slate" => pair(0x334155, 0x334155),
-        "rose" => pair(0xe11d48, 0xe11d48),
-        "orange" => pair(0xea580c, 0xea580c),
-        "amber" => pair(0xd97706, 0xd97706),
-        "emerald" => pair(0x059669, 0x059669),
-        "cyan" => pair(0x0891b2, 0x0891b2),
-        "blue" => pair(0x2563eb, 0x2563eb),
-        "violet" => pair(0x7c3aed, 0x7c3aed),
-        "pink" => pair(0xdb2777, 0xdb2777),
-        "sunset" => pair(0xf093fb, 0xf5576c),
-        "ocean" => pair(0x667eea, 0x764ba2),
-        "forest" => pair(0x11998e, 0x38ef7d),
-        "night" => pair(0x0f0c29, 0x24243e),
-        "fire" => pair(0xf12711, 0xf5af19),
-        "mint" => pair(0x43e97b, 0x38f9d7),
-        "lavender" => pair(0xa18cd1, 0xfbc2eb),
-        "arctic" => pair(0xe0eafc, 0xcfdef3),
-        "ember" => pair(0xff4e50, 0xf9d423),
-        "gold" => pair(0xf7971e, 0xffd200),
-        _ => None,
-    }
+    let stops = crate::user_settings_profile::banner_fill(value)?;
+    Some((*stops.first()?, *stops.last()?))
 }
 
 /// "9 Kas 2024" — React `toLocaleDateString(language, {day:'numeric', month:'short', year:'numeric'})`.
@@ -438,6 +417,16 @@ impl HomeView {
         }
         if let Some(user) = self.stores.users.get(&user_id.to_string()) {
             crate::profile_store::overlay_identity(&mut person, user);
+        }
+        // The local account can be newer than the cached member detail. Guild overrides win.
+        let server_profile = detail.and_then(|row| row.get("server_profile"));
+        if let Some(banner) = server_profile.and_then(|p| p["banner_url"].as_str()).filter(|s| !s.is_empty()) {
+            person.banner_url = Some(banner.to_owned());
+        } else if let Some(me) = self.data().map(|data| &data.me).filter(|me| me.id == user_id) {
+            person.banner_url.clone_from(&me.banner_url);
+        }
+        if let Some(theme) = server_profile.and_then(|p| p["profile_theme"].as_str()) {
+            person.profile_theme = Some(theme.to_owned());
         }
         if let Some(presence) = self.presence_from_store(user_id) { person.presence = Some(presence); }
         if let Some(presence) = self.stores.presence.get(&user_id.to_string()) {
@@ -1060,7 +1049,7 @@ impl HomeView {
                     .justify_center()
                     .rounded(px(8.0))
                     .bg(alpha(accent, 0.15))
-                    .child(icon("icons/solar-user-plus-bold-duotone.svg", 16.0, accent_text)),
+                    .child(icon("icons/lucide-user-plus.svg", 16.0, accent_text)),
             )
             .child(
                 div()
@@ -1183,7 +1172,7 @@ impl HomeView {
         } else {
             let p = person.clone();
             row = row.child(
-                button("pm-fa-add", None, "icons/solar-user-plus-bold-duotone.svg", 16.0, palette.overlay, palette.ink, Some(palette.line), 6.0, 0.0)
+                button("pm-fa-add", None, "icons/lucide-user-plus.svg", 16.0, palette.overlay, palette.ink, Some(palette.line), 6.0, 0.0)
                     .simple_tooltip("pm-fa-add-tip", crate::i18n::tr("friends.add"))
                     .when(busy, |d| d.opacity(0.5))
                     .on_click(cx.listener(move |this, _, _, cx| this.pm_friend_action(&p, "add", cx))),

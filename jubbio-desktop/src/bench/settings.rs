@@ -166,7 +166,7 @@ impl HomeView {
                 form.picker_roles = Some(picker_items("Rol", 30));
                 form.picker_members = Some(picker_items("Üye", 120));
             }
-            "server-media" => self.server_settings.as_mut().unwrap().general_upload_picker = Some(0),
+            "server-media" => self.server_settings.as_mut().unwrap().upload_picker = Some(crate::server_settings::UploadTarget::General(0)),
             "role-delete" => self.server_settings.as_mut().unwrap().roles.as_mut().unwrap().confirm_delete = Some("everyone".into()),
             "server-delete" => self.ss_sensitive_open(crate::server_settings::sensitive::Purpose::Delete, cx),
             "server-transfer" => self.ss_sensitive_open(crate::server_settings::sensitive::Purpose::Transfer { user: 42 }, cx),

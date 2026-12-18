@@ -486,7 +486,7 @@ impl HomeView {
                                 .justify_center()
                                 .rounded(px(6.0))
                                 .bg(alpha(tw::rose_500(), 0.1))
-                                .child(icon("icons/solar-arrow-right-bold.svg", 12.0, alpha(tw::rose_400(), 0.8))),
+                                .child(icon("icons/lucide-arrow-right.svg", 12.0, alpha(tw::rose_400(), 0.8))),
                         )
                         .child(
                             div()

@@ -1215,6 +1215,7 @@ impl HomeView {
                 .child(
                     div()
                         .truncate()
+                        .line_height(px(16.0))
                         .font(crate::theme::inter(FontWeight::MEDIUM))
                         .text_color(Theme::text_secondary())
                         .child(crate::name_style::name(author_id, author_name)),
@@ -1419,7 +1420,7 @@ impl HomeView {
             if has_status {
                 let (glyph, color) = match post.status {
                     ItemPostStatus::Resolved => ("icons/solar-check-circle-bold-duotone.svg", tw::emerald_400()),
-                    ItemPostStatus::Closed => ("icons/solar-close-circle-bold-duotone.svg", tw::red_400()),
+                    ItemPostStatus::Closed => ("icons/lucide-circle-x.svg", tw::red_400()),
                     _ => ("icons/solar-archive-bold-duotone.svg", tw::amber_400()),
                 };
                 capsule = capsule.child(cell(glyph, color, None, 6.0, 6.0, false));
@@ -1743,7 +1744,7 @@ impl HomeView {
             let mut extra: Vec<AnyElement> = Vec::new();
             match post.status {
                 crate::rest::types::forum::ItemPostStatus::Resolved => extra.push(badge("forum-status-badge", tw::emerald_400(), "icons/solar-check-circle-bold-duotone.svg", status_word(&post.status).to_string())),
-                crate::rest::types::forum::ItemPostStatus::Closed => extra.push(badge("forum-status-badge", tw::red_400(), "icons/solar-close-circle-bold-duotone.svg", status_word(&post.status).to_string())),
+                crate::rest::types::forum::ItemPostStatus::Closed => extra.push(badge("forum-status-badge", tw::red_400(), "icons/lucide-circle-x.svg", status_word(&post.status).to_string())),
                 crate::rest::types::forum::ItemPostStatus::Archived => extra.push(badge("forum-status-badge", tw::amber_400(), "icons/solar-archive-bold-duotone.svg", status_word(&post.status).to_string())),
                 _ => {}
             }
@@ -2963,7 +2964,7 @@ impl HomeView {
                     .icon("icons/solar-check-circle-bold-duotone.svg")
                     .icon_color(tw::green_400()),
                 MenuEntry::item("status-closed", crate::i18n::tr("forum.status.closed"))
-                    .icon("icons/solar-close-circle-bold-duotone.svg")
+                    .icon("icons/lucide-circle-x.svg")
                     .icon_color(tw::red_400()),
                 MenuEntry::item("status-resolved", crate::i18n::tr("forum.status.resolved"))
                     .icon("icons/solar-check-circle-bold-duotone.svg")
@@ -3463,7 +3464,7 @@ fn status_chip(status: &crate::rest::types::forum::ItemPostStatus) -> AnyElement
     use crate::rest::types::forum::ItemPostStatus::*;
     let (icon_path, color) = match status {
         Resolved => ("icons/solar-check-circle-bold-duotone.svg", tw::emerald_400()),
-        Closed => ("icons/solar-close-circle-bold-duotone.svg", tw::red_400()),
+        Closed => ("icons/lucide-circle-x.svg", tw::red_400()),
         Archived => ("icons/solar-archive-bold-duotone.svg", tw::amber_400()),
         _ => ("icons/solar-check-circle-bold-duotone.svg", Theme::text_muted()),
     };

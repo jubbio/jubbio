@@ -2,6 +2,8 @@
 pub use jubbio_ui::setting_panel::{aside_spacer, section_anchor, PanelBadge, PanelIcon, PanelLabels, PanelTab};
 pub type SettingPanelLayout = jubbio_ui::setting_panel::SettingPanelLayout<crate::home::HomeView>;
 
+pub(crate) const PREVIEW_INNER_RADIUS: f32 = 14.0;
+
 /// The same framed preview surface for account profiles and server information.
 pub(crate) fn preview_card(body: impl gpui::IntoElement, palette: &crate::profile_theme::Palette) -> gpui::AnyElement {
     use crate::theme::Theme;
@@ -30,7 +32,7 @@ pub(crate) fn preview_card(body: impl gpui::IntoElement, palette: &crate::profil
         .child(
             div()
                 .w_full()
-                .rounded(px(14.0))
+                .rounded(px(PREVIEW_INNER_RADIUS))
                 .overflow_hidden()
                 .bg(palette.raised)
                 .when(palette.themed, |d| {

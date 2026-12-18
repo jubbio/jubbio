@@ -790,7 +790,7 @@ impl HomeView {
                     .justify_center()
                     .rounded(px(8.0))
                     .bg(alpha(accent, 0.15))
-                    .child(icon("icons/solar-user-plus-bold-duotone.svg", 16.0, accent_text)),
+                    .child(icon("icons/lucide-user-plus.svg", 16.0, accent_text)),
             )
             .child(
                 div()
@@ -997,7 +997,7 @@ impl HomeView {
         } else {
             let p = person.clone();
             row = row.child(
-                button("dm-fa-add", None, "icons/solar-user-plus-bold-duotone.svg", 16.0, palette.overlay, palette.ink, Some(palette.line), 6.0, 0.0, true)
+                button("dm-fa-add", None, "icons/lucide-user-plus.svg", 16.0, palette.overlay, palette.ink, Some(palette.line), 6.0, 0.0, true)
                     .on_click(cx.listener(move |this, _, _, cx| this.dm_friend_action(&p, "add", cx))),
             );
         }

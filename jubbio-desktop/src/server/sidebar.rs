@@ -137,9 +137,7 @@ impl HomeView {
             return;
         }
         if action == "server-profiles" {
-            self.open_settings(cx);
-            self.settings_select_tab(crate::user_settings::Tab::ServerProfiles, cx);
-            self.settings_pick_server_profile(guild, cx);
+            self.open_server_profile_settings(guild, cx);
         } else {
             self.rail_picked(guild, index, action, menu, cx);
         }
@@ -233,7 +231,7 @@ impl HomeView {
                 )
                 .child(crate::home::count_badge(count, Theme::surface_base()))
                 .child(crate::ui::icon(
-                    "icons/solar-alt-arrow-right-linear.svg",
+                    "icons/lucide-chevron-right.svg",
                     14.0,
                     Theme::accent_primary_text(),
                 ))
@@ -422,7 +420,7 @@ impl HomeView {
                                 ),
                             )
                             .child(crate::ui::icon(
-                                "icons/solar-arrow-right-linear.svg",
+                                "icons/lucide-arrow-right.svg",
                                 16.0,
                                 Theme::text_muted(),
                             )),

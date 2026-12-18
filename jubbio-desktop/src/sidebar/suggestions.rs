@@ -3,16 +3,18 @@ use crate::ui::GifHover;
 
 impl HomeView {
     pub(super) fn sidebar_suggestions(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        if !self.show_sidebar_suggestions() || self.home_sidebar.suggestions.is_empty() { return None; }
-        let suggestions = self.home_sidebar.suggestions.clone();
+        let suggestions = self.display_sidebar().map_or(&self.home_sidebar.suggestions, |s| &s.suggestions);
+        if !self.show_sidebar_suggestions() || suggestions.is_empty() { return None; }
+        let suggestions = suggestions.clone();
         let dragged = self.home_sidebar.dragged.clone();
         let mut cards = Vec::new();
         for friend in suggestions {
             let id = friend.user_id;
             let meta = &friend.user_metadata;
             let name = if meta.display_name.is_empty() { &meta.username } else { &meta.display_name };
-            let blocked = self.stores.blocked_users.contains_key(&id.to_string()) || self.data().is_some_and(|d| d.friends.iter().any(|f| f.friend_id == id && f.is_blocked));
-            let sent = self.stores.outgoing_requests.contains_key(&id.to_string());
+            let blocked = self.display_stores().blocked_users.contains_key(&id.to_string())
+                || self.display_friends().iter().any(|f| f.friend_id == id && f.is_blocked);
+            let sent = self.display_stores().outgoing_requests.contains_key(&id.to_string());
             let busy = self.home_sidebar.pending.contains(&id);
             let gif_key = format!("suggested-friend-{id}");
             let avatar = self.avatar_in_row(&gif_key, meta.avatar_url.as_deref(), name, 34.0, 12.0, None, cx);

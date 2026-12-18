@@ -195,7 +195,7 @@ impl HomeView {
 
     pub(crate) fn recent_message_reactions(&self) -> Vec<String> {
         let guild = self.open_scope().and_then(|(guild, _)| guild);
-        let nexus = self.has_nexus();
+        let nexus = self.has_nexus() && (guild.is_none() || self.message_channel_permission(crate::permissions::USE_EXTERNAL_EMOJIS));
         let mut recent = Vec::new();
         for reaction in self
             .stores
@@ -229,7 +229,22 @@ impl HomeView {
 
     pub fn show_message_menu(
         &mut self,
+        message: Message,
+        at: Point<Pixels>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let target = match message.sticker_items.as_slice() {
+            [item] => Some(item.clone()),
+            _ => None,
+        };
+        self.show_sticker_message_menu(message, target, at, window, cx);
+    }
+
+    pub(super) fn show_sticker_message_menu(
+        &mut self,
         mut message: Message,
+        target: Option<crate::app_api::stickers::Sticker>,
         at: Point<Pixels>,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -260,19 +275,19 @@ impl HomeView {
         } else {
             Vec::new()
         };
-        let entries = self.message_menu_entries(&message);
-        self.show_menu(crate::menus::Owner::Message(message), entries, quick, at, window, cx);
+        let entries = self.message_menu_entries(&message, target.as_ref());
+        self.show_menu(crate::menus::Owner::Message(message, target), entries, quick, at, window, cx);
     }
 
     pub(crate) fn sync_message_menu_reaction(&self, message_id: &str, emoji: &str, selected: bool, cx: &mut Context<Self>) {
         if let Some(open) = self.open_menu.as_ref().filter(|open| {
-            matches!(&open.owner, crate::menus::Owner::Message(message) if message.id == message_id)
+            matches!(&open.owner, crate::menus::Owner::Message(message, _) if message.id == message_id)
         }) {
             open.menu.update(cx, |menu, cx| menu.set_quick_selected(&format!("quick:{emoji}"), selected, cx));
         }
     }
 
-    fn message_menu_entries(&self, message: &Message) -> Vec<MenuEntry> {
+    fn message_menu_entries(&self, message: &Message, sticker: Option<&crate::app_api::stickers::Sticker>) -> Vec<MenuEntry> {
         use crate::i18n::tr;
         let own = self.message_own(message);
         let editing = self.editing.as_deref() == Some(&message.id);
@@ -343,8 +358,11 @@ impl HomeView {
             .attachments
             .iter()
             .any(|attachment| attachment.content_type.starts_with("audio/"));
-        if can_copy || audio {
+        if can_copy || audio || sticker.is_some() {
             entries.push(MenuEntry::separator());
+        }
+        if let Some(item) = sticker.filter(|_| !editing) {
+            entries.extend(self.sticker_menu_entries(item));
         }
         if can_copy {
             entries.push(MenuEntry::item("copy", tr("chat.copyMessageText")).icon("icons/solar-copy-bold-duotone.svg"));
@@ -537,7 +555,12 @@ impl HomeView {
             self.copy_message_value(urls, "chat.messageTextCopied", cx);
             return;
         };
+        self.copy_remote_image(url, Some(urls), cx);
+    }
+
+    pub(super) fn copy_remote_image(&mut self, url: String, fallback: Option<String>, cx: &mut Context<Self>) {
         let generation = self.realtime.generation;
+        let preserve = fallback.is_none();
         let work = cx.background_spawn(async move {
             use std::io::Read;
             let client = reqwest::blocking::Client::builder()
@@ -554,7 +577,7 @@ impl HomeView {
             if bytes.len() > 16 * 1024 * 1024 {
                 return None;
             }
-            let mut reader = image::ImageReader::new(std::io::Cursor::new(bytes))
+            let mut reader = image::ImageReader::new(std::io::Cursor::new(&bytes))
                 .with_guessed_format()
                 .ok()?;
             let mut limits = image::Limits::default();
@@ -562,7 +585,16 @@ impl HomeView {
             limits.max_image_width = Some(8192);
             limits.max_image_height = Some(8192);
             reader.limits(limits);
+            let format = reader.format();
             let decoded = reader.decode().ok()?;
+            if preserve {
+                match format {
+                    Some(image::ImageFormat::WebP) => return Some(gpui::Image::from_bytes(gpui::ImageFormat::Webp, bytes)),
+                    Some(image::ImageFormat::Gif) => return Some(gpui::Image::from_bytes(gpui::ImageFormat::Gif, bytes)),
+                    Some(image::ImageFormat::Png) => return Some(gpui::Image::from_bytes(gpui::ImageFormat::Png, bytes)),
+                    _ => {}
+                }
+            }
             let mut png = std::io::Cursor::new(Vec::new());
             decoded.write_to(&mut png, image::ImageFormat::Png).ok()?;
             Some(gpui::Image::from_bytes(gpui::ImageFormat::Png, png.into_inner()))
@@ -576,8 +608,10 @@ impl HomeView {
                 if let Some(image) = image {
                     cx.write_to_clipboard(ClipboardItem::new_image(&image));
                     this.toast(crate::auth::ToastKind::Success, crate::i18n::tr("chat.imageCopied"), "", cx);
-                } else {
+                } else if let Some(urls) = fallback {
                     this.copy_message_value(urls, "chat.messageTextCopied", cx);
+                } else {
+                    this.toast(crate::auth::ToastKind::Error, crate::i18n::tr("chat.copyFailed"), "", cx);
                 }
             });
         })

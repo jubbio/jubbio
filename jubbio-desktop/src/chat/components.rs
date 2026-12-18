@@ -577,7 +577,7 @@ impl HomeView {
             .child(SharedString::from(node["label"].as_str().unwrap_or("").to_owned()))
             .when(style == 5, |button| {
                 button.child(icon(
-                    "icons/solar-square-arrow-right-up-bold-duotone.svg",
+                    "icons/lucide-square-arrow-out-up-right.svg",
                     16.0,
                     Theme::text_secondary(),
                 ))

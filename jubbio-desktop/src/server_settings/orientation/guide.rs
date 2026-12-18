@@ -81,7 +81,7 @@ impl HomeView {
                         .child(
                             secondary_button(
                                 "ss-guide-welcome-edit",
-                                Some(if has_welcome { "icons/solar-pen-bold-duotone.svg" } else { "icons/solar-add-circle-bold-duotone.svg" }),
+                                Some(if has_welcome { "icons/solar-pen-bold-duotone.svg" } else { "icons/lucide-plus.svg" }),
                                 tr(if has_welcome { "common.edit" } else { "orientation.createWelcome" }),
                                 busy,
                             )
@@ -311,7 +311,7 @@ impl HomeView {
             } else if let Some(picture) = value.clone().and_then(|url| self.remote_picture(&url, 288, None, 0.0, cx)) {
                 picture
             } else {
-                icon("icons/solar-gallery-add-bold-duotone.svg", 24.0, Theme::text_tertiary()).into_any_element()
+                icon("icons/lucide-image-plus.svg", 24.0, Theme::text_tertiary()).into_any_element()
             });
         let info = div()
             .flex_1()

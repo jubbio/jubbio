@@ -286,7 +286,7 @@ impl HomeView {
                                                 .child(SharedString::from(title)),
                                         )
                                         .child(icon(
-                                            if ok { "icons/solar-check-circle-bold-duotone.svg" } else { "icons/solar-close-circle-bold-duotone.svg" },
+                                            if ok { "icons/solar-check-circle-bold-duotone.svg" } else { "icons/lucide-circle-x.svg" },
                                             14.0,
                                             status_ink,
                                         )),

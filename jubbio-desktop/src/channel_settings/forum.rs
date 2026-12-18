@@ -448,7 +448,7 @@ impl HomeView {
                     )
                     .child(
                         Button::new("cs-forum-tag-create", tr("forum.tags.createTag"))
-                            .icon("icons/solar-add-circle-bold-duotone.svg")
+                            .icon("icons/lucide-plus.svg")
                             .disabled(!can_create)
                             .on_click(cx.listener(|this, _, window, cx| this.cs_tag_open(None, window, cx))),
                     ),

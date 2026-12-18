@@ -121,6 +121,7 @@ impl OverlayView {
                     .whitespace_nowrap()
                     .text_ellipsis()
                     .text_size(px(13.0))
+                    .line_height(px(18.0))
                     .font(crate::theme::inter(FontWeight::MEDIUM))
                     .text_color(c(0xe4e4e7))
                     .child(name),
@@ -561,7 +562,7 @@ impl OverlayView {
                     .overflow_hidden()
                     .child(avatar),
             )
-            .child(div().flex_1().min_w_0().overflow_hidden().whitespace_nowrap().text_ellipsis().text_size(px(14.0)).font(crate::theme::inter(FontWeight::MEDIUM)).text_color(c(0xfafafa)).child(name))
+            .child(div().flex_1().min_w_0().overflow_hidden().whitespace_nowrap().text_ellipsis().text_size(px(14.0)).line_height(px(20.0)).font(crate::theme::inter(FontWeight::MEDIUM)).text_color(c(0xfafafa)).child(name))
             .child(icons)
             .into_any_element()
     }
@@ -711,7 +712,7 @@ impl OverlayView {
             .on_click(cx.listener(|this, _, _, cx| this.home.update(cx, |home, hcx| home.leave_voice(hcx))));
         let close = button("overlay-close")
             .rounded_full()
-            .child(icon("icons/window-close.svg", 20.0, Theme::text_secondary()))
+            .child(icon("icons/lucide-x.svg", 20.0, Theme::text_secondary()))
             .on_click(cx.listener(|this, _, _, cx| this.home.update(cx, |home, hcx| home.overlay_close(hcx))));
         let divider = || div().w(px(1.0)).h(px(28.0)).mx(px(2.0)).flex_none().bg(Theme::border_strong());
         div()
@@ -873,7 +874,7 @@ impl OverlayView {
                             .rounded(px(4.0))
                             .cursor_pointer()
                             .hover(|s| s.bg(c(0xc42b1c)))
-                            .child(icon("icons/window-close.svg", 10.0, c(0xa1a1aa)))
+                            .child(icon("icons/lucide-x.svg", 10.0, c(0xa1a1aa)))
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.modal = None;
                                 cx.notify();

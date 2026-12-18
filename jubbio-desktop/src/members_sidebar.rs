@@ -52,13 +52,17 @@ impl HomeView {
         use crate::ui::MenuEntry;
         let user = member.user_id;
         let own = self.data().is_some_and(|data| data.me.id == user);
+        let guild = match surface {
+            MemberSurface::Server => self.channel_sidebar_guild(),
+            MemberSurface::GroupDm => None,
+        };
         let mut entries = Vec::new();
         if surface == MemberSurface::Server && !own && self.message_can_moderate() {
             entries.push(
                 MenuEntry::item("moderation", crate::i18n::tr("server.memberModeration"))
                     .icon("icons/solar-shield-bold-duotone.svg"),
             );
-            let guild = self.open_scope().and_then(|(guild, _)| guild).unwrap_or_default();
+            let Some(guild) = guild.as_deref() else { return };
             if !member.owner {
                 for (permission, action, label, icon) in [
                     (
@@ -84,7 +88,7 @@ impl HomeView {
                         "icons/lucide-clock-tooltip.svg",
                     ),
                 ] {
-                    if self.guild_permission(&guild, permission | 1_099_511_627_776) {
+                    if self.guild_permission(guild, permission | 1_099_511_627_776) {
                         let entry = MenuEntry::item(action, crate::i18n::tr(label)).icon(icon);
                         entries.push(if matches!(action, "ban" | "kick") {
                             entry.destructive()
@@ -93,7 +97,7 @@ impl HomeView {
                         });
                     }
                 }
-                if member.timed_out && self.guild_permission(&guild, 4_194_304 | 1_099_511_627_776) {
+                if member.timed_out && self.guild_permission(guild, 4_194_304 | 1_099_511_627_776) {
                     entries.push(
                         MenuEntry::item("clear-timeout", crate::i18n::tr("server.clearTimeout"))
                             .icon("icons/lucide-clock-tooltip.svg"),
@@ -122,9 +126,8 @@ impl HomeView {
                 }
             }
         }
-        if surface == MemberSurface::Server {
-            let guild = self.open_scope().and_then(|(guild, _)| guild).unwrap_or_default();
-            if own || self.guild_permission(&guild, 35_184_372_088_832) {
+        if let Some(guild) = guild.as_deref() {
+            if own || self.guild_permission(guild, 35_184_372_088_832) {
                 if !entries.is_empty() {
                     entries.push(MenuEntry::separator());
                 }
@@ -158,7 +161,7 @@ impl HomeView {
             return;
         }
         self.show_menu(
-            crate::menus::Owner::SidebarMember(surface, user),
+            crate::menus::Owner::SidebarMember(surface, user, guild),
             entries,
             Vec::new(),
             at,
@@ -171,6 +174,7 @@ impl HomeView {
         &mut self,
         surface: MemberSurface,
         user: i64,
+        guild: Option<String>,
         action: &str,
         cx: &mut Context<Self>,
     ) {
@@ -197,8 +201,9 @@ impl HomeView {
             }
             "edit" if surface == MemberSurface::Server => {
                 if self.data().is_some_and(|data| data.me.id == user) {
-                    self.open_settings(cx);
-                    self.settings_select_tab(crate::user_settings::Tab::ServerProfiles, cx);
+                    if let Some(guild) = guild {
+                        self.open_server_profile_settings(guild, cx);
+                    }
                 } else {
                     self.open_member_edit(user, cx);
                 }
@@ -261,18 +266,27 @@ impl HomeView {
                             _ => None,
                         };
                         match row {
-                            Some(Line::Header(title, _)) => div()
-                                .w_full()
-                                .h(px(32.0))
-                                .px(px(8.0))
-                                .pt(px(if index == 0 { 0.0 } else { 6.0 }))
-                                .flex()
-                                .items_center()
-                                .text_size(px(12.0))
-                                .font_weight(FontWeight::MEDIUM)
-                                .text_color(Theme::text_primary())
-                                .child(title)
-                                .into_any_element(),
+                            Some(Line::Header(title, key)) => {
+                                let hover = format!("member-header-{key}");
+                                let icon = key.split_once(':').and_then(|(_, role)| {
+                                    let guild = this.data()?.guilds.get(this.server.as_ref()?.guild)?.id.clone();
+                                    this.member_role_icon(&guild, [role], Some(true), &hover, cx)
+                                });
+                                div().id(SharedString::from(hover.clone())).gif_hover(hover)
+                                    .w_full()
+                                    .h(px(32.0))
+                                    .px(px(8.0))
+                                    .pt(px(if index == 0 { 0.0 } else { 6.0 }))
+                                    .flex()
+                                    .items_center()
+                                    .text_size(px(12.0))
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .text_color(Theme::text_primary())
+                                    .gap(px(6.0))
+                                    .children(icon)
+                                    .child(title)
+                                    .into_any_element()
+                            }
                             Some(Line::Member(member)) => this.member_sidebar_row(surface, member, cx),
                             None => div().into_any_element(),
                         }
@@ -423,6 +437,10 @@ impl HomeView {
         let anchor = row_id.clone();
         let is_self = self.data().is_some_and(|data| data.me.id == id);
         let ink = member.color.map_or(Theme::text_secondary(), gpui::rgb);
+        let role_icon = if surface == MemberSurface::Server {
+            let guild = self.server.as_ref().and_then(|s| self.data()?.guilds.get(s.guild)).map(|g| g.id.clone());
+            guild.and_then(|guild| self.member_role_icon(&guild, member.role_ids.iter().map(String::as_str), Some(false), &row_id, cx))
+        } else { None };
         let mut labels = div()
             .flex()
             .items_center()
@@ -438,6 +456,7 @@ impl HomeView {
                     .text_color(ink)
                     .child(crate::name_style::name(id, name)),
             )
+            .children(role_icon)
             .when(member.owner, |d| {
                 d.child(
                     div()
@@ -604,4 +623,33 @@ fn member_skeleton() -> AnyElement {
         }
     }
     rows.into_any_element()
+}
+
+#[cfg(test)]
+#[gpui::test]
+fn sidebar_self_edit_selects_the_server_that_opened_the_menu(cx: &mut gpui::TestAppContext) {
+    cx.update(|cx| {
+        jubbio_ui::init(cx);
+        crate::input::bind_keys(cx);
+        let view = cx.new(|cx| HomeView::create(cx, false));
+        view.update(cx, |view, cx| {
+            view.bench_start("chat-history".into(), cx);
+            let user = view.data().unwrap().me.id;
+            view.data_mut().unwrap().guilds.push(crate::app_api::GuildSummary {
+                id: "second".into(),
+                name: "Second".into(),
+                is_owner: Some(true),
+                ..Default::default()
+            });
+            view.server.as_mut().unwrap().guild = 1;
+            let origin = view.channel_sidebar_guild();
+            view.server.as_mut().unwrap().guild = 0;
+            view.sidebar_member_picked(MemberSurface::Server, user, origin, "edit", cx);
+            let settings = view.settings.as_ref().unwrap();
+            assert!(settings.active == crate::user_settings::Tab::ServerProfiles);
+            let draft = settings.server_profile.as_ref().unwrap();
+            assert_eq!(draft.guild.as_deref(), Some("second"));
+            assert!(draft.loading);
+        });
+    });
 }

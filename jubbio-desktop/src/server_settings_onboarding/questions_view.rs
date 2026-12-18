@@ -319,7 +319,7 @@ impl HomeView {
                             .flex()
                             .items_center()
                             .justify_center()
-                            .child(icon("icons/solar-document-add-bold-duotone.svg", 24.0, Theme::text_muted())),
+                            .child(icon("icons/lucide-file-plus.svg", 24.0, Theme::text_muted())),
                     )
                     .child(
                         div()
