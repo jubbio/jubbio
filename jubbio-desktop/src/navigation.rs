@@ -110,6 +110,9 @@ impl HomeView {
             self.feed = None;
         }
         if !matches!(route, Route::Home) {
+            if self.dashboard_is_open() {
+                self.dashboard_save_note(cx);
+            }
             self.home_dash = None;
         }
         if !matches!(route, Route::Discover) {
@@ -132,14 +135,14 @@ impl HomeView {
     fn route_available(&self, route: &Route) -> bool {
         let Some(data) = self.data() else { return false };
         match route {
-            Route::Friends
+            Route::Home
+            | Route::Friends
             | Route::Tasks
             | Route::Feed
             | Route::Discover
             | Route::Store
             | Route::StoreApp(_)
             | Route::Nexus => true,
-            Route::Home => crate::dashboard::ENABLED,
             Route::Guild(id, _) | Route::GuildOrientation(id, _) => data.guilds.iter().any(|guild| &guild.id == id),
             Route::Dm(channel) => data.dms.iter().any(|dm| &dm.channel_id == channel),
         }

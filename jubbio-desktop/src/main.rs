@@ -226,12 +226,27 @@ fn main() {
         // Inter as the application-wide font, and the kit's key bindings.
         jubbio_ui::init(cx);
         input::bind_keys(cx);
-        let bounds = os::window_state::initial_bounds(cx);
+        // Keep offline previews on the secondary display without changing the saved application window.
+        let preview_display = benchmark.then(|| {
+            let primary = cx.primary_display()?.id();
+            cx.displays().into_iter().find(|display| display.id() != primary)
+        }).flatten();
+        let display_id = preview_display.as_ref().map(|d| d.id());
+        let bounds = if let Some(display) = preview_display {
+            let screen = display.bounds();
+            let size = gpui::size(screen.size.width.min(gpui::px(1280.)), (screen.size.height - gpui::px(64.)).min(gpui::px(800.)));
+            eprintln!("bench-display secondary {screen:?}");
+            gpui::WindowBounds::Maximized(gpui::Bounds::centered_at(screen.center(), size))
+        } else {
+            os::window_state::initial_bounds(cx)
+        };
         let mut home_slot = None;
         let window = cx
             .open_window(
                 WindowOptions {
                     window_bounds: Some(bounds),
+                    display_id,
+                    focus: display_id.is_none(),
                     window_min_size: Some(gpui::size(gpui::px(os::window_state::MIN_WIDTH), gpui::px(os::window_state::MIN_HEIGHT))),
                     titlebar: Some(gpui::TitlebarOptions {
                         title: Some("Jubbio".into()),
@@ -263,7 +278,7 @@ fn main() {
         #[cfg(target_os = "macos")]
         install_macos_menu(window, cx);
         if benchmark {
-            cx.activate(true);
+            if display_id.is_none() { cx.activate(true); }
             return;
         }
         let home = home_slot.expect("home view");

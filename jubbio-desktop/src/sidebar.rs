@@ -157,6 +157,19 @@ impl HomeView {
                     .child(SharedString::from(crate::i18n::tr("sidebar.searchOrStartChat"))),
             );
 
+        let home = nav_button(
+            NavButton {
+                id: "nav-home",
+                label: crate::i18n::tr("nav.home"),
+                icon: "icons/solar-home-2-bold-duotone.svg",
+                active_icon: "icons/solar-home-2-bold.svg",
+                active: route == crate::navigation::Route::Home,
+                original_colors: false,
+                external: false,
+                trailing: None,
+            },
+            cx.listener(|this, _, _, cx| this.open_home_by_user(cx)),
+        );
         let friends = nav_button(
             NavButton {
                 id: "nav-friends",
@@ -255,6 +268,7 @@ impl HomeView {
             .gap(px(4.0))
             .child(search)
             .child(div().h(px(4.0)))
+            .child(home)
             .child(friends)
             .child(tasks)
             .child(feed)

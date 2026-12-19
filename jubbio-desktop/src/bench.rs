@@ -191,6 +191,10 @@ impl HomeView {
             settings::seed_permissions(&mut self.category_settings.as_mut().unwrap().perms);
         } else if screen == "group-edit" {
             self.open_dm(0, cx);
+        } else if screen == "dashboard-widgets" {
+            self.bench_dashboard_widgets(cx);
+        } else if screen == "dashboard-scenes" {
+            self.bench_dashboard_scenes(cx);
         } else if screen != "shell" {
             self.open_settings(cx);
             let tab = crate::user_settings::Tab::from_id(screen).unwrap_or(crate::user_settings::Tab::Privacy);

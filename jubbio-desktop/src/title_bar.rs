@@ -74,25 +74,9 @@ fn win_button(kind: Control, maximized: bool, height: f32, _cx: &mut Context<Hom
                     .bg(overlay_background()),
             )
             .into_any_element(),
-        // The cross turns white on the red hover (the svg takes the button's text colour).
-        Control::Close => div()
-            .relative()
-            .size(px(10.0))
-            .child(
-                div()
-                    .absolute()
-                    .size_full()
-                    .group_hover("win-close-group", |s| s.opacity(0.0))
-                    .child(icon("icons/lucide-x.svg", 10.0, overlay_symbol())),
-            )
-            .child(
-                div()
-                    .absolute()
-                    .size_full()
-                    .opacity(0.0)
-                    .group_hover("win-close-group", |s| s.opacity(1.0))
-                    .child(icon("icons/lucide-x.svg", 10.0, tw::white())),
-            )
+        // Lucide's X spans only 14 of its 24 viewBox units, including the stroke.
+        // Match the visible 10 px maximize glyph without changing the hit area.
+        Control::Close => hover_icon("icons/lucide-x.svg", 18.0, overlay_symbol(), tw::white(), "win-close-group")
             .into_any_element(),
     };
     let button = div()

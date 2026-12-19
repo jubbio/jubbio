@@ -232,9 +232,19 @@ pub struct DashboardSettingsPatch {
     pub hide_task_widget: Option<bool>,
 }
 
+/// Zero-based grid row and exclusive right grid line for a left-edge resize.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WidgetAnchor {
+    pub columns: usize,
+    pub row: usize,
+    pub end: usize,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct DashboardWidget {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub anchor: Option<WidgetAnchor>,
     pub id: String,
     pub width: String,
     #[serde(skip_serializing_if = "Option::is_none")]

@@ -180,6 +180,7 @@ pub struct TextInput {
     placeholder_alpha: f32,
     /// Font size in px (default 14).
     text_size: f32,
+    multiline_height: f32,
     /// Text and placeholder colours when the field sits on a surface of its own (a profile theme).
     ink: Option<gpui::Rgba>,
     muted: Option<gpui::Rgba>,
@@ -292,6 +293,11 @@ impl TextInput {
         self
     }
 
+    pub fn with_multiline_height(mut self, height: f32) -> Self {
+        self.multiline_height = height;
+        self
+    }
+
     pub fn with_text_size(mut self, size: f32) -> Self {
         self.text_size = size;
         self
@@ -362,6 +368,7 @@ impl TextInput {
             lowercase: false,
             placeholder_alpha: 1.0,
             text_size: 14.0,
+            multiline_height: 20.0,
             ink: None,
             muted: None,
             focus_handle: cx.focus_handle().tab_stop(true),
@@ -1243,7 +1250,7 @@ impl Render for TextInput {
                 .when(!self.submit_on_enter, |d| d.h_full())
                 .overflow_hidden().overflow_y_scroll().track_scroll(&self.multiline_scroll).whitespace_normal().text_color(self.ink.unwrap_or_else(Theme::text_secondary))
                 .when(self.submit_on_enter && self.content.is_empty(), |d| d.whitespace_nowrap().text_ellipsis())
-                .line_height(px(20.0)).child(multiline::MultilineElement::new(cx.entity(), self)).into_any_element()
+                .line_height(px(self.multiline_height)).child(multiline::MultilineElement::new(cx.entity(), self)).into_any_element()
         } else { div().h(px(20.0)).line_height(px(20.0)).w_full().min_w_0().overflow_hidden().child(TextElement { input: cx.entity() }).into_any_element() };
         div()
             .flex()

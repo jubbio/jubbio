@@ -1,0 +1,26 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="150" height="150" viewBox="0 0 150 150">
+  <g transform="translate(2 20) rotate(-14 50 62)" stroke="#7952a0">
+    <rect width="100" height="124" rx="16" fill="#dfd5ef" stroke="#bdacd4"/>
+    <rect x="12" y="14" width="42" height="7" rx="4" fill="#7952a0" opacity=".75"/>
+    <g stroke-width="1.5" fill="none">
+      <rect x="12" y="29" width="10" height="10" rx="3" fill="#7952a0"/>
+      <rect x="12" y="44" width="10" height="10" rx="3"/>
+      <rect x="12" y="59" width="10" height="10" rx="3"/>
+    </g>
+    <path d="M30 34h54M30 49h54M30 64h54" stroke-width="6" stroke-linecap="round" opacity=".35"/>
+  </g>
+  <g transform="translate(46 16) rotate(11 50 62)">
+    <rect width="100" height="124" rx="16" fill="#d0e3d8" stroke="#9dbdad"/>
+    <g fill="#3d7259" opacity=".45">
+      <circle cx="31" cy="43" r="14"/><circle cx="69" cy="43" r="14"/>
+      <circle cx="31" cy="81" r="14"/><circle cx="69" cy="81" r="14"/>
+    </g>
+  </g>
+  <g transform="translate(24 14) rotate(-2 50 62)" stroke="#93583e">
+    <rect width="100" height="124" rx="16" fill="#edc9ae" stroke-width="1.5" stroke-dasharray="5 4"/>
+    <path d="M16 18h34" stroke-linecap="round" stroke-width="7" opacity=".75"/>
+    <path d="M16 34h68M16 49h68" stroke-linecap="round" stroke-width="6" opacity=".35"/>
+    <circle cx="50" cy="85" r="16" fill="#93583e" opacity=".14"/>
+    <path d="M44 85h12M50 79v12" stroke-width="2" stroke-linecap="round"/>
+  </g>
+</svg>

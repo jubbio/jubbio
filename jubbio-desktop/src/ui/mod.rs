@@ -18,3 +18,33 @@ pub use bio_editor::BioEditor;
 pub use confirm::ConfirmDialog;
 pub use field::Field;
 pub use user_badges::UserBadges;
+
+/// Measure localized labels at their final width before laying out a scrollable row.
+pub(crate) fn wrapped_height(
+    window: &gpui::Window,
+    text: &gpui::SharedString,
+    size: f32,
+    line_height: f32,
+    width: f32,
+    weight: gpui::FontWeight,
+) -> f32 {
+    use gpui::{px, TextRun};
+    let run = TextRun {
+        len: text.len(),
+        font: crate::theme::inter(weight),
+        color: gpui::black(),
+        background_color: None,
+        underline: None,
+        strikethrough: None,
+    };
+    window
+        .text_system()
+        .shape_text(text.clone(), px(size), &[run], Some(px(width)), None)
+        .map(|lines| {
+            lines
+                .iter()
+                .map(|line| (line.wrap_boundaries().len() + 1) as f32 * line_height)
+                .sum()
+        })
+        .unwrap_or(line_height)
+}

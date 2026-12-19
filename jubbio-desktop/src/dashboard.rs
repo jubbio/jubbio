@@ -3,20 +3,23 @@
 //! `jubbio-native/ui/home.slint` `Dashboard`).
 //!
 //! The persisted React widget workspace is rendered natively.
-use crate::ui::tooltip::SimpleTooltip;
 use crate::home::{Fetch, HomeView};
+use crate::ui::tooltip::SimpleTooltip;
 mod art;
+mod clock_shadow;
 mod content;
 pub(crate) mod editor;
 mod extras;
 mod focus;
 mod links;
+mod scene;
+mod weather;
 mod workspace;
 use crate::input::{Edited, Submit, TextInput};
 use crate::rest::scheduled_messages::{ScheduledMessage, ScheduledMessageStatus};
-use crate::rest::settings_model::{DashboardSettingsPatch, DashboardTodo, HomeSettingsPatch};
+use crate::rest::settings_model::DashboardTodo;
 use crate::theme::Theme;
-use gpui::{div, prelude::*, px, AnyElement, Context, Entity, FontWeight, Rgba, ScrollHandle, SharedString, Window};
+use gpui::{AnyElement, Context, Entity, FontWeight, Rgba, ScrollHandle, SharedString, Window, div, prelude::*, px};
 
 /// Bound from React (`model.ts`): the dashboard keeps at most this many todos.
 const MAX_TODOS: usize = 100;
@@ -164,55 +167,86 @@ fn ink_alpha(ink: Rgba, a: f32) -> Rgba {
     Rgba { a, ..ink }
 }
 
-/// Reads the dashboard settings out of the settings document. Current clients write to
-/// `settings.mobile.home.dashboard`; older clients wrote to `settings.home.dashboard`
-/// (`settings_model.rs`). Both are read, with the mobile location preferred.
-fn parse_settings(settings: &crate::rest::settings::DeepPartial) -> DashboardSettings {
-    // `useUserSettingsInit`: `mobile.home` replaces `home` when the document has it (even without a dashboard in it).
-    let home = settings.mobile.as_ref().and_then(|mobile| mobile.home.as_ref()).or(settings.home.as_ref());
-    let dashboard = home.and_then(|home| home.dashboard.as_ref());
-    let clock_12h = settings.appearance.as_ref().and_then(|a| a.clock_format.as_deref()) == Some("12h");
-    let Some(dashboard) = dashboard else {
-        return DashboardSettings { clock_12h, ..Default::default() };
-    };
-    // Bound the persisted data before rendering it (React `normalizeDashboard`).
-    let mut seen = std::collections::HashSet::new();
-    let todos = dashboard
-        .todos
-        .clone()
-        .unwrap_or_default()
-        .into_iter()
-        .filter(|todo| !todo.id.is_empty() && todo.id.len() <= 64 && !todo.title.trim().is_empty())
-        .filter(|todo| seen.insert(todo.id.clone()))
-        .take(MAX_TODOS)
-        .map(|mut todo| {
-            todo.title = todo.title.trim().chars().take(280).collect();
-            todo
+/// Read only the dashboard subtree. An unrelated setting or malformed entry
+/// must not invalidate the other cards in a user's saved layout.
+fn parse_settings(settings: &serde_json::Value) -> DashboardSettings {
+    let home = settings
+        .pointer("/mobile/home")
+        .filter(|v| v.is_object())
+        .unwrap_or(&settings["home"]);
+    let board = &home["dashboard"];
+    let entries = |key: &str| board[key].as_array().into_iter().flatten();
+    let widgets = entries("widgets")
+        .filter_map(|item| {
+            let id = item["id"].as_str()?;
+            let string = |key: &str| item[key].as_str().map(str::to_owned);
+            Some(crate::rest::settings_model::DashboardWidget {
+                id: id.into(),
+                width: string("width").unwrap_or_default(),
+                palette: string("palette"),
+                appearance: string("appearance"),
+                density: string("density"),
+                anchor: serde_json::from_value(item["anchor"].clone()).ok(),
+                show_clock_face: item["showClockFace"].as_bool(),
+            })
         })
         .collect();
-    let notes = dashboard
-        .notes
-        .clone()
-        .unwrap_or_default()
-        .chars()
-        .take(MAX_NOTE_LENGTH)
+    let mut seen = std::collections::HashSet::new();
+    let todos = entries("todos")
+        .take(MAX_TODOS)
+        .filter_map(|item| {
+            let id = item["id"].as_str()?;
+            let title = item["title"].as_str()?.trim();
+            if id.is_empty() || id.len() > 64 || title.is_empty() || !seen.insert(id) {
+                return None;
+            }
+            Some(DashboardTodo {
+                id: id.into(),
+                title: title.chars().take(280).collect(),
+                done: item["done"].as_bool().unwrap_or(false),
+                due: item["due"]
+                    .as_str()
+                    .filter(|s| {
+                        s.len() == 10
+                            && chrono::NaiveDate::parse_from_str(s, "%Y-%m-%d").is_ok_and(|d| d.to_string() == *s)
+                    })
+                    .map(str::to_owned),
+            })
+        })
+        .collect();
+    seen.clear();
+    let links = entries("links")
+        .take(12)
+        .filter_map(|item| {
+            let id = item["id"].as_str()?;
+            let url = extras::valid_link(item["url"].as_str()?)?;
+            if id.is_empty() || id.len() > 64 || !seen.insert(id) {
+                return None;
+            }
+            let title = item["title"].as_str().unwrap_or("").trim();
+            Some(crate::rest::settings_model::DashboardLink {
+                id: id.into(),
+                title: if title.is_empty() {
+                    url.host_str()?.trim_start_matches("www.").into()
+                } else {
+                    title.chars().take(60).collect()
+                },
+                url: url.to_string(),
+            })
+        })
         .collect();
     DashboardSettings {
         todos,
-        notes,
-        widgets: workspace::normalize_widgets(dashboard.widgets.clone().unwrap_or_default()),
-        links: dashboard
-            .links
-            .clone()
-            .unwrap_or_default()
-            .into_iter()
-            .filter_map(|mut link| {
-                link.url = extras::valid_link(&link.url)?.to_string();
-                Some(link)
-            })
+        notes: board["notes"]
+            .as_str()
+            .unwrap_or("")
+            .chars()
+            .take(MAX_NOTE_LENGTH)
             .collect(),
-        hide_task_widget: dashboard.hide_task_widget.unwrap_or(false),
-        clock_12h,
+        widgets: workspace::normalize_widgets(widgets),
+        links,
+        hide_task_widget: board["hideTaskWidget"].as_bool().unwrap_or(false),
+        clock_12h: settings.pointer("/appearance/clockFormat").and_then(|v| v.as_str()) == Some("12h"),
     }
 }
 
@@ -230,6 +264,7 @@ pub struct DashboardState {
     /// "kaydedildi" / "kaydedilmedi": whether the note draft matches what was last saved.
     pub note_dirty: bool,
     note_saving: bool,
+    note_synced: bool,
     /// The last save of the note failed (React status `error`).
     note_failed: bool,
     /// A scheduled-message request failed while the list is shown (React `error`).
@@ -242,7 +277,7 @@ pub struct DashboardState {
     rendering_widget: Option<crate::rest::settings_model::DashboardWidget>,
     /// The width in px of the card being built (the quick-access grid fills it in columns).
     rendering_width: f32,
-    dragged: Option<String>,
+    dragged: Option<workspace::Drag>,
     resize: Option<workspace::WidgetResize>,
     focus_end: Option<std::time::Instant>,
     focus_remaining: u64,
@@ -256,6 +291,15 @@ pub struct DashboardState {
     weather_input: Entity<TextInput>,
     weather_choices: Vec<extras::Place>,
     weather_revision: u64,
+    weather_search: Option<gpui::Task<()>>,
+    weather_refresh: Option<gpui::Task<()>>,
+    weather_started: bool,
+    weather_searching: bool,
+    preview_activity: bool,
+    scene_start: std::time::Instant,
+    scene_pending: std::rc::Rc<std::cell::Cell<bool>>,
+    preview_seconds: Option<f32>,
+    preview_time: Option<chrono::DateTime<chrono::Local>>,
     weather_busy: bool,
     weather_error: Option<&'static str>,
     extra_loading: bool,
@@ -277,6 +321,8 @@ impl DashboardState {
         let note_input = cx.new(|cx| {
             TextInput::new(crate::i18n::tr("dashboard.note.placeholder"), false, cx)
                 .with_multiline()
+                .with_text_size(17.0)
+                .with_multiline_height(32.0)
                 .with_max_len(MAX_NOTE_LENGTH)
         });
         // Each edit marks the note dirty so the card header reflects "kaydedilmedi".
@@ -284,6 +330,7 @@ impl DashboardState {
             if let Some(state) = this.home_dash.as_mut() {
                 let draft = state.note_input.read(cx).text().to_owned();
                 state.note_dirty = draft != state.note_saved;
+                state.note_synced = false;
                 state.note_failed = false;
                 cx.notify();
             }
@@ -298,7 +345,28 @@ impl DashboardState {
             }
         })
         .detach();
-        let weather_input = cx.new(|cx| TextInput::new(crate::i18n::tr("dashboard.weather.search"), false, cx));
+        let weather_input = cx.new(|cx| {
+            TextInput::new(crate::i18n::tr("dashboard.weather.empty"), false, cx)
+                .with_max_len(80)
+                .with_text_size(14.0)
+                .with_colors(gpui::rgb(0xffffff), gpui::rgba(0xffffffb3))
+        });
+        cx.subscribe(&weather_input, |this, _, _: &Edited, cx| {
+            let Some(state) = this.home_dash.as_mut() else { return };
+            state.weather_revision = state.weather_revision.wrapping_add(1);
+            state.weather_choices.clear();
+            state.weather_error = None;
+            state.weather_busy = false;
+            state.weather_search = None;
+            if state.weather_input.read(cx).text().trim().chars().count() >= 2 {
+                state.weather_search = Some(cx.spawn(async move |this, cx| {
+                    gpui::Timer::after(std::time::Duration::from_millis(300)).await;
+                    let _ = this.update(cx, |this, cx| this.dashboard_weather(cx));
+                }));
+            }
+            cx.notify();
+        })
+        .detach();
         cx.subscribe(&weather_input, |this, _, _: &Submit, cx| this.dashboard_weather(cx))
             .detach();
         Self {
@@ -310,6 +378,7 @@ impl DashboardState {
             note_saved: String::new(),
             note_dirty: false,
             note_saving: false,
+            note_synced: false,
             note_failed: false,
             scheduled_error: false,
             note_task: None,
@@ -335,6 +404,15 @@ impl DashboardState {
             weather_input,
             weather_choices: Vec::new(),
             weather_revision: 0,
+            weather_search: None,
+            weather_refresh: None,
+            weather_started: false,
+            weather_searching: false,
+            preview_activity: false,
+            scene_start: std::time::Instant::now(),
+            scene_pending: Default::default(),
+            preview_seconds: None,
+            preview_time: None,
             weather_busy: false,
             weather_error: None,
             link_title: cx.new(|cx| TextInput::new(crate::i18n::tr("dashboard.links.titlePlaceholder"), false, cx)),
@@ -346,19 +424,141 @@ impl DashboardState {
     }
 }
 
-pub(crate) const ENABLED: bool = false;
+/// Dashboard CSS linkIn, with a stagger per row. Keep layout and hit targets stable.
+fn card_entry<E: gpui::IntoElement + gpui::Styled + 'static>(row: E, id: String, delay: u64) -> AnyElement {
+    use gpui::AnimationExt;
+    let duration = 380 + delay;
+    row.with_animation(
+        SharedString::from(id),
+        gpui::Animation::new(std::time::Duration::from_millis(duration)),
+        move |row, elapsed| {
+            let t = ((elapsed * duration as f32 - delay as f32) / 380.).clamp(0., 1.);
+            // cubic-bezier(.2,.8,.2,1)
+            let mut u = t;
+            for _ in 0..5 {
+                let x = u * (0.6 + u * (u - 0.6));
+                u = (u - (x - t) / (0.6 - 1.2 * u + 3. * u * u)).clamp(0., 1.);
+            }
+            let opacity = u * (2.4 + u * (0.4 * u - 1.8));
+            row.relative()
+                .top(px(8. * (1. - opacity)))
+                .opacity(opacity.clamp(0., 1.))
+        },
+    )
+    .into_any_element()
+}
+
+fn card_glass() -> gpui::Background {
+    gpui::linear_gradient(
+        145.,
+        gpui::linear_color_stop(gpui::rgba(0xffffff30), 0.),
+        gpui::linear_color_stop(gpui::rgba(0xffffff12), 1.),
+    )
+    .into()
+}
 
 impl HomeView {
     pub(crate) fn dashboard_is_open(&self) -> bool {
-        ENABLED && self.home_dash.as_ref().is_some_and(|state| state.loaded_on_open)
+        self.home_dash.as_ref().is_some_and(|state| state.loaded_on_open)
+    }
+
+    /// Compare any subset of the nine non-landscape cards without loading an account.
+    pub(crate) fn bench_dashboard_widgets(&mut self, cx: &mut Context<Self>) {
+        use serde_json::json;
+        let mut state = DashboardState::new(cx);
+        state.loaded_on_open = true;
+        state.scheduled = Fetch::Ready(ScheduledData::default());
+        state.live_data = json!({"creators":[]});
+        state.quests_data = json!({"code":"preview","rules":{"pointsPerInvite":10},
+            "dailyTasks":[{"id":"daily-messages","reward":5,"target":10,"progress":4,"eligible":true}]});
+        let cards = std::env::var("JUBBIO_BENCH_WIDGETS")
+            .unwrap_or_else(|_| "todos,quickAccess,note,scheduled,activity,links,quests,liveFeed,focus".into());
+        let density = std::env::var("JUBBIO_BENCH_DENSITY").unwrap_or_else(|_| "comfortable".into());
+        let widgets = cards
+            .split(',')
+            .map(|id| json!({"id":id,"width":"small","density":density}))
+            .collect::<Vec<_>>();
+        let mut data = parse_settings(&json!({"home":{"dashboard":{"widgets":widgets}}}));
+        if std::env::var_os("JUBBIO_BENCH_FILLED").is_some() {
+            state.preview_activity = true;
+            state.live_data = json!({"creators":[{"name":"Jubbio","stream_title":"Canlı sohbet"}]});
+            state.scheduled = Fetch::Ready(ScheduledData {
+                items: vec![ScheduledMessage {
+                    id: "preview".into(),
+                    channel_id: "preview".into(),
+                    content: "Toplantı notlarını paylaş.".into(),
+                    scheduled_at: (chrono::Utc::now() + chrono::Duration::days(1)).to_rfc3339(),
+                    status: ScheduledMessageStatus::Pending,
+                    ..Default::default()
+                }],
+            });
+            data.notes = "Bugün yapılacaklar\nToplantı notlarını gözden geçir.".into();
+            state.note_saved = data.notes.clone();
+            state.note_input.update(cx, |input, cx| input.set_text(&data.notes, cx));
+            data.todos = ["Proje notlarını düzenle", "Toplantıya hazırlan", "Sunumu paylaş"]
+                .into_iter()
+                .enumerate()
+                .map(|(i, title)| DashboardTodo {
+                    id: i.to_string(),
+                    title: title.into(),
+                    done: i == 2,
+                    due: None,
+                })
+                .collect();
+            data.links = ["github.com", "youtube.com", "spotify.com"]
+                .into_iter()
+                .enumerate()
+                .map(|(i, host)| crate::rest::settings_model::DashboardLink {
+                    id: i.to_string(),
+                    title: host.into(),
+                    url: format!("https://{host}"),
+                })
+                .collect();
+        }
+        if std::env::var_os("JUBBIO_BENCH_EDIT").is_some() {
+            state.draft = Some(data.widgets.clone());
+            state.library = std::env::var_os("JUBBIO_BENCH_LIBRARY").is_some();
+        }
+        state.settings = Fetch::Ready(data);
+        self.home_dash = Some(state);
+    }
+
+    /// Deterministic offline fixture for comparing both cards with the web at dawn.
+    pub(crate) fn bench_dashboard_scenes(&mut self, cx: &mut Context<Self>) {
+        let condition = std::env::var("JUBBIO_SCENE_WEATHER").ok();
+        let density = std::env::var("JUBBIO_SCENE_DENSITY").unwrap_or_else(|_| "compact".into());
+        self.dashboard_scene_example(condition, &density, cx);
+    }
+
+    pub(crate) fn dashboard_scene_example(&mut self, condition: Option<String>, density: &str, cx: &mut Context<Self>) {
+        use chrono::TimeZone;
+        let mut state = DashboardState::new(cx);
+        state.loaded_on_open = true;
+        state.weather_started = true;
+        state.preview_time = chrono::Local.with_ymd_and_hms(2026, 12, 19, 6, 26, 0).single();
+        state.preview_seconds = std::env::var("JUBBIO_SCENE_SECONDS").ok().and_then(|v| v.parse().ok());
+        if let Some(condition) = condition {
+            let mut forecast: serde_json::Value =
+                serde_json::from_str(include_str!("dashboard/preview_forecast.json")).unwrap();
+            forecast["condition"] = condition.into();
+            forecast["day"] = std::env::var_os("JUBBIO_SCENE_NIGHT").is_none().into();
+            state.weather = serde_json::from_value(forecast).ok();
+            state.weather_place = Some(extras::Place {
+                name: "İstanbul".into(),
+                region: None,
+                lat: 41.,
+                lon: 29.,
+            });
+        }
+        state.settings = Fetch::Ready(parse_settings(&serde_json::json!({"home":{"dashboard":{"widgets":[
+            {"id":"weather","width":"small","density":density},
+            {"id":"clock","width":"wide","density":"compact"}
+        ]}}})));
+        self.home_dash = Some(state);
     }
 
     /// Opens the dashboard page and loads it if not already loaded.
     pub fn open_home(&mut self, cx: &mut Context<Self>) {
-        if !ENABLED {
-            self.select(None, cx);
-            return;
-        }
         self.prepare_route(&crate::navigation::Route::Home, cx);
         let state = self.home_dash.get_or_insert_with(|| DashboardState::new(cx));
         if !state.loaded_on_open {
@@ -369,102 +569,110 @@ impl HomeView {
         cx.notify();
     }
 
-    /// Fetches the settings document and the scheduled-message list on background threads.
-    fn load_home_dash(&mut self, cx: &mut Context<Self>) {
-        let Some(session) = self.data().map(|data| data.session.clone()) else {
+    // The gateway starts after sign-in and changes its generation while the first
+    // dashboard requests are in flight. Scope replies to the actual page instead.
+    fn dashboard_request<T: Send + 'static>(
+        &self,
+        work: impl FnOnce(crate::app_api::AppApi) -> Result<T, crate::api::ApiError> + Send + 'static,
+        done: impl FnOnce(&mut Self, Result<T, crate::api::ApiError>, &mut Context<Self>) + 'static,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(session) = self.data().map(|d| d.session.clone()) else {
             return;
         };
-        if let Some(state) = self.home_dash.as_mut() {
-            state.settings = Fetch::Loading;
-            state.scheduled = Fetch::Loading;
-        }
-        let account = self.realtime.generation;
-        let settings_session = session.clone();
-        let settings_work = cx.background_spawn(async move {
-            let api = crate::app_api::AppApi::for_session(settings_session, 0)?;
-            let document = crate::rest::settings::get_settings(&api)?;
-            Ok::<DashboardSettings, crate::app_api::ApiError>(parse_settings(&document))
-        });
-        let scheduled_work = cx.background_spawn(async move {
-            let api = crate::app_api::AppApi::for_session(session, 0)?;
-            let response = crate::rest::scheduled_messages::list_scheduled_messages(&api)?;
-            Ok::<ScheduledData, crate::app_api::ApiError>(ScheduledData { items: response.items })
-        });
+        let Some(page) = self.home_dash.as_ref().map(|s| s.todo_input.entity_id()) else {
+            return;
+        };
+        let task = cx.background_spawn(async move { crate::app_api::AppApi::for_session(session, 0).and_then(work) });
         cx.spawn(async move |this, cx| {
-            let settings_result = settings_work.await;
-            let scheduled_result = scheduled_work.await;
+            let result = task.await;
             let _ = this.update(cx, |this, cx| {
-                if account != this.realtime.generation {
-                    return;
+                if this
+                    .home_dash
+                    .as_ref()
+                    .is_some_and(|s| s.todo_input.entity_id() == page)
+                {
+                    done(this, result, cx);
                 }
-                let Some(state) = this.home_dash.as_mut() else { return };
-                match settings_result {
-                    Ok(data) => {
-                        // Seed the note input from the loaded text, unless the user already typed.
-                        if !state.note_dirty {
-                            state.note_saved = data.notes.clone();
-                            let text = data.notes.clone();
-                            state.note_input.update(cx, |input, cx| input.set_text(&text, cx));
-                        }
-                        state.settings = Fetch::Ready(data);
-                    }
-                    Err(error) => state.settings = Fetch::Failed(error.message),
-                }
-                state.scheduled_error = false;
-                state.scheduled = match scheduled_result {
-                    Ok(data) => Fetch::Ready(data),
-                    Err(error) => Fetch::Failed(error.message),
-                };
-                this.dashboard_load_extra(cx);
-                cx.notify();
             });
         })
         .detach();
     }
 
-    /// Persists the current todo list (React save pattern: write the whole `todos` array).
-    fn persist_todos(&mut self, todos: Vec<DashboardTodo>, cx: &mut Context<Self>) {
-        let Some(session) = self.data().map(|data| data.session.clone()) else {
-            return;
-        };
-        if let Some(state) = self.home_dash.as_mut() {
-            // Optimistic local update, then persist.
-            if let Fetch::Ready(data) = &mut state.settings {
-                data.todos = todos.clone();
-            }
-            state.saving = true;
-        }
-        cx.notify();
-        let patch = HomeSettingsPatch {
-            dashboard: Some(DashboardSettingsPatch {
-                todos: Some(todos),
-                ..Default::default()
-            }),
-            ..Default::default()
-        };
-        let work = cx.background_spawn(async move {
-            let api = crate::app_api::AppApi::for_session(session, 0)?;
-            crate::rest::settings::update_home_settings(&api, patch, None).map(|_| ())
-        });
-        cx.spawn(async move |this, cx| {
-            let result = work.await;
-            let _ = this.update(cx, |this, cx| {
-                if let Some(state) = this.home_dash.as_mut() {
-                    state.saving = false;
-                }
-                // A failed write: reload to resync with the server's truth.
-                if result.is_err() {
-                    this.load_home_dash(cx);
+    /// Fetches the settings document and the scheduled-message list on background threads.
+    fn load_home_dash(&mut self, cx: &mut Context<Self>) {
+        let Some(state) = self.home_dash.as_mut() else { return };
+        state.settings = Fetch::Loading;
+        state.scheduled = Fetch::Loading;
+        self.dashboard_request(
+            |api| Ok(parse_settings(&api.current_user()?.settings)),
+            |this, result, cx| {
+                let Some(state) = this.home_dash.as_mut() else { return };
+                match result {
+                    Ok(data) => {
+                        if !state.note_dirty {
+                            state.note_saved = data.notes.clone();
+                            state.note_input.update(cx, |input, cx| input.set_text(&data.notes, cx));
+                        }
+                        state.settings = Fetch::Ready(data);
+                        this.dashboard_load_extra(cx);
+                    }
+                    Err(error) => state.settings = Fetch::Failed(error.message),
                 }
                 cx.notify();
-            });
-        })
-        .detach();
+            },
+            cx,
+        );
+        self.dashboard_request(
+            |api| crate::rest::scheduled_messages::list_scheduled_messages(&api),
+            |this, result, cx| {
+                let Some(state) = this.home_dash.as_mut() else { return };
+                state.scheduled_error = false;
+                state.scheduled = match result {
+                    Ok(data) => Fetch::Ready(ScheduledData { items: data.items }),
+                    Err(error) => Fetch::Failed(error.message),
+                };
+                cx.notify();
+            },
+            cx,
+        );
+    }
+
+    fn persist_todos(&mut self, todos: Vec<DashboardTodo>, cx: &mut Context<Self>) {
+        let Some(state) = self.home_dash.as_mut().filter(|s| !s.saving) else {
+            return;
+        };
+        let Fetch::Ready(data) = &mut state.settings else {
+            return;
+        };
+        let previous = std::mem::replace(&mut data.todos, todos.clone());
+        state.saving = true;
+        cx.notify();
+        self.dashboard_request(
+            move |api| api.save_dashboard(&serde_json::json!({ "todos": todos })),
+            move |this, result, cx| {
+                let Some(state) = this.home_dash.as_mut() else { return };
+                state.saving = false;
+                if result.is_err() {
+                    if let Fetch::Ready(data) = &mut state.settings {
+                        data.todos = previous;
+                    }
+                    this.toast(
+                        crate::auth::ToastKind::Error,
+                        crate::i18n::tr("dashboard.saveFailed"),
+                        "",
+                        cx,
+                    );
+                }
+                cx.notify();
+            },
+            cx,
+        );
     }
 
     fn dashboard_add_todo(&mut self, cx: &mut Context<Self>) {
         let Some(state) = self.home_dash.as_ref() else { return };
-        if state.saving {
+        if state.saving || state.draft.is_some() {
             return;
         }
         let title = state.todo_input.read(cx).text().trim().to_owned();
@@ -521,7 +729,7 @@ impl HomeView {
     }
 
     /// Debounced note persistence: acknowledge only the submitted text, keeping later edits dirty.
-    fn dashboard_save_note(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn dashboard_save_note(&mut self, cx: &mut Context<Self>) {
         let Some(state) = self.home_dash.as_mut() else { return };
         if !state.note_dirty || state.note_saving {
             return;
@@ -535,30 +743,16 @@ impl HomeView {
             .take(MAX_NOTE_LENGTH)
             .collect::<String>();
         let saved = notes.clone();
-        let account = self.realtime.generation;
-        self.run_in_background(
-            move |api| {
-                crate::rest::settings::update_home_settings(
-                    &api,
-                    HomeSettingsPatch {
-                        dashboard: Some(DashboardSettingsPatch {
-                            notes: Some(notes),
-                            ..Default::default()
-                        }),
-                        ..Default::default()
-                    },
-                    None,
-                )
-            },
+        let page = state.todo_input.entity_id();
+        self.dashboard_request(
+            move |api| api.save_dashboard(&serde_json::json!({ "notes": notes })),
             move |this, result, cx| {
-                if account != this.realtime.generation {
-                    return;
-                }
                 let mut again = false;
-                if let Some(state) = this.home_dash.as_mut() {
+                if let Some(state) = this.home_dash.as_mut().filter(|s| s.todo_input.entity_id() == page) {
                     state.note_saving = false;
                     if result.is_ok() {
                         state.note_saved = saved.clone();
+                        state.note_synced = true;
                         if let Fetch::Ready(data) = &mut state.settings {
                             data.notes = saved;
                         }
@@ -582,7 +776,8 @@ impl HomeView {
 
     /// The whole dashboard page content region (fills the space right of the home sidebar).
     pub fn dashboard_page(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
-        let available_board = f32::from(window.viewport_size().width) - self.panel_width(f32::from(window.viewport_size().width), self.nav_vertical(), false);
+        let available_board = f32::from(window.viewport_size().width)
+            - self.panel_width(f32::from(window.viewport_size().width), self.nav_vertical(), false);
         let board = self.dashboard_workspace(window, cx);
         let controls = self.dashboard_workspace_controls(cx);
         let scroll = self
@@ -602,7 +797,11 @@ impl HomeView {
                 div()
                     .w_full()
                     .flex_none()
-                    .px(px(DASHBOARD_SIDE_PADDING))
+                    .px(px(if available_board >= 576.0 {
+                        DASHBOARD_SIDE_PADDING
+                    } else {
+                        12.0
+                    }))
                     .pt(px(12.0))
                     .pb(px(96.0))
                     .min_w_0()
@@ -617,7 +816,14 @@ impl HomeView {
             .bg(Theme::surface_base())
             .child(column)
             // `right-3 @xl:right-5`: 12px, 20px once the board is 576px wide
-            .child(div().absolute().bottom(px(16.0)).right(px(if available_board >= 576.0 { 20.0 } else { 12.0 })).max_w(gpui::relative(1.0)).child(controls))
+            .child(
+                div()
+                    .absolute()
+                    .bottom(px(16.0))
+                    .right(px(if available_board >= 576.0 { 20.0 } else { 12.0 }))
+                    .max_w(gpui::relative(1.0))
+                    .child(controls),
+            )
             .child(crate::ui::scrollbar::div_scrollbar("dashboard-scrollbar", &scroll))
             .into_any_element()
     }
@@ -631,7 +837,15 @@ impl HomeView {
             .and_then(|s| s.rendering_widget.as_ref())
             .map_or(fallback, |w| workspace::palette(w, fallback))
     }
-    fn dashboard_card(&self, colors: CardColors, title: SharedString, detail: SharedString, basis: f32, height: f32, body: AnyElement) -> AnyElement {
+    fn dashboard_card(
+        &self,
+        colors: CardColors,
+        title: SharedString,
+        detail: SharedString,
+        basis: f32,
+        height: f32,
+        body: AnyElement,
+    ) -> AnyElement {
         self.dashboard_card_with(colors, title, detail, basis, height, body, None)
     }
 
@@ -654,11 +868,8 @@ impl HomeView {
         if let Some(widget) = widget {
             colors = workspace::palette(widget, colors);
         }
-        let height = widget.map_or(height, |widget| match widget.density.as_deref() {
-            Some("compact") => 280.0,
-            Some("roomy") => 460.0,
-            _ => 370.0,
-        });
+        let height = widget.map_or(height, workspace::card_height);
+        let editing = self.home_dash.as_ref().is_some_and(|s| s.draft.is_some() && !s.saving);
         let bare = widget.is_some_and(|w| matches!(w.id.as_str(), "clock" | "weather"));
         let mut frame = div()
             .relative()
@@ -667,7 +878,7 @@ impl HomeView {
             .flex_none()
             .h(px(height))
             .rounded(px(DASHBOARD_CARD_RADIUS))
-            .bg(colors.fill)
+            .when(!bare, |d| d.bg(colors.fill))
             .overflow_hidden()
             .flex()
             .flex_col()
@@ -681,7 +892,8 @@ impl HomeView {
         if let Some(widget) = widget {
             if bare {
                 use chrono::Timelike;
-                let now = chrono::Local::now();
+                let state = self.home_dash.as_ref().unwrap();
+                let now = state.preview_time.unwrap_or_else(chrono::Local::now);
                 let (condition, day) = if widget.id == "weather" {
                     self.home_dash
                         .as_ref()
@@ -699,11 +911,46 @@ impl HomeView {
                 } else {
                     ("clear".into(), (6..18).contains(&now.hour()))
                 };
-                // the clock's sky follows the local time (clockSky.ts); the weather's follows its condition
-                let sky = (widget.id == "clock").then(|| art::sky(now.hour() as f32 + now.minute() as f32 / 60.0));
-                frame = frame.child(art::scene_with(&condition, day, sky));
+                let hour = (widget.id == "clock").then(|| now.hour() as f32 + now.minute() as f32 / 60.0);
+                let lift = if hour.is_none() && state.weather.is_some() && !state.weather_searching {
+                    weather::dock_height(state.rendering_width - 2., height - 2.).max(8.) - 8.
+                } else {
+                    0.
+                };
+                let picker = hour.is_none()
+                    && (state.weather_place.is_none() || state.weather_searching)
+                    && state.weather_choices.is_empty()
+                    && state.weather_error.is_none();
+                if hour.is_none() && state.weather_loading() {
+                    frame = frame.bg(gpui::linear_gradient(
+                        160.,
+                        gpui::linear_color_stop(gpui::rgb(0x66758c), 0.),
+                        gpui::linear_color_stop(gpui::rgb(0x93a1b4), 1.),
+                    ));
+                } else {
+                    frame = frame.child(scene::scene(
+                        condition,
+                        day,
+                        hour,
+                        lift,
+                        state.scene_start,
+                        state.preview_seconds,
+                        picker,
+                        state.scene_pending.clone(),
+                    ));
+                }
             }
-            frame = frame.children(art::background(&widget.id, colors.ink));
+            if widget.appearance.as_deref() == Some("outlined") {
+                frame = frame.child(
+                    div()
+                        .absolute()
+                        .top_0()
+                        .left_0()
+                        .right_0()
+                        .h(px(4.0))
+                        .bg(workspace::accent(widget)),
+                );
+            }
         }
         if !bare {
             frame = frame.child(
@@ -719,7 +966,15 @@ impl HomeView {
                     .flex()
                     .items_center()
                     .gap(px(10.0))
-                    .children(widget.map(|w| crate::ui::icon(workspace::glyph(&w.id), 21.0, workspace::accent(w))))
+                    .when(editing, |row| row.child(div().w(px(24.0)).flex_none()))
+                    .children(widget.filter(|_| !editing).map(|w| {
+                        let color = if w.appearance.as_deref() == Some("poster") {
+                            gpui::rgba(0xffffffb0)
+                        } else {
+                            workspace::accent(w)
+                        };
+                        crate::ui::icon(workspace::glyph(&w.id), 21.0, color)
+                    }))
                     .child(
                         div()
                             .flex_1()
@@ -732,31 +987,65 @@ impl HomeView {
                     )
                     // the todos show their progress as a ring, the others the text they were given
                     .when_some(
-                        widget.filter(|w| w.id == "todos").and_then(|_| self.home_dash.as_ref()).and_then(|state| match &state.settings {
-                            Fetch::Ready(data) if !data.todos.is_empty() => Some((data.todos.iter().filter(|t| t.done).count(), data.todos.len())),
-                            _ => None,
-                        }),
-                        |row, (done, total)| row.child(focus::todos_header(done, total, colors.ink, workspace::accent(widget.unwrap()))),
+                        widget
+                            .filter(|w| w.id == "todos")
+                            .and_then(|_| self.home_dash.as_ref())
+                            .and_then(|state| match &state.settings {
+                                Fetch::Ready(data) if !data.todos.is_empty() => {
+                                    Some((data.todos.iter().filter(|t| t.done).count(), data.todos.len()))
+                                }
+                                _ => None,
+                            }),
+                        |row, (done, total)| {
+                            row.child(focus::todos_header(
+                                done,
+                                total,
+                                colors.ink,
+                                workspace::accent(widget.unwrap()),
+                                workspace::tones(widget).overlay,
+                            ))
+                        },
                     )
-                    .when(widget.is_none_or(|w| !matches!(w.id.as_str(), "todos" | "scheduled" | "note")), |row| {
-                        row.child(div().text_size(px(11.0)).text_color(ink_alpha(colors.ink, 0.65)).child(detail))
-                    })
+                    .when(
+                        widget.is_none_or(|w| !matches!(w.id.as_str(), "todos" | "scheduled" | "note")),
+                        |row| {
+                            row.child(
+                                div()
+                                    .text_size(px(11.0))
+                                    .text_color(ink_alpha(colors.ink, 0.65))
+                                    .child(detail),
+                            )
+                        },
+                    )
                     .children(action)
                     .children(
                         widget
                             .filter(|w| w.id == "focus")
                             .and_then(|_| self.home_dash.as_ref())
-                            .map(|state| focus::header(state.focus_sessions, colors.ink, workspace::accent(widget.unwrap()))),
-                    ),
+                            .map(|state| {
+                                focus::header(
+                                    state.focus_sessions,
+                                    colors.ink,
+                                    workspace::accent(widget.unwrap()),
+                                    workspace::tones(widget).overlay,
+                                )
+                            }),
+                    )
+                    .when(editing, |row| row.child(div().w(px(28.0)).flex_none())),
             );
         }
+        let (horizontal, bottom) = match widget.map(|w| w.id.as_str()) {
+            Some("todos" | "quests" | "scheduled" | "links") => (16., 16.),
+            Some("note" | "focus") => (20., 16.),
+            _ => (20., 20.),
+        };
         frame
             .child(
                 div()
                     .relative()
                     .flex_1()
                     .min_h_0()
-                    .when(!bare, |d| d.px(px(20.0)).pb(px(20.0)))
+                    .when(!bare, |d| d.px(px(horizontal)).pb(px(bottom)))
                     .child(body),
             )
             .into_any_element()
@@ -764,12 +1053,14 @@ impl HomeView {
 
     /// Todos card: the list (checkbox toggle, × remove) then the add input with a + button.
     fn dashboard_todos_card(&mut self, cx: &mut Context<Self>) -> AnyElement {
-        let ink = self.dashboard_colors(TODOS).ink;
+        let colors = self.dashboard_colors(TODOS);
+        let ink = colors.ink;
+        let tones = workspace::tones(self.home_dash.as_ref().and_then(|s| s.rendering_widget.as_ref()));
         let (todos, ready) = match self.home_dash.as_ref().map(|s| &s.settings) {
             Some(Fetch::Ready(data)) => (data.todos.clone(), true),
             _ => (Vec::new(), false),
         };
-        let saving = self.home_dash.as_ref().map(|s| s.saving).unwrap_or(false);
+        let saving = self.home_dash.as_ref().is_some_and(|s| s.saving || s.draft.is_some());
         let detail = if todos.is_empty() {
             s("")
         } else {
@@ -781,111 +1072,162 @@ impl HomeView {
         };
 
         // `TodosWidget`: the open ones as cards, then "done (n)" and the finished ones.
-        let accent = self.home_dash.as_ref().and_then(|s| s.rendering_widget.as_ref()).map_or(ink, workspace::accent);
+        let accent = self
+            .home_dash
+            .as_ref()
+            .and_then(|s| s.rendering_widget.as_ref())
+            .map_or(ink, workspace::accent);
         let today = chrono::Local::now().format("%Y-%m-%d").to_string();
         let usable = ready && !saving;
-        let make_card = |todo: &crate::rest::settings_model::DashboardTodo, cx: &mut Context<Self>| -> AnyElement {
-            let (id_toggle, id_remove, id_edit) = (todo.id.clone(), todo.id.clone(), todo.id.clone());
-            let done = todo.done;
-            let group = SharedString::from(format!("dash-todo-group-{}", todo.id));
-            let white = |a: f32| Rgba { a, ..gpui::white().into() };
-            let check = div()
-                .id(SharedString::from(format!("dash-todo-check-{}", todo.id)))
-                .flex_none()
-                .size(px(22.0))
-                .flex()
-                .items_center()
-                .justify_center()
-                .rounded_full()
-                .border_2()
-                .border_color(accent)
-                .when(done, |b| b.bg(accent))
-                .when(usable, |b| b.cursor_pointer().hover(move |s| if done { s } else { s.bg(Rgba { a: 0.22, ..accent }) }))
-                .when(done, |b| b.child(crate::ui::icon("icons/lucide-check.svg", 13.0, TODOS.fill)))
-                .on_click(cx.listener(move |this, _, _, cx| this.dashboard_toggle_todo(id_toggle.clone(), cx)));
-            // `dueChip`
-            let due = todo.due.as_deref().filter(|due| !due.is_empty()).map(|due| {
-                let overdue = !done && due < today.as_str();
-                let is_today = due == today;
-                let text = if is_today { crate::i18n::tr("dashboard.todoToday").to_owned() } else { short_date(due) };
-                let (background, color, padding) = if done {
-                    (gpui::rgba(0), ink_alpha(ink, 0.55), 0.0)
-                } else if overdue {
-                    (gpui::rgba(0xf871711f), gpui::rgb(0xf87171), 8.0)
-                } else if is_today {
-                    (Rgba { a: 0.22, ..accent }, ink, 8.0)
-                } else {
-                    (ink_alpha(ink, 0.1), ink_alpha(ink, 0.8), 8.0)
+        let make_card =
+            |index: usize, todo: &crate::rest::settings_model::DashboardTodo, cx: &mut Context<Self>| -> AnyElement {
+                let (id_toggle, id_remove, id_edit) = (todo.id.clone(), todo.id.clone(), todo.id.clone());
+                let done = todo.done;
+                let group = SharedString::from(format!("dash-todo-group-{}", todo.id));
+                let white = |a: f32| Rgba {
+                    a,
+                    ..gpui::white().into()
                 };
-                div().px(px(padding)).py(px(2.0)).rounded_full().bg(background).text_color(color).text_size(px(11.0)).font(crate::theme::inter(FontWeight::SEMIBOLD)).child(s(&text))
-            });
-            let body = div()
-                .id(SharedString::from(format!("edit-todo-{}", todo.id)))
-                .flex_1()
-                .min_w_0()
-                .flex()
-                .flex_col()
-                .items_start()
-                .gap(px(5.0))
-                .when(usable, |b| b.cursor_pointer())
-                .on_click(cx.listener(move |this, _, _, cx| this.dashboard_edit_todo(&id_edit, cx)))
-                .child(
-                    div()
-                        .text_size(px(14.0))
-                        .line_height(px(19.0))
-                        .text_color(if done { ink_alpha(ink, 0.55) } else { ink })
-                        .when(done, |t| t.line_through())
-                        .child(s(&todo.title)),
-                )
-                .children(due);
-            let action = |id: String, icon_path: &'static str, danger: bool, cx: &mut Context<Self>| {
-                div()
-                    .id(SharedString::from(format!("{id}-{icon_path}")))
-                    .simple_tooltip(SharedString::from(format!("todo-tip-{id}-{danger}")), crate::i18n::tr(if danger { "dashboard.deleteTodo" } else { "dashboard.editTodo" }))
-                    .size(px(26.0))
+                let check = div()
+                    .id(SharedString::from(format!("dash-todo-check-{}", todo.id)))
+                    .flex_none()
+                    .size(px(22.0))
                     .flex()
                     .items_center()
                     .justify_center()
                     .rounded_full()
-                    .when(usable, |b| b.cursor_pointer().hover(move |s| s.bg(ink_alpha(ink, 0.14))))
-                    .child(crate::ui::icon(icon_path, 14.0, if danger { gpui::rgb(0xf87171).into() } else { ink_alpha(ink, 0.7) }))
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        if danger {
-                            this.dashboard_remove_todo(id.clone(), cx)
-                        } else {
-                            this.dashboard_edit_todo(&id, cx)
-                        }
-                    }))
-            };
-            div()
-                .group(group.clone())
-                .flex()
-                .items_center()
-                .gap(px(12.0))
-                .px(px(12.0))
-                .py(px(11.0))
-                .rounded(px(16.0))
-                .border_1()
-                .border_color(white(0.16))
-                .bg(if done { white(0.06) } else { white(0.14) })
-                .when(done, |c| c.opacity(0.72))
-                .hover(move |s| s.border_color(Rgba { a: 0.45, ..accent }))
-                .child(check)
-                .child(body)
-                .child(
+                    .border_2()
+                    .border_color(accent)
+                    .when(done, |b| b.bg(accent))
+                    .when(usable, |b| {
+                        b.cursor_pointer()
+                            .hover(move |s| if done { s } else { s.bg(Rgba { a: 0.22, ..accent }) })
+                    })
+                    .when(done, |b| {
+                        b.child(crate::ui::icon("icons/lucide-check.svg", 13.0, TODOS.fill))
+                    })
+                    .on_click(cx.listener(move |this, _, _, cx| this.dashboard_toggle_todo(id_toggle.clone(), cx)));
+                // `dueChip`
+                let due = todo.due.as_deref().filter(|due| !due.is_empty()).map(|due| {
+                    let overdue = !done && due < today.as_str();
+                    let is_today = due == today;
+                    let text = if is_today {
+                        crate::i18n::tr("dashboard.todoToday").to_owned()
+                    } else {
+                        short_date(due)
+                    };
+                    let (background, color, padding) = if done {
+                        (gpui::rgba(0), ink_alpha(ink, 0.55), 0.0)
+                    } else if overdue {
+                        (gpui::rgba(0xf871711f), gpui::rgb(0xf87171), 8.0)
+                    } else if is_today {
+                        (Rgba { a: 0.22, ..accent }, ink, 8.0)
+                    } else {
+                        (ink_alpha(ink, 0.1), ink_alpha(ink, 0.8), 8.0)
+                    };
                     div()
-                        .flex_none()
+                        .px(px(padding))
+                        .py(px(2.0))
+                        .rounded_full()
+                        .bg(background)
+                        .text_color(color)
+                        .text_size(px(11.0))
+                        .font(crate::theme::inter(FontWeight::SEMIBOLD))
+                        .child(s(&text))
+                });
+                let body = div()
+                    .id(SharedString::from(format!("edit-todo-{}", todo.id)))
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .flex_col()
+                    .items_start()
+                    .gap(px(5.0))
+                    .when(usable, |b| b.cursor_pointer())
+                    .on_click(cx.listener(move |this, _, _, cx| this.dashboard_edit_todo(&id_edit, cx)))
+                    .child(
+                        div()
+                            .text_size(px(14.0))
+                            .line_height(px(19.0))
+                            .text_color(if done { ink_alpha(ink, 0.55) } else { ink })
+                            .when(done, |t| t.line_through())
+                            .child(s(&todo.title)),
+                    )
+                    .children(due);
+                let action = |id: String, icon_path: &'static str, danger: bool, cx: &mut Context<Self>| {
+                    div()
+                        .id(SharedString::from(format!("{id}-{icon_path}")))
+                        .simple_tooltip(
+                            SharedString::from(format!("todo-tip-{id}-{danger}")),
+                            crate::i18n::tr(if danger {
+                                "dashboard.deleteTodo"
+                            } else {
+                                "dashboard.editTodo"
+                            }),
+                        )
+                        .size(px(26.0))
                         .flex()
-                        .gap(px(4.0))
-                        .opacity(0.0)
-                        .group_hover(group, |s| s.opacity(1.0))
-                        .child(action(id_remove.clone(), "icons/lucide-pencil.svg", false, cx))
-                        .child(action(id_remove, "icons/lucide-trash-2.svg", true, cx)),
-                )
-                .into_any_element()
-        };
-        let open_cards: Vec<AnyElement> = todos.iter().filter(|todo| !todo.done).map(|todo| make_card(todo, cx)).collect();
-        let done_cards: Vec<AnyElement> = todos.iter().filter(|todo| todo.done).map(|todo| make_card(todo, cx)).collect();
+                        .items_center()
+                        .justify_center()
+                        .rounded_full()
+                        .when(usable, |b| {
+                            b.cursor_pointer().hover(move |s| s.bg(ink_alpha(ink, 0.14)))
+                        })
+                        .child(crate::ui::icon(
+                            icon_path,
+                            14.0,
+                            if danger {
+                                gpui::rgb(0xf87171).into()
+                            } else {
+                                ink_alpha(ink, 0.7)
+                            },
+                        ))
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            if danger {
+                                this.dashboard_remove_todo(id.clone(), cx)
+                            } else {
+                                this.dashboard_edit_todo(&id, cx)
+                            }
+                        }))
+                };
+                div()
+                    .group(group.clone())
+                    .flex()
+                    .items_center()
+                    .gap(px(12.0))
+                    .px(px(12.0))
+                    .py(px(11.0))
+                    .rounded(px(16.0))
+                    .border_1()
+                    .border_color(white(0.16))
+                    .bg(card_glass())
+                    .hover(move |s| s.border_color(Rgba { a: 0.45, ..accent }))
+                    .child(check)
+                    .child(body)
+                    .child(
+                        div()
+                            .flex_none()
+                            .flex()
+                            .gap(px(4.0))
+                            .opacity(0.0)
+                            .group_hover(group, |s| s.opacity(1.0))
+                            .child(action(id_remove.clone(), "icons/lucide-pencil.svg", false, cx))
+                            .child(action(id_remove, "icons/lucide-trash-2.svg", true, cx)),
+                    )
+                    .map(|row| card_entry(row, format!("todo-in-{}", todo.id), index as u64 * 40))
+            };
+        let open_cards: Vec<AnyElement> = todos
+            .iter()
+            .filter(|todo| !todo.done)
+            .enumerate()
+            .map(|(i, todo)| make_card(i, todo, cx))
+            .collect();
+        let done_cards: Vec<AnyElement> = todos
+            .iter()
+            .filter(|todo| todo.done)
+            .enumerate()
+            .map(|(i, todo)| make_card(i, todo, cx))
+            .collect();
         let done_count = done_cards.len();
 
         let list: AnyElement = if todos.is_empty() {
@@ -896,10 +1238,22 @@ impl HomeView {
                 .items_center()
                 .justify_center()
                 .gap(px(10.0))
-                .child(art::illustration("todos", self.dashboard_colors(TODOS)))
+                .pb(px(6.))
+                .min_h(px(150.))
+                .child(art::illustration(
+                    "todos",
+                    colors,
+                    self.home_dash.as_ref().unwrap().rendering_width,
+                ))
                 .text_size(px(14.0))
-                .text_color(ink_alpha(ink, 0.8))
-                .child(tr("dashboard.todosEmpty"))
+                .text_color(tones.secondary)
+                .child(
+                    div()
+                        .max_w(px(224.))
+                        .text_center()
+                        .line_height(px(22.75))
+                        .child(tr("dashboard.todosEmpty")),
+                )
                 .into_any_element()
         } else {
             div()
@@ -915,7 +1269,11 @@ impl HomeView {
                             .text_size(px(11.0))
                             .font(crate::theme::inter(FontWeight::SEMIBOLD))
                             .text_color(ink_alpha(ink, 0.6))
-                            .child(s(&crate::i18n::format("dashboard.todoDoneSection", &[("count", &done_count.to_string())]).to_uppercase())),
+                            .child(s(&crate::i18n::format(
+                                "dashboard.todoDoneSection",
+                                &[("count", &done_count.to_string())],
+                            )
+                            .to_uppercase())),
                     )
                 })
                 .children(done_cards)
@@ -923,8 +1281,17 @@ impl HomeView {
         };
 
         let todo_input = self.home_dash.as_ref().map(|s| s.todo_input.clone());
+        let enabled = usable
+            && todos.len() < MAX_TODOS
+            && todo_input
+                .as_ref()
+                .is_some_and(|input| !input.read(cx).text().trim().is_empty());
+        if let Some(input) = &todo_input {
+            input.update(cx, |input, _| input.set_colors(ink, tones.muted));
+        }
         let focus_input = todo_input.clone();
         let add_row = div()
+            .h(px(46.))
             .flex_none()
             .flex()
             .items_center()
@@ -934,24 +1301,33 @@ impl HomeView {
             .py(px(4.0))
             .rounded_full()
             .border_1()
-            .border_color(ink_alpha(ink, 0.25))
+            .border_color(tones.border)
             .when_some(focus_input, |d, input| {
-                d.on_mouse_down(gpui::MouseButton::Left, move |_, window, cx| input.read(cx).focus(window))
+                d.on_mouse_down(gpui::MouseButton::Left, move |_, window, cx| {
+                    input.read(cx).focus(window)
+                })
             })
-            .children(todo_input.map(|input| div().flex_1().min_w_0().text_size(px(13.0)).text_color(ink).child(input)))
+            .children(todo_input.map(|input| {
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .text_size(px(13.0))
+                    .text_color(ink)
+                    .child(input)
+            }))
             .child(
                 div()
                     .id("dash-todo-add")
                     .flex_none()
-                    .size(px(32.0))
+                    .size(px(34.0))
                     .flex()
                     .items_center()
                     .justify_center()
                     .rounded_full()
                     .bg(accent)
-                    .when(usable, |b| b.cursor_pointer())
-                    .when(!usable, |b| b.opacity(0.5))
-                    .child(crate::ui::icon("icons/lucide-plus.svg", 16.0, TODOS.fill))
+                    .when(enabled, |b| b.cursor_pointer())
+                    .when(!enabled, |b| b.opacity(0.4))
+                    .child(crate::ui::icon("icons/lucide-plus.svg", 16.0, colors.fill))
                     .simple_tooltip("dash-todo-add-tip", crate::i18n::tr("dashboard.addTodo"))
                     .on_click(cx.listener(|this, _, _, cx| this.dashboard_add_todo(cx))),
             );
@@ -977,6 +1353,35 @@ impl HomeView {
 
     /// Quick Access card: recent chats (React `QuickAccessWidget`, the first ~6 DMs); click opens
     /// the conversation.
+    fn dashboard_avatar(
+        &mut self,
+        url: Option<&str>,
+        name: &str,
+        size: f32,
+        font: f32,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        if let Some(url) = url.filter(|url| !url.is_empty()) {
+            return self.avatar(Some(url), name, size, font, cx);
+        }
+        let widget = self.home_dash.as_ref().and_then(|s| s.rendering_widget.as_ref());
+        let colors = self.dashboard_colors(QUICK);
+        div()
+            .size(px(size))
+            .flex_none()
+            .rounded_full()
+            .flex()
+            .items_center()
+            .justify_center()
+            .bg(workspace::tones(widget).overlay)
+            .text_color(colors.ink)
+            .font_weight(FontWeight::MEDIUM)
+            .text_size(px(font))
+            .line_height(px(font * 1.4))
+            .child(name.chars().take(2).collect::<String>())
+            .into_any_element()
+    }
+
     fn dashboard_quick_card(&mut self, cx: &mut Context<Self>) -> AnyElement {
         let colors = self.dashboard_colors(QUICK);
         let mut rows = self
@@ -992,43 +1397,101 @@ impl HomeView {
         rows.truncate(5);
         let widget = self.home_dash.as_ref().and_then(|s| s.rendering_widget.clone());
         let tones = workspace::tones(widget.as_ref());
-        let poster = widget.as_ref().is_some_and(|w| w.appearance.as_deref() == Some("poster"));
+        let poster = widget
+            .as_ref()
+            .is_some_and(|w| w.appearance.as_deref() == Some("poster"));
         let inner = self.home_dash.as_ref().map_or(0.0, |s| s.rendering_width) - 40.0;
-        let mut body = div().id("dashboard-quick-chats").h_full().min_h_0().overflow_y_scroll().text_color(colors.ink);
+        let mut body = div()
+            .id("dashboard-quick-chats")
+            .h_full()
+            .min_h_0()
+            .overflow_y_scroll()
+            .text_color(colors.ink);
         if rows.is_empty() {
             // `emptyRow`: the drawing, the sentence and a "Arkadaşlar" link side by side
-            body = body.flex().items_center().justify_center().gap(px(22.0)).pt(px(12.0)).px(px(6.0)).pb(px(24.0)).child(
-                div().flex_none().w(px(88.0)).h(px(100.0)).flex().items_center().justify_center().rounded(px(13.0)).border_1().border_color(tones.border).bg(tones.overlay).overflow_hidden().child(art::preview("quickAccess", colors.ink)),
-            ).child(
-                div().min_w_0().flex().flex_col().items_start().gap(px(10.0)).child(
-                    div().max_w(px(208.0)).text_size(px(14.0)).line_height(px(22.75)).text_color(tones.secondary).child(tr("dashboard.quickAccessEmpty")),
-                ).child(
-                    div().id("dashboard-quick-friends").h(px(32.0)).px(px(12.0)).flex().items_center().gap(px(6.0)).rounded(px(9.0)).border_1().border_color(tones.border).bg(tones.overlay)
-                        .text_size(px(12.0)).font_weight(FontWeight::SEMIBOLD).text_color(colors.ink).cursor_pointer()
-                        .child(tr("nav.friends"))
-                        .on_click(cx.listener(|this, _, _, cx| this.select_by_user(None, cx))),
-                ),
-            );
+            body = body
+                .flex()
+                .items_center()
+                .justify_center()
+                .gap(px(22.0))
+                .pt(px(12.0))
+                .px(px(6.0))
+                .pb(px(24.0))
+                .child(art::quick_drawing(colors, tones))
+                .child(
+                    div()
+                        .min_w_0()
+                        .flex()
+                        .flex_col()
+                        .items_start()
+                        .gap(px(10.0))
+                        .child(
+                            div()
+                                .max_w(px(208.0))
+                                .text_size(px(14.0))
+                                .line_height(px(22.75))
+                                .text_color(tones.secondary)
+                                .child(tr("dashboard.quickAccessEmpty")),
+                        )
+                        .child(
+                            div()
+                                .id("dashboard-quick-friends")
+                                .h(px(32.0))
+                                .px(px(12.0))
+                                .flex()
+                                .items_center()
+                                .gap(px(6.0))
+                                .rounded(px(9.0))
+                                .border_1()
+                                .border_color(tones.border)
+                                .bg(tones.overlay)
+                                .text_size(px(12.0))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(colors.ink)
+                                .cursor_pointer()
+                                .child(tr("nav.friends"))
+                                .on_click(cx.listener(|this, _, _, cx| this.select_by_user(None, cx))),
+                        ),
+                );
         } else {
-            body = body.child(div().pb(px(12.0)).text_size(px(12.0)).line_height(px(16.0)).text_color(tones.muted).child(tr(if pinned {
-                "dashboard.pinnedChats"
-            } else {
-                "dashboard.recentChats"
-            })));
+            body = body.child(
+                div()
+                    .pb(px(12.0))
+                    .text_size(px(12.0))
+                    .line_height(px(16.0))
+                    .text_color(tones.muted)
+                    .child(tr(if pinned {
+                        "dashboard.pinnedChats"
+                    } else {
+                        "dashboard.recentChats"
+                    })),
+            );
             // `quickList`: auto-fill columns of at least 80px, 12px between rows and 8px between columns
             let columns = (((inner + 8.0) / 88.0).floor() as u16).max(1);
             let mut grid = div().w_full().grid().grid_cols(columns).gap_x(px(8.0)).gap_y(px(12.0));
             for (index, dm) in rows {
                 let name = if dm.is_group {
-                    dm.name.clone().unwrap_or_else(|| crate::i18n::tr("sidebar.groupChat").into())
+                    dm.name
+                        .clone()
+                        .unwrap_or_else(|| crate::i18n::tr("sidebar.groupChat").into())
                 } else {
                     dm.participant
                         .as_ref()
-                        .map(|p| if p.display_name.is_empty() { p.username.clone() } else { p.display_name.clone() })
+                        .map(|p| {
+                            if p.display_name.is_empty() {
+                                p.username.clone()
+                            } else {
+                                p.display_name.clone()
+                            }
+                        })
                         .unwrap_or_else(|| crate::i18n::tr("nav.friends").into())
                 };
-                let avatar = if dm.is_group { dm.icon.as_deref() } else { dm.participant.as_ref().and_then(|p| p.avatar_url.as_deref()) };
-                let face = self.avatar(avatar, &name, 48.0, 16.0, cx);
+                let avatar = if dm.is_group {
+                    dm.icon.as_deref()
+                } else {
+                    dm.participant.as_ref().and_then(|p| p.avatar_url.as_deref())
+                };
+                let face = self.dashboard_avatar(avatar, &name, 48.0, 14.0, cx);
                 grid = grid.child(
                     div()
                         .id(("dashboard-chat", index))
@@ -1039,15 +1502,45 @@ impl HomeView {
                         .pb(px(12.0))
                         .rounded(px(15.0))
                         .bg(gpui::rgba(0xffffff16))
-                        .hover(move |s| s.bg(if poster { gpui::rgba(0xffffff20) } else { gpui::rgba(0xffffff65) }))
+                        .hover(move |s| {
+                            s.bg(if poster {
+                                gpui::rgba(0xffffff20)
+                            } else {
+                                gpui::rgba(0xffffff65)
+                            })
+                        })
                         .flex()
                         .flex_col()
                         .items_center()
                         .gap(px(12.0))
                         .cursor_pointer()
                         // `ring-4 ring-white/20`
-                        .child(div().relative().size(px(48.0)).child(div().absolute().top(px(-4.0)).left(px(-4.0)).size(px(56.0)).rounded_full().bg(gpui::rgba(0xffffff33))).child(face))
-                        .child(div().w_full().truncate().text_center().text_size(px(12.0)).line_height(px(16.0)).font_weight(FontWeight::MEDIUM).child(name))
+                        .child(
+                            div()
+                                .relative()
+                                .size(px(48.0))
+                                .child(
+                                    div()
+                                        .absolute()
+                                        .top(px(-4.0))
+                                        .left(px(-4.0))
+                                        .size(px(56.0))
+                                        .rounded_full()
+                                        .border_4()
+                                        .border_color(gpui::rgba(0xffffff33)),
+                                )
+                                .child(face),
+                        )
+                        .child(
+                            div()
+                                .w_full()
+                                .truncate()
+                                .text_center()
+                                .text_size(px(12.0))
+                                .line_height(px(16.0))
+                                .font_weight(FontWeight::MEDIUM)
+                                .child(name),
+                        )
                         .on_click(cx.listener(move |this, _, _, cx| this.open_dm(index, cx))),
                 );
             }
@@ -1063,30 +1556,62 @@ impl HomeView {
         )
     }
 
-    /// Note card: a multi-line-ish text field + "Kaydet" button (React `NoteWidget`).
+    /// During layout editing the note is a read-only preview.
     fn dashboard_note_card(&mut self, cx: &mut Context<Self>) -> AnyElement {
         let colors = self.dashboard_colors(NOTE);
         let state = self.home_dash.as_ref().unwrap();
         let input = state.note_input.clone();
-        input.update(cx, |input, _| input.set_colors(colors.ink, ink_alpha(colors.ink, 0.45)));
+        let muted = workspace::tones(state.rendering_widget.as_ref()).muted;
+        input.update(cx, |input, _| input.set_colors(colors.ink, ink_alpha(muted, 0.70)));
         // `NoteWidget`: the status line sits under the text, right-aligned, not in the header.
         let status = if state.note_saving {
             tr("dashboard.note.saving")
         } else if state.note_failed {
             tr("dashboard.saveFailed")
-        } else if !state.note_dirty && !state.note_saved.is_empty() {
+        } else if !state.note_dirty && state.note_synced {
             tr("dashboard.note.saved")
         } else {
             s("")
         };
-        let muted = workspace::tones(state.rendering_widget.as_ref()).muted;
         let body = div()
             .h_full()
             .flex()
             .flex_col()
-            .child(div().flex_1().min_h_0().px(px(2.0)).py(px(4.0)).text_size(px(17.0)).line_height(px(32.0)).child(input))
-            .child(div().mt(px(8.0)).mb(px(-4.0)).h(px(16.0)).flex().justify_end().text_size(px(11.0)).line_height(px(16.0)).text_color(muted).child(status));
-        self.dashboard_card(colors, tr("dashboard.widgets.note.title"), s(""), 1.0, 370.0, body.into_any_element())
+            .child(
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    .px(px(2.0))
+                    .py(px(4.0))
+                    .text_size(px(17.0))
+                    .line_height(px(32.0))
+                    .when(state.draft.is_some(), |d| {
+                        d.opacity(0.6)
+                            .overflow_hidden()
+                            .text_color(colors.ink)
+                            .child(input.read(cx).text().to_owned())
+                    })
+                    .when(state.draft.is_none(), |d| d.child(input)),
+            )
+            .child(
+                div()
+                    .mt(px(8.0))
+                    .h(px(16.0))
+                    .flex()
+                    .justify_end()
+                    .text_size(px(11.0))
+                    .line_height(px(16.0))
+                    .text_color(muted)
+                    .child(status),
+            );
+        self.dashboard_card(
+            colors,
+            tr("dashboard.widgets.note.title"),
+            s(""),
+            1.0,
+            370.0,
+            body.into_any_element(),
+        )
     }
 
     /// `ScheduledWidget` + `ScheduledHeaderAction`: the pending count and "Mesaj planla" in the header, the job cards below.
@@ -1102,7 +1627,15 @@ impl HomeView {
         };
         let error = failed || self.home_dash.as_ref().is_some_and(|s| s.scheduled_error);
         let editing = self.home_dash.as_ref().is_some_and(|s| s.draft.is_some());
-        let pending = items.iter().filter(|j| matches!(j.status, ScheduledMessageStatus::Pending | ScheduledMessageStatus::Sending)).count();
+        let pending = items
+            .iter()
+            .filter(|j| {
+                matches!(
+                    j.status,
+                    ScheduledMessageStatus::Pending | ScheduledMessageStatus::Sending
+                )
+            })
+            .count();
         let link = |id: &'static str, disabled: bool| {
             div()
                 .id(id)
@@ -1148,17 +1681,15 @@ impl HomeView {
                             .child(SharedString::from(pending.to_string())),
                     )
                 })
-                .child(link("dashboard-schedule-header", editing).when(!editing, |d| d.on_click(cx.listener(|this, _, _, cx| this.dashboard_schedule(None, cx)))))
+                .child(link("dashboard-schedule-header", editing).when(!editing, |d| {
+                    d.on_click(cx.listener(|this, _, _, cx| this.dashboard_schedule(None, cx)))
+                }))
                 .into_any_element()
         });
-        // `.sched`: 16px at the sides (the card body already gives 20)
         let mut body = div()
             .id("dashboard-scheduled-list")
             .h_full()
             .min_h_0()
-            .mx(px(-4.0))
-            .mb(px(-4.0))
-            .px(px(4.0))
             .overflow_y_scroll()
             .flex()
             .flex_col()
@@ -1185,7 +1716,13 @@ impl HomeView {
         }
         if loading {
             // `schedSkeleton`
-            body = body.child(div().flex().flex_col().gap(px(10.0)).children((0..3).map(|_| div().h(px(78.0)).rounded(px(18.0)).bg(gpui::rgba(0xffffff18)))));
+            body = body.child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(10.0))
+                    .children((0..3).map(|_| div().h(px(78.0)).rounded(px(18.0)).bg(gpui::rgba(0xffffff18)))),
+            );
         } else if items.is_empty() && !error {
             body = body.child(
                 div()
@@ -1196,13 +1733,27 @@ impl HomeView {
                     .justify_center()
                     .gap(px(14.0))
                     .pb(px(8.0))
-                    .child(art::illustration("scheduled", colors))
-                    .child(div().max_w(px(240.0)).text_center().text_size(px(14.0)).line_height(px(22.75)).text_color(tones.secondary).child(tr("dashboard.scheduleEmpty")))
-                    .child(link("dashboard-schedule-empty", editing).when(!editing, |d| d.on_click(cx.listener(|this, _, _, cx| this.dashboard_schedule(None, cx))))),
+                    .child(art::illustration(
+                        "scheduled",
+                        colors,
+                        self.home_dash.as_ref().unwrap().rendering_width,
+                    ))
+                    .child(
+                        div()
+                            .max_w(px(240.0))
+                            .text_center()
+                            .text_size(px(14.0))
+                            .line_height(px(22.75))
+                            .text_color(tones.secondary)
+                            .child(tr("dashboard.scheduleEmpty")),
+                    )
+                    .child(link("dashboard-schedule-empty", editing).when(!editing, |d| {
+                        d.on_click(cx.listener(|this, _, _, cx| this.dashboard_schedule(None, cx)))
+                    })),
             );
         }
         let mut list = div().flex().flex_col().gap(px(10.0));
-        for job in &items {
+        for (index, job) in items.iter().enumerate() {
             let name = self.dashboard_channel_name(&job.channel_id);
             let (edit, cancel) = (job.clone(), job.id.clone());
             let group = SharedString::from(format!("sched-group-{}", job.id));
@@ -1217,11 +1768,25 @@ impl HomeView {
                 _ => "icons/lucide-clock.svg",
             };
             let can_edit = job.status == ScheduledMessageStatus::Pending;
-            let can_cancel = matches!(job.status, ScheduledMessageStatus::Pending | ScheduledMessageStatus::Failed);
-            let when = chrono::DateTime::parse_from_rfc3339(&job.scheduled_at).ok().map(|time| time.with_timezone(&chrono::Local));
+            let can_cancel = matches!(
+                job.status,
+                ScheduledMessageStatus::Pending | ScheduledMessageStatus::Failed
+            );
+            let when = chrono::DateTime::parse_from_rfc3339(&job.scheduled_at)
+                .ok()
+                .map(|time| time.with_timezone(&chrono::Local));
             let (day, month, time) = when.map_or((String::new(), String::new(), job.scheduled_at.clone()), |when| {
                 use chrono::{Datelike, Timelike};
-                (when.day().to_string(), short_month(when.month0() as usize), format!("{} {:02}:{:02}", short_weekday(when.weekday()), when.hour(), when.minute()))
+                (
+                    when.day().to_string(),
+                    short_month(when.month0() as usize),
+                    format!(
+                        "{} {:02}:{:02}",
+                        short_weekday(when.weekday()),
+                        when.hour(),
+                        when.minute()
+                    ),
+                )
             });
             let action = |id: &'static str, icon: &'static str, danger: bool| {
                 div()
@@ -1236,7 +1801,10 @@ impl HomeView {
                     .bg(Theme::surface_raised())
                     .when(editing, |d| d.opacity(0.5))
                     .when(!editing, |d| {
-                        d.cursor_pointer().hover(move |s| { let s = s.bg(Theme::interactive_hover()); if danger { s.text_color(gpui::rgb(0xf87171)) } else { s } })
+                        d.cursor_pointer().hover(move |s| {
+                            let s = s.bg(Theme::interactive_hover());
+                            if danger { s.text_color(gpui::rgb(0xf87171)) } else { s }
+                        })
                     })
                     .child(crate::ui::icon(icon, 14.0, tones.secondary))
             };
@@ -1251,8 +1819,16 @@ impl HomeView {
                     .p(px(12.0))
                     .rounded(px(18.0))
                     .border_1()
-                    .border_color(if job.status == ScheduledMessageStatus::Failed { gpui::rgba(0xf8717166) } else { gpui::rgba(0xffffff2a) })
-                    .bg(gpui::linear_gradient(145.0, gpui::linear_color_stop(gpui::rgba(0xffffff30), 0.0), gpui::linear_color_stop(gpui::rgba(0xffffff12), 1.0)))
+                    .border_color(if job.status == ScheduledMessageStatus::Failed {
+                        gpui::rgba(0xf8717166)
+                    } else {
+                        gpui::rgba(0xffffff2a)
+                    })
+                    .bg(gpui::linear_gradient(
+                        145.0,
+                        gpui::linear_color_stop(gpui::rgba(0xffffff30), 0.0),
+                        gpui::linear_color_stop(gpui::rgba(0xffffff12), 1.0),
+                    ))
                     .hover(move |s| s.border_color(ink_alpha(accent, 0.45)))
                     .child(
                         div()
@@ -1268,8 +1844,21 @@ impl HomeView {
                             .border_1()
                             .border_color(ink_alpha(accent, 0.3))
                             .bg(ink_alpha(accent, 0.2))
-                            .child(div().text_size(px(22.0)).line_height(px(22.0)).font_weight(FontWeight::MEDIUM).text_color(colors.ink).child(day))
-                            .child(div().text_size(px(10.0)).line_height(px(15.0)).text_color(tones.muted).child(month)),
+                            .child(
+                                div()
+                                    .text_size(px(22.0))
+                                    .line_height(px(22.0))
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .text_color(colors.ink)
+                                    .child(day),
+                            )
+                            .child(
+                                div()
+                                    .text_size(px(10.0))
+                                    .line_height(px(15.0))
+                                    .text_color(tones.muted)
+                                    .child(month),
+                            ),
                     )
                     .child(
                         div()
@@ -1280,7 +1869,17 @@ impl HomeView {
                                     .flex()
                                     .items_center()
                                     .gap(px(8.0))
-                                    .child(div().flex_1().min_w_0().truncate().text_size(px(13.0)).line_height(px(20.0)).font_weight(FontWeight::SEMIBOLD).text_color(colors.ink).child(name))
+                                    .child(
+                                        div()
+                                            .flex_1()
+                                            .min_w_0()
+                                            .truncate()
+                                            .text_size(px(13.0))
+                                            .line_height(px(20.0))
+                                            .font_weight(FontWeight::SEMIBOLD)
+                                            .text_color(colors.ink)
+                                            .child(name),
+                                    )
                                     // the actions take the chip's place while the card is hovered
                                     .child(
                                         div()
@@ -1296,13 +1895,31 @@ impl HomeView {
                                             .line_height(px(16.0))
                                             .font_weight(FontWeight::SEMIBOLD)
                                             .text_color(chip_ink)
-                                            .when(can_edit || can_cancel, |d| d.group_hover(group.clone(), |s| s.invisible()))
+                                            .when(can_edit || can_cancel, |d| {
+                                                d.group_hover(group.clone(), |s| s.invisible())
+                                            })
                                             .child(crate::ui::icon(status_icon, 12.0, chip_ink))
                                             .child(sched_status_label(&job.status)),
                                     ),
                             )
-                            .child(div().mt(px(4.0)).max_h(px(36.0)).overflow_hidden().text_size(px(13.0)).line_height(px(17.875)).text_color(tones.secondary).child(job.content.clone()))
-                            .child(div().mt(px(6.0)).text_size(px(11.0)).line_height(px(16.5)).text_color(tones.muted).child(time)),
+                            .child(
+                                div()
+                                    .mt(px(4.0))
+                                    .max_h(px(36.0))
+                                    .overflow_hidden()
+                                    .text_size(px(13.0))
+                                    .line_height(px(17.875))
+                                    .text_color(tones.secondary)
+                                    .child(job.content.clone()),
+                            )
+                            .child(
+                                div()
+                                    .mt(px(6.0))
+                                    .text_size(px(11.0))
+                                    .line_height(px(16.5))
+                                    .text_color(tones.muted)
+                                    .child(time),
+                            ),
                     )
                     .when(can_edit || can_cancel, |card| {
                         card.child(
@@ -1315,40 +1932,86 @@ impl HomeView {
                                 .opacity(0.0)
                                 .group_hover(group.clone(), |s| s.opacity(1.0))
                                 .when(can_edit, |row| {
-                                    row.child(action("sched-edit", "icons/lucide-pencil.svg", false).simple_tooltip(SharedString::from(format!("sched-tip-edit-{}", group)), crate::i18n::tr("dashboard.editMessage")).when(!editing, |d| {
-                                        d.on_click(cx.listener(move |this, _, _, cx| this.dashboard_schedule(Some(edit.clone()), cx)))
-                                    }))
+                                    row.child(
+                                        action("sched-edit", "icons/lucide-pencil.svg", false)
+                                            .simple_tooltip(
+                                                SharedString::from(format!("sched-tip-edit-{}", group)),
+                                                crate::i18n::tr("dashboard.editMessage"),
+                                            )
+                                            .when(!editing, |d| {
+                                                d.on_click(cx.listener(move |this, _, _, cx| {
+                                                    this.dashboard_schedule(Some(edit.clone()), cx)
+                                                }))
+                                            }),
+                                    )
                                 })
                                 .when(can_cancel, |row| {
-                                    row.child(action("sched-cancel", "icons/lucide-x.svg", true).simple_tooltip(SharedString::from(format!("sched-tip-cancel-{}", group)), crate::i18n::tr("dashboard.cancelMessage")).when(!editing, |d| {
-                                        d.on_click(cx.listener(move |this, _, _, cx| this.dashboard_cancel_schedule(cancel.clone(), cx)))
-                                    }))
+                                    row.child(
+                                        action("sched-cancel", "icons/lucide-x.svg", true)
+                                            .simple_tooltip(
+                                                SharedString::from(format!("sched-tip-cancel-{}", group)),
+                                                crate::i18n::tr("dashboard.cancelMessage"),
+                                            )
+                                            .when(!editing, |d| {
+                                                d.on_click(cx.listener(move |this, _, _, cx| {
+                                                    this.dashboard_cancel_schedule(cancel.clone(), cx)
+                                                }))
+                                            }),
+                                    )
                                 }),
                         )
-                    }),
+                    })
+                    .map(|row| card_entry(row, format!("scheduled-in-{}", job.id), index as u64 * 45)),
             );
         }
         body = body.child(list);
-        self.dashboard_card_with(colors, tr("dashboard.widgets.scheduled.title"), s(""), 1.0, 370.0, body.into_any_element(), header)
+        self.dashboard_card_with(
+            colors,
+            tr("dashboard.widgets.scheduled.title"),
+            s(""),
+            1.0,
+            370.0,
+            body.into_any_element(),
+            header,
+        )
     }
 }
 
 impl HomeView {
     /// `name` of ScheduledWidget: a DM's person or group, a channel as `# name`, else "Kanal #id".
     fn dashboard_channel_name(&self, channel: &str) -> String {
-        if let Some(dm) = self.data().and_then(|d| d.dms.iter().find(|dm| dm.channel_id == channel)) {
+        if let Some(dm) = self
+            .data()
+            .and_then(|d| d.dms.iter().find(|dm| dm.channel_id == channel))
+        {
             if dm.is_group {
-                return dm.name.clone().filter(|name| !name.is_empty()).unwrap_or_else(|| crate::i18n::tr("sidebar.groupChat").into());
+                return dm
+                    .name
+                    .clone()
+                    .filter(|name| !name.is_empty())
+                    .unwrap_or_else(|| crate::i18n::tr("sidebar.groupChat").into());
             }
             return dm
                 .participant
                 .as_ref()
-                .map(|p| if p.display_name.is_empty() { p.username.clone() } else { p.display_name.clone() })
+                .map(|p| {
+                    if p.display_name.is_empty() {
+                        p.username.clone()
+                    } else {
+                        p.display_name.clone()
+                    }
+                })
                 .unwrap_or_else(|| channel.to_owned());
         }
         let found = self.data().and_then(|d| {
             d.guilds.iter().find_map(|g| {
-                self.known_channels(&g.id).and_then(|groups| groups.into_iter().flat_map(|g| g.channels).find(|c| c.id == channel).map(|c| format!("# {}", c.name)))
+                self.known_channels(&g.id).and_then(|groups| {
+                    groups
+                        .into_iter()
+                        .flat_map(|g| g.channels)
+                        .find(|c| c.id == channel)
+                        .map(|c| format!("# {}", c.name))
+                })
             })
         });
         found.unwrap_or_else(|| crate::i18n::format("dashboard.channelNumber", &[("id", channel)]))
@@ -1357,7 +2020,14 @@ impl HomeView {
 
 /// The abbreviated month name in the interface language.
 fn short_month(month0: usize) -> String {
-    crate::dates::label(crate::dates::Ymd { y: 2024, m: (month0 % 12) as u32 + 1, d: 1 }, crate::dates::DateStyle::MonthShort)
+    crate::dates::label(
+        crate::dates::Ymd {
+            y: 2024,
+            m: (month0 % 12) as u32 + 1,
+            d: 1,
+        },
+        crate::dates::DateStyle::MonthShort,
+    )
 }
 
 /// The abbreviated weekday name in the interface language.
@@ -1376,7 +2046,6 @@ fn sched_status_label(status: &ScheduledMessageStatus) -> &'static str {
         ScheduledMessageStatus::Other => "",
     }
 }
-
 
 /// A stable id for a new todo (React `crypto.randomUUID()`), derived from the system clock. Good
 /// enough to key a todo uniquely within one session's adds.

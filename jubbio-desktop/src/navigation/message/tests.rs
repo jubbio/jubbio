@@ -245,7 +245,197 @@ fn dm_sidebar_fixture<'a>(cx: &'a mut TestAppContext, server: &MockServer) -> (E
 }
 
 #[gpui::test]
-fn closing_the_active_dm_returns_to_friends_with_the_dashboard_disabled(cx: &mut TestAppContext) {
+fn dashboard_library_centers_on_window_and_adds_to_draft(cx: &mut TestAppContext) {
+    let server = MockServer::new();
+    let (view, cx) = dm_sidebar_fixture(cx, &server);
+    view.update(cx, |view, cx| view.dashboard_scene_example(None, "compact", cx));
+    for button in ["dashboard-customize", "dashboard-add"] {
+        cx.update(|window, cx| window.draw(cx).clear());
+        let bounds = cx.debug_bounds(button).unwrap();
+        cx.simulate_click(bounds.center(), Modifiers::none());
+    }
+    for (width, height) in [(1536., 816.), (600., 720.), (1280., 900.)] {
+        cx.simulate_resize(size(px(width), px(height)));
+        cx.update(|window, cx| window.draw(cx).clear());
+        let dialog = cx.debug_bounds("dialog-card").unwrap();
+        let list = cx.debug_bounds("widget-library-list").unwrap();
+        let first = cx.debug_bounds("library-todos").unwrap();
+        let second = cx.debug_bounds("library-quickAccess").unwrap();
+        assert!((f32::from(dialog.center().x) - width / 2.).abs() <= 1., "{dialog:?}");
+        assert!((f32::from(dialog.center().y) - height / 2.).abs() <= 1., "{dialog:?}");
+        assert_eq!(dialog.size.width, px((width - 32.).min(672.)));
+        assert!((f32::from(list.size.height) - height * 0.65).abs() <= 1.);
+        assert!(list.bottom() < dialog.bottom());
+        assert_eq!(first.top() == second.top(), width >= 640.);
+        assert_eq!(first.left(), list.left() + px(4.));
+        assert_eq!(first.top(), list.top() + px(4.));
+        let last = cx.debug_bounds("library-quests").unwrap();
+        // The test font can wrap the description to two lines. A lone grid item must
+        // end after its copy, never expand into an empty scrollable panel.
+        let lines = (f32::from(last.size.height) - 172.) / 19.5;
+        assert!((lines - 1.).abs() < 0.05 || (lines - 2.).abs() < 0.05, "{last:?}");
+        assert_eq!(last.size.width, first.size.width);
+    }
+    let add = cx.debug_bounds("library-todos").unwrap();
+    cx.simulate_click(add.center(), Modifiers::none());
+    cx.update(|window, cx| window.draw(cx).clear());
+    assert!(cx.debug_bounds("dashboard-widget-todos").is_some());
+    view.update(cx, |view, _| {
+        assert!(matches!(&view.home_dash.as_ref().unwrap().settings, Fetch::Ready(data) if data.widgets.len() == 2));
+    });
+}
+
+#[gpui::test]
+fn dashboard_resize_handles_match_web_and_drag_independently(cx: &mut TestAppContext) {
+    let server = MockServer::new();
+    let (view, cx) = dm_sidebar_fixture(cx, &server);
+    view.update(cx, |view, cx| view.dashboard_scene_example(None, "comfortable", cx));
+    cx.update(|window, cx| window.draw(cx).clear());
+    let customize = cx.debug_bounds("dashboard-customize").unwrap();
+    cx.simulate_click(customize.center(), Modifiers::none());
+    cx.update(|window, cx| window.draw(cx).clear());
+
+    let original = cx.debug_bounds("dashboard-widget-weather").unwrap();
+    let left = cx.debug_bounds("dashboard-resize-left-weather").unwrap();
+    let right = cx.debug_bounds("dashboard-resize-right-weather").unwrap();
+    let bottom = cx.debug_bounds("dashboard-resize-bottom-weather").unwrap();
+    let corner = cx.debug_bounds("dashboard-resize-corner-weather").unwrap();
+    assert_eq!(left.left(), original.left() + px(1.));
+    assert_eq!(left.size, right.size);
+    assert_eq!(left.top(), right.top());
+    assert_eq!(right.size, size(px(12.), original.size.height - px(50.)));
+    assert_eq!(bottom.size, size(original.size.width - px(50.), px(12.)));
+    assert_eq!(corner.size, size(px(24.), px(24.)));
+    assert_eq!(corner.right(), original.right() - px(1.));
+    assert_eq!(corner.bottom(), original.bottom() - px(1.));
+    assert_eq!(right.bottom(), corner.top());
+    assert_eq!(bottom.right(), corner.left());
+
+    let drag = |cx: &mut VisualTestContext, selector: &'static str, dx: f32, dy: f32| {
+        let start = cx.debug_bounds(selector).unwrap().center();
+        let end = start + gpui::point(px(dx), px(dy));
+        cx.simulate_mouse_move(start, None, Modifiers::none());
+        cx.simulate_mouse_down(start, gpui::MouseButton::Left, Modifiers::none());
+        cx.simulate_mouse_move(end, Some(gpui::MouseButton::Left), Modifiers::none());
+        cx.simulate_mouse_up(end, gpui::MouseButton::Left, Modifiers::none());
+        cx.update(|window, cx| window.draw(cx).clear());
+        cx.debug_bounds("dashboard-widget-weather").unwrap()
+    };
+    let wide = drag(cx, "dashboard-resize-right-weather", 240., 75.);
+    assert!(wide.size.width > original.size.width);
+    assert_eq!(wide.size.height, original.size.height);
+    // A left drag must never grow through the left grid boundary.
+    assert_eq!(drag(cx, "dashboard-resize-left-weather", -240., 0.), wide);
+    let narrow = drag(cx, "dashboard-resize-left-weather", 240., 75.);
+    assert_eq!(narrow.size, original.size);
+    assert_eq!(narrow.right(), wide.right());
+    assert!(narrow.left() > wide.left());
+    assert_eq!(narrow.top(), wide.top());
+    assert_eq!(drag(cx, "dashboard-resize-left-weather", -240., -75.), wide);
+    let tall = drag(cx, "dashboard-resize-bottom-weather", -240., 75.);
+    assert_eq!(tall.size, size(wide.size.width, px(460.)));
+    assert_eq!(drag(cx, "dashboard-resize-corner-weather", -240., -75.), original);
+}
+
+#[gpui::test]
+fn dashboard_scene_picker_matches_web_insets(cx: &mut TestAppContext) {
+    let server = MockServer::new();
+    let (view, cx) = dm_sidebar_fixture(cx, &server);
+    view.update(cx, |view, cx| view.dashboard_scene_example(None, "compact", cx));
+    for width in [1280., 1850.] {
+        cx.simulate_resize(size(px(width), px(800.)));
+        cx.update(|window, cx| window.draw(cx).clear());
+        let weather = cx.debug_bounds("dashboard-widget-weather").unwrap();
+        let bar = cx.debug_bounds("weather-search").unwrap();
+        let clock = cx.debug_bounds("dashboard-widget-clock").unwrap();
+        assert_eq!(weather.size.height, px(280.));
+        assert_eq!(clock.size.height, weather.size.height);
+        assert_eq!(bar.size.height, px(42.));
+        // The web's 20/16 px padding sits inside a 1 px transparent border.
+        assert_eq!(bar.origin.x - weather.origin.x, px(21.));
+        assert_eq!(weather.bottom() - bar.bottom(), px(17.));
+        assert_eq!(weather.right() - bar.right(), px(21.));
+    }
+}
+
+#[gpui::test]
+fn dashboard_scene_forecast_matches_responsive_web_dock(cx: &mut TestAppContext) {
+    let server = MockServer::new();
+    let (view, cx) = dm_sidebar_fixture(cx, &server);
+    for (width, density, expected) in [(1920., "roomy", 188.), (1920., "comfortable", 84.), (1280., "roomy", 299.)] {
+        view.update(cx, |view, cx| view.dashboard_scene_example(Some("partly".into()), density, cx));
+        cx.simulate_resize(size(px(width), px(800.)));
+        cx.update(|window, cx| window.draw(cx).clear());
+        let card = cx.debug_bounds("dashboard-widget-weather").unwrap();
+        let dock = cx.debug_bounds("weather-dock").unwrap();
+        assert_eq!(card.bottom() - dock.bottom(), px(17.));
+        assert_eq!(dock.size.height, px(expected), "{width} {density}");
+    }
+}
+
+#[gpui::test]
+fn dashboard_renders_saved_cards_then_empty_layout_on_reopen(cx: &mut TestAppContext) {
+    let server = MockServer::with_response(|path| {
+        if path == "/api/v1/auth/me" {
+            let widgets: Vec<_> = ["note", "clock", "todos", "quickAccess", "activity", "liveFeed",
+                "scheduled", "weather", "links", "focus", "quests"].iter()
+                .map(|id| json!({"id":id,"width":"small"})).collect();
+            return ("200 OK", json!({"id":7,"username":"test","settings":{"mobile":{"home":{
+                "dashboard":{"widgets":widgets,"notes":"saved note"}
+            }}}}));
+        }
+        ("200 OK", json!({"success":true,"items":[],"code":"invite","rules":{"pointsPerInvite":10}}))
+    });
+    let (view, cx) = dm_sidebar_fixture(cx, &server);
+    view.update(cx, |view, cx| view.open_home_by_user(cx));
+    cx.run_until_parked();
+    cx.update(|window, cx| window.draw(cx).clear());
+    let note = cx.debug_bounds("dashboard-widget-note").expect("saved note card");
+    let clock = cx.debug_bounds("dashboard-widget-clock").expect("saved clock card");
+    assert!(note.origin.x < clock.origin.x);
+    assert_eq!(note.origin.y, clock.origin.y);
+    view.update(cx, |view, _| {
+        let state = view.home_dash.as_ref().unwrap();
+        assert!(matches!(&state.settings, Fetch::Ready(data) if data.widgets.len() == 11));
+    });
+    assert!(cx.debug_bounds("empty-add-widget").is_none());
+    let customize = cx.debug_bounds("dashboard-customize").unwrap();
+    cx.simulate_click(customize.center(), Modifiers::none());
+    cx.update(|window, cx| window.draw(cx).clear());
+    let grip = cx.debug_bounds("dashboard-grip-note").unwrap();
+    cx.simulate_mouse_down(grip.center(), gpui::MouseButton::Left, Modifiers::none());
+    cx.simulate_mouse_move(clock.center(), Some(gpui::MouseButton::Left), Modifiers::none());
+    cx.simulate_mouse_up(clock.center(), gpui::MouseButton::Left, Modifiers::none());
+    cx.update(|window, cx| window.draw(cx).clear());
+    assert_eq!(cx.debug_bounds("dashboard-widget-note").unwrap().origin, clock.origin);
+    let save = cx.debug_bounds("dashboard-save").unwrap();
+    cx.simulate_click(save.center(), Modifiers::none());
+    cx.run_until_parked();
+    let _empty = view.update(cx, |view, cx| {
+        let state = view.home_dash.as_ref().unwrap();
+        assert_eq!(state.note_input.read(cx).text(), "saved note");
+        assert!(matches!(&state.settings, Fetch::Ready(data) if data.widgets[0].id == "clock" && data.widgets[1].id == "note"));
+        view.select_by_user(None, cx);
+        assert!(view.home_dash.is_none());
+        let empty = MockServer::with_response(|_| ("200 OK", json!({"id":7,"username":"test","settings":{}})));
+        view.data_mut().unwrap().session = Arc::new(LocalSession(format!("http://{}", empty.address)));
+        view.open_home_by_user(cx);
+        empty
+    });
+    cx.run_until_parked();
+    cx.update(|window, cx| window.draw(cx).clear());
+    assert!(cx.debug_bounds("empty-add-widget").is_some());
+    // GPUI retains previously observed debug selectors. Check the current
+    // document and input alongside the freshly rendered empty-state button.
+    view.update(cx, |view, cx| {
+        let state = view.home_dash.as_ref().unwrap();
+        assert!(matches!(&state.settings, Fetch::Ready(data) if data.widgets.is_empty()));
+        assert!(state.note_input.read(cx).text().is_empty());
+    });
+}
+
+#[gpui::test]
+fn closing_the_active_dm_returns_to_friends_and_dashboard_can_open(cx: &mut TestAppContext) {
     let server = MockServer::new();
     let (view, cx) = dm_sidebar_fixture(cx, &server);
     view.update(cx, |view, cx| {
@@ -255,8 +445,8 @@ fn closing_the_active_dm_returns_to_friends_with_the_dashboard_disabled(cx: &mut
         assert_eq!(view.active_route(), crate::navigation::Route::Friends);
         assert!(view.data().unwrap().dms.is_empty());
         view.open_home_by_user(cx);
-        assert_eq!(view.active_route(), crate::navigation::Route::Friends);
-        assert!(!view.dashboard_is_open());
+        assert_eq!(view.active_route(), crate::navigation::Route::Home);
+        assert!(view.dashboard_is_open());
     });
 }
 

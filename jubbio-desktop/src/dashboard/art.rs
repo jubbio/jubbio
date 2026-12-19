@@ -1,7 +1,7 @@
 //! Native, clipped decorative layers for dashboard widgets.
 use super::*;
 use crate::ui::icon;
-use std::{cell::RefCell, collections::VecDeque, sync::Arc};
+use std::sync::Arc;
 
 pub(super) fn weekday(day: chrono::Weekday) -> String {
     static CALENDAR: std::sync::OnceLock<serde_json::Value> = std::sync::OnceLock::new();
@@ -12,39 +12,6 @@ pub(super) fn weekday(day: chrono::Weekday) -> String {
         .unwrap_or("")
         .to_owned()
 }
-
-fn scene_cover(path: &str, aspect: u32, window: &mut Window) -> Option<Arc<gpui::RenderImage>> {
-    type Scene = (String, u32, Arc<gpui::RenderImage>);
-    thread_local! {
-        static SCENES: RefCell<VecDeque<Scene>> = const { RefCell::new(VecDeque::new()) };
-    }
-    SCENES.with(|cache| {
-        if let Some((_, _, image)) = cache
-            .borrow()
-            .iter()
-            .find(|(id, ratio, _)| id == path && *ratio == aspect)
-        {
-            return Some(image.clone());
-        }
-        let bytes = crate::embedded::FILES.iter().find(|(name, _)| *name == path)?.1;
-        let source = crate::media::rasterize_svg(bytes, 720)?;
-        let (x, y, width, height) = crate::media::aspect_rect(source.width(), source.height(), (aspect, 64));
-        let mut pixels = image::imageops::crop_imm(&source, x, y, width, height).to_image();
-        for pixel in pixels.pixels_mut() {
-            pixel.0.swap(0, 2);
-        }
-        let image = Arc::new(gpui::RenderImage::new([image::Frame::new(pixels)]));
-        let mut cache = cache.borrow_mut();
-        if cache.len() >= 4 {
-            if let Some((_, _, evicted)) = cache.pop_front() {
-                let _ = window.drop_image(evicted);
-            }
-        }
-        cache.push_back((path.to_owned(), aspect, image.clone()));
-        Some(image)
-    })
-}
-
 
 /// `skyGradient` of clockSky.ts: the sky colours at `hour`, interpolated between fixed keyframes.
 pub(super) fn sky(hour: f32) -> (Rgba, Rgba) {
@@ -63,75 +30,28 @@ pub(super) fn sky(hour: f32) -> (Rgba, Rgba) {
     let next = KEYS.iter().position(|key| key.0 > h);
     let from = KEYS[next.map_or(KEYS.len() - 1, |n| n.saturating_sub(1))];
     let to = KEYS[next.unwrap_or(KEYS.len() - 1)];
-    let amount = if to.0 == from.0 { 0.0 } else { (h - from.0) / (to.0 - from.0) };
+    let amount = if to.0 == from.0 {
+        0.0
+    } else {
+        (h - from.0) / (to.0 - from.0)
+    };
     let mix = |a: u32, b: u32| {
         let channel = |shift: u32| {
             let (x, y) = (((a >> shift) & 0xff) as f32, ((b >> shift) & 0xff) as f32);
             (x + (y - x) * amount).round() / 255.0
         };
-        Rgba { r: channel(16), g: channel(8), b: channel(0), a: 1.0 }
+        Rgba {
+            r: channel(16),
+            g: channel(8),
+            b: channel(0),
+            a: 1.0,
+        }
     };
     (mix(from.1, to.1), mix(from.2, to.2))
 }
 
-pub(super) fn scene_with(condition: &str, day: bool, sky: Option<(Rgba, Rgba)>) -> AnyElement {
-    let path = format!("dashboard/scene-{condition}-{}.svg", if day { "day" } else { "night" });
-    let (top, bottom) = match (condition, day) {
-        ("clear", true) => (0x4d9de8, 0xa8d8f8),
-        ("clear", false) => (0x111d42, 0x3a4d8c),
-        ("partly", true) => (0x5f9fd8, 0xb3d3ee),
-        ("partly", false) => (0x1b2850, 0x4b5b88),
-        ("cloudy", true) => (0x70819a, 0xa9b6c6),
-        ("cloudy", false) => (0x2f3748, 0x596479),
-        ("fog", true) => (0x8b97a3, 0xc3cad1),
-        ("fog", false) => (0x3f464e, 0x6c747c),
-        ("snow", true) => (0x7399b9, 0xcadcea),
-        ("snow", false) => (0x2f4560, 0x6381a0),
-        ("freezing", true) => (0x5f84a3, 0xb5cde0),
-        ("freezing", false) => (0x2a3d52, 0x566f88),
-        ("storm", true) => (0x272a45, 0x565b84),
-        ("storm", false) => (0x14162a, 0x383c5e),
-        (_, true) => (0x3f6489, 0x7b98b5),
-        (_, false) => (0x1f2f46, 0x3d5272),
-    };
-    div()
-        .absolute()
-        .inset_0()
-        .overflow_hidden()
-        .rounded(px(DASHBOARD_CARD_RADIUS))
-        .bg(match sky {
-            Some((from, to)) => gpui::linear_gradient(170.0, gpui::linear_color_stop(from, 0.0), gpui::linear_color_stop(to, 1.0)),
-            None => gpui::linear_gradient(160.0, gpui::linear_color_stop(gpui::rgb(top), 0.0), gpui::linear_color_stop(gpui::rgb(bottom), 1.0)),
-        })
-        .child(
-            gpui::canvas(
-                move |bounds, window, _| {
-                    let width = f32::from(bounds.size.width);
-                    let height = f32::from(bounds.size.height);
-                    if width <= 0.0 || height <= 0.0 {
-                        return None;
-                    }
-                    // Bucket nearby ratios so resizing does not rebuild the scene at every pixel.
-                    let aspect = (64.0 * width / height).round().max(1.0) as u32;
-                    scene_cover(&path, aspect, window)
-                },
-                |bounds, image, window, _| {
-                    if let Some(image) = image {
-                        // Round the card bounds, rather than the oversize image used by Cover.
-                        let corners =
-                            gpui::Corners::all(px(DASHBOARD_CARD_RADIUS)).clamp_radii_for_quad_size(bounds.size);
-                        let _ = window.paint_image(bounds, corners, image, 0, false);
-                    }
-                },
-            )
-            .absolute()
-            .inset_0(),
-        )
-        .into_any_element()
-}
-
 pub(super) fn clock_face(hour: u32, minute: u32) -> AnyElement {
-    use gpui::{point, PathBuilder};
+    use gpui::{PathBuilder, point};
     div()
         .absolute()
         .top(px(16.0))
@@ -187,7 +107,7 @@ pub(super) fn clock_face(hour: u32, minute: u32) -> AnyElement {
 
 /// The original React SVG paths, rasterized once at 3x and shared across renders.
 /// A small bounded cache avoids decoding artwork on every animation tick.
-pub(super) fn illustration(id: &str, colors: CardColors) -> AnyElement {
+pub(super) fn illustration(id: &str, colors: CardColors, width: f32) -> AnyElement {
     use std::{cell::RefCell, collections::VecDeque, sync::Arc};
     thread_local! {static CACHE:RefCell<VecDeque<(String,Arc<gpui::RenderImage>)>>=const{RefCell::new(VecDeque::new())};}
     let palette = if colors.fill == gpui::rgb(0xf3eddc) {
@@ -203,6 +123,8 @@ pub(super) fn illustration(id: &str, colors: CardColors) -> AnyElement {
     } else {
         "navy"
     };
+    let library = id == "library-quests";
+    let id = if library { "quests" } else { id };
     let key = format!("{id}-{palette}");
     let image = CACHE.with(|cache| {
         if let Some((_, image)) = cache.borrow().iter().find(|(k, _)| k == &key) {
@@ -222,242 +144,300 @@ pub(super) fn illustration(id: &str, colors: CardColors) -> AnyElement {
         cache.push_back((key, image.clone()));
         Some(image)
     });
+    let (w, h) = match id {
+        "scheduled" | "todos" => {
+            let w = ((width - 34.) * 0.60).clamp(1., 176.);
+            (w, w * if id == "todos" { 0.75 } else { 2. / 3. })
+        }
+        "liveFeed" => {
+            let w = ((width - 42.) * 0.64).clamp(1., 190.);
+            (w, w * 150. / 220.)
+        }
+        "quests" if library => (275., 104.),
+        "quests" => {
+            // Match the SVG viewBox before laying out the image so GPUI cannot crop its lower edge.
+            let h = if width >= 514. { 118. } else { 76. };
+            let w = (if width >= 514. {
+                (width - 36.) * 0.405
+            } else {
+                width - 36.
+            })
+            .clamp(1., 300.)
+            .min(h * 300. / 108.);
+            (w, h)
+        }
+        _ => (width.clamp(1., 300.), 118.),
+    };
     div()
-        .w(px(if id == "todos" { 200.0 } else { 240.0 }))
-        .h(px(if id == "todos" { 150.0 } else { 160.0 }))
+        .relative()
+        .w(px(w))
+        .h(px(h))
         .flex_none()
         .children(image.map(|image| gpui::img(image).size_full().object_fit(gpui::ObjectFit::Contain)))
+        .when(id == "quests", |d| {
+            d.child(
+                div()
+                    .absolute()
+                    .left(px(w / 2. - 22.))
+                    .top(px(h * 0.7 - 22.))
+                    .child(crate::ui::JubitIcon::new().size(44.)),
+            )
+        })
+        .when(id == "liveFeed", |d| {
+            // SVG text is omitted by the rasterizer. Use the same localized badge as the stream.
+            let unit = w / 220.;
+            d.child(
+                div()
+                    .absolute()
+                    .left(px(68. * unit))
+                    .top(px(40. * unit))
+                    .text_size(px(8.5 * unit))
+                    .line_height(px(10. * unit))
+                    .font_weight(FontWeight::BOLD)
+                    .text_color(gpui::white())
+                    .child(tr("creatorPanel.liveBadge")),
+            )
+        })
         .into_any_element()
 }
 
-pub(super) fn background(id: &str, ink: Rgba) -> Option<AnyElement> {
-    if matches!(id, "clock" | "weather") {
-        return None;
-    }
-    let mut art = div().absolute().inset_0().overflow_hidden().rounded(px(22.0));
-    match id {
-        "todos" | "note" => {
-            for n in 0..4 {
-                art = art.child(
-                    div()
-                        .absolute()
-                        .right(px(-12.0 + n as f32 * 18.0))
-                        .bottom(px(-28.0 + n as f32 * 28.0))
-                        .w(px(170.0))
-                        .h(px(72.0))
-                        .rounded(px(14.0))
-                        .border_1()
-                        .border_color(ink_alpha(ink, 0.09)),
+/// Two tilted sheets and three overlapping avatars from .emptyDrawing / .bubbles.
+pub(super) fn quick_drawing(colors: CardColors, tones: workspace::Tones) -> AnyElement {
+    use gpui::{PathBuilder, point};
+    let draw = gpui::canvas(
+        |_, _, _| (),
+        move |bounds, _, window, _| {
+            let (sin, cos) = 8_f32.to_radians().sin_cos();
+            let at = |x: f32, y: f32| bounds.center() + point(px(cos * x - sin * y), px(sin * x + cos * y));
+            let mut shape = |x: f32, y: f32, w: f32, h: f32, r: f32, color: Rgba| {
+                let mut path = PathBuilder::fill();
+                for corner in 0..4 {
+                    let dx = if corner == 0 || corner == 3 { w - r } else { r - w };
+                    let dy = if corner < 2 { h - r } else { r - h };
+                    for step in 0..=12 {
+                        let a = std::f32::consts::FRAC_PI_2 * (corner as f32 + step as f32 / 12.);
+                        let p = at(x + dx + r * a.cos(), y + dy + r * a.sin());
+                        if corner == 0 && step == 0 {
+                            path.move_to(p)
+                        } else {
+                            path.line_to(p)
+                        }
+                    }
+                }
+                path.close();
+                if let Ok(path) = path.build() {
+                    window.paint_path(path, color);
+                }
+            };
+            shape(-8., 8., 44., 50., 13., tones.border);
+            shape(-8., 8., 43., 49., 12., colors.fill);
+            shape(0., 0., 44., 50., 13., tones.border);
+            shape(0., 0., 43., 49., 12., tones.overlay);
+            for x in [-22., 0., 22.] {
+                shape(x, 0., 17., 17., 17., ink_alpha(tones.secondary, 0.65));
+                shape(
+                    x,
+                    0.,
+                    15.5,
+                    15.5,
+                    15.5,
+                    if x == 0. { colors.fill } else { tones.overlay },
                 );
             }
-        }
-        "quickAccess" | "activity" => {
-            for n in 0..7 {
-                art = art.child(
-                    div()
-                        .absolute()
-                        .right(px(12.0 + n as f32 * 17.0))
-                        .bottom(px(-16.0))
-                        .w(px(8.0))
-                        .h(px(30.0 + ((n as f32).sin() + 1.0) * 34.0))
-                        .rounded_full()
-                        .bg(ink_alpha(ink, 0.06)),
-                );
-            }
-        }
-        "scheduled" | "focus" => {
-            for n in 0..3 {
-                art = art.child(
-                    div()
-                        .absolute()
-                        .right(px(-48.0 + n as f32 * 24.0))
-                        .bottom(px(-56.0 + n as f32 * 17.0))
-                        .size(px(180.0 - n as f32 * 34.0))
-                        .rounded_full()
-                        .border_1()
-                        .border_color(ink_alpha(ink, 0.10)),
-                );
-            }
-        }
-        _ => {
-            for n in 0..5 {
-                art = art.child(
-                    div()
-                        .absolute()
-                        .right(px(4.0 + n as f32 * 31.0))
-                        .bottom(px(12.0 + (n as f32 * 1.8).sin() * 15.0))
-                        .size(px(8.0 + n as f32 * 3.0))
-                        .rounded_full()
-                        .bg(ink_alpha(ink, 0.07)),
-                );
-            }
-        }
-    }
-    Some(art.into_any_element())
+        },
+    );
+    draw.w(px(88.)).h(px(100.)).flex_none().into_any_element()
 }
+
+/// CSS saturate(.6) on the preview of an already selected widget.
+pub(super) fn preview_color(color: Rgba, added: bool) -> Rgba {
+    if !added {
+        return color;
+    }
+    let gray = 0.4 * (0.213 * color.r + 0.715 * color.g + 0.072 * color.b);
+    Rgba {
+        r: gray + 0.6 * color.r,
+        g: gray + 0.6 * color.g,
+        b: gray + 0.6 * color.b,
+        ..color
+    }
+}
+
+/// LibraryArt in Dashboard.tsx, shared by the chooser and the empty dashboard.
 pub(super) fn preview(id: &str, ink: Rgba) -> AnyElement {
-    let mut art = div().relative().w(px(130.0)).h(px(92.0)).flex_none().overflow_hidden();
+    let row = || div().flex_none().flex().items_center().justify_center().text_color(ink);
+    let line = |width, opacity| div().w(px(width)).h(px(6.)).rounded(px(3.)).bg(ink_alpha(ink, opacity));
+    let symbol = |path: &'static str, w, h| gpui::svg().path(path).w(px(w)).h(px(h)).text_color(ink);
     match id {
-        "todos" => {
-            for n in 0..3 {
-                art = art.child(
+        "todos" => row()
+            .flex_col()
+            .w(px(120.))
+            .gap(px(9.))
+            .items_start()
+            .children([84., 100., 66.].into_iter().enumerate().map(|(i, width)| {
+                div()
+                    .relative()
+                    .ml(px(20.))
+                    .h(px(6.))
+                    .opacity(0.3)
+                    .child(line(width, 1.))
+                    .child(
+                        div()
+                            .absolute()
+                            .top(px(-4.))
+                            .left(px(-20.))
+                            .size(px(14.))
+                            .rounded(px(4.))
+                            .border_1()
+                            .border_color(ink)
+                            .when(i == 0, |d| d.bg(ink)),
+                    )
+            }))
+            .into_any_element(),
+        "links" | "quickAccess" => {
+            let chats = id == "quickAccess";
+            row()
+                .gap(px(if chats { 10. } else { 9. }))
+                .children((0..if chats { 4 } else { 3 }).map(|i| {
                     div()
-                        .absolute()
-                        .left(px(8.0 + n as f32 * 6.0))
-                        .top(px(10.0 + n as f32 * 24.0))
-                        .w(px(104.0))
-                        .h(px(18.0))
-                        .rounded(px(7.0))
-                        .bg(ink_alpha(ink, 0.10))
-                        .flex()
-                        .items_center()
-                        .px(px(6.0))
-                        .gap(px(7.0))
-                        .child(
-                            div()
-                                .size(px(8.0))
-                                .rounded(px(3.0))
-                                .border_1()
-                                .border_color(ink_alpha(ink, 0.5)),
-                        )
-                        .child(
-                            div()
-                                .w(px(54.0 - n as f32 * 12.0))
-                                .h(px(3.0))
-                                .rounded_full()
-                                .bg(ink_alpha(ink, 0.35)),
-                        ),
-                );
-            }
+                        .size(px(34.))
+                        .rounded(px(if chats { 17. } else { 10. }))
+                        .bg(ink_alpha(ink, if i % 2 == 0 { 0.3 } else { 0.6 }))
+                }))
+                .into_any_element()
         }
-        "quickAccess" => {
-            for n in 0..3 {
-                art = art.child(
-                    div()
-                        .absolute()
-                        .left(px(7.0 + n as f32 * 29.0))
-                        .top(px(12.0 + n as f32 * 14.0))
-                        .w(px(52.0))
-                        .h(px(37.0))
-                        .rounded(px(12.0))
-                        .bg(ink_alpha(ink, 0.14))
-                        .border_1()
-                        .border_color(ink_alpha(ink, 0.3))
-                        .child(
-                            div()
-                                .absolute()
-                                .bottom(px(-4.0))
-                                .left(px(9.0))
-                                .size(px(9.0))
-                                .rounded(px(2.0))
-                                .bg(ink_alpha(ink, 0.2)),
-                        ),
-                );
-            }
-        }
-        "activity" => {
-            for n in 0..7 {
-                art = art.child(
-                    div()
-                        .absolute()
-                        .left(px(12.0 + n as f32 * 15.0))
-                        .bottom(px(24.0))
-                        .w(px(7.0))
-                        .h(px(14.0 + ((n as f32).sin() + 1.0) * 22.0))
-                        .rounded_full()
-                        .bg(ink_alpha(ink, 0.4)),
-                );
-            }
-        }
-        "scheduled" => {
-            art = art
-                .child(
-                    div()
-                        .absolute()
-                        .left(px(16.0))
-                        .top(px(9.0))
-                        .w(px(80.0))
-                        .h(px(70.0))
-                        .rounded(px(12.0))
-                        .border_2()
-                        .border_color(ink_alpha(ink, 0.35))
-                        .child(div().w_full().h(px(18.0)).rounded_t(px(10.0)).bg(ink_alpha(ink, 0.3)))
-                        .child(
-                            div()
-                                .absolute()
-                                .top(px(29.0))
-                                .left(px(29.0))
-                                .size(px(24.0))
-                                .flex()
-                                .items_center()
-                                .justify_center()
-                                .child(icon("icons/lucide-check.svg", 20.0, ink)),
-                        ),
-                )
-                .child(
-                    div()
-                        .absolute()
-                        .right(px(2.0))
-                        .bottom(px(4.0))
-                        .w(px(65.0))
-                        .h(px(38.0))
-                        .rounded(px(10.0))
-                        .bg(ink_alpha(ink, 0.18))
-                        .border_1()
-                        .border_color(ink_alpha(ink, 0.45)),
-                );
-        }
-        _ => {
-            art = art.child(
+        "activity" => row()
+            .gap(px(6.))
+            .h(px(52.))
+            .children(
+                [14., 28., 40., 22., 46., 30., 16.]
+                    .into_iter()
+                    .enumerate()
+                    .map(|(i, h)| {
+                        div()
+                            .w(px(6.))
+                            .h(px(h))
+                            .rounded(px(4.))
+                            .bg(ink_alpha(ink, if i % 2 == 0 { 0.45 } else { 0.85 }))
+                    }),
+            )
+            .into_any_element(),
+        "clock" => symbol("dashboard/library-clock.svg", 66., 66.).into_any_element(),
+        "note" => symbol("dashboard/library-note.svg", 126., 74.).into_any_element(),
+        "focus" => row()
+            .relative()
+            .size(px(74.))
+            .text_size(px(14.))
+            .line_height(px(21.))
+            .font_weight(FontWeight::SEMIBOLD)
+            .child(
                 div()
                     .absolute()
                     .inset_0()
+                    .child(symbol("dashboard/library-focus.svg", 74., 74.)),
+            )
+            .child("25:00")
+            .into_any_element(),
+        "liveFeed" => row()
+            .relative()
+            .w(px(132.))
+            .h(px(74.))
+            .rounded(px(10.))
+            .border_1()
+            .border_color(ink)
+            .bg(ink_alpha(ink, 0.14))
+            .child(icon("icons/solar-play-bold.svg", 24., ink))
+            .child(
+                div()
+                    .absolute()
+                    .left(px(8.))
+                    .top(px(8.))
+                    .px(px(5.))
+                    .py(px(1.))
+                    .rounded(px(4.))
+                    .bg(gpui::rgb(0xac3552))
+                    .text_color(gpui::white())
+                    .font_weight(FontWeight::BOLD)
+                    .text_size(px(8.))
+                    .line_height(px(12.))
+                    .child("LIVE"),
+            )
+            .into_any_element(),
+        "scheduled" => row()
+            .gap(px(14.))
+            .child(
+                row()
+                    .w(px(50.))
+                    .h(px(58.))
+                    .rounded(px(12.))
+                    .border_1()
+                    .border_color(ink)
+                    .bg(ink_alpha(ink, 0.14))
+                    .text_size(px(22.))
+                    .line_height(px(33.))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child("28"),
+            )
+            .child(
+                div()
                     .flex()
-                    .items_center()
-                    .justify_center()
-                    .child(icon(super::workspace::glyph(id), 54.0, ink_alpha(ink, 0.55))),
-            );
-        }
+                    .flex_col()
+                    .gap(px(9.))
+                    .child(line(56., 0.35))
+                    .child(line(36.4, 0.35)),
+            )
+            .into_any_element(),
+        "weather" => row()
+            .gap(px(10.))
+            .child(icon("icons/solar-cloud-sun-bold-duotone.svg", 44., ink))
+            .child(
+                row()
+                    .text_size(px(34.))
+                    .line_height(px(51.))
+                    .font_weight(FontWeight::MEDIUM)
+                    .children(["2", "1", "°"].map(|ch| div().mr(px(-2.04)).child(ch))),
+            )
+            .into_any_element(),
+        "quests" => illustration(
+            "library-quests",
+            CardColors {
+                fill: gpui::rgb(0xd0e3d8),
+                ink,
+            },
+            275.,
+        ),
+        _ => div().into_any_element(),
     }
-    art.into_any_element()
 }
 
 pub(super) fn empty_stack() -> AnyElement {
-    let mut stack = div().relative().w(px(150.0)).h(px(150.0)).flex_none();
-    for (index, id) in ["todos", "quickAccess", "scheduled"].into_iter().enumerate() {
-        stack = stack.child(
-            div()
-                .absolute()
-                .top(px(9.0 + index as f32 * 8.0))
-                .left(px(2.0 + index as f32 * 19.0))
-                .w(px(104.0))
-                .h(px(124.0))
-                .rounded(px(16.0))
-                .border_1()
-                .border_color(Theme::border_default())
-                .bg(Theme::surface_raised())
-                .shadow_md()
-                .overflow_hidden()
-                .child(preview(id, Theme::text_tertiary())),
-        );
-    }
-    stack.into_any_element()
+    static STACK: std::sync::OnceLock<Arc<gpui::RenderImage>> = std::sync::OnceLock::new();
+    let image = STACK.get_or_init(|| {
+        let mut pixels = crate::media::rasterize_svg(include_bytes!("../../assets/dashboard/empty-stack.svg"), 450)
+            .expect("embedded dashboard illustration");
+        for pixel in pixels.pixels_mut() {
+            pixel.0.swap(0, 2);
+        }
+        Arc::new(gpui::RenderImage::new([image::Frame::new(pixels)]))
+    });
+    gpui::img(image.clone()).size(px(150.0)).flex_none().into_any_element()
 }
 
-pub(super) fn focus_ring(progress: f32, ink: Rgba) -> AnyElement {
+pub(super) fn focus_ring(progress: f32, ink: Rgba, track: Rgba) -> AnyElement {
     gpui::canvas(
         |_, _, _| (),
         move |bounds, _, window, _| {
             let center = bounds.center();
-            let radius = (f32::from(bounds.size.width.min(bounds.size.height)) - 12.0) / 2.0;
+            let unit = f32::from(bounds.size.width.min(bounds.size.height)) / 120.;
+            let radius = 54. * unit;
             if radius <= 0.0 {
                 return;
             }
-            for (fraction, color) in [(1.0, ink_alpha(ink, 0.15)), (progress.clamp(0.0, 1.0), ink)] {
+            for (fraction, color) in [(1.0, track), (progress.clamp(0.0, 1.0), ink)] {
                 if fraction <= 0.0 {
                     continue;
                 }
-                let mut path = gpui::PathBuilder::stroke(px(4.0));
+                let mut path = gpui::PathBuilder::stroke(px(5. * unit));
                 for step in 0..=64 {
                     let angle = std::f32::consts::TAU * fraction * step as f32 / 64.0 - std::f32::consts::FRAC_PI_2;
                     let point = gpui::point(center.x + px(angle.cos() * radius), center.y + px(angle.sin() * radius));

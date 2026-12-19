@@ -1,0 +1,78 @@
+{
+  "temp": 23,
+  "feels": 22,
+  "humidity": 62,
+  "wind": 13,
+  "rain": 35,
+  "uv": 4.5,
+  "sunrise": "08:22",
+  "sunset": "17:42",
+  "high": 25,
+  "low": 16,
+  "condition": "partly",
+  "day": true,
+  "hours": [
+    {
+      "time": "10:00",
+      "condition": "clear",
+      "day": true,
+      "temp": 20
+    },
+    {
+      "time": "11:00",
+      "condition": "partly",
+      "day": true,
+      "temp": 21
+    },
+    {
+      "time": "12:00",
+      "condition": "cloudy",
+      "day": true,
+      "temp": 22
+    },
+    {
+      "time": "13:00",
+      "condition": "rain",
+      "day": true,
+      "temp": 23
+    },
+    {
+      "time": "14:00",
+      "condition": "snow",
+      "day": true,
+      "temp": 24
+    },
+    {
+      "time": "15:00",
+      "condition": "storm",
+      "day": true,
+      "temp": 25
+    }
+  ],
+  "days": [
+    {
+      "date": "2026-12-20",
+      "high": 24,
+      "low": 15,
+      "condition": "partly"
+    },
+    {
+      "date": "2026-12-21",
+      "high": 23,
+      "low": 14,
+      "condition": "rain"
+    },
+    {
+      "date": "2026-12-22",
+      "high": 22,
+      "low": 13,
+      "condition": "snow"
+    },
+    {
+      "date": "2026-12-23",
+      "high": 21,
+      "low": 12,
+      "condition": "clear"
+    }
+  ]
+}

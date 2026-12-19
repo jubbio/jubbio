@@ -1,6 +1,6 @@
 [package]
 name = "jubbio-gpui"
-version = "4.2.9"
+version = "4.2.10"
 description = "Jubbio desktop client on GPUI (successor of jubbio-native, which is Slint)"
 edition = "2021"
 publish = false
@@ -32,6 +32,7 @@ image = { version = "0.25", default-features = false, features = ["png", "jpeg",
 # Rasterize remote SVG assets (badge icons are served as .svg from the CDN) so the raster image
 # pipeline can show them; the raster `image` crate cannot decode SVG on its own.
 resvg = { version = "0.45", default-features = false }
+ttf-parser = "0.25"
 chrono = { version = "0.4", default-features = false, features = ["clock", "std", "unstable-locales"] }
 cpal = "0.15"
 # Soundboard sounds are MP3/OGG/WAV files; LiveKit only plays live tracks, so local playback
@@ -104,7 +105,7 @@ webview2-com = "0.39.1"
 windows-core = "0.62.2"
 nokhwa-bindings-windows = "0.4.6"
 # Reuse CPAL's Windows bindings and feature set for endpoint lookup.
-windows = { version = "0.54", features = ["Data_Xml_Dom", "UI_Notifications", "Win32_Media_Audio", "Win32_System_Com", "Win32_Media_DirectShow", "Win32_Media_MediaFoundation", "Win32_Graphics_Gdi", "Win32_System_Com_StructuredStorage", "Win32_System_Threading", "Win32_Foundation", "Win32_Storage_EnhancedStorage", "Win32_UI_Shell_PropertiesSystem", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging", "Win32_System_WinRT", "implement"] }
+windows = { version = "0.54", features = ["Data_Xml_Dom", "Devices_Geolocation", "Foundation", "UI_Notifications", "Win32_Media_Audio", "Win32_System_Com", "Win32_Media_DirectShow", "Win32_Media_MediaFoundation", "Win32_Graphics_Gdi", "Win32_System_Com_StructuredStorage", "Win32_System_Threading", "Win32_Foundation", "Win32_Storage_EnhancedStorage", "Win32_UI_Shell_PropertiesSystem", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging", "Win32_System_WinRT", "implement"] }
 windows-sys = { version = "0.61", features = ["Win32_Globalization", "Win32_NetworkManagement_IpHelper", "Win32_NetworkManagement_Ndis", "Win32_UI_WindowsAndMessaging", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_Shell", "Win32_Graphics_Gdi", "Win32_Foundation", "Win32_Storage_Packaging_Appx", "Win32_System_Com", "Win32_System_DataExchange", "Win32_System_Memory", "Win32_System_Ole", "Win32_System_LibraryLoader", "Win32_System_Threading", "Win32_UI_HiDpi", "Win32_System_Power", "Win32_System_SystemInformation", "Win32_Security_Cryptography", "Win32_System_Console", "Win32_System_Diagnostics_ToolHelp", "Win32_Storage_FileSystem"] }
 
 # Same version and runtime feature as GPUI's own ashpd, so there is a single copy in the tree.

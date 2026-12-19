@@ -760,7 +760,8 @@ impl HomeView {
         // Feed and Nexus are opened from the Home sidebar.
         let in_home = matches!(
             self.active_route(),
-            crate::navigation::Route::Friends
+            crate::navigation::Route::Home
+                | crate::navigation::Route::Friends
                 | crate::navigation::Route::Dm(_)
                 | crate::navigation::Route::Feed
                 | crate::navigation::Route::Nexus
@@ -896,7 +897,10 @@ impl HomeView {
             })
             .press_scale(true)
             .children(pending.map(|route| self.startup_target(route, cx)))
-            .on_click(cx.listener(move |this, _, _, cx| this.select_by_user(target, cx)))
+            .on_click(cx.listener(move |this, _, _, cx| match target {
+                None => this.open_home_by_user(cx),
+                Some(_) => this.select_by_user(target, cx),
+            }))
             .on_mouse_down(
                 MouseButton::Right,
                 cx.listener(move |this, event: &gpui::MouseDownEvent, window, cx| {

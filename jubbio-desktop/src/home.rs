@@ -715,7 +715,8 @@ impl HomeView {
         self.merge_dm_pins();
         self.merge_dm_notifications(cx);
         if matches!(self.load, Load::Ready(_)) {
-            self.nav = crate::navigation::History::starting_at(crate::navigation::Route::Friends);
+            self.nav = crate::navigation::History::starting_at(crate::navigation::Route::Home);
+            self.open_home(cx);
         }
         if let Load::Ready(data) = &self.load {
             self.app_tour.enabled = true;
@@ -2868,6 +2869,7 @@ impl Render for HomeView {
                 .children(bar)
                 .children(banners)
                 .child(div().relative().flex_1().min_h_0().w_full().when(bar_under_panel, |d| d.mt(px(-TITLE_BAR_IN_APP))).child(body).child(crate::ui::scrollbar::drag_guard()))
+                .children(self.dashboard_library(window, cx))
                 .children(tip_layer)
                 .children(controls_over_panel)
                 .children(self.voice_fullscreen_layer(cx))

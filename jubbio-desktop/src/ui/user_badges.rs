@@ -8,7 +8,7 @@ use crate::{
 };
 use gpui::{
     div, img, prelude::*, px, AnyElement, App, ElementId, FontWeight, IntoElement, ObjectFit,
-    RenderImage, Rgba, SharedString, TextRun, Window,
+    RenderImage, Rgba, SharedString, Window,
 };
 use std::{collections::HashMap, sync::Arc};
 
@@ -182,33 +182,6 @@ pub struct BadgeTooltip {
     pub image: Option<Arc<RenderImage>>,
 }
 
-fn wrapped_height(
-    window: &Window,
-    text: &SharedString,
-    size: f32,
-    line_height: f32,
-    width: f32,
-    weight: FontWeight,
-) -> f32 {
-    let run = TextRun {
-        len: text.len(),
-        font: crate::theme::inter(weight),
-        color: gpui::black(),
-        background_color: None,
-        underline: None,
-        strikethrough: None,
-    };
-    window
-        .text_system()
-        .shape_text(text.clone(), px(size), &[run], Some(px(width)), None)
-        .map(|lines| {
-            lines
-                .iter()
-                .map(|line| (line.wrap_boundaries().len() + 1) as f32 * line_height)
-                .sum()
-        })
-        .unwrap_or(line_height)
-}
 
 fn badge_background() -> gpui::Rgba {
     // React: color-mix(in oklab, var(--surface-raised), black 20%). Mixing with
@@ -238,11 +211,11 @@ fn tooltip_popup(window: &Window, name: &SharedString, description: &SharedStrin
     // SimpleTooltip px-3/py-1.5 + label p-1/w-36. Its children have 136px usable width.
     let width = 168.0_f32.min((viewport_width - TOOLTIP_MARGIN * 2.0).max(48.0));
     let text_width = (width - 32.0).max(1.0);
-    let title_height = wrapped_height(window, name, 12.0, 16.0, text_width, FontWeight::SEMIBOLD);
+    let title_height = super::wrapped_height(window, name, 12.0, 16.0, text_width, FontWeight::SEMIBOLD);
     let description_height = if description.is_empty() {
         0.0
     } else {
-        8.0 + wrapped_height(window, description, 10.0, 12.5, text_width, FontWeight::MEDIUM)
+        8.0 + super::wrapped_height(window, description, 10.0, 12.5, text_width, FontWeight::MEDIUM)
     };
     let height = 20.0 + 32.0 + 8.0 + title_height + description_height;
     let label = div()

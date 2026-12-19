@@ -16,7 +16,10 @@ pub(super) fn has_tasks(value: &serde_json::Value) -> bool {
 /// `useAvailableTasks`: the daily tasks that can be done plus the repeatable invite task.
 fn available_tasks(value: &serde_json::Value) -> usize {
     serde_json::from_value::<ReferralSummary>(value.clone()).map_or(0, |summary| {
-        let daily = summary.daily_tasks.as_ref().map_or(0, |rows| rows.iter().filter(|row| row.eligible && !row.claimed).count());
+        let daily = summary
+            .daily_tasks
+            .as_ref()
+            .map_or(0, |rows| rows.iter().filter(|row| row.eligible && !row.claimed).count());
         daily + usize::from(!summary.code.is_empty() && summary.rules.points_per_invite > 0)
     })
 }
@@ -42,6 +45,11 @@ impl HomeView {
     pub(super) fn dashboard_quests_widget(&mut self, cx: &mut Context<Self>) -> AnyElement {
         let colors = self.dashboard_colors(SERVERS);
         let state = self.home_dash.as_ref().unwrap();
+        let widget = state.rendering_widget.as_ref();
+        let tones = workspace::tones(widget);
+        let accent = widget.map_or(colors.ink, workspace::accent);
+        let compact = widget.is_some_and(|w| w.density.as_deref() == Some("compact"));
+        let wide = state.rendering_width >= 514. && !compact;
         let summary = serde_json::from_value::<ReferralSummary>(state.quests_data.clone()).ok();
         let disabled = state.draft.is_some() || state.claiming.is_some();
         let mut body = div()
@@ -86,7 +94,8 @@ impl HomeView {
                         .rounded(px(16.0))
                         .border_1()
                         .border_color(gpui::rgba(0xffffff2a))
-                        .bg(gpui::rgba(0xffffff18))
+                        .flex_none()
+                        .bg(card_glass())
                         .flex()
                         .items_center()
                         .gap(px(10.0))
@@ -95,7 +104,7 @@ impl HomeView {
                                 .size(px(34.0))
                                 .flex_none()
                                 .rounded(px(10.0))
-                                .bg(ink_alpha(colors.ink, 0.08))
+                                .bg(tones.overlay)
                                 .flex()
                                 .items_center()
                                 .justify_center()
@@ -106,7 +115,7 @@ impl HomeView {
                                         _ => "icons/solar-chat-round-dots-bold-duotone.svg",
                                     },
                                     20.0,
-                                    colors.ink,
+                                    accent,
                                 )),
                         )
                         .child(
@@ -115,41 +124,67 @@ impl HomeView {
                                 .min_w_0()
                                 .flex()
                                 .flex_col()
-                                .gap(px(5.0))
-                                .child(div().text_size(px(12.0)).font_weight(FontWeight::SEMIBOLD).child(title))
+                                .gap(px(4.0))
                                 .child(
                                     div()
-                                        .flex().items_center().gap(px(4.0))
+                                        .text_size(px(12.0))
+                                        .line_height(px(16.8))
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .child(title),
+                                )
+                                .child(
+                                    div()
+                                        .flex()
+                                        .items_center()
+                                        .gap(px(3.0))
+                                        .text_color(tones.secondary)
                                         .text_size(px(10.0))
+                                        .line_height(px(15.))
                                         .font(crate::theme::tabular(crate::theme::inter(FontWeight::NORMAL)))
                                         .child(crate::ui::JubitIcon::new().size(16.0))
-                                        .child(format!("+{} · {} / {}", crate::tasks::points(task.reward as i64), task.progress, task.target)),
+                                        .child(format!(
+                                            "+{} · {}/{}{}",
+                                            crate::tasks::points(task.reward as i64),
+                                            task.progress,
+                                            task.target,
+                                            if task.target > 1 {
+                                                format!(" {}", tr("tasks.minutes"))
+                                            } else {
+                                                String::new()
+                                            }
+                                        )),
                                 )
                                 .child(
                                     div()
                                         .h(px(3.0))
                                         .w_full()
                                         .rounded_full()
-                                        .bg(ink_alpha(colors.ink, 0.1))
-                                        .child(
-                                            div().h_full().w(gpui::relative(fraction)).rounded_full().bg(colors.ink),
-                                        ),
+                                        .bg(tones.overlay)
+                                        .child(div().h_full().w(gpui::relative(fraction)).rounded_full().bg(accent)),
                                 ),
                         )
                         .child(
                             div()
                                 .id("quest-claim")
                                 .flex_none()
-                                .px(px(9.0))
-                                .py(px(7.0))
                                 .rounded_full()
-                                .bg(ink_alpha(colors.ink, 0.12))
-                                .text_size(px(10.0))
-                                .child(tr(if task.claimable {
-                                    "tasks.claimReward"
-                                } else {
-                                    "tasks.widgetViewAll"
-                                }))
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .when(task.claimable, |d| {
+                                    d.px(px(9.))
+                                        .py(px(7.))
+                                        .bg(accent)
+                                        .text_color(colors.fill)
+                                        .text_size(px(10.))
+                                        .line_height(px(15.))
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .child(tr("tasks.claimReward"))
+                                })
+                                .when(!task.claimable, |d| {
+                                    d.size(px(28.))
+                                        .child(icon("icons/lucide-arrow-up-right.svg", 16., tones.secondary))
+                                })
                                 .when(!disabled, |d| {
                                     d.cursor_pointer().on_click(cx.listener(move |this, _, _, cx| {
                                         if claim.claimable {
@@ -168,57 +203,106 @@ impl HomeView {
                         .rounded(px(18.0))
                         .border_1()
                         .border_color(gpui::rgba(0xffffff2a))
-                        .bg(gpui::rgba(0xffffff18))
+                        .flex_none()
+                        .bg(card_glass())
                         .overflow_hidden()
                         .flex()
                         .flex_col()
+                        .when(wide, |d| d.flex_row())
+                        .when(!compact, |d| {
+                            d.child(
+                                div()
+                                    .flex_none()
+                                    .bg(ink_alpha(tones.overlay, tones.overlay.a * 0.55))
+                                    .when(wide, |d| d.w(gpui::relative(0.405)).min_w(px(160.)))
+                                    .when(!wide, |d| d.h(px(76.)))
+                                    .overflow_hidden()
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .child(art::illustration("quests", colors, state.rendering_width)),
+                            )
+                        })
                         .child(
                             div()
-                                .h(px(100.0))
-                                .flex()
-                                .items_center()
-                                .justify_center()
-                                .child(art::illustration("quests", colors)),
-                        )
-                        .child(
-                            div()
-                                .p(px(16.0))
+                                .min_w_0()
+                                .px(px(14.))
+                                .pt(px(12.))
+                                .pb(px(14.))
                                 .flex()
                                 .flex_col()
-                                .gap(px(8.0))
+                                .items_start()
                                 .child(
                                     div()
+                                        .w_full()
+                                        .items_center()
                                         .flex()
                                         .justify_between()
                                         .text_size(px(10.0))
-                                        .child(tr("tasks.repeatable"))
-                                        .child(div().flex().items_center().gap(px(4.0)).child(crate::ui::JubitIcon::new().size(20.0)).child(format!("+{}", crate::tasks::points(summary.rules.points_per_invite as i64)))),
+                                        .child(
+                                            div()
+                                                .flex()
+                                                .gap(px(4.))
+                                                .items_center()
+                                                .text_color(tones.muted)
+                                                .child(icon("icons/lucide-repeat-2.svg", 12., tones.muted))
+                                                .child(tr("tasks.repeatable")),
+                                        )
+                                        .child(
+                                            div()
+                                                .flex()
+                                                .items_center()
+                                                .gap(px(3.))
+                                                .text_size(px(11.))
+                                                .font_weight(FontWeight::SEMIBOLD)
+                                                .child(crate::ui::JubitIcon::new().size(20.0))
+                                                .child(format!(
+                                                    "+{}",
+                                                    crate::tasks::points(summary.rules.points_per_invite as i64)
+                                                )),
+                                        ),
                                 )
                                 .child(
                                     div()
+                                        .mt(px(9.))
+                                        .mb(px(5.))
                                         .text_size(px(15.0))
+                                        .line_height(px(19.5))
                                         .font_weight(FontWeight::SEMIBOLD)
                                         .child(tr("referrals.title")),
                                 )
                                 .child(
                                     div()
                                         .text_size(px(12.0))
-                                        .line_height(px(19.0))
+                                        .max_w(px(420.))
+                                        .text_color(tones.secondary)
+                                        .line_height(px(18.6))
                                         .child(tr("tasks.widgetInviteDescription")),
                                 )
                                 .child(
                                     div()
                                         .id("dashboard-invite-friends")
-                                        .py(px(8.0))
+                                        .mt(px(12.))
+                                        .h(px(32.))
+                                        .rounded_full()
+                                        .px(px(14.))
+                                        .flex()
+                                        .gap(px(7.))
+                                        .items_center()
+                                        .bg(accent)
+                                        .text_color(colors.fill)
+                                        .font_weight(FontWeight::SEMIBOLD)
                                         .cursor_pointer()
                                         .text_size(px(12.0))
                                         .child(tr("tasks.inviteAction"))
+                                        .child(icon("icons/lucide-arrow-up-right.svg", 14., colors.fill))
                                         .on_click(cx.listener(|this, _, _, cx| {
                                             this.open_settings(cx);
                                             this.settings_select_tab(crate::user_settings::Tab::Referrals, cx);
                                         })),
                                 ),
-                        ),
+                        )
+                        .map(|row| card_entry(row, "invite-quest-in".into(), 0)),
                 );
             }
         } else {
@@ -227,15 +311,22 @@ impl HomeView {
         body = body.child(list).child(
             div()
                 .id("dashboard-quests-all")
-                .py(px(6.0))
-                .text_size(px(12.0))
+                .flex_none()
+                .flex()
+                .items_center()
+                .justify_between()
+                .min_h(px(24.))
+                .px(px(4.))
+                .pt(px(2.))
+                .text_color(tones.secondary)
+                .text_size(px(11.0))
                 .cursor_pointer()
                 .child(tr("tasks.widgetViewAll"))
+                .child(icon("icons/lucide-arrow-up-right.svg", 14., tones.secondary))
                 .on_click(cx.listener(|this, _, _, cx| this.open_tasks(cx))),
         );
         // `TasksHeaderInfo`: how many tasks can be done, in the card header
         let available = available_tasks(&self.home_dash.as_ref().unwrap().quests_data);
-        let tones = workspace::tones(self.home_dash.as_ref().and_then(|state| state.rendering_widget.as_ref()));
         let header = (available > 0).then(|| {
             div()
                 .flex_none()
@@ -247,10 +338,21 @@ impl HomeView {
                 .line_height(px(16.0))
                 .font(crate::theme::tabular(crate::theme::inter(FontWeight::SEMIBOLD)))
                 .text_color(colors.ink)
-                .child(crate::i18n::format("tasks.availableCount_other", &[("count", &available.to_string())]))
+                .child(crate::i18n::format(
+                    "tasks.availableCount_other",
+                    &[("count", &available.to_string())],
+                ))
                 .into_any_element()
         });
-        self.dashboard_card_with(colors, tr("dashboard.widgets.quests.title"), s(""), 1.0, 370.0, body.into_any_element(), header)
+        self.dashboard_card_with(
+            colors,
+            tr("dashboard.widgets.quests.title"),
+            s(""),
+            1.0,
+            370.0,
+            body.into_any_element(),
+            header,
+        )
     }
     fn dashboard_claim_task(&mut self, task: DailyJubitTask, cx: &mut Context<Self>) {
         let Some(state) = self.home_dash.as_mut() else { return };
@@ -259,16 +361,12 @@ impl HomeView {
         }
         let key = serde_json::to_value(&task.id).unwrap_or_default().to_string();
         state.claiming = Some(key);
-        let account = self.realtime.generation;
-        self.run_in_background(
+        self.dashboard_request(
             move |api| {
                 crate::rest::referrals::claim_task(&api, &task.id, &task.day)?;
                 crate::rest::referrals::summary(&api)
             },
             move |this, result, cx| {
-                if account != this.realtime.generation {
-                    return;
-                }
                 if let Some(s) = this.home_dash.as_mut() {
                     s.claiming = None;
                     if let Ok(summary) = result {
@@ -287,24 +385,45 @@ impl HomeView {
             .as_ref()
             .and_then(|s| s.live_data["creators"].as_array().cloned())
             .unwrap_or_default();
+        let state = self.home_dash.as_ref().unwrap();
+        let tones = workspace::tones(state.rendering_widget.as_ref());
+        let columns = ((state.rendering_width - 42. + 20.) / 240.).floor().max(1.) as usize;
         let mut body = div()
             .id("dashboard-live-feed")
             .h_full()
             .min_h_0()
             .overflow_y_scroll()
-            .flex()
-            .flex_col()
-            .gap(px(18.0))
+            .when(!rows.is_empty(), |d| {
+                d.grid()
+                    .grid_cols(columns.min(rows.len()).min(6) as u16)
+                    .content_start()
+            })
+            .gap(px(20.0))
             .text_color(colors.ink);
         if rows.is_empty() {
             body = body
+                .flex()
+                .flex_col()
                 .items_center()
                 .justify_center()
-                .child(art::illustration("liveFeed", colors))
+                .gap(px(10.))
+                .pb(px(6.))
+                .min_h(px(170.))
+                .child(art::illustration(
+                    "liveFeed",
+                    colors,
+                    self.home_dash.as_ref().unwrap().rendering_width,
+                ))
                 .child(
                     div()
                         .text_size(px(14.0))
                         .text_center()
+                        .max_w(px(224.))
+                        .line_height(px(22.75))
+                        .text_color(
+                            workspace::tones(self.home_dash.as_ref().and_then(|s| s.rendering_widget.as_ref()))
+                                .secondary,
+                        )
                         .child(tr("dashboard.design.noStreams")),
                 );
         }
@@ -317,8 +436,12 @@ impl HomeView {
                 .unwrap_or(&name)
                 .to_owned();
             let url = row["stream_thumbnail_url"].as_str().unwrap_or_default();
-            let picture = self.images.get(url, 640, cx);
-            let avatar = self.avatar(row["avatar_url"].as_str(), &name, 28.0, 10.0, cx);
+            let picture = if url.is_empty() {
+                None
+            } else {
+                self.images.get(url, 640, cx)
+            };
+            let avatar = self.dashboard_avatar(row["avatar_url"].as_str(), &name, 28.0, 10.0, cx);
             body = body.child(
                 div()
                     .id(("dashboard-stream", index))
@@ -338,7 +461,13 @@ impl HomeView {
                             })
                             .rounded(px(12.0))
                             .overflow_hidden()
-                            .bg(ink_alpha(colors.ink, 0.12))
+                            .bg(tones.overlay)
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .when(picture.is_none(), |d| {
+                                d.child(icon("icons/solar-play-bold.svg", 32., tones.muted))
+                            })
                             .children(picture.map(|picture| {
                                 crate::media::picture(picture, format!("dashboard-stream-{index}"))
                                     .size_full()
@@ -356,6 +485,7 @@ impl HomeView {
                                     .bg(gpui::rgb(0xac3552))
                                     .text_color(gpui::rgb(0xffffff))
                                     .text_size(px(10.0))
+                                    .line_height(px(15.))
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .child(tr("creatorPanel.liveBadge")),
                             ),
@@ -378,10 +508,18 @@ impl HomeView {
                                         div()
                                             .truncate()
                                             .text_size(px(14.0))
+                                            .line_height(px(20.))
                                             .font_weight(FontWeight::MEDIUM)
                                             .child(title),
                                     )
-                                    .child(div().truncate().text_size(px(12.0)).child(name)),
+                                    .child(
+                                        div()
+                                            .truncate()
+                                            .text_size(px(12.0))
+                                            .line_height(px(16.))
+                                            .text_color(tones.muted)
+                                            .child(name),
+                                    ),
                             ),
                     )
                     .on_click(cx.listener(move |this, _, _, cx| this.feed_open_guild(guild.clone(), cx))),
@@ -411,11 +549,24 @@ impl HomeView {
         if was_focus {
             s.focus_sessions += 1;
         }
-        let next = if was_focus { if s.focus_sessions % 4 == 0 { 2 } else { 1 } } else { 0 };
+        let next = if was_focus {
+            if s.focus_sessions % 4 == 0 { 2 } else { 1 }
+        } else {
+            0
+        };
         s.focus_mode = next;
         s.focus_end = None;
         s.focus_remaining = s.focus_durations[next] * 60;
         super::focus::save(s.focus_durations, s.focus_sessions);
-        self.toast(crate::auth::ToastKind::Info, crate::i18n::tr(if was_focus { "dashboard.focus.doneFocus" } else { "dashboard.focus.doneBreak" }), "", cx);
+        self.toast(
+            crate::auth::ToastKind::Info,
+            crate::i18n::tr(if was_focus {
+                "dashboard.focus.doneFocus"
+            } else {
+                "dashboard.focus.doneBreak"
+            }),
+            "",
+            cx,
+        );
     }
 }
