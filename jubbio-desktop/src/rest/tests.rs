@@ -305,6 +305,23 @@ fn forecast_converts_nested_series_preserves_decimals_and_rejects_misaligned_arr
 }
 
 #[test]
+#[ignore = "contacts Open-Meteo"]
+fn weather_city_search_and_forecast_reach_the_service() {
+    use super::components::app::home::dashboard::weather_widget::{fetch_forecast, find_place, search_places, Place};
+    let api = crate::app_api::AppApi::with_base("http://127.0.0.1:9", "").unwrap();
+    let found = search_places(&api, "ese", "tr").unwrap().results;
+    assert!(found.len() > 1);
+    assert_eq!(find_place(&api, "Eskişehir", "tr").unwrap().results.len(), 1);
+    let place = Place {
+        name: found[0].name.clone(),
+        region: None,
+        lat: found[0].latitude,
+        lon: found[0].longitude,
+    };
+    assert!(fetch_forecast(&api, &place).unwrap().temp.is_some());
+}
+
+#[test]
 fn native_refresh_sends_token_and_installation_without_stale_bearer() {
     let (api, server) = mock_response(
         json!({"access_token":"new", "refresh_token":"rotated", "token_type":"Bearer", "expires_in":900, "refresh_expires_in":3600}),

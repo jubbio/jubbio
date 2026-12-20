@@ -733,7 +733,7 @@ impl HomeView {
         let language = crate::i18n::language();
         self.dashboard_request(
             move |api| {
-                crate::rest::components::app::home::dashboard::weather_widget::find_place(&api, &query, language)
+                crate::rest::components::app::home::dashboard::weather_widget::search_places(&api, &query, language)
             },
             move |this, result, cx| {
                 let Some(state) = this

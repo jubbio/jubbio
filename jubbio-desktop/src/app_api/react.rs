@@ -594,7 +594,16 @@ impl AppApi {
         for part in endpoint.routes.get(route).into_iter().flatten() {
             if let RoutePart::Binding { field, .. } = part {
                 let value = lookup(field).ok_or_else(|| failed(field, "missing route value".into()))?;
-                bound.push((field.clone(), plain_text(&value)));
+                // `?${new URLSearchParams({ ... })}`: the interpreter keeps the parameters as an object.
+                let text = if value.is_object() {
+                    Url::parse_with_params("http://query.invalid", query_pairs(value)?)
+                        .ok()
+                        .and_then(|url| url.query().map(str::to_owned))
+                        .unwrap_or_default()
+                } else {
+                    plain_text(&value)
+                };
+                bound.push((field.clone(), text));
             }
         }
         let bindings: Vec<(&str, &str)> = bound

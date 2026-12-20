@@ -187,7 +187,7 @@ pub fn search_places(api: &AppApi, name: &str, language: &str) -> Result<Geocodi
 pub fn find_place(api: &AppApi, name: &str, language: &str) -> Result<GeocodingResponse, ApiError> {
     api.execute_args_body(
         "src/components/app/home/dashboard/WeatherWidget.tsx.WeatherWidget.search#1",
-        &json!({"name":name.trim(),"language":language}),
+        &json!({"query":name,"suggestions":[],"active":-1,"language":language}),
         Target::External,
         None,
     )?
