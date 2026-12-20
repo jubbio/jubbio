@@ -993,6 +993,28 @@ fn identifiers(source: &str) -> Vec<String> {
 }
 
 #[test]
+fn fuel_settings_send_explicit_false_and_keep_large_placement_ids() {
+    let (api, server) = mock_response(json!({"auto_renew": false}), |request, _, body| {
+        assert!(request.starts_with("PATCH /api/v1/users/@me/fuel/9007199254740993/renewal "));
+        assert_eq!(serde_json::from_slice::<Value>(&body).unwrap(), json!({"auto_renew":false}));
+    });
+    super::fuel::set_fuel_auto_renew(&api, "9007199254740993", false).unwrap();
+    server.join().unwrap();
+
+    let (api, server) = mock_response(json!({"placement_id": "3"}), |request, _, body| {
+        assert!(request.starts_with("POST /api/v1/guilds/42/fuel/place "));
+        assert_eq!(serde_json::from_slice::<Value>(&body).unwrap(), json!({"source":"subscription","amount":3,"auto_renew":false}));
+    });
+    let payload = super::types::fuel::PlaceFuelPayload {
+        source: Some(super::types::fuel::ItemFuelSource::Subscription),
+        amount: 3,
+        auto_renew: false,
+    };
+    super::fuel::place_fuel(&api, "42", &payload).unwrap();
+    server.join().unwrap();
+}
+
+#[test]
 fn every_request_site_has_a_function() {
     let contract = contract().unwrap();
     assert_eq!(
@@ -1111,5 +1133,34 @@ fn voice_soundboard_delete_targets_the_selected_sound() {
         assert!(request.starts_with("DELETE /api/v1/guilds/10/soundboard-sounds/sound-1 "));
     });
     super::soundboard::delete_guild_sound(&api, "10", "sound-1").unwrap();
+    server.join().unwrap();
+}
+
+#[test]
+fn fuel_badge_snapshot_and_dismissal() {
+    let mut stores = crate::gw_stores::GatewayStores::default();
+    stores.snapshot(&json!({"fuel_attention": true}));
+    assert!(stores.fuel_attention);
+    stores.snapshot(&json!({"fuel_attention": false}));
+    assert!(!stores.fuel_attention);
+    let (api, server) = mock_response(json!({}), |request, _, _| {
+        assert!(request.starts_with("DELETE /api/v1/users/@me/fuel/9007199254740993/reminder "));
+    });
+    super::fuel::dismiss_fuel_reminder(&api, "9007199254740993").unwrap();
+    server.join().unwrap();
+}
+
+#[test]
+fn fuel_transfer_preserves_string_ids_and_sends_no_wallet_amount() {
+    let (api, server) = mock_response(json!({}), |request, _, _| {
+        assert!(request.starts_with("POST /api/v1/users/@me/fuel/9007199254740993/withdraw "));
+    });
+    super::fuel::withdraw_fuel(&api, "9007199254740993").unwrap();
+    server.join().unwrap();
+    let (api, server) = mock_response(json!({}), |request, _, body| {
+        assert!(request.starts_with("POST /api/v1/users/@me/fuel/9007199254740993/transfer "));
+        assert_eq!(serde_json::from_slice::<Value>(&body).unwrap(), json!({"guild_id": "9007199254740999"}));
+    });
+    super::fuel::transfer_fuel(&api, "9007199254740993", "9007199254740999").unwrap();
     server.join().unwrap();
 }

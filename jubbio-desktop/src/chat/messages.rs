@@ -129,6 +129,50 @@ impl ChatItem {
             _ => None,
         }
     }
+
+    fn is_grouped(&self) -> bool {
+        matches!(self, Self::Message { grouped: true, .. } | Self::Pending { grouped: true, .. })
+    }
+
+    fn is_text_row(&self, messages: &[Message]) -> bool {
+        let message = match self {
+            Self::Message { index, .. } => &messages[*index],
+            Self::Pending { draft, .. } if draft.files.is_empty() => &draft.message,
+            _ => return false,
+        };
+        !message.content.is_empty()
+            && !has_message_blocks(message)
+            && message.reactions.is_empty()
+            && !message.deferred
+            && !HomeView::message_ephemeral(message)
+            && message.message_type != "invite"
+            && !is_tenor_gif_url(&message.content)
+    }
+}
+
+const MESSAGE_PADDING: f32 = 4.0;
+const MESSAGE_LINE_HEIGHT: f32 = 24.0;
+
+// Use only the text's line height between grouped messages. Check the actual
+// neighbours so dividers inserted after grouping keep their usual spacing.
+fn message_padding(items: &[ChatItem], ix: usize, messages: &[Message]) -> [f32; 2] {
+    let row = &items[ix];
+    if !row.is_text_row(messages) {
+        return [MESSAGE_PADDING; 2];
+    }
+    let joins_previous = row.is_grouped() && ix > 0 && items[ix - 1].is_text_row(messages);
+    let joins_next = items.get(ix + 1).is_some_and(|next| next.is_grouped() && next.is_text_row(messages));
+    [
+        if joins_previous { 0.0 } else { MESSAGE_PADDING },
+        if joins_next { 0.0 } else { MESSAGE_PADDING },
+    ]
+}
+
+fn has_message_blocks(message: &Message) -> bool {
+    !message.sticker_items.is_empty() || !message.attachments.is_empty() || message.forwarded_from.is_some()
+        || message.embeds.as_array().is_some_and(|embeds| !embeds.is_empty())
+        || message.components.as_ref().is_some_and(|nodes| !nodes.is_empty())
+        || message.poll.as_ref().is_some_and(|poll| !poll.is_null())
 }
 
 #[derive(Clone)]
@@ -412,6 +456,32 @@ fn embed_accent(color: Option<i64>) -> gpui::Rgba {
         Some(c) if c >= 0 => gpui::rgb((c as u32) & 0x00ff_ffff),
         _ => crate::theme::tw::indigo_500(),
     }
+}
+
+const VIDEO_MAX_HEIGHT: f32 = 500.0;
+
+fn video_preview_size(width: f32, height: f32, poster: Option<(f32, f32)>) -> (f32, f32) {
+    // The decoded poster reflects display orientation. Attachment metadata can
+    // describe a landscape placeholder or the unrotated video stream.
+    let metadata = (width > 0.0 && height > 0.0).then_some((width, height));
+    let (w, h) = match (metadata, poster.filter(|&(w, h)| w > 0.0 && h > 0.0)) {
+        (Some((w, h)), Some((pw, ph))) if (w * ph - h * pw).abs() <= w.max(h) => (w, h),
+        (_, Some(size)) | (Some(size), None) => size,
+        (None, None) => (400.0, 225.0),
+    };
+    let scale = (400.0 / w).min(VIDEO_MAX_HEIGHT / h).min(1.0);
+    (w * scale, h * scale)
+}
+
+#[test]
+fn video_preview_preserves_aspect_ratio() {
+    let (w, h) = video_preview_size(1080.0, 1920.0, None);
+    assert!((w - 281.25).abs() < 0.001 && (h - 500.0).abs() < 0.001);
+    assert_eq!(video_preview_size(1600.0, 400.0, None), (400.0, 100.0));
+    assert_eq!(video_preview_size(120.0, 120.0, None), (120.0, 120.0));
+    assert_eq!(video_preview_size(0.0, 0.0, Some((360.0, 640.0))), (281.25, 500.0));
+    assert_eq!(video_preview_size(400.0, 225.0, Some((360.0, 640.0))), (281.25, 500.0));
+    assert_eq!(video_preview_size(0.0, 0.0, None), (400.0, 225.0));
 }
 
 fn embed_image_ratio(raw: &serde_json::Value, loaded: Option<(f32, f32)>) -> f32 {
@@ -1128,7 +1198,9 @@ impl HomeView {
             .is_some_and(|(id, at)| id == &message.id && at.elapsed().as_millis() < crate::home::HIGHLIGHT_MS);
         // React `isMentioned`: the system message is about the viewer (tier-up templates name nobody)
         let mentioned = own && !tier_up;
-        let (border, background) = if highlighted {
+        let (border, background) = if interactive && self.message_is_selected(message) {
+            (gpui::transparent_black().into(), gpui::transparent_black().into())
+        } else if highlighted {
             (alpha(gpui::rgb(0x3b82f6), 0.4), alpha(gpui::rgb(0x3b82f6), 0.1))
         } else if mentioned {
             (alpha(Theme::accent_primary(), 0.15), alpha(Theme::accent_primary(), 0.05))
@@ -1139,6 +1211,7 @@ impl HomeView {
         let can_delete = interactive && !self.message_ui.read_only && self.message_can_delete(message);
         let target = message.clone();
         let delete = can_delete.then(|| div().ml_auto().size(px(32.0)).flex_none().my_auto().flex().items_center().justify_center()
+            .when(self.selecting_messages(), |slot| slot.invisible())
             .child(div().id("system-message-delete").group("system-delete").relative().size(px(32.0)).flex().items_center().justify_center()
                 .rounded(px(6.0)).border_1().border_color(Theme::border_strong())
                 .bg(alpha(Theme::surface_overlay(), 0.9)).cursor_pointer()
@@ -1316,8 +1389,9 @@ impl HomeView {
         } else {
             &att.url
         };
-        let side = w.max(h) as u32;
-        let picture = if grid_cell {
+        let single_video = is_video && !grid_cell;
+        let side = if single_video { VIDEO_MAX_HEIGHT } else { w.max(h) } as u32;
+        let picture = if grid_cell && !is_video {
             // Crop before painting: GPUI rounds the image's painted bounds, not
             // the rectangular overflow clip around an oversized Cover image.
             self.images.get_cover_playing(still_url, w.max(1.0) as u32, h.max(1.0) as u32, !is_video, cx)
@@ -1325,6 +1399,15 @@ impl HomeView {
             self.images.get_fit_animated(still_url, side, cx)
         } else {
             self.images.get_fit_playing(still_url, side, !is_video, cx)
+        };
+        let (w, h) = if single_video {
+            let poster = picture.as_ref().map(|image| {
+                let size = image.size(0);
+                (size.width.0 as f32, size.height.0 as f32)
+            });
+            video_preview_size(w, h, poster)
+        } else {
+            (w, h)
         };
         let group = SharedString::from(format!("att-{}-{index}", att.id));
         let open_items = items.clone();
@@ -1336,7 +1419,14 @@ impl HomeView {
             .group(group.clone())
             .when(grid_cell, |frame| frame.absolute().inset_0())
             .when(!grid_cell, |frame| {
-                frame.relative().flex_none().w(px(w)).h(px(h)).max_w_full()
+                let mut frame = frame.relative();
+                if single_video {
+                    frame.style().aspect_ratio = Some(w / h);
+                    frame.w_full().flex_none()
+                        .debug_selector(|| "chat-video-preview".into())
+                } else {
+                    frame.flex_none().w(px(w)).max_w_full().h(px(h))
+                }
             })
             .rounded(px(8.0))
             .overflow_hidden()
@@ -1348,6 +1438,7 @@ impl HomeView {
         frame = match picture {
             Some(picture) => frame.child(
                 crate::media::picture(picture, format!("attachment-{}-{index}", att.url))
+                    .when(is_video, |image| image.absolute().inset_0())
                     .size_full()
                     .rounded(px(7.0))
                     .object_fit(ObjectFit::Contain),
@@ -1425,9 +1516,17 @@ impl HomeView {
                 })),
         );
         // a video or a GIF plays in the gallery, never in the list
-        frame
-            .on_click(cx.listener(move |this, _, window, cx| this.open_gallery(open_items.clone(), index, window, cx)))
-            .into_any_element()
+        let frame = frame
+            .on_click(cx.listener(move |this, _, window, cx| this.open_gallery(open_items.clone(), index, window, cx)));
+        if single_video {
+            // Constrain width before GPUI measures the aspect ratio. Otherwise
+            // the row can reserve the height of a full-column portrait video.
+            div().flex_none().flex().items_start().w_full()
+                .child(div().w(px(w)).min_w_0().flex_shrink().child(frame))
+                .into_any_element()
+        } else {
+            frame.into_any_element()
+        }
     }
 
     /// One visual attachment on its own (React `MediaSingle`, `calcDimensions`).
@@ -1440,11 +1539,13 @@ impl HomeView {
     ) -> AnyElement {
         let kind = media_kind(&att.content_type);
         let (raw_w, raw_h) = (att.width.unwrap_or(0) as f32, att.height.unwrap_or(0) as f32);
+        if kind == MediaKind::Video {
+            return self.media_frame(att, raw_w, raw_h, false, items, index, cx);
+        }
         let (mut w, mut h) = if raw_w > 0.0 && raw_h > 0.0 {
             (raw_w, raw_h)
         } else {
             match kind {
-                MediaKind::Video => (400.0, 225.0),
                 MediaKind::Gif => (300.0, 200.0),
                 _ => (400.0, 260.0),
             }
@@ -1452,7 +1553,6 @@ impl HomeView {
         // Match React's small-media scaling. A wide, short GIF keeps its aspect ratio.
         let minimum = match kind {
             MediaKind::Gif => Some((200.0, 150.0)),
-            MediaKind::Video => Some((250.0, 150.0)),
             _ => None,
         };
         if let Some((min_w, min_h)) = minimum.filter(|&(min_w, min_h)| w < min_w && h < min_h) {
@@ -1460,7 +1560,7 @@ impl HomeView {
             w = (w * scale).round();
             h = (h * scale).round();
         }
-        let max_h = if kind == MediaKind::Video { 500.0 } else { 350.0 };
+        let max_h = 350.0;
         if w > 400.0 {
             h = (h * (400.0 / w)).round();
             w = 400.0;
@@ -1468,11 +1568,6 @@ impl HomeView {
         if h > max_h {
             w = (w * (max_h / h)).round();
             h = max_h;
-        }
-        if kind == MediaKind::Video {
-            // Leave room for the video controls, as React's MediaSingle does.
-            w = w.max(320.0);
-            h = h.max(180.0);
         }
         self.media_frame(att, w.max(1.0), h.max(1.0), false, items, index, cx)
     }
@@ -2385,7 +2480,7 @@ impl HomeView {
         if super::message_policy::system_message(message) {
             self.system_message_row(message, false, cx)
         } else {
-            self.message_body(message, cx).into_any_element()
+            self.message_body_parts(message, false, 22.0, cx).0.into_any_element()
         }
     }
 
@@ -2414,12 +2509,14 @@ impl HomeView {
     /// Everything under the author line: the text, attachments, embeds, poll, components, expiry notice and the
     /// reactions. The chat rows and the inbox previews (React `MessageItemLite` `contentOnly`) share it.
     pub(crate) fn message_body(&mut self, message: &Message, cx: &mut Context<Self>) -> gpui::Div {
-        self.message_body_parts(message, false, cx).0
+        self.message_body_parts(message, false, MESSAGE_LINE_HEIGHT, cx).0
     }
 
     /// [`Self::message_body`], with the reaction chips handed back separately when `split_reactions` is set (the compact
     /// layout draws them as their own row under the message).
-    pub(crate) fn message_body_parts(&mut self, message: &Message, split_reactions: bool, cx: &mut Context<Self>) -> (gpui::Div, Option<gpui::Div>) {
+    fn message_body_parts(
+        &mut self, message: &Message, split_reactions: bool, line_height: f32, cx: &mut Context<Self>,
+    ) -> (gpui::Div, Option<gpui::Div>) {
         let mut reaction_row = None;
         // Keep natural vertical height inside column layouts; grouped/compact rows apply `flex_1`
         // only when laying out horizontally.
@@ -2489,7 +2586,7 @@ impl HomeView {
             if !words.is_empty() || edited.is_some() {
                 let lead = self.message_ui.compact_lead.take();
                 body = body.child(
-                    div().w_full().flex().flex_wrap().items_center().line_height(px(22.0))
+                    div().w_full().flex().flex_wrap().items_center().line_height(px(line_height))
                         .when(has_attachments, |text| text.mt(px(4.0)))
                         .children(lead.map(|name| div().flex_none().mr(px(6.0)).child(name)))
                         .children(words)
@@ -2539,8 +2636,8 @@ impl HomeView {
                 chips = chips.child(
                     div()
                         .id(gpui::ElementId::Name(SharedString::from(format!(
-                            "reaction-{}-{position}",
-                            message.id
+                            "reaction-{}-{}",
+                            message.id, reaction.emoji
                         ))))
                         .relative()
                         .h(px(32.0))
@@ -2592,8 +2689,7 @@ impl HomeView {
                         .on_hover({
                             let (hover_message, hover_emoji, hover_count) = (message.id.clone(), reaction.emoji.clone(), reaction.count as i64);
                             cx.listener(move |this, over: &bool, window, cx| {
-                                // React `showPopup`: the card is centred on the chip (left + width / 2, top), whatever
-                                // part of the chip the pointer entered, and stays put when the list scrolls.
+                                // Centre the popup on the chip, independent of the entry point.
                                 let at = match crate::ui::anchor::bounds(&chip_key) {
                                     Some(chip) => gpui::point(chip.center().x - px(128.0), chip.top()),
                                     None => {
@@ -2601,7 +2697,14 @@ impl HomeView {
                                         gpui::point(pointer.x - px(128.0), pointer.y - px(18.0))
                                     }
                                 };
-                                this.reaction_hover_changed(*over, false, hover_message.clone(), hover_emoji.clone(), hover_count, at, window.mouse_position(), cx);
+                                let target = crate::reaction_hover::ReactionHover {
+                                    window: window.window_handle().window_id(),
+                                    message_id: hover_message.clone(),
+                                    emoji: hover_emoji.clone(),
+                                    count: hover_count,
+                                    at,
+                                };
+                                this.reaction_hover_changed(*over, false, target, cx);
                             })
                         })
                         // Left-click toggles the reaction (React behaviour). The reaction-detail
@@ -2738,10 +2841,13 @@ impl HomeView {
     /// Renders a single message row with avatar, header, content, and hover actions.
     /// `grouped` collapses the avatar/header for a same-author follow-up message.
     pub(crate) fn message_row(&mut self, message: &Message, grouped: bool, cx: &mut Context<Self>) -> AnyElement {
-        self.message_row_with_pending(message, grouped, None, cx)
+        self.message_row_with_pending(message, grouped, None, [MESSAGE_PADDING; 2], cx)
     }
 
-    fn message_row_with_pending(&mut self, message: &Message, grouped: bool, pending_files: Option<&[String]>, cx: &mut Context<Self>) -> AnyElement {
+    fn message_row_with_pending(
+        &mut self, message: &Message, grouped: bool, pending_files: Option<&[String]>,
+        [top, bottom]: [f32; 2], cx: &mut Context<Self>,
+    ) -> AnyElement {
         let author = message.author.clone().unwrap_or_default();
         let display = author
             .display_name
@@ -2778,10 +2884,7 @@ impl HomeView {
         let compact = self.data().is_some_and(|data| data.me.settings.pointer("/appearance/messageDensity").and_then(|value| value.as_str()) == Some("compact"));
         // Compact layout: the name is the first inline item of the text, so a wrapped line starts at the left edge under it
         // (the web's `<span>name:</span> text`). Rows with attachments, embeds, a poll... keep the name beside the block.
-        let compact_block = compact && (pending_files.is_some() || !message.sticker_items.is_empty() || !message.attachments.is_empty() || message.forwarded_from.is_some()
-            || message.embeds.as_array().is_some_and(|embeds| !embeds.is_empty())
-            || message.components.as_ref().is_some_and(|nodes| !nodes.is_empty())
-            || message.poll.as_ref().is_some_and(|poll| !poll.is_null()));
+        let compact_block = compact && (pending_files.is_some() || has_message_blocks(message));
         let msg_key = format!("msg-{}", message.id);
         let mut role_icon = if (compact || !grouped) && author_clickable && !message.author_role_ids.is_empty() {
             self.member_role_icon(&message.guild_id, message.author_role_ids.iter().map(String::as_str), None, &msg_key, cx)
@@ -2790,7 +2893,7 @@ impl HomeView {
         let mention_name = display.clone();
         let name = div().id(SharedString::from(format!("compact-name-{}", message.id)))
             .flex().items_start().gap(px(4.0))
-            .text_size(px(15.0)).line_height(px(22.0)).font(crate::theme::inter(FontWeight::MEDIUM))
+            .text_size(px(15.0)).line_height(px(MESSAGE_LINE_HEIGHT)).font(crate::theme::inter(FontWeight::MEDIUM))
             .text_color(author_color(author.color).map(Into::into).unwrap_or(Theme::text_primary()))
             .when(author_clickable, |name| name.cursor_pointer().hover(|style| style.underline()))
             // the member's name style (font, effects) as in the cozy layout, then the colon
@@ -2815,7 +2918,7 @@ impl HomeView {
         if let Some(name) = compact_name {
             if compact_block { name_beside = Some(name); } else { self.message_ui.compact_lead = Some(name); }
         }
-        let (mut body, reaction_row) = self.message_body_parts(message, compact, cx);
+        let (mut body, reaction_row) = self.message_body_parts(message, compact, MESSAGE_LINE_HEIGHT, cx);
         // not taken by the text (an invite card, a GIF, no text at all): the name stays beside the body
         if name_beside.is_none() { name_beside = self.message_ui.compact_lead.take(); }
         if let Some(files) = pending_files {
@@ -2836,7 +2939,7 @@ impl HomeView {
         // Hover actions toolbar (reply / edit / delete / more)
         // The 34px toolbar straddles the row's actual top edge without changing
         // message padding or reserving space in the row's layout.
-        let hover_toolbar = if pending_files.is_none() && !self.message_ui.read_only && !message.deferred && self.editing.as_deref() != Some(&message.id) && message.deleted_at.is_none() {
+        let hover_toolbar = if pending_files.is_none() && !self.message_ui.read_only && !self.selecting_messages() && !message.deferred && self.editing.as_deref() != Some(&message.id) && message.deleted_at.is_none() {
             self.hover_actions(message, cx)
         } else { div().into_any_element() };
 
@@ -2882,13 +2985,12 @@ impl HomeView {
 
         let row = if compact {
             let block = compact_block;
-            // One 22px line height for the time, the name and the text, and equal padding above and below: the row's
-            // content sits exactly in the middle, and the name stays on the first line however long the message is.
-            div().id(ElementId::Name(msg_key.clone().into())).group("").relative().w_full().px(px(16.0)).py(px(4.0))
+            // Keep the time, name and text on the same line even when the message wraps.
+            div().id(ElementId::Name(msg_key.clone().into())).group("").relative().w_full().px(px(16.0))
                 .flex().flex_col()
                 .children(reply_row)
                 .child(div().w_full().flex().items_start().gap(px(8.0))
-                    .child(div().w(px(40.0)).flex_none().text_right().text_size(px(12.0)).line_height(px(22.0)).text_color(Theme::text_muted())
+                    .child(div().w(px(40.0)).flex_none().text_right().text_size(px(12.0)).line_height(px(MESSAGE_LINE_HEIGHT)).text_color(Theme::text_muted())
                         .child(SharedString::from(short_time(&message.created_at))))
                     .child(match name_beside {
                         None => div().flex_1().min_w_0().child(body),
@@ -2908,16 +3010,15 @@ impl HomeView {
                 .flex()
                 .pl(px(74.0))
                 .pr(px(16.0))
-                .py(px(4.0))
                 .child(
                     // Time shown on hover (left side)
                     div()
                         .absolute()
                         .left(px(16.0))
-                        .top(px(4.0))
+                        .top(px(top))
                         .w(px(40.0))
                         .text_size(px(13.0))
-                        .line_height(px(22.0))
+                        .line_height(px(MESSAGE_LINE_HEIGHT))
                         .text_color(Theme::text_muted())
                         .text_center()
                         .invisible()
@@ -2951,7 +3052,7 @@ impl HomeView {
             } else {
                 name_base.into_any_element()
             };
-            let mut head = div().flex().items_center().line_height(px(22.0)).gap(px(8.0)).child(name_el).children(role_icon);
+            let mut head = div().flex().items_center().line_height(px(MESSAGE_LINE_HEIGHT)).gap(px(8.0)).child(name_el).children(role_icon);
             // Identity badges (React: HOOK for webhooks, BOT for bots/applications), after the name.
             if message.webhook_id.is_some() {
                 head = head.child(Self::message_badge(
@@ -3023,7 +3124,6 @@ impl HomeView {
                 .flex()
                 .flex_col()
                 .px(px(16.0))
-                .py(px(4.0))
                 .children(reply_row)
                 .child(
                     div()
@@ -3053,16 +3153,22 @@ impl HomeView {
                         .child(div().flex_1().min_w(px(0.0)).flex().flex_col().child(head).child(body)),
                 )
                 .child(hover_toolbar)
-        };
+        }
+        .pt(px(top))
+        .pb(px(bottom));
         
         if pending_files.is_some() {
             return row.opacity(0.7).into_any_element();
         }
 
+        // Keep the 14px indicator and its 12px inset clear of long lines in both modes.
+        let row = row.when(!self.message_ui.read_only && self.message_can_delete(message), |row| row.pr(px(32.0)));
+
         // Pinned highlight (React: amber left border + faint amber wash on a pinned message).
         let editing = self.editing.as_deref() == Some(&message.id);
         let mentioned = self.data().is_some_and(|data| super::message_actions::mentions_user(message, data.me.id));
-        let mention_highlight=mentioned && !editing && !answer;
+        let selected = self.message_is_selected(message);
+        let mention_highlight = mentioned && !editing && !answer && !selected;
         // Set the row hover style once, shared by compact, grouped and header layouts.
         // Adding another hover for mentions would trigger GPUI's "hover style already set" panic.
         let hovered = self.message_ui.hovered_message.as_deref() == Some(message.id.as_str());
@@ -3073,7 +3179,7 @@ impl HomeView {
                 this.message_hover_changed(&hover_id, *over, window, cx);
             }))
             .when(hovered, |row| row.bg(if mention_highlight { alpha(Theme::accent_subtle(), 0.8) } else { Theme::interactive_hover() }))
-            .hover(move|style|style.bg(if mention_highlight{alpha(Theme::accent_subtle(),0.8)}else{Theme::interactive_hover()}))
+            .when(!selected, |row| row.hover(move|style|style.bg(if mention_highlight{alpha(Theme::accent_subtle(),0.8)}else{Theme::interactive_hover()})))
             // every row reserves the 2px left border (transparent unless highlighted), so a reply / mention / pinned
             // row's text starts at the same x as its neighbours'
             .border_l_2()
@@ -3085,7 +3191,8 @@ impl HomeView {
         }).when(answer, |row| row.border_l_2().border_color(tw::emerald_500()).bg(alpha(tw::emerald_500(), 0.08)))
             .when(mention_highlight, |row| row.border_l_2().border_color(Theme::accent_primary()).bg(Theme::accent_subtle()))
             .when(editing, |row| row.border_1().border_color(alpha(tw::blue_500(), 0.2)).bg(alpha(tw::blue_500(), 0.1)))
-            .when(message.deleted_at.is_some(), |row| row.border_l_2().border_color(alpha(tw::red_500(), 0.6)).bg(alpha(tw::red_500(), 0.05)));
+            .when(message.deleted_at.is_some(), |row| row.border_l_2().border_color(alpha(tw::red_500(), 0.6)).bg(alpha(tw::red_500(), 0.05)))
+            .when(selected, |row| row.bg(gpui::transparent_black()).border_color(gpui::transparent_black()));
 
         // Jump-to-message highlight (React `highlightId`: blue wash + blue left border, ~2.5s then
         // fades). Rendered as an absolutely-positioned overlay inside the row so the wash fades
@@ -3095,7 +3202,7 @@ impl HomeView {
         let highlight_fresh = self.server.as_ref().map(|state| &state.pagination).or_else(|| self.dm.as_ref().map(|state| &state.pagination)).and_then(|pagination| pagination.highlight.as_ref()).and_then(
             |(id, at)| {
                 let elapsed = at.elapsed().as_millis();
-                (id == &message.id && elapsed < crate::home::HIGHLIGHT_MS).then_some(elapsed)
+                (!selected && id == &message.id && elapsed < crate::home::HIGHLIGHT_MS).then_some(elapsed)
             },
         );
         let row = row.when_some(highlight_fresh, |row, _elapsed| {
@@ -3115,7 +3222,7 @@ impl HomeView {
         });
 
         // Add right-click context menu
-        let row = row.when(!self.message_ui.read_only, |row| row.on_mouse_down(
+        let row = row.when(!self.message_ui.read_only && !self.selecting_messages(), |row| row.on_mouse_down(
             gpui::MouseButton::Right,
             cx.listener(move |this, event: &gpui::MouseDownEvent, window, cx| {
                 cx.stop_propagation();
@@ -3279,34 +3386,44 @@ impl HomeView {
     /// Render one precomputed [`ChatItem`] by index for the virtualized `list()`. All real
     /// message rendering (body, attachments, reactions, hover actions, context menu) goes through
     /// the single `message_row` path.
-    fn render_chat_item(&mut self, item: &ChatItem, messages: &[Message], meta: &ChatMeta, cx: &mut Context<Self>) -> AnyElement {
-        match item {
-            ChatItem::Welcome => self.welcome_block(meta, cx),
-            ChatItem::DateSeparator { date } => self.date_separator(date),
-            ChatItem::NewMessages { date } => self.new_message_marker(date.as_deref()),
+    fn render_chat_item(
+        &mut self, items: &[ChatItem], ix: usize, messages: &[Message], meta: &ChatMeta, cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let (message, grouped, group_gap, pending_files) = match &items[ix] {
+            ChatItem::Welcome => return self.welcome_block(meta, cx),
+            ChatItem::DateSeparator { date } => return self.date_separator(date),
+            ChatItem::NewMessages { date } => return self.new_message_marker(date.as_deref()),
             ChatItem::Pending { draft, grouped, group_gap } => {
-                self.chat_message_item(&draft.message, *grouped, *group_gap, Some(&draft.files), cx)
+                (&draft.message, *grouped, *group_gap, Some(draft.files.as_slice()))
             }
             ChatItem::System(index) => {
                 let message = &messages[*index];
-                div().id(SharedString::from(format!("system-message-{}", message.id))).group("system-message").relative()
+                return div().id(SharedString::from(format!("system-message-{}", message.id))).group("system-message").relative()
                     .w_full().child(self.system_message_row(message, true, cx))
-                    .into_any_element()
+                    .children(self.message_selection_overlay(message, cx))
+                    .when(!self.selecting_messages() && self.can_select_message(message), |row| {
+                        let target = message.clone();
+                        row.on_mouse_down(gpui::MouseButton::Right, cx.listener(move |this, event: &gpui::MouseDownEvent, window, cx| {
+                            cx.stop_propagation();
+                            this.show_message_menu(target.clone(), event.position, window, cx);
+                        }))
+                    })
+                    .into_any_element();
             }
             ChatItem::Message { index, grouped, group_gap } => {
-                self.chat_message_item(&messages[*index], *grouped, *group_gap, None, cx)
+                (&messages[*index], *grouped, *group_gap, None)
             }
-        }
-    }
+        };
 
-    fn chat_message_item(&mut self, message: &Message, grouped: bool, group_gap: bool,
-        pending_files: Option<&[String]>, cx: &mut Context<Self>,
-    ) -> AnyElement {
+        let padding = message_padding(items, ix, messages);
         let compact = self.data().is_some_and(|data| data.me.settings.pointer("/appearance/messageDensity")
             .and_then(|value| value.as_str()) == Some("compact"));
         // Padding is part of the virtual row's measured height.
-        div().w_full().pt(px(if group_gap && !compact { 8.0 } else { 0.0 }))
-            .child(self.message_row_with_pending(message, grouped, pending_files, cx)).into_any_element()
+        let row = self.message_row_with_pending(message, grouped, pending_files, padding, cx);
+        div().relative().w_full().pt(px(if group_gap && !compact { 8.0 } else { 0.0 }))
+            .child(row)
+            .when(pending_files.is_none(), |item| item.children(self.message_selection_overlay(message, cx)))
+            .into_any_element()
     }
 
     /// The message the conversation `channel` is being opened at, if any. The first-page loaders ask
@@ -3493,6 +3610,9 @@ impl HomeView {
     /// card like React's `ChannelHeader` (`h-[57px] mx-3 mt-3 rounded-lg border bg-surface-raised`),
     /// while the flush server/`chat_pane` path keeps the edge-to-edge bottom-bordered strip.
     fn dm_header(&mut self, info: DmHeaderInfo, cx: &mut Context<Self>) -> AnyElement {
+        if self.selecting_messages() {
+            return self.message_selection_header(true, cx);
+        }
         // ---- avatar + presence badge ----
         let surface = Theme::surface_raised();
         let face: AnyElement = match info.avatar.as_deref().and_then(|url| self.images.get(url, 32, cx)) {
@@ -3915,7 +4035,11 @@ impl HomeView {
     ) -> AnyElement {
         self.composer
             .update(cx, |input, cx| input.set_placeholder(placeholder, cx));
-        let header = self.channel_chat_header(prefix, title, meta.welcome_topic.clone(), cx);
+        let header = if self.selecting_messages() {
+            self.message_selection_header(true, cx)
+        } else {
+            self.channel_chat_header(prefix, title, meta.welcome_topic.clone(), cx)
+        };
         // The header spans the chat and the member/search panel beneath it.
         let not_in_list = self.not_in_list_bar(cx);
         div()
@@ -4508,8 +4632,9 @@ impl HomeView {
         let pending_without_history = if items.is_none() && self.can_read_chat_history() {
             self.open_scope().and_then(|(_, channel)| self.message_ui.pending_messages.get(&channel))
                 .map(|pending| Self::build_chat_items(&[], pending, chrono::Local::now()).0)
+                .unwrap_or_default()
         } else {
-            None
+            Vec::new()
         };
         let dm_privacy = self.own_dm_privacy_banner(cx);
         let has_privacy_banner = dm_privacy.is_some();
@@ -4548,6 +4673,7 @@ impl HomeView {
             self.composer_box(bar, jump_button, cx)
         };
 
+        let ready = items.is_some() && can_read_history;
         let message_area: AnyElement = match (items, error) {
             // React `Chat.tsx`: a centred lock with the title and the description under it (not the composer's banner)
             _ if !can_read_history => div().flex_1().w_full().p(px(24.0)).flex().items_center().justify_center()
@@ -4574,7 +4700,7 @@ impl HomeView {
                 let loading_older = items.loading_older;
                 let bar_state = list_state.clone();
                 let message_list = list(list_state, move |ix, _window, cx| {
-                    this.update(cx, |view, cx| view.render_chat_item(&items.items[ix], &items.messages, &meta, cx))
+                    this.update(cx, |view, cx| view.render_chat_item(&items.items, ix, &items.messages, &meta, cx))
                 })
                 .flex_1();
                 // Thin overlay scrollbar (Slint chat scrollbar reference).
@@ -4626,7 +4752,7 @@ impl HomeView {
         let drop_denial = self.file_drop_denial();
         let can_drop = self.editing.is_none() && drop_denial.is_none();
         *self.chat_drop_target.borrow_mut() = self.open_scope().filter(|_| can_drop).map(|(_, channel)| channel);
-        div()
+        let body = div()
             .id("chat-body")
             .flex_1()
             .min_h(px(0.0))
@@ -4635,13 +4761,9 @@ impl HomeView {
             .relative()
             .group("chat-body")
             .child(message_area)
-            .children(pending_without_history.into_iter().flatten().filter_map(|item| {
-                if let ChatItem::Pending { draft, grouped, group_gap } = item {
-                    Some(self.chat_message_item(&draft.message, grouped, group_gap, Some(&draft.files), cx))
-                } else {
-                    None
-                }
-            }))
+            .children(pending_without_history.iter().enumerate()
+                .filter(|(_, item)| matches!(item, ChatItem::Pending { .. }))
+                .map(|(ix, _)| self.render_chat_item(&pending_without_history, ix, &[], &ChatMeta::default(), cx)))
             .children(failed_sends)
             .when(!typing.is_empty(), |body| body.child(self.typing_indicator_row(&typing, cx)))
             .child(
@@ -4679,8 +4801,8 @@ impl HomeView {
                         if denied { Theme::text_tertiary() } else { Theme::accent_primary() }))
                     .child(div().text_size(px(18.0)).text_color(Theme::text_primary()).child(title))
                     .when(!description.is_empty(), |zone| zone.child(div().text_size(px(14.0)).text_color(Theme::text_secondary()).child(description))))
-            })
-            .into_any_element()
+            });
+        if ready { self.route_motion.page(body) } else { body.into_any_element() }
     }
 }
 
@@ -4702,6 +4824,55 @@ mod pagination_tests {
 
     fn meta(has_more: bool, loading_older: bool) -> ChatMeta {
         ChatMeta { has_more, loading_older, ..Default::default() }
+    }
+
+    #[gpui::test]
+    fn grouped_text_uses_the_same_spacing_as_wrapped_lines(cx: &mut gpui::TestAppContext) {
+        use gpui::{list, prelude::*, px, size, AppContext, ListAlignment, ListState};
+
+        struct Chat(gpui::Entity<HomeView>, ChatRows);
+        impl Render for Chat {
+            fn render(&mut self, _: &mut gpui::Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+                let home = self.0.clone();
+                let rows = self.1.clone();
+                let state = ListState::new(rows.len(), ListAlignment::Top, px(0.0));
+                list(state, move |ix, _, cx| {
+                    home.update(cx, |home, cx| home.render_chat_item(&rows.items, ix, &rows.messages, &meta(true, false), cx))
+                }).size_full()
+            }
+        }
+
+        let history = ChatHistory::from(vec![
+            Message { content: "First".into(), ..msg("1", "2026-12-01T12:00:00Z") },
+            Message { content: "Second".into(), ..msg("2", "2026-12-01T12:00:01Z") },
+            Message { content: "A longer line ".repeat(8), ..msg("3", "2026-12-01T12:00:02Z") },
+            Message { content: "Next".into(), author_id: "2".into(), ..msg("4", "2026-12-01T12:00:04Z") },
+        ]);
+        let pending = Rc::new(super::PendingMessage {
+            nonce: "draft".into(),
+            message: Message { content: "Sending".into(), ..msg("draft", "2026-12-01T12:00:03Z") },
+            files: Vec::new(),
+        });
+        cx.update(|cx| {
+            jubbio_ui::init(cx);
+            crate::input::bind_keys(cx);
+        });
+        let (_, cx) = cx.add_window_view(|_, cx| {
+            Chat(cx.new(|cx| HomeView::create(cx, false)), history.chat_rows(&meta(true, false), &[pending]))
+        });
+        cx.simulate_resize(size(px(360.0), px(600.0)));
+        cx.update(|window, cx| window.draw(cx).clear());
+        let first = cx.debug_bounds("message-text-1-0").unwrap();
+        let second = cx.debug_bounds("message-text-2-0").unwrap();
+        let wrapped = cx.debug_bounds("message-text-3-0").unwrap();
+        let draft = cx.debug_bounds("message-body-draft").unwrap();
+        let next = cx.debug_bounds("message-body-4").unwrap();
+        assert_eq!(first.size.height, px(24.0));
+        assert_eq!(second.top(), first.bottom());
+        assert_eq!(wrapped.top(), second.bottom());
+        assert!(wrapped.size.height > first.size.height);
+        assert_eq!(draft.top(), wrapped.bottom());
+        assert!(next.top() > draft.bottom() + first.size.height);
     }
 
     // Two messages on the same day => exactly one leading date separator (base layout).

@@ -1,8 +1,8 @@
 1 ICON "assets\\jubbio.ico"
 
 1 VERSIONINFO
-FILEVERSION 4,0,0,0
-PRODUCTVERSION 4,0,0,0
+FILEVERSION JUBBIO_VERSION_NUMBER
+PRODUCTVERSION JUBBIO_VERSION_NUMBER
 BEGIN
   BLOCK "StringFileInfo"
   BEGIN
@@ -10,8 +10,8 @@ BEGIN
     BEGIN
       VALUE "FileDescription", "Jubbio"
       VALUE "ProductName", "Jubbio"
-      VALUE "FileVersion", "4.0.0"
-      VALUE "ProductVersion", "4.0.0"
+      VALUE "FileVersion", JUBBIO_VERSION_TEXT
+      VALUE "ProductVersion", JUBBIO_VERSION_TEXT
       VALUE "OriginalFilename", "Jubbio.exe"
     END
   END

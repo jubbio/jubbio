@@ -144,6 +144,7 @@ impl HomeView {
                             .text_color(palette.soft)
                             .child(SharedString::from(format!("@{}", me.username))),
                     )
+                    .children(crate::profile_theme::pronouns(me.pronouns.as_deref(), palette.ink))
                     .on_click(cx.listener(move |this, _, window, cx| {
                         this.close_user_menu(window, cx);
                         this.open_profile_modal_for(me.id, false, true, cx);

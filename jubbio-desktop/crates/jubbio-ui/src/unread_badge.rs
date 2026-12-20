@@ -58,6 +58,16 @@ impl UnreadBadge {
         }
     }
 
+    /// Shared count style for channel buttons, the server rail and settings alerts.
+    pub fn mention(count: u64) -> Self {
+        let badge = Self::new(0, count).cap(9).bold().ring(Theme::surface_base(), 2.0);
+        if count > 9 {
+            badge.metrics(20.0, 20.0, 12.0, 4.0)
+        } else {
+            badge.metrics(20.0, 20.0, 12.0, 0.0).fixed_width(20.0)
+        }
+    }
+
     /// Show a small dot instead of the unread count.
     pub fn dot(mut self) -> Self {
         self.dot = true;

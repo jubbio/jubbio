@@ -28,8 +28,10 @@ pub struct ServerProfileDraft {
     pub loading: bool,
     pub nickname: gpui::Entity<crate::input::TextInput>,
     pub bio: gpui::Entity<crate::input::TextInput>,
+    pub pronouns: gpui::Entity<crate::input::TextInput>,
     pub orig_nickname: String,
     pub orig_bio: String,
+    pub orig_pronouns: String,
     pub theme: String,
     pub orig_theme: String,
     /// The stored server avatar / banner of the chosen server.
@@ -106,6 +108,8 @@ impl HomeView {
             bio,
             orig_nickname: String::new(),
             orig_bio: String::new(),
+            pronouns: crate::user_settings_profile::pronouns_input("", cx),
+            orig_pronouns: String::new(),
             theme: String::new(),
             orig_theme: String::new(),
             avatar: None,
@@ -170,6 +174,8 @@ impl HomeView {
                         draft.banner = profile.as_ref().and_then(|p| p.banner_url.clone()).filter(|u| !u.is_empty());
                         draft.orig_nickname = profile.as_ref().and_then(|p| p.nickname.clone()).unwrap_or_default();
                         draft.orig_bio = profile.as_ref().and_then(|p| p.bio.clone()).unwrap_or_default();
+                        draft.orig_pronouns = profile.as_ref().and_then(|p| p.pronouns.clone()).unwrap_or_default();
+                        draft.pronouns.update(cx, |input, cx| input.set_text(&draft.orig_pronouns, cx));
                         let (nickname, bio) = (draft.nickname.clone(), draft.bio.clone());
                         let (nick_text, bio_text) = (draft.orig_nickname.clone(), draft.orig_bio.clone());
                         nickname.update(cx, |input, cx| input.set_text(&nick_text, cx));
@@ -199,6 +205,7 @@ impl HomeView {
             return;
         }
         let (nickname, bio) = (draft.nickname.read(cx).text().to_owned(), draft.bio.read(cx).text().to_owned());
+        let pronouns = draft.pronouns.read(cx).text().to_owned();
         if draft.loading || (draft.theme != draft.orig_theme && !self.has_nexus()) { return; }
         let theme = draft.theme.clone();
         let upload = |picked: &Picked| crate::rest::Upload {
@@ -209,6 +216,7 @@ impl HomeView {
         let mut payload = crate::rest::guilds::UpdateServerProfilePayload {
             nickname: (nickname != draft.orig_nickname).then(|| nickname.clone()),
             bio: (bio != draft.orig_bio).then(|| bio.clone()),
+            pronouns: (pronouns.trim() != draft.orig_pronouns).then(|| pronouns.trim().to_owned()),
             profile_theme: (theme != draft.orig_theme).then(|| theme.clone()),
             ..Default::default()
         };
@@ -224,6 +232,7 @@ impl HomeView {
         }
         if payload.nickname.is_none()
             && payload.bio.is_none()
+            && payload.pronouns.is_none()
             && payload.profile_theme.is_none()
             && payload.avatar.is_none()
             && payload.banner.is_none()
@@ -260,6 +269,10 @@ impl HomeView {
                                 let profile = &response.server_profile;
                                 draft.orig_nickname = profile.nickname.clone().unwrap_or_default();
                                 draft.orig_bio = profile.bio.clone().unwrap_or_default();
+                                draft.orig_pronouns = profile.pronouns.clone().unwrap_or_default();
+                                if draft.pronouns.read(cx).text() == pronouns {
+                                    draft.pronouns.update(cx, |input, cx| input.set_text(&draft.orig_pronouns, cx));
+                                }
                                 draft.orig_theme = profile.profile_theme.clone().unwrap_or_default();
                                 if draft.theme == theme {
                                     draft.theme.clone_from(&draft.orig_theme);
@@ -293,9 +306,10 @@ impl HomeView {
         let reset = self.settings.as_mut().and_then(|s| s.server_profile.as_mut()).map(|d| {
             d.clear_files();
             d.theme.clone_from(&d.orig_theme);
-            (d.nickname.clone(), d.bio.clone(), d.orig_nickname.clone(), d.orig_bio.clone())
+            (d.nickname.clone(), d.bio.clone(), d.orig_nickname.clone(), d.orig_bio.clone(), d.pronouns.clone(), d.orig_pronouns.clone())
         });
-        if let Some((nickname, bio, nick_text, bio_text)) = reset {
+        if let Some((nickname, bio, nick_text, bio_text, pronouns, pronouns_text)) = reset {
+            pronouns.update(cx, |input, cx| input.set_text(&pronouns_text, cx));
             nickname.update(cx, |input, cx| input.set_text(&nick_text, cx));
             bio.update(cx, |input, cx| input.set_text(&bio_text, cx));
         }
@@ -333,6 +347,8 @@ impl HomeView {
                             draft.banner = None;
                             draft.orig_nickname.clear();
                             draft.orig_bio.clear();
+                            draft.orig_pronouns.clear();
+                            draft.pronouns.update(cx, |input, cx| input.set_text("", cx));
                             draft.theme.clear();
                             draft.orig_theme.clear();
                             let (nickname, bio) = (draft.nickname.clone(), draft.bio.clone());
@@ -372,6 +388,7 @@ impl HomeView {
             return div().into_any_element();
         };
         let (selected, loading) = (draft.guild.clone(), draft.loading);
+        let pronouns_input = draft.pronouns.clone();
         let (nickname, bio) = (draft.nickname.clone(), draft.bio.clone());
         let (server_avatar, server_banner) = (draft.avatar.clone(), draft.banner.clone());
         let (avatar_removed, banner_removed) = (draft.avatar_removed, draft.banner_removed);
@@ -844,7 +861,8 @@ impl HomeView {
                     .culled(avatar_section)
                     .child(separator())
                     .child(div().w_full().min_w_0().flex().flex_col().gap(px(16.0))
-                        .child(banner_section).child(separator()).child(theme_section).child(separator()).child(nickname_section))
+                        .child(banner_section).child(separator()).child(theme_section).child(separator()).child(nickname_section)
+                        .child(crate::user_settings_profile::pronouns_field(&pronouns_input, true, cx)))
                     .culled(bio_section)
                     .child(separator())
                     .culled(danger_section),
@@ -908,6 +926,12 @@ impl HomeView {
         let palette = crate::profile_theme::Palette::new(self.edited_profile_theme());
         let nickname = draft.nickname.read(cx).text().trim().to_owned();
         let bio = draft.bio.read(cx).text().trim().to_owned();
+        let typed = draft.pronouns.read(cx).text().trim();
+        let pronouns = if typed.is_empty() {
+            self.data()?.me.pronouns.clone().unwrap_or_default()
+        } else {
+            typed.to_owned()
+        };
         let avatar_pick = draft.avatar_upload.as_ref().map(|p| p.preview.clone());
         let banner_pick = draft.banner_upload.as_ref().map(|p| p.preview.clone());
         let server_avatar = if draft.avatar_removed { None } else { draft.avatar.clone() };
@@ -1002,8 +1026,10 @@ impl HomeView {
                                         .line_height(px(16.0))
                                         .text_color(palette.at(0.76).soft)
                                         .child(SharedString::from(format!("@{own_username}"))),
-                                ),
-                        ),
+                                )
+                                .children(crate::profile_theme::pronouns(Some(&pronouns), palette.at(0.76).ink)),
+                        )
+                        .children(self.profile_preview_badges(&palette)),
                 )
                 .children(bio_el),
             &palette,

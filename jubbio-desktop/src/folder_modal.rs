@@ -3,7 +3,7 @@ use crate::{
     home::HomeView,
     input::{Edited, TextInput},
     theme::{alpha, tw, Theme},
-    ui::{icon, Dialog},
+    ui::{icon, Dialog, MenuEntry, Side},
 };
 use crate::ui::tooltip::SimpleTooltip;
 use gpui::{div, prelude::*, px, AnyElement, Context, Entity, FontWeight, Rgba, SharedString, Window};
@@ -39,14 +39,57 @@ fn color_of(value: Option<i64>) -> Rgba {
     gpui::rgb(value.map_or(0x6366f1, |v| (v & 0xFFFFFF) as u32))
 }
 
+fn folder_menu_entries(folder: &Value) -> Vec<MenuEntry> {
+    let name = folder["name"].as_str().unwrap_or_default().to_owned();
+    vec![
+        MenuEntry::color_heading(name, color_of(folder["color"].as_i64())),
+        MenuEntry::item("edit", crate::i18n::tr("server.editFolder"))
+            .icon("icons/solar-pen-bold-duotone.svg"),
+        MenuEntry::separator(),
+        MenuEntry::item("delete", crate::i18n::tr("server.deleteFolder"))
+            .icon("icons/solar-trash-bin-trash-bold-duotone.svg").destructive(),
+    ]
+}
+
+#[cfg(test)]
+#[test]
+fn folder_menu_preserves_name_color_and_action_order() {
+    for (color, expected) in [(Some(0x8b5cf6), 0x8b5cf6), (Some(0), 0), (None, 0x6366f1)] {
+        let row = json!({"name": "İstanbul & Müzik 🎵", "color": color});
+        let entries = folder_menu_entries(&row);
+        let [title, edit, line, delete] = entries.as_slice() else { panic!("unexpected folder menu") };
+        assert!(title.heading && title.disabled && title.action.is_empty());
+        assert_eq!(title.label.as_ref(), "İstanbul & Müzik 🎵");
+        assert_eq!(title.icon_color, Some(gpui::rgb(expected)));
+        assert_eq!(edit.action.as_ref(), "edit");
+        assert!(line.separator);
+        assert_eq!(delete.action.as_ref(), "delete");
+        assert!(delete.destructive);
+    }
+}
+
 impl HomeView {
-    pub(crate) fn open_folder_menu(&mut self, folder: String, at: gpui::Point<gpui::Pixels>, window: &mut Window, cx: &mut Context<Self>) {
-        let entries = vec![
-            crate::ui::MenuEntry::item("edit", crate::i18n::tr("server.editFolder")).icon("icons/lucide-pencil.svg"),
-            crate::ui::MenuEntry::separator(),
-            crate::ui::MenuEntry::item("delete", crate::i18n::tr("server.deleteFolder")).icon("icons/lucide-trash-2.svg").destructive(),
-        ];
-        self.show_menu(crate::menus::Owner::Folder(folder), entries, Vec::new(), at, window, cx);
+    pub(crate) fn open_folder_menu(
+        &mut self,
+        folder: String,
+        center: gpui::Point<gpui::Pixels>,
+        horizontal: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(row) = self.display_stores().guild_folders.get(&folder) else { return };
+        let entries = folder_menu_entries(row);
+        self.show_menu(crate::menus::Owner::Folder(folder), entries, Vec::new(), center, window, cx);
+        // GuildFolder's 1px sr-only trigger sits on the leading edge of the 44px button.
+        let (origin, side) = if horizontal {
+            (gpui::point(center.x - px(23.0), center.y - px(0.5)), Side::Top)
+        } else {
+            (gpui::point(center.x - px(0.5), center.y - px(23.0)), Side::Right)
+        };
+        let trigger = gpui::Bounds::new(origin, gpui::size(px(1.0), px(1.0)));
+        if let Some(open) = &self.open_menu {
+            open.menu.update(cx, |menu, _| menu.place_centered_dropdown(trigger, side, 28.0, 200.0, window));
+        }
     }
 
     pub(crate) fn folder_menu_picked(&mut self, folder: String, action: &str, cx: &mut Context<Self>) {

@@ -8,6 +8,7 @@ pub mod messages;
 pub mod message_actions;
 pub mod message_policy;
 pub mod message_overlays;
+mod bulk_delete;
 pub mod reactions_dialog;
 pub mod text;
 

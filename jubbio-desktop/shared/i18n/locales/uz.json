@@ -1,4 +1,127 @@
 {
+  "instance": {
+    "create_guild": "Server yaratish",
+    "create_guild_error": "Server yaratib bo‘lmadi."
+  },
+  "openInApp": {
+    "continueWeb": "Brauzerda davom etish",
+    "desc": "Kompyuter ilovasida ochishni xohlaysizmi?",
+    "openApp": "Ilovada ochish",
+    "title": "Jubbio’da ochish",
+    "trying": "Ilova ochilmoqda…",
+    "tryingDesc": "Jubbio kompyuter ilovasi ochilmoqda. Hech narsa yuz bermasa, quyidagi tugmalardan foydalaning."
+  },
+  "presence": {
+    "dnd": "Bezovta qilmang",
+    "idle": "Bo'sh",
+    "members": "A'zolar",
+    "offline": "Oflayn",
+    "online": "Onlayn"
+  },
+  "stickers": {
+    "title": "Stikerlar",
+    "personal": "To‘plamlar",
+    "newPack": "To‘plam yaratish",
+    "packName": "To‘plam nomi",
+    "packLinkOnly": "To‘plam havolasini joylang",
+    "oversizedPack": "Yangi to‘plam yaratish uchun har bir shaxsiy to‘plamingizda ko‘pi bilan 30 ta stiker bo‘lishi kerak. Boshqalardan o‘rnatgan to‘plamlaringiz hisobga olinmaydi.",
+    "renewPackPlan": "Nexus’ni yangilash",
+    "packNameOrLink": "To‘plam nomi yoki havolasi",
+    "invalidPackLink": "Jubbio to‘plamining haqiqiy havolasini kiriting.",
+    "packNameLimit": "To‘plam nomi 40 ta belgidan oshmasligi kerak.",
+    "previewPack": "To‘plamni ko‘rish",
+    "install": "O‘rnatish",
+    "packCount_one": "{{count}} ta stiker",
+    "packCount_other": "{{count}} ta stiker",
+    "yourPack": "Sizning to‘plamingiz",
+    "uninstall": "Olib tashlash",
+    "sharePack": "Ulashish havolasini nusxalash",
+    "copiedPack": "Havola nusxalandi. Ulashish uchun uni chatga joylang.",
+    "privatePack": "Shaxsiy",
+    "sharedPack": "Havola orqali ulashilgan",
+    "revokePack": "Ulashishni to‘xtatish",
+    "confirmPack": "Havola o‘chiriladi va to‘plam uni o‘rnatgan barcha foydalanuvchilardan olib tashlanadi. Davom etasizmi?",
+    "deletePack": "To‘plamni o‘chirish",
+    "selectPack": "Stikerlarni tanlash",
+    "editItems": "Stikerlarni tahrirlash",
+    "toPack": "To‘plamga qo‘shish",
+    "packFailed": "To‘plam mavjud emas yoki o‘zgargan. Sahifani yangilang va qayta urinib ko‘ring.",
+    "renewForPack": "Ko‘proq stiker qo‘shish uchun Nexus’ni yangilang",
+    "overLimitHint": "Stikerlaringiz saqlanadi. To‘plamni tahrirlash va ulashishda davom etishingiz mumkin. Bepul stiker qo‘shish uchun to‘plamdagi stikerlar sonini 30 tadan kamaytiring.",
+    "packFull": "To‘plam limitiga yetdingiz. Bepul tarifda har bir limit 30 ta, Nexus’da esa 60 ta.",
+    "starPack": "To‘plamni sevimlilarga qo‘shish",
+    "unstarPack": "To‘plamni sevimlilardan olib tashlash",
+    "installedPacks": "O‘rnatilgan to‘plamlar · {{used}}/{{limit}}",
+    "createPackLimit": "Yangi to‘plam yaratish uchun o‘z to‘plamlaringizdan kamida {{remove}} tasini o‘chiring.",
+    "installPackLimit": "Yangi to‘plam o‘rnatish uchun o‘rnatilgan to‘plamlardan kamida {{remove}} tasini olib tashlang.",
+    "packPlanUpgrade": "Nexus bilan limitni 60 taga oshiring",
+    "packCreationBlocked": "To‘plam yaratish limitiga yetdingiz.",
+    "createdPacks": "Yaratilgan to‘plamlar · {{used}}/{{limit}}",
+    "doubleCapacity": "Nexus bilan ikki baravar ko‘p joy",
+    "packUpgrade": "Nexus bilan 60 ta to‘plam yarating, 60 ta to‘plam o‘rnating va har biriga 60 tadan stiker qo‘shing.",
+    "packPerks": "Nexus · 60 ta to‘plam yarating, 60 ta to‘plam o‘rnating va har biriga 60 tadan stiker qo‘shing.",
+    "packDenied": "Bu stikerni to‘plamga qo‘shib bo‘lmaydi.",
+    "packUp": "Oldinga surish",
+    "packDown": "Orqaga surish",
+    "packHint": "Ro‘yxatdan stikerlarni tanlang yoki o‘zingiznikini yuklang.",
+    "packEmpty": "Birinchi to‘plamingizni yarating yoki havola orqali to‘plam o‘rnating.",
+    "recent": "Yaqinda ishlatilgan",
+    "favoriteAdd": "Sevimlilarga qo'shish",
+    "favoriteRemove": "Sevimlilardan olib tashlash",
+    "favoriteFull": "Sevimlilarga 50 tagacha stiker saqlashingiz mumkin.",
+    "favoriteError": "Sevimli stikerlarni yangilab bo‘lmadi.",
+    "loadError": "Yuklab bo‘lmadi. Qayta urinib ko‘ring.",
+    "copyAnimation": "Animatsiyali stiker nusxalandi",
+    "copyImage": "Stiker rasmini nusxalash",
+    "search": "Jubbio va KLIPY’da qidirish",
+    "add": "Stiker qo‘shish",
+    "upload": "Stiker yuklash",
+    "editTitle": "Stikerni tahrirlash",
+    "manage": "Boshqarish",
+    "back": "Orqaga",
+    "save": "Saqlash",
+    "remove": "O'chirish",
+    "edit": "Tahrirlash",
+    "confirm": "Bu stiker o‘chirilsinmi?",
+    "cancel": "Bekor qilish",
+    "image": "PNG/APNG · 320 × 320 · 512 KB  /  WebM/MP4 · 8 MB",
+    "name": "Nom (2–30 ta belgi)",
+    "emoji": "Mos emoji",
+    "description": "Ekran o‘qish dasturlari uchun tavsif",
+    "unmute": "Ovozni yoqish",
+    "mute": "Ovozni o‘chirish",
+    "empty": "Bu yerda hozircha stikerlar yo‘q",
+    "locked": "Nexus bilan mavjud",
+    "packCopy": "Stikerlarni shaxsiy to‘plamlarga qo‘shishga ruxsat berish",
+    "packCopyHint": "A’zolar bu serverdagi stikerlarni shaxsiy to‘plamlariga qo‘shishi mumkin.",
+    "packCopyError": "To‘plam sozlamasini yangilab bo‘lmadi. Qayta urinib ko‘ring.",
+    "sendDenied": "Bu kanalda stiker yuborishga ruxsatingiz yo‘q.",
+    "unavailable": "Stiker mavjud emas",
+    "failed": "Stikerlarni yuklab bo‘lmadi",
+    "retry": "Qayta urinish",
+    "uploadError": "Stikerni saqlab bo‘lmadi. Ulanishni tekshiring va qayta urinib ko‘ring.",
+    "fileUnsupported": "Bu fayl turi qo‘llab-quvvatlanmaydi. Rasmlar uchun PNG yoki APNG, videolar uchun WebM yoki MP4 tanlang.",
+    "fileEmpty": "Tanlangan fayl bo‘sh. Ichida ma’lumot bor faylni tanlang.",
+    "fileReadError": "Faylni o‘qib bo‘lmadi. Qurilmangizda ochilishini tekshiring va qayta tanlang.",
+    "imageTooLarge": "Bu rasm hajmi {{size}} KB. Uni 512 KB yoki undan kichik hajmgacha siqing.",
+    "videoTooLarge": "Video hajmi 8 MB dan katta. Videoni qisqartiring yoki siqing va qayta urinib ko‘ring.",
+    "imageDimensions": "Rasm o‘lchami {{width}} × {{height}} piksel. Uni 320 × 320 pikselga o‘zgartiring va qayta urinib ko‘ring.",
+    "imageError": "Rasmga ishlov berib bo‘lmadi. PNG yoki APNG formatida qayta eksport qiling. Animatsiya 180 ta kadrdan oshmasligi kerak.",
+    "metadataError": "2–30 ta belgidan iborat nom, 100 ta belgigacha tavsif va bitta emoji kiriting.",
+    "quota": "Stikerlar uchun bo‘sh joy qolmadi",
+    "taken": "Bu nom band",
+    "multi": "Bir nechtasini tanlash",
+    "more": "Ko‘proq ko‘rsatish",
+    "klipyFailed": "KLIPY natijalarini yuklab bo‘lmadi",
+    "send": "Yuborish",
+    "choose": "Rasm yoki video tanlash",
+    "suggested": "Tavsiya etilgan stikerlar",
+    "slots": "joy",
+    "soundFailed": "Ovozni ijro etib bo‘lmadi",
+    "videoHint": "Dastlabki 5 soniya ishlatiladi. Ovoz avtomatik qo‘shiladi va boshida o‘chirilgan bo‘ladi.",
+    "videoError": "Videoga ishlov berib bo‘lmadi. WebM yoki MP4 formatida qayta eksport qiling va yana urinib ko‘ring.",
+    "encoderBusy": "Videoga ishlov berish xizmati band. Birozdan keyin qayta urinib ko‘ring."
+  },
   "tray": {
     "show": "Jubbio'ni ochish",
     "autoLaunch": "Tizim bilan birga ishga tushirish",
@@ -8,6 +131,20 @@
     "friendRequestBody": "{{name}} sizga do'stlik so'rovi yubordi."
   },
   "poll": {
+    "answers": "Variantlar",
+    "cancel": "Bekor qilish",
+    "create": "Yaratish",
+    "createDesc": "Kanal a’zolariga savol bering",
+    "creating": "Yaratilmoqda...",
+    "days": "kun",
+    "daysShort": "k",
+    "endConfirmButton": "Yakunlash",
+    "hours": "soat",
+    "loadingMore": "Yuklanmoqda...",
+    "minutesFull": "daqiqa",
+    "minutesShort": "dq",
+    "settings": "Sozlamalar",
+    "voters": "Ovoz berganlar",
     "createDescription": "Savol bering, variantlar qo‘shing va ovoz to‘plang.",
     "characterUnit": "belgi",
     "reasonQuestion": "Savol yozing",
@@ -363,6 +500,14 @@
     "together_other": "Yana {{count}} kishi bilan"
   },
   "common": {
+    "apply": "Qo‘llash",
+    "clear": "Tozalash",
+    "create": "Yaratish",
+    "dismiss": "Yopish",
+    "previous": "Oldingi",
+    "soon": "Tez kunda",
+    "submit": "Yuborish",
+    "you": "Siz",
     "save": "Saqlash",
     "cancel": "Bekor qilish",
     "delete": "O'chirish",
@@ -440,6 +585,7 @@
     "settings": "Sozlamalar"
   },
   "sidebar": {
+    "searchPlaceholder": "Qidirish",
     "suggestedFriends": "Tavsiya etilgan do'stlar",
     "noMessages": "Hali xabar yo'q",
     "startChatting": "Do'stlaringiz bilan suhbatlashishni boshlang",
@@ -460,6 +606,7 @@
     "addFriendCta": "Do'st qo'shing"
   },
   "app": {
+    "feedback": "Fikr yuborish yoki xato haqida xabar berish",
     "reload": "Yangilash",
     "welcomeTitle": "Jubbio'ga xush kelibsiz",
     "welcomeDesc": "Do'stlaringiz bilan suhbatlashishni boshlash uchun chap tomondan suhbatni tanlang.",
@@ -489,6 +636,9 @@
       "goHome": "Bosh sahifaga qaytish"
     },
     "errorBoundary": {
+      "reportError": "Xato haqida xabar berish",
+      "reportFailed": "Xato hisobotini yuborib bo'lmadi.",
+      "reportSent": "Xato hisoboti yuborildi. Rahmat!",
       "autoFixing": "Avtomatik tuzatish urinilmoqda...",
       "pageLoadError": "Sahifa yuklash xatosi",
       "unexpectedError": "Xatolik yuz berdi",
@@ -533,6 +683,9 @@
     }
   },
   "friends": {
+    "unblockConfirmDescription": "@{{username}} foydalanuvchisini blokdan chiqarishga ishonchingiz komilmi?",
+    "unblockConfirmTitle": "Blokni olib tashlash",
+    "unblocking": "Blokdan chiqarilmoqda…",
     "all": "Hammasi",
     "online": "Onlayn",
     "pending": "Kutilmoqda",
@@ -621,6 +774,13 @@
     "unblockConfirm": "@{{username}} foydalanuvchisini blokdan chiqarishni xohlaysizmi? U yana sizga xabar yuborishi va do'stlik so'rovi jo'natishi mumkin."
   },
   "chat": {
+    "addFile": "Fayl qo‘shish",
+    "noChannelsFound": "Kanal topilmadi",
+    "noEmojisFound": "Emoji topilmadi",
+    "noResultsFound": "Natija topilmadi",
+    "removeFromFavorites": "Sevimlilardan olib tashlash",
+    "searching": "Qidirilmoqda...",
+    "suggestions": "Takliflar",
     "users": "Foydalanuvchilar",
     "roles": "Rollar",
     "specialMentions": "Maxsus eslatmalar",
@@ -727,6 +887,15 @@
     "pinMessageCtx": "Xabarni biriktirish",
     "copyMessageText": "Matnni nusxalash",
     "deleteMessageCtx": "Xabarni o'chirish",
+    "selectMessage": "Tanlash",
+    "messagesSelected": "{{count}}/{{limit}} ta xabar tanlandi",
+    "deleteSelected": "Tanlanganlarni o‘chirish",
+    "bulkDeleteTitle": "Xabarlarni o‘chirish",
+    "bulkDeleteConfirm": "Tanlangan {{count}} ta xabar hamma uchun o‘chirilsinmi?",
+    "bulkDeleting": "Xabarlar o‘chirilmoqda",
+    "bulkDeleted": "Xabarlar o‘chirildi",
+    "bulkDeleteFailed": "Ayrim xabarlar o‘chirilmadi",
+    "bulkDeleteProgress": "{{deleted}}/{{total}} o‘chirildi",
     "memberModeration": "A'zo moderatsiyasi",
     "adminModeration": "Admin moderatsiyasi",
     "reportMessage": "Xabarni xabar qilish",
@@ -762,6 +931,7 @@
     "typingOne": "yozmoqda",
     "typingAndMore": "va {{count}} kishi yana yozmoqda",
     "newMessagesLabel": "Yangi xabarlar",
+    "clearSearch": "Qidiruvni tozalash",
     "searchGif": "Klipy'da qidirish",
     "categories": "Kategoriyalar",
     "trendingSearches": "Trend qidiruvlar",
@@ -853,6 +1023,9 @@
     "crop": "Kesish",
     "send": "Yuborish",
     "message": {
+      "deleted": "Bu xabar endi mavjud emas.",
+      "deletedLabel": "O‘chirilgan",
+      "embedSuppressFailed": "Havolani oldindan ko‘rishni yashirib bo‘lmadi.",
       "pinned": "Bu xabar mahkamlangan",
       "ephemeralTooltip": "Bu xabar faqat sizga ko'rinadi. Boshqalar ko'ra olmaydi.",
       "blockedContent": "Siz bu shaxsni bloklaganingiz uchun kontent yashirilgan",
@@ -908,6 +1081,20 @@
     }
   },
   "server": {
+    "camera": "Kamera",
+    "cameraDevice": "Kamera",
+    "copiedToClipboard": "Buferga nusxalandi.",
+    "grantPermission": "Ruxsat berish",
+    "loading_members": "A’zolar yuklanmoqda…",
+    "micPermissionDesc": "Mavjud qurilmalarni ko‘rish uchun mikrofondan foydalanishga ruxsat bering.",
+    "micPermissionNeeded": "Mikrofondan foydalanishga ruxsat kerak",
+    "name": "Server nomi",
+    "name_placeholder": "Server nomi",
+    "noDevicesFound": "Qurilma topilmadi",
+    "settings": "Server sozlamalari",
+    "total": "Jami",
+    "unpinMessage": "Biriktirishni olib tashlash",
+    "viewProfile": "Profilni ko'rish",
     "invite": "Serverga taklif qilish",
     "leave": "Serverdan chiqish",
     "leaveConfirm": "{{name}} serveridan chiqishni xohlaysizmi?",
@@ -1214,6 +1401,7 @@
     "noReasonSpecified": "Sabab ko'rsatilmagan",
     "cancel": "Bekor qilish",
     "createModal": {
+      "templateServerNameRequired": "Server nomi kamida 2 belgidan iborat bo'lishi kerak",
       "title": "Server yaratish",
       "chooseTitle": "Server qo'shish",
       "chooseDesc": "O'z serveringizni yarating yoki mavjud serverga qo'shiling.",
@@ -1501,6 +1689,8 @@
       "visibilityPrivate": "Yashirin (faqat taklif bilan)"
     },
     "members": {
+      "minChars": "Kamida 3 belgi kiriting",
+      "typeToSearch": "Qidirish uchun yozing...",
       "title": "A'zolarni boshqarish",
       "description": "Server a'zolarini ko'rish va boshqarish",
       "searchPlaceholder": "A'zo qidirish...",
@@ -1815,6 +2005,7 @@
       "boostChannelDefault": "Tizim kanalini ishlatish (standart)"
     },
     "onboarding": {
+      "loadMore": "Ko'proq ko'rsatish",
       "joinMethod": "Qo'shilish usuli",
       "joinMethodDesc": "Yangi a'zolarning serveringizga qanday qo'shilishini belgilang.",
       "direct": "Hammaga ochiq",
@@ -1892,6 +2083,7 @@
       "syncFailed": "Ruxsatlarni sinxronlashda xatolik yuz berdi"
     },
     "channelSettings": {
+      "streamChannel": "Efir xonasi",
       "generalTab": "Umumiy ma'lumotlar",
       "permissionsTab": "Ruxsatlar",
       "generalGroup": "Umumiy",
@@ -2073,6 +2265,7 @@
       "grantAccess": "Kirish berish ({{count}})"
     },
     "imageCrop": {
+      "zoom": "Masshtab",
       "title": "Rasmni kesish",
       "description": "Rasmni kattalashtiring va aylantiring",
       "cancelBtn": "Bekor qilish",
@@ -2139,6 +2332,28 @@
     "noAccess": "Rolingiz bu sahifani o‘z ichiga olmaydi."
   },
   "adminAudit": {
+    "targets": {
+      "user": "Foydalanuvchi",
+      "guild": "Server",
+      "channel": "Kanal",
+      "badge": "Nishon",
+      "application": "Ilova",
+      "device": "Qurilma",
+      "ip": "IP manzil",
+      "message": "Xabar",
+      "rule": "Qoida",
+      "subscription": "Obuna",
+      "instance": "Server nusxasi",
+      "gift": "Sovg‘a",
+      "case": "Ish",
+      "sanction": "Cheklov",
+      "appeal": "Shikoyat arizasi",
+      "contact_message": "Bog‘lanish xabari",
+      "report": "Shikoyat",
+      "changelog": "O‘zgarishlar jurnali",
+      "sticker_pack": "Stikerlar to‘plami",
+      "record": "Yozuv"
+    },
     "title": "Audit jurnali",
     "subtitle": "Adminlar bajargan har bir amal: kim, qachon va natijasi qanday. Yozuvlarni tahrirlash va o‘chirish mumkin emas.",
     "search": "Yo‘l, amal, nishon qidirish…",
@@ -2183,6 +2398,13 @@
     }
   },
   "moderation": {
+    "appealMinLength": "Kamida 3 belgi kiriting",
+    "bio": "Ilova haqida",
+    "dnd": "Bezovta qilmang",
+    "idle": "Bo'sh",
+    "offline": "Oflayn",
+    "passwordMinLength": "Kamida 8 belgi",
+    "showDetails": "Tafsilotlarni ko'rish",
     "panel": {
       "change": "O‘zgartirish",
       "stepOf": "{{step}}-qadam / {{total}}",
@@ -2723,6 +2945,8 @@
     "hideDetails": "Tafsilotlarni yashirish"
   },
   "notifications": {
+    "enable": "Faollashtirish",
+    "enableBanner": "Hech narsani o‘tkazib yubormaslik uchun bildirishnomalarni yoqing",
     "settings": "Bildirishnoma sozlamalari",
     "inheritFromServer": "Server sozlamasini ishlatish",
     "allMessages": "Barcha xabarlar",
@@ -2980,6 +3204,15 @@
     "saveFailed": "Til va vaqt sozlamalari saqlanmadi"
   },
   "voice": {
+    "custom": "Maxsus",
+    "customMode": "Maxsus",
+    "micVolume": "Mikrofon ovozi",
+    "muteMic": "Mikrofonni o'chirish",
+    "muteStream": "Efir ovozini o'chirish",
+    "resolution": "Aniqlik",
+    "sharing": "Ekran ulashish",
+    "streamVolume": "Efir ovozi",
+    "unmuteStream": "Efir ovozini yoqish",
     "nativeEncryptionEnabled": "Chiquvchi media: E2EE yoqilgan",
     "nativeEncryptionDisabled": "E2EE o‘chiq; uzatish shifrlangan",
     "nativeEncryptionFailed": "Shifrlash amalga oshmadi. Kalitni tekshiring. Shifrlash o‘chirilmadi.",
@@ -3115,12 +3348,16 @@
       "manualDesc": "Qo'lda aniqlik va FPS"
     },
     "streamQuality": {
+      "lockedBadge": "Nexus",
       "title": "Efir sifati",
       "desc": "Ekran ulashish sifat sozlamalarini tahrirlang",
       "manualDesc": "Qo'lda aniqlik va FPS",
       "qualityNote": "Sifat sozlamalari darhol qo'llaniladi, efiringiz uzilmaydi."
     },
     "stats": {
+      "loss": "Paket yoqotish",
+      "targetBitrate": "Nishon",
+      "title": "Ulanish statistikasi",
       "microphoneBitrate": "Mikrofon yuborish tezligi",
       "channelBitrate": "Kanal ovoz chegarasi",
       "bitrateHint": "Mikrofonning joriy tezligi har 1,5 soniyada yangilanadi. Sukunat va tarmoq sharoitiga qarab kanal chegarasidan past bo‘lishi mumkin.",
@@ -3449,6 +3686,12 @@
       "codeCouldNotBeSent": "Kod yuborilmadi"
     },
     "deleteAccountModal": {
+      "providerWarning": "Hisobingizni tasdiqlang, keyin uni o‘chirishni tasdiqlang.",
+      "googleStart": "Google orqali tasdiqlash",
+      "appleStart": "Apple orqali tasdiqlash",
+      "appleOpen": "Apple’ni oching va tasdiqlashdan so‘ng bu yerga qayting",
+      "appleRestart": "Apple orqali tasdiqlashni qayta boshlash",
+      "failed": "Hisobni o‘chirishni tasdiqlab bo‘lmadi. Qayta urinib ko‘ring.",
       "title": "Hisobni o'chirish",
       "description": "Bu amalni qaytarib bo'lmaydi. Hisobingizni o'chirish uchun kerakli ma'lumotlarni kiriting.",
       "criticalWarning": "Muhim ogohlantirish",
@@ -3562,6 +3805,7 @@
     "devNotice": "Bu bo'lim hali ishlab chiqilmoqda. Xatolar yoki tugallanmagan funksiyalarga duch kelishingiz mumkin."
   },
   "profile": {
+    "verification": "Tasdiqlash",
     "displayName": "Ko'rinadigan ism",
     "username": "Foydalanuvchi nomi",
     "email": "Elektron pochta",
@@ -3625,6 +3869,11 @@
     "displayNameLabel": "Ko'rinadigan ism",
     "displayNamePlaceholder": "Ko'rinadigan ismingiz",
     "aboutMe": "Men haqimda",
+    "pronouns": "Olmoshlar",
+    "pronounsPlaceholder": "she/her, he/him, they/them",
+    "pronounsHint": "Profilingizda foydalanuvchi nomingiz ostida ko‘rinadi.",
+    "serverPronouns": "Serverdagi olmoshlar",
+    "serverPronounsHint": "Profilingizdagi olmoshlardan foydalanish uchun bo‘sh qoldiring.",
     "aboutMePlaceholder": "O'zingiz haqingizda qisqacha yozing...",
     "accountDetails": "Hisob tafsilotlari",
     "accountDetailsDesc": "Hisob yaratilgan sana va boshqa ma'lumotlar.",
@@ -3829,6 +4078,7 @@
       "invalidPassword": "Parol noto'g'ri."
     },
     "turnstile": {
+      "errorDesc": "Tekshiruv amalga oshmadi. Qayta urinib ko'ring.",
       "title": "Xavfsizlik tekshiruvi",
       "description": "Davom etish uchun quyidagi tekshiruvni yakunlang.",
       "verifying": "Tekshirilmoqda...",
@@ -3837,6 +4087,8 @@
     }
   },
   "auditLog": {
+    "searchAction": "Qidirish",
+    "searchTarget": "Qidirish",
     "tabAll": "Barcha qaydlar",
     "tabSecurity": "Xavfsizlik hodisalari",
     "filterAction": "Amal filtri",
@@ -4056,6 +4308,13 @@
     "removedPermissions": "Olib tashlangan ruxsatlar"
   },
   "dm": {
+    "accept": "Qabul qilish",
+    "applicationIdCopied": "Ilova ID raqami nusxalandi",
+    "blockedByUser": "Bu foydalanuvchi sizni bloklagan",
+    "decline": "Rad etish",
+    "groupDM": "Guruh DM",
+    "showProfile": "Profilni ko'rish",
+    "unblock": "Blokni olib tashlash",
     "botAccount": "Bot hisobi",
     "botDescription": "Bu hisob avtomatik ilova. Do‘stlik so‘rovlari va shaxsiy qo‘ng‘iroqlar qo‘llab-quvvatlanmaydi.",
     "botApplicationId": "Ilova ID",
@@ -4458,6 +4717,10 @@
     "brandStatement": "Jamiyatingizni yarating,\naloqada qoling."
   },
   "donate": {
+    "paymentError": "To'lov amali muvaffaqiyatsiz bo'ldi. Iltimos qayta urinib ko'ring.",
+    "paymentTitle": "To'lov",
+    "securePayment": "Xavfsiz to‘lov tizimi bilan himoyalangan",
+    "thanks": "Xayriyangiz uchun rahmat!",
     "pageTitle": "Xayriya - Jubbio",
     "pageDescription": "Jubbio infratuzilmasi va rivojlanishini qo'llab-quvvatlash uchun xayriya qiling.",
     "badge": "Jubbio-ni Qo'llab-quvvatlang",
@@ -4897,7 +5160,7 @@
       "paymentQuestion": "Qaysi to'lov usullarini qabul qilasiz?",
       "paymentAnswer": "Kredit karta va bank kartasi bilan to'lov qilishingiz mumkin. Barcha to'lovlar iyzico xavfsiz to'lov infratuzilmasi orqali amalga oshiriladi. Karta ma'lumotlaringiz Jubbio tomonidan saqlanmaydi.",
       "planChangeQuestion": "Oylik rejadan yillik rejaga o'tsam bo'ladimi?",
-      "planChangeAnswer": "Ha, xohlagan vaqtda reja o'zgartirishingiz mumkin. Yillik rejaga o'tganingizda 20% chegirmadan foydalanasiz.",
+      "planChangeAnswer": "Veb obunangiz tugash sanasidan boshlab bir yil qo‘shishingiz mumkin. To‘lovga o‘tganda avtomatik yangilanish o‘chadi. Narx va tejamni paketlarda ko‘ring.",
       "activationQuestion": "Xususiyatlar qachon faollashadi?",
       "activationAnswer": "To'lovingiz tasdiqlanganidan so'ng darhol barcha Nexus xususiyatlari hisobingizda faol bo'ladi. Jismoniy yetkazib berish mavjud emas."
     },
@@ -4906,6 +5169,8 @@
     "upgrade": "Yangilash"
   },
   "creatorPanel": {
+    "connectAccount": "{{platform}} hisobingizni ulash",
+    "linked": "Bog'langan",
     "fetchError": "Efir sozlamalari yuklanmadi",
     "fillRequired": "Platforma va kanal nomi talab qilinadi",
     "saved": "Efir sozlamalari saqlandi",
@@ -5748,6 +6013,8 @@
     }
   },
   "profileModal": {
+    "accountCreation": "Hisob yaratilgan",
+    "andMoreServers": "va yana {{count}} ta server",
     "profile": "Profil",
     "userProfileAndNotes": "Foydalanuvchi profili va eslatmalar",
     "removeFromFavorites": "Sevimlilardan olib tashlash",
@@ -6025,6 +6292,7 @@
     "description": "Formani to'ldirib yuboring"
   },
   "oauth2": {
+    "authorizeFailed": "Vakolat berish muvaffaqiyatsiz",
     "addToServer": "Serverga qo'shish",
     "selectServer": "Server tanlang...",
     "searchServer": "Server qidirish...",
@@ -6219,6 +6487,7 @@
     "unknownPermissions": "Noma'lum ruxsatlar"
   },
   "discover": {
+    "allServers": "Barcha serverlar",
     "title": "Jamoalarni kashf etish",
     "heroTitle": "Jamoangizni Jubbio'da toping",
     "heroTitleBefore": "Jamoangizni toping,",
@@ -6596,6 +6865,8 @@
       "slashCommands": "Slash buyruqlari"
     },
     "deleteModal": {
+      "hidePassword": "Parolni yashirish",
+      "showPassword": "Parolni ko‘rsatish",
       "title": "Ilovani o'chirish",
       "description": "Bu amal qaytarib bo'lmaydi. Ilovani o'chirish uchun kerakli ma'lumotlarni kiriting.",
       "checking": "Tekshirilmoqda...",
@@ -6630,6 +6901,27 @@
       "saving": "Saqlanmoqda..."
     },
     "generalTab": {
+      "listingCheck": {
+        "has_description": "Tavsif kamida 50 belgi bo'lishi kerak",
+        "has_avatar": "Ilova belgisi talab qilinadi",
+        "has_tags": "Kamida 1 ta yorliq talab qilinadi",
+        "has_privacy_policy": "Maxfiylik siyosati URL manzili talab qilinadi",
+        "has_terms_of_service": "Xizmat shartlari URL manzili talab qilinadi",
+        "has_min_guilds": "Bot kamida 5 ta serverda bo'lishi kerak",
+        "is_active": "Ilova faol bo'lishi kerak"
+      },
+      "cancelListing": "Arizani qaytarib olish",
+      "listingActive": "Faol",
+      "listingApprovedDesc": "Ilovangiz do‘konda ko‘rinmoqda.",
+      "listingNotListed": "Ro‘yxatga kiritilmagan",
+      "listingPending": "Tekshirilmoqda",
+      "listingPendingDesc": "Arizangiz ko‘rib chiqilmoqda. Tasdiqlangach, ilovangiz do‘konda ko‘rinadi.",
+      "listingRejected": "Rad etilgan",
+      "rejectionReason": "Rad etish sababi",
+      "storeListing": "Do‘konga joylash uchun ariza",
+      "storeListingDesc": "Ilovangizni do‘konga joylash uchun quyidagi talablarni bajaring va uni tekshiruvga yuboring.",
+      "storeVisibilityDescNew": "Ilovangiz do‘konda ko‘rinishi uchun tasdiqlanishi kerak.",
+      "submitForReview": "Tekshiruvga yuborish",
       "title": "Ilova ma'lumotlari",
       "subtitle": "Ilovangizning umumiy ma'lumotlari va sozlamalarini boshqaring.",
       "identity": "Ilova kimligi",
@@ -7393,7 +7685,7 @@
           "content": [
             {
               "type": "paragraph",
-              "text": "Nexus 1, 3 va 12 oylik muddat paketlari bir martalik to‘lov bilan sotib olinadi va avtomatik yangilanmaydi. Nexus muddati qolganida sotib olingan qo‘shimcha muddat to‘lov tasdiqlangach amaldagi tugash sanasiga qo‘shiladi."
+              "text": "Vebda boshlangan 1 va 12 oylik Nexus obunalari bekor qilinguncha avtomatik yangilanadi. 3 oylik paketlar, sovg‘alar va qo‘shimcha muddat bir marta to‘lanadi. To‘lov tasdiqlangach, qo‘shimcha vaqt joriy tugash sanasiga qo‘shiladi."
             },
             {
               "type": "paragraph",
@@ -7587,7 +7879,7 @@
               "type": "list",
               "items": [
                 "Xizmat turi: Raqamli obuna xizmati",
-                "Obuna muddatlari: Oylik yoki Yillik",
+                "1, 3 yoki 12 oylik Nexus",
                 "Narx: Buyurtma paytida ko'rsatilgan summa (QQS kiritilgan)"
               ]
             }
@@ -7670,7 +7962,7 @@
           "content": [
             {
               "type": "paragraph",
-              "text": "Nexus 1, 3 va 12 oylik muddat paketlari bir martalik to‘lov bilan sotib olinadi va avtomatik yangilanmaydi. Nexus muddati qolganida sotib olingan qo‘shimcha muddat to‘lov tasdiqlangach amaldagi tugash sanasiga qo‘shiladi."
+              "text": "Vebda boshlangan 1 va 12 oylik Nexus obunalari bekor qilinguncha avtomatik yangilanadi. 3 oylik paketlar, sovg‘alar va qo‘shimcha muddat bir marta to‘lanadi. To‘lov tasdiqlangach, qo‘shimcha vaqt joriy tugash sanasiga qo‘shiladi."
             },
             {
               "type": "paragraph",
@@ -8148,6 +8440,7 @@
     }
   },
   "admin": {
+    "revoke": "Bekor qilish",
     "usersSearchField": "Qidiruv maydoni",
     "usersEmailSearchPlaceholder": "Email yoki boshlanishini kiriting…",
     "usersSearchFields": {
@@ -8429,6 +8722,7 @@
       }
     },
     "contactMessages": {
+      "colMessage": "Xabar",
       "title": "Aloqa xabarlari",
       "totalCount": "{{count}} xabar",
       "loadError": "Xabarlar yuklanmadi",
@@ -8607,14 +8901,17 @@
     },
     "comparison": {
       "title": "{{plan}} bilan {{count}} imkoniyat o‘zgaradi",
-      "description": "Bepul hisob va {{plan}} yonma-yon. Imkoniyatlar va cheklovlar joriy paket ma’lumotlaridan olinadi.",
+      "description": "Bepul hisobni {{plan}} bilan solishtiring. Ayrim cheklovlar server yoqilg‘i darajasiga qarab oshadi.",
       "features": "Narxlar va imkoniyatlar",
       "recommended": "Tavsiya etiladi",
       "appearance": "Ko‘rinish",
       "media": "Suhbat va media",
       "community": "Hamjamiyat va afzalliklar",
       "included": "Kiritilgan",
-      "notIncluded": "Kiritilmagan"
+      "notIncluded": "Kiritilmagan",
+      "video": "Translyatsiya va kamera",
+      "stickers": "Stikerlar",
+      "characters": "Qahramonlar va Jubit"
     },
     "packages": {
       "title": "Paketni tanlang",
@@ -8670,20 +8967,31 @@
     "feature": {
       "maxDMs": "Faol DM kanallar soni",
       "maxGuilds": "Qo'shilish mumkin bo'lgan serverlar",
-      "customTheme": "Ilova mavzusi",
+      "customTheme": "Maxsus ilova ranglari",
       "profileTheme": "Profil mavzusi",
-      "fuelAmount": "Oylik yoqilg'i",
-      "uploadLimit": "Fayl yuklash limiti",
-      "profileBanner": "Maxsus banner",
+      "fuelAmount": "Server yoqilg‘isi joylari",
+      "uploadLimit": "Xabardagi jami fayllar hajmi",
+      "profileBanner": "Harakatli profil banneri",
       "serverProfile": "Server profili tahrirlash",
       "animatedAvatar": "Animatsiyali avatar",
       "maxOwnedGuilds": "Egalik qilish mumkin bo'lgan serverlar",
-      "crossGuildEmoji": "Boshqa server emojisidan foydalanish",
+      "crossGuildEmoji": "Serverlararo emoji va reaksiyalar",
       "maxMessageLength": "Xabar belgilar limiti",
-      "badge": "Maxsus nishon",
-      "emojiSlots": "Emoji slotlari"
+      "badge": "Darajali Nexus nishoni",
+      "emojiSlots": "Emoji slotlari",
+      "screenShareQuality": "Ekran ulashish",
+      "cameraQuality": "Kamera sifati",
+      "nameStyles": "Ism uslublari",
+      "createdStickerPacks": "Yaratiladigan to‘plamlar",
+      "installedStickerPacks": "O‘rnatiladigan to‘plamlar",
+      "stickersPerPack": "To‘plamdagi stikerlar",
+      "personalStickers": "Shaxsiy stikerlar sig‘imi",
+      "nexusStickers": "Nexus stikerlari",
+      "companionDiscountPercent": "Qahramon va buyumlar chegirmasi",
+      "exclusiveCompanionItems": "Maxsus buyumlarni sotib olish"
     },
     "checkout": {
+      "paymentConfigMissing": "To‘lov sozlamalari kiritilmagan.",
       "title": "To'lov",
       "payment": "To'lov",
       "summary": "Buyurtma xulosasi",
@@ -8765,7 +9073,25 @@
       "giftInfo": "Bu obuna sovg'a sifatida faollashtirildi"
     },
     "giftCodePlaceholder": "GIFT-XXXX-XXXX-XXXX-XXXX-XXXX",
-    "redeem": "Foydalanish"
+    "redeem": "Foydalanish",
+    "perks": {
+      "notes": {
+        "screenShareQuality": "Ulashish paytida sifatni tanlang. Server darajasi boshqalarga ham 1080p va 60 FPS gacha imkon beradi.",
+        "cameraQuality": "Qo‘ng‘iroqda sifatni tanlang. 2-darajadan boshlab 1080p hamma uchun ochiq. Sifat qurilma va aloqaga bog‘liq.",
+        "uploadLimit": "Bitta xabardagi 10 tagacha faylning jami hajmi. Bepul chegara 2-darajada 50 MB, 3-darajada 100 MB.",
+        "crossGuildEmoji": "Maqsadli kanalda tashqi emojilardan foydalanish ruxsati kerak.",
+        "customTheme": "Yorug‘, qorong‘i va tizim mavzulari bepul. Asosiy rang, rang rejimi va yorqinlikni sozlang.",
+        "profileBanner": "Harakatsiz rasmlar hamma uchun bepul.",
+        "profileTheme": "Ikki rang tanlang yoki bannerdan oling.",
+        "serverProfile": "Har bir server uchun ism, murojaat, bio, avatar, banner va mavzu. A’zolarga profilni tahrirlash ruxsati kerak. Egasi mavzudan boshqa maydonlarni bepul o‘zgartira oladi.",
+        "badge": "Obunaning to‘liq oylari bo‘yicha 3 oyda Bronze, 6 oyda Silver, 12 oyda Gold. 7 kungacha tanaffus ketma-ketlikni buzmaydi.",
+        "fuelAmount": "Joylar serverlar o‘rtasida taqsimlanadi va har oy yig‘ilmaydi. 0–3-darajalar harakatsiz va harakatli emojilarning har biriga 50, 100, 150 va 250 joy beradi.",
+        "nexusStickers": "Chatdagi stikerlar menyusida Nexus belgili rasmiy to‘plamlardan foydalaning.",
+        "companionDiscountPercent": "Qahramonlarni ochish va mos buyumlarni Jubit bilan olishda qo‘llanadi.",
+        "exclusiveCompanionItems": "Obuna davomida Jubit bilan oling. Buyumlar obunadan keyin ham sizda qoladi."
+      },
+      "uploadError": "Fayllar jami bir xabar uchun {{limit}} chegarasidan oshdi. Kamroq fayl tanlang yoki alohida yuboring."
+    }
   },
   "connections": {
     "connectedAccounts": "Ulangan hisoblar",
@@ -9002,6 +9328,55 @@
     "close": "yopish"
   },
   "fuel": {
+    "management": {
+      "withdraw": "Yoqilg‘ini qaytarib olish",
+      "withdrawLocked": "Dastlabki 15 kun davomida yoqilg‘ini qaytarib bo‘lmaydi. {{date}} dan boshlab uni qaytarib olishingiz mumkin.",
+      "withdrawNotice": "Bu serverni qo‘llab-quvvatlash darhol tugaydi va avtomatik yangilash o‘chadi. Yoqilg‘ini {{date}} gacha boshqa serverda ishlatishingiz mumkin.",
+      "withdrawUnavailable": "Bu davrda ko‘chirish uchun vaqt qolmadi.",
+      "transferable": "Ko‘chirish mumkin bo‘lgan yoqilg‘i",
+      "transferExpires": "Bu yoqilg‘ini {{date}} gacha boshqa serverda ishlatishingiz mumkin. Ko‘chirish muddatni uzaytirmaydi.",
+      "chooseServer": "Serverni tanlang",
+      "noDestination": "Boshqa server mavjud emas",
+      "transfer": "Yoqilg‘ini ko‘chirish",
+      "moveFailed": "Amalni bajarib bo‘lmadi. Yoqilg‘i holatini tekshirib, qayta urinib ko‘ring.",
+      "reminders": "Yoqilg‘i kutayotgan serverlar",
+      "expired": "{{amount}} birlik yoqilg‘i bilan bergan yordamingiz tugadi.",
+      "insufficient": "{{amount}} birlik yoqilg‘i uchun balansingiz yetarli emas. Qo‘shimcha muddat tugagach, yana urinib ko‘ramiz.",
+      "refill": "Yoqilg‘i qo‘shish",
+      "dismiss": "Bildirishnomani yopish",
+      "attention": "Yoqilg‘im bo‘limida yangi bildirishnoma bor",
+      "title": "Yoqilg‘im",
+      "manage": "Yoqilg‘imni boshqarish",
+      "available": "Mavjud yoqilg‘i",
+      "reserved": "Serverlarga ajratilgan Nexus yoqilg‘isi",
+      "inventory": "Ombordagi qoldiq",
+      "next": "Keyingi yangilanishlar uchun omboringizdan jami {{amount}} birlik yoqilg‘i kerak.",
+      "none": "Omboringizdan avtomatik ravishda yoqilg‘i olinmaydi.",
+      "help": "Yangilashni o‘chirsangiz, yordamingiz muddat oxirigacha davom etadi. Obunangiz va to‘lovlaringiz o‘zgarmaydi.",
+      "servers": "Hozir qo‘llab-quvvatlayotgan serverlaringiz",
+      "auto": "Avtomatik yangilash",
+      "on": "Avtomatik yangilash yoqilgan",
+      "off": "Avtomatik yangilash o‘chirilgan",
+      "nexusRenewal": "Nexus orqali avtomatik davom etadi",
+      "inventoryRenewal": "Omboringizdagi yoqilg‘i bilan avtomatik yangilanadi",
+      "grace": "Qo‘shimcha muddat",
+      "nexus": "Nexus yoqilg‘isi",
+      "renew": "{{date}} kuni omboringizdan {{amount}} birlik yoqilg‘i olinadi.",
+      "retry": "Yoqilg‘i yetarli emas edi. {{date}} kuni {{amount}} birlik yoqilg‘i olishga yana urinib ko‘ramiz.",
+      "end": "{{date}} kuni tugaydi. Boshqa yoqilg‘i olinmaydi.",
+      "last": "Oxirgi avtomatik sarf · {{date}} · {{name}} · −{{amount}} yoqilg‘i",
+      "assigned": "Serverlarga ajratilgan Nexus yoqilg‘isi · {{placed}} / {{total}}",
+      "continue": "Omboringizdan yoqilg‘i olinmaydi. Hozir yangilashni o‘chirsangiz, bu Nexus yoqilg‘isi {{date}} kuni bo‘shaydi.",
+      "release": "{{date}} kuni tugaydi. Nexus faol bo‘lsa, bu yoqilg‘idan qayta foydalanishingiz mumkin.",
+      "newReserved": "Obunangiz faol ekan, bu serverga {{amount}} birlik Nexus yoqilg‘isi ajratiladi.",
+      "newReleased": "Bu serverga 30 kun uchun {{amount}} birlik Nexus yoqilg‘isi ajratiladi.",
+      "newRecurring": "Hozir va har 30 kunda omboringizdan {{amount}} birlik yoqilg‘i olinadi.",
+      "newOnce": "Omboringizdan bir marta {{amount}} birlik yoqilg‘i olinadi. Yordamingiz 30 kun davom etadi.",
+      "recent": "Avtomatik sarf tarixi",
+      "loadFailed": "Yoqilg‘i ma’lumotlarini yuklab bo‘lmadi.",
+      "saveFailed": "Yangilash sozlamasini saqlab bo‘lmadi. Qayta urinib ko‘ring.",
+      "unknown": "Server #{{id}}"
+    },
     "title": "Serverni Kuchaytirish",
     "heroHeadline": "Jamoangizni",
     "heroHeadlineAccent": "Kuchaytiring",
@@ -9020,7 +9395,7 @@
     "comparison": "Tier Taqqoslash",
     "boosters": "Eng Ko'p Yoqilg'i Berganlar",
     "myFuel": "Mening Yoqilg'ilarim",
-    "noFuelYet": "Hali yoqilg'i joylashtirilmagan",
+    "noFuelYet": "Hozir bu serverni yoqilg‘i bilan qo‘llab-quvvatlamayapsan.",
     "noFuelDesc": "Bu serverga yoqilg'i qo'yib tier-ini oshiring va barcha a'zolar uchun perklar oching.",
     "firstFuel": "Birinchi Yoqilg'imni Qo'y",
     "gracePeriod": "Grace Period",
@@ -9028,7 +9403,7 @@
     "noBoosters": "Hali hech kim yoqilg'i qo'ymagan",
     "noBoostersDesc": "Birinchi bo'lib yoqilg'i qo'ying!",
     "beFirstBooster": "Birinchi bo'lib yoqilg'i qo'ying!",
-    "noFuelPlaced": "Hali yoqilg'i joylashtirilmagan",
+    "noFuelPlaced": "Hozir hech bir serverni yoqilg‘i bilan qo‘llab-quvvatlamayapsan.",
     "startByPlacing": "Serverga yoqilg'i joylashtirishdan boshlang",
     "tank": "Bak",
     "weeklyBonus": "Haftalik bonus",

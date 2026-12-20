@@ -45,10 +45,22 @@ jobs:
         run: node tools/update-sign.cjs check-key
 
       - name: Build the app and the updater
+        env:
+          RELEASE_VERSION: ${{ steps.version.outputs.version }}
         run: |
+          $ErrorActionPreference = 'Stop'
+          $env:LK_CUSTOM_WEBRTC = & ./tools/windows/prepare-webrtc.ps1
           cargo build --locked --release --manifest-path updater/Cargo.toml
+          if ($LASTEXITCODE -ne 0) { throw 'Updater build failed' }
           $env:JUBBIO_BUNDLED_UPDATER = (Resolve-Path 'updater/target/release/Jubbio-Updater.exe').Path
           cargo build --locked --release
+          if ($LASTEXITCODE -ne 0) { throw 'App build failed' }
+          foreach ($file in 'target/release/Jubbio.exe', $env:JUBBIO_BUNDLED_UPDATER) {
+            $info = (Get-Item -LiteralPath $file).VersionInfo
+            if ($info.FileVersion -ne $env:RELEASE_VERSION -or $info.ProductVersion -ne $env:RELEASE_VERSION) {
+              throw "$file does not match release $env:RELEASE_VERSION"
+            }
+          }
 
       - name: Write the update feed
         shell: bash

@@ -85,9 +85,10 @@ impl HomeView {
                 let locked = matches!(reason.as_deref(), Some("view" | "send"));
                 let toggle_id = id.clone();
                 let open_id = id.clone();
-                let tile: AnyElement = match channel.avatar_url.clone().filter(|u| !u.is_empty()).and_then(|url| self.remote_picture(&url, 64, Some(32.0), 4.0, cx)) {
+                let avatar = channel.avatar_url.as_deref().filter(|url| !url.is_empty());
+                let tile: AnyElement = match avatar.and_then(|url| self.remote_picture(url, 64, Some(32.0), 4.0, cx)) {
                     Some(picture) => picture,
-                    None => icon(type_icon(&channel.channel_type), 16.0, Theme::text_tertiary()).into_any_element(),
+                    None => icon(type_icon(&channel.channel_type), 22.0, Theme::text_tertiary()).into_any_element(),
                 };
                 list = list.child(
                     div()
@@ -122,7 +123,7 @@ impl HomeView {
                                 .justify_center()
                                 .rounded(px(4.0))
                                 .overflow_hidden()
-                                .bg(alpha(Theme::surface_inset(), 0.5))
+                                .when(avatar.is_some(), |tile| tile.bg(alpha(Theme::surface_inset(), 0.5)))
                                 .child(tile),
                         )
                         .child(

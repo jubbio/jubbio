@@ -31,6 +31,7 @@ pub(super) struct Resolved {
     pub avatar: Option<String>,
     pub banner: Option<String>,
     pub bio: Option<String>,
+    pub pronouns: Option<String>,
     pub roles: Option<Vec<(String, Option<u32>)>>,
     pub joined: Option<String>,
     pub owner: bool,
@@ -67,6 +68,7 @@ pub(super) fn resolve(state: &Moderation) -> Resolved {
         avatar: non_empty(&detail["avatar_url"]).or_else(|| member.avatar_url.clone().filter(|url| !url.is_empty())),
         banner: non_empty(&detail["banner_url"]),
         bio: non_empty(&detail["bio"]),
+        pronouns: non_empty(&detail["pronouns"]),
         roles: roles.or_else(|| member.roles.clone()),
         joined: non_empty(&detail["guild_joined_at"]).or_else(|| member.joined_at.clone()),
         owner: detail["isOwner"].as_bool().unwrap_or(member.is_owner),
@@ -229,7 +231,8 @@ impl HomeView {
                                     .line_height(px(20.0))
                                     .text_color(Theme::text_tertiary())
                                     .child(SharedString::from(format!("@{} • {}", r.username, crate::i18n::format("moderation.memberId", &[("id", &user.to_string())])))),
-                            ),
+                            )
+                            .children(crate::profile_theme::pronouns(r.pronouns.as_deref(), Theme::text_primary())),
                     ),
             )
             .into_any_element()

@@ -24,6 +24,11 @@ const NEXUS_ICON: &str = "icons/nexus.png";
 const HUD_TOP: f32 = 24.0;
 const HUD_HEIGHT: f32 = 44.0;
 
+mod benefits;
+pub(crate) use benefits::percentage as nexus_percentage;
+#[cfg(test)]
+mod benefits_tests;
+mod shortcuts;
 pub(crate) mod checkout;
 pub(crate) mod hero;
 mod settings;
@@ -84,6 +89,7 @@ pub struct SubscriptionPlan {
     /// i18n description key (`subscription.<tier>Desc`).
     pub description: String,
     pub features: Vec<PlanFeature>,
+    pub exclusive_items: Vec<subscriptions::NexusShopItem>,
     pub pricing: Vec<PlanPricing>,
     /// `emerald` / `violet` / `slate` (drives the accent, like React `colorConfig`).
     pub color: String,
@@ -130,6 +136,7 @@ pub enum NexusView {
         is_gift: bool,
     },
     Manage,
+    Success { plan_id: String, is_gift: bool },
 }
 
 // ---------------------------------------------------------------------------
@@ -162,7 +169,7 @@ fn subscription_months(sub: &UserSubscription) -> i64 {
 fn is_active(sub: &UserSubscription) -> bool {
     match sub.status {
         SubStatus::Active => true,
-        SubStatus::Cancelled => !sub.current_period_end.is_empty() && parse_ms(&sub.current_period_end) > now_ms(),
+        SubStatus::Cancelled => period_continues(&sub.current_period_end, chrono::Utc::now()),
         SubStatus::Expired => false,
     }
 }
@@ -315,17 +322,18 @@ fn tier_desc(tier: Tier) -> String {
 }
 
 fn feature_list(features: &std::collections::HashMap<String, serde_json::Value>) -> Vec<PlanFeature> {
-    let mut list: Vec<PlanFeature> = features
-        .iter()
-        .map(|(key, value)| PlanFeature {
-            key: key.clone(),
-            label: format!("subscription.feature.{key}"),
-            value: feature_value(value),
+    // Display order is independent of JSON ordering. Never infer a benefit from a missing field.
+    benefits::GROUPS.iter().flat_map(|group| group.keys.iter().copied())
+        .filter_map(|key| {
+            let value = features.get(key)?;
+            if !value.is_number() && !value.is_boolean() && !value.is_string() { return None; }
+            Some(PlanFeature {
+                key: key.to_owned(),
+                label: format!("subscription.feature.{key}"),
+                value: feature_value(value),
+            })
         })
-        .collect();
-    // HashMap has no stable order; sort by key so the comparison table and feature chips are stable.
-    list.sort_by(|a, b| a.key.cmp(&b.key));
-    list
+        .collect()
 }
 
 fn feature_value(value: &serde_json::Value) -> FeatureValue {
@@ -346,9 +354,6 @@ fn pricing_from(api: &ApiPlan) -> Option<PlanPricing> {
         return None;
     }
     let price = minor_units(api.price);
-    if api.price == 0.0 && api.formatted_price.is_none() {
-        // A paid plan with no price yet — React keeps `pricing` empty in that case.
-    }
     if price < 0 {
         return None;
     }
@@ -357,7 +362,7 @@ fn pricing_from(api: &ApiPlan) -> Option<PlanPricing> {
         backend_id: api.id,
         interval: interval_of(api),
         interval_count: api.interval_count.unwrap_or(1).max(1),
-        is_onetime: api.is_onetime.unwrap_or(false),
+        is_onetime: api.is_onetime.unwrap_or(api.interval_count == Some(3) && interval_of(api) == Interval::Monthly),
         available: true, // React: iyzico ref check removed; backend validates.
         price,
         monthly_price: api
@@ -383,7 +388,7 @@ fn group_plans(api_plans: &[ApiPlan]) -> Vec<SubscriptionPlan> {
     let mut order: Vec<String> = Vec::new();
 
     for api in api_plans {
-        if !api.is_active {
+        if !api.is_active || api.slug.ends_with("-gift") || api.is_internal_test == Some(true) {
             continue;
         }
         let base = base_slug(&api.slug);
@@ -396,7 +401,8 @@ fn group_plans(api_plans: &[ApiPlan]) -> Vec<SubscriptionPlan> {
                 name: api.name.clone(),
                 tier,
                 description: tier_desc(tier),
-                features: feature_list(&api.features),
+                features: Vec::new(),
+                exclusive_items: Vec::new(),
                 pricing: Vec::new(),
                 color: plan_color(&base),
             }
@@ -408,6 +414,9 @@ fn group_plans(api_plans: &[ApiPlan]) -> Vec<SubscriptionPlan> {
         let candidate = feature_list(&api.features);
         if candidate.len() > entry.features.len() {
             entry.features = candidate;
+        }
+        if !api.exclusive_items.is_empty() && entry.exclusive_items.is_empty() {
+            entry.exclusive_items = api.exclusive_items.clone();
         }
     }
 
@@ -466,23 +475,31 @@ fn map_status(status: &ApiSubscriptionStatus) -> SubStatus {
     }
 }
 
-/// React `fetchSubscriptionStatus`: resolve the active subscription to a known plan from the
-/// catalog so the manage view has plan name / color / pricing.
+fn nexus_base(slug: &str) -> Option<String> {
+    let id = base_slug(slug.strip_suffix("-gift").unwrap_or(slug));
+    matches!(id.as_str(), "nexus" | "nexus-basic" | "nexus-test").then_some(id)
+}
+
+/// Status is authoritative even when the catalog has not arrived yet.
 fn map_subscription(api: &subscriptions::ApiSubscription, plans: &[SubscriptionPlan]) -> Option<UserSubscription> {
-    let base = base_slug(&api.plan.slug);
-    let plan = plans
-        .iter()
-        .find(|p| p.id == base)
-        .or_else(|| plans.iter().find(|p| p.name == api.plan.name))?
-        .clone();
-    let pricing_id = plan
-        .pricing
-        .iter()
-        .find(|p| p.backend_id == api.plan.id)
-        .map(|p| p.id.clone())
-        .unwrap_or_default();
+    let pricing_id = api.plan.slug.strip_suffix("-gift").unwrap_or(&api.plan.slug).to_owned();
+    let base = nexus_base(&pricing_id)?;
+    let tier = plan_tier(&base);
+    let plan = plans.iter().find(|p| p.id == base)
+        .or_else(|| (base == "nexus-test").then(|| plans.iter().find(|p| p.id == "nexus")).flatten())
+        .cloned()
+        .unwrap_or_else(|| SubscriptionPlan {
+            id: base.clone(),
+            name: if base == "nexus" { "Nexus".into() } else { api.plan.name.clone() },
+            tier,
+            description: tier_desc(tier),
+            features: Vec::new(),
+            exclusive_items: Vec::new(),
+            pricing: Vec::new(),
+            color: plan_color(&base),
+        });
     Some(UserSubscription {
-        plan_id: plan.id.clone(),
+        plan_id: base,
         pricing_id,
         plan,
         status: map_status(&api.status),
@@ -497,6 +514,11 @@ fn map_subscription(api: &subscriptions::ApiSubscription, plans: &[SubscriptionP
 // State + open / load (GET only).
 // ---------------------------------------------------------------------------
 
+fn stored_membership(raw: Option<&serde_json::Value>, plans: &[SubscriptionPlan]) -> Option<UserSubscription> {
+    let api: subscriptions::ApiSubscription = serde_json::from_value(raw?.clone()).ok()?;
+    map_subscription(&api, plans).filter(is_active)
+}
+
 pub struct NexusState {
     pub plans: Fetch<Vec<SubscriptionPlan>>,
     pub current: Option<UserSubscription>,
@@ -510,11 +532,14 @@ pub struct NexusState {
     pub gift_open: bool,
     pub gift_code: Entity<TextInput>,
     pub redeem_code: Entity<TextInput>,
-    /// Checkout feature chips expanded past the first four (React `ExpandableFeatures`).
+    /// The full benefit list below the four checkout highlights.
     pub features_expanded: bool,
+    sticker_gallery: Option<Fetch<Vec<crate::app_api::stickers::Sticker>>>,
     /// The "what this purchase adds" dialog of `PrepaidNexusDialog`.
     pub prepaid_open: bool,
     pub checkout_error: Option<String>,
+    /// Only a checkout launched here should change the Nexus view on browser return.
+    pending_checkout: Option<(String, bool)>,
     /// `GiftRecipientPicker`: the chosen friend, the username tab, the two inputs.
     pub gift_recipient: Option<(i64, String)>,
     pub gift_by_username: bool,
@@ -538,14 +563,17 @@ impl HomeView {
             .or_else(|| subscription["plan_id"].as_str())
             .or_else(|| subscription["planId"].as_str())
             .unwrap_or("");
-        if slug == "free" { return false; }
+        // Older startup snapshots used "premium". Explicit free and fuel records grant no access.
+        if slug != "premium" && nexus_base(slug).is_none() {
+            let id = subscription["plan"]["id"].as_i64().or_else(|| subscription["plan_id"].as_i64());
+            if !slug.is_empty() || !matches!(id, Some(2..=7)) { return false; }
+        }
         match subscription["status"].as_str() {
             Some("active") => true,
             Some("cancelled") => subscription["current_period_end"]
                 .as_str()
                 .or_else(|| subscription["currentPeriodEnd"].as_str())
-                .and_then(|end| chrono::DateTime::parse_from_rfc3339(end).ok())
-                .is_some_and(|end| end > chrono::Utc::now()),
+                .is_some_and(|end| period_continues(end, chrono::Utc::now())),
             _ => false,
         }
     }
@@ -626,10 +654,11 @@ impl HomeView {
                 cx.notify();
             })
             .detach();
+            let current = stored_membership(self.stores.subscription.as_ref(), &[]);
             self.nexus = Some(NexusState {
                 plans: Fetch::Loading,
-                current: None,
-                view: NexusView::Plans,
+                view: if current.is_some() { NexusView::Manage } else { NexusView::Plans },
+                current,
                 scroll: ScrollHandle::new(),
                 epoch: 0,
                 cancel_confirm: false,
@@ -637,8 +666,10 @@ impl HomeView {
                 gift_code,
                 redeem_code,
                 features_expanded: false,
+                sticker_gallery: None,
                 prepaid_open: false,
                 checkout_error: None,
+                pending_checkout: None,
                 gift_recipient: None,
                 gift_by_username: false,
                 gift_search,
@@ -659,12 +690,16 @@ impl HomeView {
         let epoch = {
             let Some(state) = self.nexus.as_mut() else { return };
             state.epoch = crate::navigation::next_request_epoch();
-            state.plans = Fetch::Loading;
+            state.sticker_gallery = None;
+            if !matches!(state.plans, Fetch::Ready(_)) {
+                state.plans = Fetch::Loading;
+            }
             state.epoch
         };
         let work = cx.background_spawn(async move {
             let api = crate::app_api::AppApi::for_session(session, 0)?;
-            let plans = subscriptions::get_plans(&api, None)?;
+            // A catalog outage must not discard a valid membership or prevent the status request.
+            let plans = subscriptions::get_plans(&api, None);
             let status = subscriptions::get_subscription_status(&api).ok();
             Ok::<_, crate::app_api::ApiError>((plans, status))
         });
@@ -672,33 +707,32 @@ impl HomeView {
             let result = work.await;
             let _ = this.update(cx, |this, cx| {
                 let Some(state) = this.nexus.as_mut() else { return };
-                if state.epoch != epoch {
+                if state.epoch != epoch || this.realtime.generation != generation {
                     return;
                 }
-                match result {
-                    Ok((plans_resp, status)) => {
-                        // Keep settings/upload/emoji gates in sync with the subscription page.
-                        // A newer gateway update takes precedence over this REST response.
-                        if this.realtime.generation == generation && this.stores.subscription == previous {
-                            if let Some(status) = &status {
-                                this.stores.subscription = status.subscription.as_ref().and_then(|sub| serde_json::to_value(sub).ok());
-                            }
-                        }
-                        // `getPlans` returns the raw `ApiPlan` catalog; group it like the store.
-                        let api_plans: Vec<ApiPlan> = plans_resp.plans.into_iter().map(plans_item_to_api).collect();
-                        let plans = group_plans(&api_plans);
-                        state.current = status
-                            .and_then(|s| s.subscription)
-                            .and_then(|sub| map_subscription(&sub, &plans))
-                            .filter(|sub| is_active(sub) || matches!(sub.status, SubStatus::Cancelled));
-                        state.view = if state.current.is_some() {
-                            NexusView::Manage
-                        } else {
-                            NexusView::Plans
-                        };
-                        state.plans = Fetch::Ready(plans);
+                let (catalog, status) = match result {
+                    Ok(pair) => pair,
+                    Err(error) => (Err(error), None),
+                };
+                // A newer gateway update takes precedence over this REST response.
+                if this.stores.subscription == previous {
+                    if let Some(status) = status {
+                        this.stores.subscription = status.subscription.and_then(|sub| serde_json::to_value(sub).ok());
                     }
+                }
+                match catalog {
+                    Ok(response) if !response.plans.is_empty() => state.plans = Fetch::Ready(group_plans(&response.plans)),
+                    _ if matches!(state.plans, Fetch::Ready(_)) => {}
                     Err(error) => state.plans = Fetch::Failed(error.message),
+                    Ok(_) => state.plans = Fetch::Failed(String::new()),
+                }
+                let plans = match &state.plans {
+                    Fetch::Ready(plans) => plans.as_slice(),
+                    _ => &[],
+                };
+                state.current = stored_membership(this.stores.subscription.as_ref(), plans);
+                if !matches!(state.view, NexusView::Success { .. }) {
+                    state.view = if state.current.is_some() { NexusView::Manage } else { NexusView::Plans };
                 }
                 cx.notify();
             });
@@ -750,9 +784,7 @@ impl HomeView {
                 if state.epoch != epoch {
                     return;
                 }
-                if let Some(sub) = status
-                    .and_then(|s| s.subscription)
-                    .and_then(|sub| map_subscription(&sub, &plans))
+                if let Some(sub) = stored_membership(this.stores.subscription.as_ref(), &plans)
                 {
                     state.current = Some(sub);
                     state.view = NexusView::Manage;
@@ -789,7 +821,8 @@ impl HomeView {
                 if this.stores.subscription == previous {
                     if let Some(subscription) = this.stores.subscription.as_mut() {
                         subscription["status"] = serde_json::json!("cancelled");
-                        subscription["autoRenew"] = serde_json::json!(false);
+                        let key = if subscription.get("auto_renew").is_some() { "auto_renew" } else { "autoRenew" };
+                        subscription[key] = serde_json::json!(false);
                     }
                 }
                 this.refresh_subscription_status(cx);
@@ -800,52 +833,12 @@ impl HomeView {
                 }
                 if let Some(sub) = state.current.as_mut() {
                     sub.status = SubStatus::Cancelled;
+                    sub.auto_renew = Some(false);
                 }
                 cx.notify();
             });
         })
         .detach();
-    }
-}
-
-/// `getPlans` deserializes into `GetPlansResponsePlansItem` (a flattened shape); bridge it back to
-/// the `ApiPlan` struct the grouping expects. Only the fields the mapping reads are carried.
-fn plans_item_to_api(item: subscriptions::GetPlansResponsePlansItem) -> ApiPlan {
-    let mut features = std::collections::HashMap::new();
-    let f = &item.features;
-    features.insert("profileBanner".into(), serde_json::Value::Bool(f.profile_banner));
-    features.insert("serverProfile".into(), serde_json::Value::Bool(f.server_profile));
-    features.insert("crossGuildEmoji".into(), serde_json::Value::Bool(f.cross_guild_emoji));
-    features.insert("badge".into(), serde_json::Value::Bool(f.badge));
-    features.insert("customTheme".into(), serde_json::Value::Bool(f.custom_theme));
-    features.insert("profileTheme".into(), serde_json::Value::Bool(f.profile_theme));
-    features.insert("animatedAvatar".into(), serde_json::Value::Bool(f.animated_avatar));
-    features.insert("uploadLimit".into(), serde_json::Value::String(f.upload_limit.clone()));
-    features.insert("maxGuilds".into(), serde_json::json!(f.max_guilds));
-    features.insert("maxOwnedGuilds".into(), serde_json::json!(f.max_owned_guilds));
-    features.insert("maxDMs".into(), serde_json::json!(f.max_d_ms));
-    features.insert("maxMessageLength".into(), serde_json::json!(f.max_message_length));
-    features.insert("emojiSlots".into(), serde_json::json!(f.emoji_slots));
-    features.insert("fuelAmount".into(), serde_json::json!(f.fuel_amount));
-    ApiPlan {
-        id: item.id,
-        name: item.name,
-        slug: item.slug,
-        description: item.description,
-        // `GetPlansResponsePlansItem.price` is an integer in major units from the catalog endpoint
-        // (React multiplies by 100). Keep it as-is; `minor_units` applies the ×100.
-        price: item.price as f64,
-        currency: item.currency,
-        interval: Some(match item.interval.to_uppercase().as_str() {
-            "YEARLY" => ApiPlanInterval::YEARLY,
-            _ => ApiPlanInterval::MONTHLY,
-        }),
-        interval_count: Some(item.interval_count),
-        is_onetime: Some(item.is_onetime),
-        is_active: item.is_active,
-        monthly_price: (item.monthly_price != 0.0).then(|| item.monthly_price.to_string()),
-        features,
-        ..Default::default()
     }
 }
 
@@ -884,6 +877,10 @@ impl HomeView {
                     self.nexus_plans(plans.as_deref(), current.as_ref(), window, cx)
                 }
             }
+            NexusView::Success { plan_id, is_gift } => {
+                div().w_full().max_w(px(512.)).mx_auto().px(px(20.)).pt(px(96.)).pb(px(48.))
+                    .child(self.nexus_success_body(plan_id, *is_gift, cx)).into_any_element()
+            }
             NexusView::Manage => {
                 if let Some(sub) = current.clone() {
                     self.nexus_manage(&sub, cx)
@@ -916,7 +913,7 @@ impl HomeView {
             .bg(Theme::surface_base())
             .flex()
             .flex_col()
-            .child(body);
+            .child(div().w_full().min_w_0().flex_none().child(body));
 
         div()
             .flex_1()
@@ -1178,6 +1175,15 @@ impl HomeView {
         if let Some(state) = self.nexus.as_mut() {
             state.view = view;
             state.cancel_confirm = false;
+            state.features_expanded = false;
+            state.sticker_gallery = None;
+            state.checkout_error = None;
+            state.pending_checkout = None;
+            state.prepaid_open = false;
+            state.scroll.set_offset(gpui::point(px(0.), px(0.)));
+            if let Some(settings) = self.settings.as_ref().filter(|s| s.active == crate::user_settings::Tab::Subscription) {
+                settings.content_scroll.set_offset(gpui::point(px(0.), px(0.)));
+            }
             cx.notify();
         }
     }
@@ -1281,18 +1287,9 @@ impl HomeView {
 
         let content: AnyElement = match plans {
             Some(plans) if !plans.is_empty() => {
-                let grid = self.nexus_package_grid(plans, current, cx);
-                let table = self.nexus_comparison_table(plans, current);
-                div()
-                    .w_full()
-                    .flex()
-                    .flex_col()
-                    .gap(px(40.0))
-                    .child(grid)
-                    .children(table)
-                    .into_any_element()
+                self.nexus_packages(plans, current, false, cx)
             }
-            _ => self.nexus_skeleton(),
+            _ => self.nexus_fallback(cx),
         };
 
         div()
@@ -1323,7 +1320,7 @@ impl HomeView {
         let Some(plan) = plans
             .iter()
             .find(|p| p.id == "nexus")
-            .or_else(|| plans.iter().find(|p| p.tier == Tier::Pro))
+            .or_else(|| plans.iter().find(|p| p.tier == Tier::Pro && p.id != "nexus-test"))
         else {
             return div().into_any_element();
         };
@@ -1372,7 +1369,8 @@ impl HomeView {
                     .flex()
                     .flex_row()
                     .gap(px(20.0))
-                    .children(cards.into_iter().map(|card| div().flex_1().min_w_0().child(card))),
+                    .flex_wrap()
+                    .children(cards.into_iter().map(|card| div().w(px(204.)).flex_grow().min_w_0().child(card))),
             )
             .into_any_element()
     }
@@ -1728,376 +1726,11 @@ impl HomeView {
                     .mt(px(12.0))
                     .text_size(px(10.0))
                     .line_height(px(15.0))
+                    .whitespace_normal()
                     .text_color(Theme::text_muted())
                     .child(renewal_note),
             )
             .into_any_element()
-    }
-
-    /// React `ComparisonTable`: feature rows grouped into appearance / media / community, with a
-    /// highlighted recommended column. Free vs the highlighted (pro) plan.
-    fn nexus_comparison_table(
-        &self,
-        plans: &[SubscriptionPlan],
-        current: Option<&UserSubscription>,
-    ) -> Option<AnyElement> {
-        // React filters `nexus-test`; the parent already dropped `plus`.
-        let plans: Vec<&SubscriptionPlan> = plans.iter().filter(|p| p.id != "nexus-test").collect();
-        if plans.is_empty() {
-            return None;
-        }
-        let highlighted = plans.iter().find(|p| p.id == "pro" || p.tier == Tier::Pro).copied();
-        let free = plans.iter().find(|p| p.tier == Tier::Free).copied();
-
-        // Feature keys in first-seen order (React `Map` insertion order, last value wins).
-        let mut keys: Vec<String> = Vec::new();
-        for plan in &plans {
-            for feature in &plan.features {
-                if !keys.iter().any(|key| key == &feature.key) {
-                    keys.push(feature.key.clone());
-                }
-            }
-        }
-        let differences = match (highlighted, free) {
-            (Some(h), Some(f)) => keys
-                .iter()
-                .filter(|key| plan_feature(h, key) != plan_feature(f, key))
-                .count(),
-            _ => keys.len(),
-        };
-
-        let border = Theme::border_default();
-        let accent = Theme::accent_primary();
-        let dark = Theme::is_dark();
-        let col_w = 170.0;
-
-        let title = match highlighted {
-            Some(plan) => {
-                let count = differences.to_string();
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(6.0))
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap(px(10.0))
-                            .child(
-                                div()
-                                    .size(px(24.0))
-                                    .flex_none()
-                                    .overflow_hidden()
-                                    .rounded_full()
-                                    .child(img(NEXUS_ICON).size(px(24.0))),
-                            )
-                            .child(
-                                div()
-                                    .text_size(px(18.0))
-                                    .font(crate::theme::inter(FontWeight::SEMIBOLD))
-                                    .text_color(Theme::text_primary())
-                                    .child(trf(
-                                        "subscription.comparison.title",
-                                        &[("plan", plan.name.as_str()), ("count", &count)],
-                                    )),
-                            ),
-                    )
-                    .child(
-                        div()
-                            .max_w(px(512.0))
-                            .text_size(px(12.0))
-                            .line_height(px(18.0))
-                            .text_color(Theme::text_muted())
-                            .child(trf(
-                                "subscription.comparison.description",
-                                &[("plan", plan.name.as_str())],
-                            )),
-                    )
-                    .into_any_element()
-            }
-            None => div().into_any_element(),
-        };
-
-        let name_row = |plan: &SubscriptionPlan| {
-            let premium = plan.tier != Tier::Free;
-            div()
-                .flex()
-                .items_center()
-                .justify_center()
-                .gap(px(8.0))
-                .text_size(px(14.0))
-                .font(crate::theme::inter(FontWeight::SEMIBOLD))
-                .text_color(Theme::text_primary())
-                .when(premium, |b| {
-                    b.child(
-                        div()
-                            .size(px(16.0))
-                            .flex_none()
-                            .overflow_hidden()
-                            .rounded_full()
-                            .child(img(NEXUS_ICON).size(px(16.0))),
-                    )
-                })
-                .child(if premium {
-                    SharedString::from(plan.name.clone())
-                } else {
-                    tr("subscription.free")
-                })
-        };
-
-        // Header row: 128px tall, labels bottom-aligned, recommended badge pinned to the top.
-        let mut header = div().flex().flex_row().child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .h(px(128.0))
-                .pt(px(64.0))
-                .pb(px(20.0))
-                .border_b_1()
-                .border_color(border)
-                .flex()
-                .flex_col()
-                .justify_end()
-                .child(
-                    div()
-                        .text_size(px(14.0))
-                        .font(crate::theme::inter(FontWeight::SEMIBOLD))
-                        .text_color(Theme::text_primary())
-                        .child(tr("subscription.comparison.features")),
-                ),
-        );
-        for plan in &plans {
-            let premium = plan.tier != Tier::Free;
-            let is_hl = highlighted.map(|h| h.id == plan.id).unwrap_or(false);
-            let months_currency = plan.pricing.first().map(|p| p.currency.clone()).unwrap_or_else(|| "TRY".to_owned());
-            let monthly = plan
-                .pricing
-                .iter()
-                .map(|p| p.monthly_price.unwrap_or_else(|| (p.price as f64 / pricing_months(p) as f64).round() as i64))
-                .min();
-            let price_label: SharedString = if premium {
-                match monthly {
-                    Some(m) => SharedString::from(format!(
-                        "{}{}",
-                        format_price(m, &months_currency, None),
-                        crate::i18n::tr("subscription.perMonth")
-                    )),
-                    None => SharedString::from("—"),
-                }
-            } else {
-                SharedString::from(format_price(0, &months_currency, None))
-            };
-            let is_current = current.map(|c| c.plan_id == plan.id).unwrap_or(false);
-
-            header = header.child(
-                div()
-                    .relative()
-                    .w(px(col_w))
-                    .flex_none()
-                    .h(px(128.0))
-                    .px(px(12.0))
-                    .pt(px(48.0))
-                    .pb(px(20.0))
-                    .border_b_1()
-                    .border_color(border)
-                    .flex()
-                    .flex_col()
-                    .items_center()
-                    .justify_end()
-                    .children(is_hl.then(|| {
-                        div()
-                            .absolute()
-                            .top(px(8.0))
-                            .left(px(0.0))
-                            .right(px(0.0))
-                            .flex()
-                            .justify_center()
-                            .child(
-                                div()
-                                    .px(px(12.0))
-                                    .py(px(4.0))
-                                    .rounded_full()
-                                    .bg(accent)
-                                    .text_size(px(10.0))
-                                    .text_color(Theme::text_on_accent())
-                                    .child(tr("subscription.comparison.recommended")),
-                            )
-                    }))
-                    .child(name_row(plan))
-                    .child(
-                        div()
-                            .mt(px(8.0))
-                            .text_size(px(12.0))
-                            .text_color(Theme::text_secondary())
-                            .child(price_label),
-                    )
-                    .when(is_current, |b| {
-                        b.child(
-                            div()
-                                .mt(px(4.0))
-                                .text_size(px(10.0))
-                                .text_color(Theme::text_muted())
-                                .child(tr("subscription.currentPlan")),
-                        )
-                    }),
-            );
-        }
-
-        // Groups: appearance / media, then community + any unknown feature keys.
-        const APPEARANCE: [&str; 6] = [
-            "badge",
-            "animatedAvatar",
-            "profileBanner",
-            "profileTheme",
-            "customTheme",
-            "serverProfile",
-        ];
-        const MEDIA: [&str; 5] = [
-            "maxMessageLength",
-            "uploadLimit",
-            "crossGuildEmoji",
-            "emojiSlots",
-            "maxDMs",
-        ];
-        const COMMUNITY: [&str; 3] = ["maxGuilds", "maxOwnedGuilds", "fuelAmount"];
-
-        let present = |list: &[&str]| -> Vec<String> {
-            list.iter()
-                .filter(|key| keys.iter().any(|k| k == *key))
-                .map(|key| (*key).to_owned())
-                .collect()
-        };
-        let mut community = present(&COMMUNITY);
-        for key in &keys {
-            if !APPEARANCE.contains(&key.as_str())
-                && !MEDIA.contains(&key.as_str())
-                && !COMMUNITY.contains(&key.as_str())
-            {
-                community.push(key.clone());
-            }
-        }
-        let groups: Vec<(&'static str, Vec<String>)> = vec![
-            ("appearance", present(&APPEARANCE)),
-            ("media", present(&MEDIA)),
-            ("community", community),
-        ]
-        .into_iter()
-        .filter(|(_, members)| !members.is_empty())
-        .collect();
-
-        let mut body = div().flex().flex_col();
-        for (group_key, members) in groups {
-            body = body.child(
-                div()
-                    .pt(px(36.0))
-                    .pb(px(12.0))
-                    .text_size(px(14.0))
-                    .font(crate::theme::inter(FontWeight::SEMIBOLD))
-                    .text_color(Theme::text_primary())
-                    .child(SharedString::from(
-                        crate::i18n::tr_dynamic(&format!("subscription.comparison.{group_key}")).to_owned(),
-                    )),
-            );
-            for key in members {
-                let mut row = div()
-                    .flex()
-                    .flex_row()
-                    .py(px(12.0))
-                    .border_b_1()
-                    .border_color(alpha(border, 0.8))
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .pr(px(20.0))
-                            .text_size(px(12.0))
-                            .line_height(px(18.0))
-                            .text_color(Theme::text_secondary())
-                            .child(feature_label(&plans, &key)),
-                    );
-                for plan in &plans {
-                    let is_hl = highlighted.map(|h| h.id == plan.id).unwrap_or(false);
-                    let value = plan_feature(plan, &key);
-                    let cell: AnyElement = match value {
-                        None | Some(FeatureValue::Bool(_)) => {
-                            let included = matches!(value, Some(FeatureValue::Bool(true)));
-                            div()
-                                .flex()
-                                .justify_center()
-                                .child(if included {
-                                    icon("icons/lucide-check.svg", 16.0, Theme::text_primary()).into_any_element()
-                                } else {
-                                    icon("icons/lucide-x.svg", 16.0, alpha(Theme::text_muted(), 0.6))
-                                        .into_any_element()
-                                })
-                                .into_any_element()
-                        }
-                        Some(FeatureValue::Number(n)) => {
-                            div().font(crate::theme::tabular(crate::theme::inter(FontWeight::NORMAL))).child(SharedString::from(locale_number(*n))).into_any_element()
-                        }
-                        Some(FeatureValue::Text(t)) => {
-                            div().child(SharedString::from(humanize_size(t))).into_any_element()
-                        }
-                    };
-                    let mut col = div().w(px(col_w)).flex_none().flex().justify_center().text_size(px(12.0));
-                    if is_hl {
-                        col = col
-                            .font(crate::theme::inter(FontWeight::SEMIBOLD))
-                            .text_color(Theme::text_primary());
-                    } else {
-                        col = col.text_color(Theme::text_secondary());
-                    }
-                    row = row.child(col.child(cell));
-                }
-                body = body.child(row);
-            }
-        }
-
-        // Recommended-column backdrop: an absolute rounded panel aligned to the plan column (the
-        // plan columns are the last `n` x 170px of the table, so offset from the right).
-        let n = plans.len();
-        let mut table = div()
-            .relative()
-            .min_w(px(230.0 + n as f32 * col_w))
-            .flex()
-            .flex_col();
-        for (index, plan) in plans.iter().enumerate() {
-            if highlighted.map(|h| h.id == plan.id).unwrap_or(false) {
-                table = table.child(
-                    div()
-                        .absolute()
-                        .top(px(20.0))
-                        .bottom(px(0.0))
-                        .right(px(((n - 1 - index) as f32) * col_w))
-                        .w(px(col_w))
-                        .rounded(px(16.0))
-                        .border_1()
-                        .when(dark, |column| column.border_raised())
-                        .border_color(alpha(accent, if dark { 0.44 } else { 0.25 }))
-                        .bg(linear_gradient(
-                            180.0,
-                            linear_color_stop(alpha(accent, 0.10), 0.0),
-                            linear_color_stop(alpha(accent, 0.03), 1.0),
-                        )),
-                );
-            }
-        }
-
-        Some(
-            div()
-                .w_full()
-                .flex()
-                .flex_col()
-                .gap(px(20.0))
-                .child(title)
-                .child(
-                    div()
-                        .w_full()
-                        .overflow_x_hidden()
-                        .child(table.child(header).child(body)),
-                )
-                .into_any_element(),
-        )
     }
 
     /// React `SubscriptionManageView`: status / period / interval + add-time / cancel actions.
@@ -2116,11 +1749,11 @@ impl HomeView {
         let is_cancelled = sub.status == SubStatus::Cancelled;
         let is_expired = sub.status == SubStatus::Expired;
         let is_mobile = matches!(sub.source, Some(SubSource::GooglePlay) | Some(SubSource::AppStore));
-        let is_gift = sub.source == Some(SubSource::Gift);
+        let is_gift = matches!(sub.source, Some(SubSource::Gift | SubSource::GiftPurchase));
         let can_manage = !is_mobile;
         let is_prepaid = sub.auto_renew == Some(false)
             || is_gift
-            || matches!(sub.source, Some(SubSource::GiftPurchase) | Some(SubSource::Admin));
+            || sub.source == Some(SubSource::Admin);
         let border = Theme::border_default();
 
         // React maps the backend `plan.icon` (User / Zap / Crown).
@@ -2622,14 +2255,20 @@ impl HomeView {
                     .children(add_time)
                     .children(cancel_btn),
             )
+            .children(confirm_dialog)
             .children(gift_redeem)
-            .children(confirm_dialog);
+            .when(is_active(sub) && sub.plan.features.is_empty(), |d| d.child(self.nexus_fallback(cx)))
+            .when(is_active(sub) && !sub.plan.features.is_empty(), |d| {
+                d.child(benefits::heading(tr("subscription.celebration.unlocked")))
+                    .child(self.nexus_shortcuts(&sub.plan, cx))
+                    .children(self.nexus_sticker_gallery(cx))
+                    .child(benefits::table(&sub.plan, None, None))
+            });
 
         inner.into_any_element()
     }
 
-    /// React `CheckoutPlaceholder`: the order summary + features + buy button. The buy button is a
-    /// NO-OP (TODO) — it never calls `subscribe`/`subscribeGift`, so checkout spends no money.
+    /// Desktop checkout reviews the order here before opening the browser.
     /// The standalone Nexus page: the checkout body inside the page column.
     fn nexus_checkout(&mut self, plan: &SubscriptionPlan, pricing: &PlanPricing, is_gift: bool, cx: &mut Context<Self>) -> AnyElement {
         let inner = self.nexus_checkout_body(plan, pricing, is_gift, cx);
@@ -2872,80 +2511,6 @@ impl HomeView {
             .child(price_rows)
             .child(total);
 
-        // Feature chips: first four, then a "+N more" pill that expands (React `ExpandableFeatures`).
-        let features: Vec<&PlanFeature> = plan
-            .features
-            .iter()
-            .filter(|f| !matches!(f.value, FeatureValue::Bool(false)))
-            .collect();
-        let visible = if expanded { features.len() } else { features.len().min(4) };
-        let hidden = features.len().saturating_sub(4);
-        let mut chip_row = div().flex().flex_row().flex_wrap().gap(px(8.0));
-        for feature in features.iter().take(visible) {
-            let mut chip = div()
-                .flex()
-                .items_center()
-                .gap(px(6.0))
-                .rounded_full()
-                .bg(alpha(tw::white(), 0.05))
-                .border_1()
-                .border_color(alpha(tw::white(), 0.08))
-                .px(px(12.0))
-                .py(px(6.0))
-                .text_size(px(12.0))
-                .text_color(Theme::text_secondary())
-                .child(icon("icons/lucide-check.svg", 12.0, accent))
-                .child(SharedString::from(crate::i18n::tr_dynamic(&feature.label).to_owned()));
-            match &feature.value {
-                FeatureValue::Number(n) => {
-                    chip = chip.child(
-                        div()
-                            .ml(px(2.0))
-                            .font(crate::theme::inter(FontWeight::MEDIUM))
-                            .text_color(Theme::text_primary())
-                            .child(SharedString::from(locale_number(*n))),
-                    );
-                }
-                FeatureValue::Text(t) => {
-                    chip = chip.child(
-                        div()
-                            .ml(px(2.0))
-                            .font(crate::theme::inter(FontWeight::MEDIUM))
-                            .text_color(Theme::text_primary())
-                            .child(SharedString::from(t.clone())),
-                    );
-                }
-                FeatureValue::Bool(_) => {}
-            }
-            chip_row = chip_row.child(chip);
-        }
-        if !expanded && hidden > 0 {
-            chip_row = chip_row.child(
-                div()
-                    .id("nexus-more-features")
-                    .rounded_full()
-                    .bg(alpha(tw::white(), 0.03))
-                    .border_1()
-                    .border_color(alpha(tw::white(), 0.06))
-                    .px(px(12.0))
-                    .py(px(6.0))
-                    .text_size(px(12.0))
-                    .text_color(Theme::text_muted())
-                    .cursor_pointer()
-                    .hover(|s| s.bg(alpha(tw::white(), 0.06)).text_color(Theme::text_secondary()))
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        if let Some(state) = this.nexus.as_mut() {
-                            state.features_expanded = true;
-                            cx.notify();
-                        }
-                    }))
-                    .child(SharedString::from(format!(
-                        "+{hidden} {}",
-                        crate::i18n::tr("subscription.checkout.moreFeatures")
-                    ))),
-            );
-        }
-
         let features_section = div()
             .px(px(20.0))
             .pt(px(16.0))
@@ -2958,7 +2523,9 @@ impl HomeView {
                     .text_color(Theme::text_muted())
                     .child(tr("subscription.checkout.includes")),
             )
-            .child(chip_row);
+            .child(self.nexus_summary(plan, expanded, cx))
+            .when(is_gift, |d| d.child(div().mt(px(12.)).text_size(px(12.)).line_height(px(18.))
+                .whitespace_normal().text_color(Theme::text_secondary()).child(tr("subscription.prepaid.noRenewal"))));
 
         let gift_section: Option<AnyElement> = if is_gift { Some(self.nexus_gift_picker(cx)) } else { None };
 
@@ -3264,25 +2831,6 @@ fn info_banner(
         .into_any_element()
 }
 
-/// Feature lookup for the comparison table (React `plan.features.find(...)`).
-fn plan_feature<'a>(plan: &'a SubscriptionPlan, key: &str) -> Option<&'a FeatureValue> {
-    plan.features.iter().find(|f| f.key == key).map(|f| &f.value)
-}
-
-/// Localized feature label; like React's `Map`, the last plan that declares the key wins.
-fn feature_label(plans: &[&SubscriptionPlan], key: &str) -> SharedString {
-    for plan in plans.iter().rev() {
-        if let Some(feature) = plan.features.iter().find(|f| f.key == key) {
-            // `t(feature.label, { defaultValue: key })`
-            let label = crate::i18n::lookup(&feature.label)
-                .map(str::to_owned)
-                .unwrap_or_else(|| key.to_owned());
-            return SharedString::from(label);
-        }
-    }
-    SharedString::from(key.to_owned())
-}
-
 /// React: `"123MB"` → `"123 MB"`.
 fn humanize_size(value: &str) -> String {
     for unit in ["MB", "GB"] {
@@ -3295,12 +2843,9 @@ fn humanize_size(value: &str) -> String {
     value.to_owned()
 }
 
-/// Current wall-clock in epoch milliseconds.
-fn now_ms() -> f64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_millis() as f64)
-        .unwrap_or(0.0)
+/// Keep access and the management page in sync until the exact end of a cancelled term.
+fn period_continues(end: &str, now: chrono::DateTime<chrono::Utc>) -> bool {
+    chrono::DateTime::parse_from_rfc3339(end).is_ok_and(|until| until > now)
 }
 
 /// Parse an ISO-8601 timestamp (`YYYY-MM-DDTHH:MM:SS...`) to epoch milliseconds. Returns 0 when it

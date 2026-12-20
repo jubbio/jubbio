@@ -32,6 +32,7 @@ pub struct ConfirmDialog {
     warning: bool,
     loading: bool,
     cancel_disabled: bool,
+    show_cancel: bool,
     confirm_disabled: bool,
     disabled_reason: Option<SharedString>,
     width: f32,
@@ -59,6 +60,7 @@ impl ConfirmDialog {
             warning: false,
             loading: false,
             cancel_disabled: false,
+            show_cancel: true,
             confirm_disabled: false,
             disabled_reason: None,
             width: 440.0,
@@ -129,6 +131,11 @@ impl ConfirmDialog {
 
     pub fn cancel_disabled(mut self, disabled: bool) -> Self {
         self.cancel_disabled = disabled;
+        self
+    }
+
+    pub fn show_cancel(mut self, show: bool) -> Self {
+        self.show_cancel = show;
         self
     }
 
@@ -312,7 +319,7 @@ impl RenderOnce for ConfirmDialog {
         }
 
         let footer = dialog_footer()
-            .child(div().flex_1().child(cancel))
+            .when(self.show_cancel, |row| row.child(div().flex_1().child(cancel)))
             .child(div().flex_1().debug_selector(|| format!("{}-confirm", self.id)).child(confirm));
 
         let mut dialog = Dialog::new(self.id)

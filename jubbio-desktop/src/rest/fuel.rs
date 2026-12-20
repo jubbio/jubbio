@@ -152,3 +152,28 @@ pub fn initialize_fuel_subscription_checkout(
     )?;
     response.json()
 }
+
+/// `PATCH /api/v1/users/@me/fuel/{placementId}/renewal`
+pub fn set_fuel_auto_renew(api: &AppApi, placement_id: &str, enabled: bool) -> Result<(), ApiError> {
+    let args = serde_json::json!({ "placementId": placement_id, "payload": { "auto_renew": enabled } });
+    api.execute_args_body("fuel.setFuelAutoRenew#1", &args, Target::Gateway, None)?;
+    Ok(())
+}
+
+pub fn dismiss_fuel_reminder(api: &AppApi, placement_id: &str) -> Result<(), ApiError> {
+    let args = serde_json::json!({ "placementId": placement_id });
+    api.execute_args_body("fuel.dismissFuelReminder#1", &args, Target::Gateway, None)?;
+    Ok(())
+}
+
+pub fn withdraw_fuel(api: &AppApi, placement_id: &str) -> Result<(), ApiError> {
+    let args = serde_json::json!({ "placementId": placement_id });
+    api.execute_args_body("fuel.withdrawFuel#1", &args, Target::Gateway, None)?;
+    Ok(())
+}
+
+pub fn transfer_fuel(api: &AppApi, placement_id: &str, guild_id: &str) -> Result<(), ApiError> {
+    let args = serde_json::json!({ "placementId": placement_id, "payload": { "guild_id": guild_id } });
+    api.execute_args_body("fuel.transferFuel#1", &args, Target::Gateway, None)?;
+    Ok(())
+}

@@ -7,6 +7,8 @@ use serde_json::Value;
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ApiPlan {
+    #[serde(default, skip_serializing_if = "Vec::is_empty", deserialize_with = "crate::rest::lenient::or_default")]
+    pub exclusive_items: Vec<NexusShopItem>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -120,81 +122,17 @@ pub struct GetPlansResponse {
     #[serde(deserialize_with = "crate::rest::lenient::bool")]
     pub success: bool,
     #[serde(deserialize_with = "crate::rest::lenient::or_default")]
-    pub plans: Vec<GetPlansResponsePlansItem>,
+    pub plans: Vec<ApiPlan>,
     #[serde(deserialize_with = "crate::rest::lenient::string")]
     pub message: String,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
-pub struct GetPlansResponsePlansItem {
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "crate::rest::lenient::opt_string"
-    )]
-    pub iyzico_pricing_plan_ref: Option<String>,
-    #[serde(deserialize_with = "crate::rest::lenient::int")]
-    pub trial_days: i64,
-    #[serde(deserialize_with = "crate::rest::lenient::int")]
-    pub billing_months: i64,
-    #[serde(deserialize_with = "crate::rest::lenient::int")]
-    pub id: i64,
-    #[serde(deserialize_with = "crate::rest::lenient::string")]
-    pub name: String,
-    #[serde(deserialize_with = "crate::rest::lenient::string")]
-    pub slug: String,
-    #[serde(deserialize_with = "crate::rest::lenient::string")]
-    pub description: String,
-    #[serde(deserialize_with = "crate::rest::lenient::int")]
+pub struct NexusShopItem {
+    pub id: String,
     pub price: i64,
-    #[serde(deserialize_with = "crate::rest::lenient::string")]
-    pub currency: String,
-    #[serde(deserialize_with = "crate::rest::lenient::string")]
-    pub interval: String,
-    #[serde(deserialize_with = "crate::rest::lenient::or_default")]
-    pub features: GetPlansResponsePlansItemFeatures,
-    #[serde(deserialize_with = "crate::rest::lenient::int")]
-    pub interval_count: i64,
-    #[serde(deserialize_with = "crate::rest::lenient::bool")]
-    pub is_onetime: bool,
-    #[serde(deserialize_with = "crate::rest::lenient::bool")]
-    pub is_active: bool,
-    #[serde(deserialize_with = "crate::rest::lenient::float")]
-    pub monthly_price: f64,
-}
-
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
-#[serde(default)]
-pub struct GetPlansResponsePlansItemFeatures {
-    #[serde(rename = "profileBanner", default, deserialize_with = "crate::rest::lenient::bool")]
-    pub profile_banner: bool,
-    #[serde(rename = "serverProfile", default, deserialize_with = "crate::rest::lenient::bool")]
-    pub server_profile: bool,
-    #[serde(rename = "crossGuildEmoji", default, deserialize_with = "crate::rest::lenient::bool")]
-    pub cross_guild_emoji: bool,
-    #[serde(deserialize_with = "crate::rest::lenient::bool")]
-    pub badge: bool,
-    #[serde(rename = "customTheme", default, deserialize_with = "crate::rest::lenient::bool")]
-    pub custom_theme: bool,
-    #[serde(rename = "profileTheme", default, deserialize_with = "crate::rest::lenient::bool")]
-    pub profile_theme: bool,
-    #[serde(rename = "uploadLimit", default, deserialize_with = "crate::rest::lenient::string")]
-    pub upload_limit: String,
-    #[serde(rename = "maxGuilds", default, deserialize_with = "crate::rest::lenient::int")]
-    pub max_guilds: i64,
-    #[serde(rename = "maxOwnedGuilds", default, deserialize_with = "crate::rest::lenient::int")]
-    pub max_owned_guilds: i64,
-    #[serde(rename = "maxDMs", default, deserialize_with = "crate::rest::lenient::int")]
-    pub max_d_ms: i64,
-    #[serde(rename = "maxMessageLength", default, deserialize_with = "crate::rest::lenient::int")]
-    pub max_message_length: i64,
-    #[serde(rename = "emojiSlots", default, deserialize_with = "crate::rest::lenient::int")]
-    pub emoji_slots: i64,
-    #[serde(rename = "animatedAvatar", default, deserialize_with = "crate::rest::lenient::bool")]
-    pub animated_avatar: bool,
-    #[serde(rename = "fuelAmount", default, deserialize_with = "crate::rest::lenient::int")]
-    pub fuel_amount: i64,
+    pub characters: Vec<String>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -343,6 +281,7 @@ pub struct ApiSubscription {
     pub source: ApiSubscriptionSource,
     #[serde(
         rename = "autoRenew",
+        alias = "auto_renew",
         default,
         skip_serializing_if = "Option::is_none",
         deserialize_with = "crate::rest::lenient::opt_bool"
@@ -350,12 +289,14 @@ pub struct ApiSubscription {
     pub auto_renew: Option<bool>,
     #[serde(
         rename = "currentPeriodStart",
+        alias = "current_period_start",
         default,
         deserialize_with = "crate::rest::lenient::string"
     )]
     pub current_period_start: String,
     #[serde(
         rename = "currentPeriodEnd",
+        alias = "current_period_end",
         default,
         deserialize_with = "crate::rest::lenient::string"
     )]

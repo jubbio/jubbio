@@ -70,6 +70,8 @@ pub enum Owner {
     VoiceLeave,
     /// A device row's "more" menu of the privacy page (rename / trust / remove).
     DeviceMenu,
+    /// The server's fuel menu. The action is the selected placement ID.
+    Fuel(String),
 }
 
 pub struct OpenMenu {
@@ -230,6 +232,7 @@ impl HomeView {
             Owner::VoiceStream => self.voice_stream_picked(&action, &menu, cx),
             Owner::VoiceLeave => self.voice_leave_picked(&action, cx),
             Owner::DeviceMenu => self.device_menu_picked(&action, cx),
+            Owner::Fuel(guild) => self.fuel_menu_picked(&guild, action, cx),
             Owner::VoiceTile(user, screen) => self.voice_tile_picked(user, screen, &action, cx),
         }
     }

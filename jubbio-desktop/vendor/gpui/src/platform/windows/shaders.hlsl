@@ -1086,7 +1086,7 @@ float4 underline_fragment(UnderlineFragmentInput input): SV_Target {
 
 struct MonochromeSprite {
     uint order;
-    uint pad;
+    uint filtered_grayscale;
     Bounds bounds;
     Bounds content_mask;
     Hsla color;
@@ -1098,6 +1098,7 @@ struct MonochromeSpriteVertexOutput {
     float4 position: SV_Position;
     float2 tile_position: POSITION;
     nointerpolation float4 tile_rect: TEXCOORD0;
+    nointerpolation uint filtered_grayscale: TEXCOORD1;
     nointerpolation float4 color: COLOR;
     float4 clip_distance: SV_ClipDistance;
 };
@@ -1106,6 +1107,7 @@ struct MonochromeSpriteFragmentInput {
     float4 position: SV_Position;
     float2 tile_position: POSITION;
     nointerpolation float4 tile_rect: TEXCOORD0;
+    nointerpolation uint filtered_grayscale: TEXCOORD1;
     nointerpolation float4 color: COLOR;
     float4 clip_distance: SV_ClipDistance;
 };
@@ -1131,6 +1133,7 @@ MonochromeSpriteVertexOutput monochrome_sprite_vertex(uint vertex_id: SV_VertexI
         float2 hi = (float2(sprite.tile.bounds.origin) + float2(sprite.tile.bounds.size) - 0.5) / atlas_size;
         output.tile_rect = float4(lo, hi);
     }
+    output.filtered_grayscale = sprite.filtered_grayscale;
     output.color = color;
     output.clip_distance = clip_distance;
     return output;
@@ -1139,7 +1142,9 @@ MonochromeSpriteVertexOutput monochrome_sprite_vertex(uint vertex_id: SV_VertexI
 float4 monochrome_sprite_fragment(MonochromeSpriteFragmentInput input): SV_Target {
     // Scaled sprites sample between texels: clamp inside the tile so neighbouring glyphs do not bleed in as lines.
     float sample = t_sprite.Sample(s_sprite, clamp(input.tile_position, input.tile_rect.xy, input.tile_rect.zw)).r;
-    float alpha_corrected = apply_contrast_and_gamma_correction(sample, input.color.rgb, grayscale_enhanced_contrast, gamma_ratios);
+    // The horizontal coverage filter already produced the final opacity.
+    float alpha_corrected = input.filtered_grayscale ? sample :
+        apply_contrast_and_gamma_correction(sample, input.color.rgb, grayscale_enhanced_contrast, gamma_ratios);
     return float4(input.color.rgb, input.color.a * alpha_corrected);
 }
 

@@ -52,6 +52,9 @@ impl HomeView {
         if typing || self.settings.is_some() || self.server_settings.is_some() {
             return false;
         }
+        if self.chat_input_shortcut(event, window, cx) {
+            return true;
+        }
         if ctrl && !m.alt && !m.shift {
             if let Some(digit) = key.parse::<usize>().ok().filter(|d| (1..=9).contains(d)) {
                 if self.data().is_some_and(|d| d.guilds.len() >= digit) {

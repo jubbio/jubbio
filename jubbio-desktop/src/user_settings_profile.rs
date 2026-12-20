@@ -36,6 +36,33 @@ pub(crate) const BANNER_PRESETS: &[(&str, &str, &[u32])] = &[
 ];
 
 const DISPLAY_NAME_MAX: usize = 50;
+const PRONOUNS_MAX: usize = 40;
+
+pub(crate) fn pronouns_input(text: &str, cx: &mut Context<HomeView>) -> gpui::Entity<crate::input::TextInput> {
+    let input = cx.new(|cx| {
+        let mut input = crate::input::TextInput::new(crate::i18n::tr("profile.pronounsPlaceholder"), false, cx)
+            .with_max_len(PRONOUNS_MAX)
+            .with_char_filter(|c| !c.is_control() && !matches!(c, '\u{2028}'..='\u{202e}' | '\u{2066}'..='\u{2069}'));
+        input.set_text(text, cx);
+        input
+    });
+    cx.subscribe(&input, |_, _, _: &crate::input::Edited, cx| cx.notify()).detach();
+    input
+}
+
+pub(crate) fn pronouns_field(input: &gpui::Entity<crate::input::TextInput>, server: bool, cx: &mut Context<HomeView>) -> gpui::Div {
+    let (id, label, hint) = if server {
+        ("server-profile-pronouns", "profile.serverPronouns", "profile.serverPronounsHint")
+    } else {
+        ("profile-pronouns", "profile.pronouns", "profile.pronounsHint")
+    };
+    div().w_full().min_w_0().flex().flex_col().gap(px(6.0))
+        .child(crate::ui::Field::new(id, input).label(t(label)).label_color(Theme::text_tertiary()).box_height(48.0))
+        .child(div().flex().justify_between().gap(px(8.0))
+            .child(div().flex_1().min_w_0().text_size(px(12.0)).line_height(px(16.0)).text_color(Theme::text_muted()).child(t(hint)))
+            .child(counter(input.read(cx).text().chars().count(), PRONOUNS_MAX)))
+}
+
 const BIO_MAX: usize = 500;
 
 /// `resolveBannerColor`: a hex colour or a preset slug as paint stops (`None` for URLs / empty).
@@ -200,6 +227,7 @@ impl HomeView {
         };
         let (name_input, bio_input, banner, show_email) =
             (draft.display_name.clone(), draft.bio.clone(), draft.banner.clone(), draft.show_email);
+        let pronouns_input = draft.pronouns.clone();
         let name_len = name_input.read(cx).text().chars().count();
         let bio_len = bio_input.read(cx).text().chars().count();
         let shown_name = {
@@ -696,6 +724,7 @@ impl HomeView {
                                 .child(crate::ui::Field::new("profile-display-name", &name_input).box_height(48.0))
                                 .child(counter(name_len, DISPLAY_NAME_MAX)),
                         )
+                        .child(pronouns_field(&pronouns_input, false, cx))
                         .child(
                             div().w_full().min_w_0()
                                 .flex()
@@ -1105,6 +1134,7 @@ pub(crate) enum ColorTarget {
         let editor_id = draft.display_name.entity_id();
         let name = draft.display_name.read(cx).text().to_owned();
         let bio = draft.bio.read(cx).text().to_owned();
+        let pronouns = draft.pronouns.read(cx).text().to_owned();
         let upload = |file: &(String, Vec<u8>)| {
             ProfileMedia::File(crate::rest::Upload {
                 file_name: file.0.clone(),
@@ -1121,6 +1151,7 @@ pub(crate) enum ColorTarget {
         let data = AuthAPIUpdateProfileFormDataData {
             display_name: (name != draft.orig_display_name).then(|| name.clone()),
             bio: (bio != draft.orig_bio).then(|| bio.clone()),
+            pronouns: (pronouns.trim() != draft.orig_pronouns).then(|| pronouns.trim().to_owned()),
             avatar_url: if let Some(file) = &draft.avatar_upload {
                 Some(upload(file))
             } else if draft.avatar_removed {
@@ -1143,6 +1174,7 @@ pub(crate) enum ColorTarget {
         };
         if data.display_name.is_none()
             && data.bio.is_none()
+            && data.pronouns.is_none()
             && data.avatar_url.is_none()
             && data.banner_url.is_none()
             && data.profile_theme.is_unset()
@@ -1167,10 +1199,12 @@ pub(crate) enum ColorTarget {
                 if let Ok(response) = &result {
                     let submitted_name = &name;
                     let submitted_bio = &bio;
+                    let submitted_pronouns = &pronouns;
                     let user = &response.user;
                     if let Some(data) = this.data_mut() {
                         data.me.display_name = user.display_name.clone().filter(|s| !s.is_empty());
                         data.me.bio = user.bio.clone().filter(|s| !s.is_empty());
+                        data.me.pronouns = user.pronouns.clone().filter(|s| !s.is_empty());
                         data.me.avatar_url = user.avatar_url.clone();
                         data.me.banner_url = user.banner_url.clone();
                         data.me.profile_theme = user.profile_theme.clone().filter(|s| !s.is_empty());
@@ -1179,11 +1213,12 @@ pub(crate) enum ColorTarget {
                         (
                             d.me.display_name.clone().unwrap_or_default(),
                             d.me.bio.clone().unwrap_or_default(),
+                            d.me.pronouns.clone().unwrap_or_default(),
                             d.me.banner_url.clone().unwrap_or_default(),
                             d.me.profile_theme.clone().unwrap_or_default(),
                         )
                     });
-                    if let (Some(state), Some((name, bio, banner, theme))) = (this.settings.as_mut().filter(|_| current_editor), me) {
+                    if let (Some(state), Some((name, bio, pronouns, banner, theme))) = (this.settings.as_mut().filter(|_| current_editor), me) {
                         if let Some(profile) = state.profile.as_mut() {
                             if profile.display_name.read(cx).text() == submitted_name {
                                 profile.display_name.update(cx, |input, cx| input.set_text(&name, cx));
@@ -1191,6 +1226,10 @@ pub(crate) enum ColorTarget {
                             if profile.bio.read(cx).text() == submitted_bio {
                                 profile.bio.update(cx, |input, cx| input.set_text(&bio, cx));
                             }
+                            if profile.pronouns.read(cx).text() == submitted_pronouns {
+                                profile.pronouns.update(cx, |input, cx| input.set_text(&pronouns, cx));
+                            }
+                            profile.orig_pronouns = pronouns;
                             profile.orig_display_name = name;
                             profile.orig_bio = bio;
                             profile.orig_banner = banner.clone();

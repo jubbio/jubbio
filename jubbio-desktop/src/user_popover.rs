@@ -392,7 +392,8 @@ impl HomeView {
                             .line_height(px(16.0))
                             .text_color(ink_palette.soft)
                             .child(SharedString::from(format!("@{}", person.username))),
-                    ),
+                    )
+                    .children(crate::profile_theme::pronouns(person.pronouns.as_deref(), ink_palette.ink)),
             )
             .children(buttons);
 

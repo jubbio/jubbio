@@ -509,10 +509,10 @@ impl HomeView {
                                 .justify_center()
                                 .rounded(px(4.0))
                                 .overflow_hidden()
-                                .bg(alpha(Theme::surface_inset(), 0.5))
+                                .when(avatar.is_some(), |tile| tile.bg(alpha(Theme::surface_inset(), 0.5)))
                                 .child(match avatar.and_then(|url| self.remote_picture(&url, 64, None, 0.0, cx)) {
                                     Some(picture) => picture,
-                                    None => crate::ui::icon(if resource { "icons/solar-book-bookmark-bold-duotone.svg" } else { type_icon(&channel.channel_type) }, 16.0, Theme::text_tertiary()).into_any_element(),
+                                    None => crate::ui::icon(if resource { "icons/solar-book-bookmark-bold-duotone.svg" } else { type_icon(&channel.channel_type) }, 22.0, Theme::text_tertiary()).into_any_element(),
                                 }),
                         )
                         .child(
@@ -690,7 +690,7 @@ impl HomeView {
                     .child(div().w_full().min_w_0().flex().flex_col().children(promo).child(div().w_full().min_w_0().child(content))),
             )
             .child(crate::ui::scrollbar::div_scrollbar("orientation-page-scroll", &scroll))
-            .into_any_element()
+            .map(|page| self.route_motion.page(page))
     }
 
     /// `toggleChannels`: following puts the channels in the list, unfollowing hides them.

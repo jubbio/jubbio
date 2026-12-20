@@ -149,6 +149,9 @@ impl<T: 'static> SettingPanelLayout<T> {
                     )
                     .children(match &tab.badge {
                         PanelBadge::None => None,
+                        PanelBadge::Unread(count) => Some(
+                            div().mr(px(4.0)).flex_none().child(crate::UnreadBadge::mention(*count)).into_any_element(),
+                        ),
                         PanelBadge::Lock => Some(
                             div().mr(px(4.0)).flex_none().child(icon("icons/solar-lock-bold-duotone.svg", 14.0, tw::amber_400())).into_any_element(),
                         ),

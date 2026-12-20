@@ -15,6 +15,7 @@ pub(crate) struct MemberEdit {
     profile: ServerProfile,
     remove_avatar: bool,
     remove_bio: bool,
+    remove_pronouns: bool,
     loading: bool,
     busy: bool,
     reset: bool,
@@ -40,6 +41,7 @@ impl HomeView {
             profile: Default::default(),
             remove_avatar: false,
             remove_bio: false,
+            remove_pronouns: false,
             loading: true,
             busy: false,
             reset: false,
@@ -82,6 +84,7 @@ impl HomeView {
             nickname: (nickname != state.profile.nickname.clone().unwrap_or_default()).then_some(nickname),
             avatar_url: state.remove_avatar.then(String::new),
             bio: state.remove_bio.then(String::new),
+            pronouns: state.remove_pronouns.then(String::new),
             ..Default::default()
         };
         self.member_edit.as_mut().unwrap().busy = true;
@@ -102,6 +105,7 @@ impl HomeView {
                             state.reset = false;
                             state.remove_avatar = false;
                             state.remove_bio = false;
+                            state.remove_pronouns = false;
                             state.nickname.update(cx, |input, cx| input.set_text("", cx));
                         } else {
                             this.member_edit = None;
@@ -142,7 +146,7 @@ impl HomeView {
         let reset = state.reset;
         let nickname = state.nickname.clone();
         let text = nickname.read(cx).text();
-        let dirty = text != state.profile.nickname.as_deref().unwrap_or("") || state.remove_avatar || state.remove_bio;
+        let dirty = text != state.profile.nickname.as_deref().unwrap_or("") || state.remove_avatar || state.remove_bio || state.remove_pronouns;
         let valid = text
             .chars()
             .all(|c| c.is_alphanumeric() || c.is_whitespace() || matches!(c, '.' | '_' | '-'));
@@ -161,9 +165,11 @@ impl HomeView {
                 .filter(|_| !state.remove_avatar)
                 .map(str::to_owned);
             let bio = state.profile.bio.clone().filter(|_| !state.remove_bio);
+            let pronouns = state.profile.pronouns.clone().filter(|_| !state.remove_pronouns);
             let remove_avatar =
                 state.profile.avatar_url.as_ref().is_some_and(|url| !url.is_empty()) && !state.remove_avatar;
             let remove_bio = state.profile.bio.as_ref().is_some_and(|bio| !bio.is_empty()) && !state.remove_bio;
+            let remove_pronouns = state.profile.pronouns.as_ref().is_some_and(|pronouns| !pronouns.is_empty()) && !state.remove_pronouns;
             let preview_name = if text.is_empty() { name.clone() } else { text.to_owned() };
             let preview = self.avatar_animated(face.as_deref(), &preview_name, 48.0, 14.0, cx);
             body = body
@@ -181,6 +187,7 @@ impl HomeView {
                                 .flex_1()
                                 .min_w_0()
                                 .child(preview_name)
+                                .children(crate::profile_theme::pronouns(pronouns.as_deref(), Theme::text_primary()))
                                 .children(bio.clone().map(|bio| {
                                     div()
                                         .truncate()
@@ -205,6 +212,25 @@ impl HomeView {
                         .on_click(cx.listener(|this, _, _, cx| {
                             if let Some(state) = this.member_edit.as_mut().filter(|s| !s.busy) {
                                 state.remove_avatar = true;
+                            }
+                            cx.notify();
+                        })),
+                );
+            }
+            if remove_pronouns {
+                body = body.child(
+                    div()
+                        .id("member-pronouns-remove")
+                        .cursor_pointer()
+                        .text_color(Theme::danger())
+                        .child(format!(
+                            "{} · {}",
+                            crate::i18n::tr("profile.serverPronouns"),
+                            crate::i18n::tr("profile.remove")
+                        ))
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            if let Some(state) = this.member_edit.as_mut().filter(|s| !s.busy) {
+                                state.remove_pronouns = true;
                             }
                             cx.notify();
                         })),

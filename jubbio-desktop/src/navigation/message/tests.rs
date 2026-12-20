@@ -245,6 +245,59 @@ fn dm_sidebar_fixture<'a>(cx: &'a mut TestAppContext, server: &MockServer) -> (E
 }
 
 #[gpui::test]
+fn dashboard_widget_dialogs_stay_centered_on_the_window(cx: &mut TestAppContext) {
+    let server = MockServer::with_response(|path| match path {
+        "/api/v1/auth/me" => ("200 OK", json!({"id":7,"username":"test","settings":{"home":{"dashboard":{
+            "widgets":[{"id":"links"},{"id":"todos"},{"id":"scheduled"}],
+            "todos":[{"id":"one","title":"Test"}]
+        }}}})),
+        "/api/v1/auth/me/companion" => ("200 OK", json!({"success":true,"message":"OK","companion":{}})),
+        _ => ("200 OK", json!({"success":true,"items":[]})),
+    });
+    let (view, cx) = dm_sidebar_fixture(cx, &server);
+    view.update(cx, |view, cx| view.open_home_by_user(cx));
+    cx.run_until_parked();
+    let scroll = view.update(cx, |view, _| view.home_dash.as_ref().unwrap().scroll.clone());
+    for (button, max_width) in [
+        ("add-dashboard-link", 448.),
+        ("edit-todo-one", 480.),
+        ("dashboard-schedule-empty", 480.),
+    ] {
+        cx.simulate_resize(size(px(1280.), px(1200.)));
+        cx.update(|window, cx| window.draw(cx).clear());
+        let trigger = cx.debug_bounds(button).expect(button);
+        cx.simulate_click(trigger.center(), Modifiers::none());
+        for (width, height, offset) in [(1280., 1200., 0.), (440., 560., -200.)] {
+            cx.simulate_resize(size(px(width), px(height)));
+            scroll.set_offset(gpui::point(px(0.), px(offset)));
+            cx.update(|window, cx| window.draw(cx).clear());
+            assert_eq!(scroll.offset().y, px(offset));
+            let dialog = cx.debug_bounds("dialog-card")
+                .unwrap_or_else(|| panic!("{button} at {trigger:?} did not open a dialog at {width}×{height}"));
+            assert!((f32::from(dialog.center().x) - width / 2.).abs() <= 1., "{button}: {dialog:?}");
+            assert!((f32::from(dialog.center().y) - height / 2.).abs() <= 1., "{button}: {dialog:?}");
+            assert_eq!(dialog.size.width, px((width - 32.).min(max_width)));
+            if button == "add-dashboard-link" {
+                assert!(cx.debug_bounds("save-link").unwrap().right() <= dialog.right());
+            }
+        }
+        if button == "edit-todo-one" {
+            // TestWindow skips the next-frame callback that focuses a newly opened dialog.
+            cx.update(|window, cx| {
+                jubbio_ui::focus::cycle(window, cx, true);
+                assert!(jubbio_ui::focus::in_dialog(window, cx));
+            });
+            cx.simulate_keystrokes("escape");
+        } else {
+            // A click over the sidebar must hit the backdrop, even outside the board.
+            cx.simulate_click(gpui::point(px(8.), px(100.)), Modifiers::none());
+        }
+        cx.update(|window, cx| window.draw(cx).clear());
+        assert!(cx.debug_bounds("dialog-card").is_none(), "{button} dialog stayed open");
+    }
+}
+
+#[gpui::test]
 fn dashboard_library_centers_on_window_and_adds_to_draft(cx: &mut TestAppContext) {
     let server = MockServer::new();
     let (view, cx) = dm_sidebar_fixture(cx, &server);

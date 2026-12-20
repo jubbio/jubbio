@@ -447,7 +447,7 @@ mod image_batch_tests {
                 tile.tile_id = TileId(glyph % 32);
                 scene.insert_primitive(MonochromeSprite {
                     order: 0,
-                    pad: 0,
+                    filtered_grayscale: 0,
                     bounds,
                     content_mask: ContentMask { bounds },
                     color: black(),
@@ -952,7 +952,7 @@ impl Default for TransformationMatrix {
 #[repr(C)]
 pub(crate) struct MonochromeSprite {
     pub order: DrawOrder,
-    pub pad: u32, // align to 8 bytes
+    pub filtered_grayscale: u32,
     pub bounds: Bounds<ScaledPixels>,
     pub content_mask: ContentMask<ScaledPixels>,
     pub color: Hsla,

@@ -191,7 +191,7 @@ impl HomeView {
         }).detach();
     }
 
-    fn sticker_art(&mut self, item: &Sticker, side: u32, key: &str, cx: &mut Context<Self>) -> AnyElement {
+    pub(crate) fn sticker_art(&mut self, item: &Sticker, side: u32, key: &str, cx: &mut Context<Self>) -> AnyElement {
         // GPUI samples animations only inside the current paint clip. The
         // shared stream stops filling its frame buffer once it leaves view.
         let image = if item.bundled() {

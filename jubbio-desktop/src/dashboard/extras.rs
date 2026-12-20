@@ -6,6 +6,23 @@ use crate::ui::tooltip::SimpleTooltip;
 use chrono::Datelike;
 use std::time::{Duration, Instant};
 
+#[derive(serde::Deserialize, serde::Serialize)]
+struct SavedWeatherCity {
+    #[serde(default)]
+    manual: bool,
+    #[serde(flatten)]
+    place: Place,
+}
+
+fn saved_weather_city(data: &[u8]) -> Option<Place> {
+    let SavedWeatherCity { manual, place } = serde_json::from_slice(data).ok()?;
+    // Legacy device positions had no region. Ask again if the source is ambiguous.
+    if !manual && place.region.is_none() {
+        return None;
+    }
+    (place.lat.abs() <= 90.0 && place.lon.abs() <= 180.0).then_some(place)
+}
+
 impl HomeView {
     pub(super) fn dashboard_activity_widget(&mut self, cx: &mut Context<Self>) -> AnyElement {
         let colors = self.dashboard_colors(SERVERS);
@@ -630,8 +647,7 @@ impl HomeView {
                                     return None;
                                 }
                                 let path = crate::platform::prefs_dir()?.join("dashboard-weather.json");
-                                let place: Place = serde_json::from_slice(&std::fs::read(path).ok()?).ok()?;
-                                (place.lat.abs() <= 90.0 && place.lon.abs() <= 180.0).then_some(place)
+                                saved_weather_city(&std::fs::read(path).ok()?)
                             })
                             .await;
                         if let Some(place) = place {
@@ -799,7 +815,7 @@ impl HomeView {
                 match result {
                     Ok(forecast) => {
                         if !cfg!(test) {
-                            let saved = place.clone();
+                            let saved = SavedWeatherCity { manual: true, place };
                             cx.background_spawn(async move {
                                 if let (Some(dir), Ok(data)) =
                                     (crate::platform::prefs_dir(), serde_json::to_vec(&saved))
@@ -903,4 +919,19 @@ fn clock_date(now: chrono::DateTime<chrono::Local>) -> String {
         .as_str()
         .unwrap_or("");
     format!("{} {} {}", now.day(), month, now.year())
+}
+
+#[test]
+fn weather_restores_manual_cities_but_not_legacy_device_coordinates() {
+    let device = br#"{"name":"My location","region":null,"lat":40.1,"lon":29.2}"#;
+    assert!(saved_weather_city(device).is_none());
+
+    let legacy = br#"{"name":"Bursa","region":"TR","lat":40.2,"lon":29.1}"#;
+    let mut place = saved_weather_city(legacy).unwrap();
+    assert_eq!(place.name, "Bursa");
+
+    // Some city results do not include a country.
+    place.region = None;
+    let saved = serde_json::to_vec(&SavedWeatherCity { manual: true, place }).unwrap();
+    assert_eq!(saved_weather_city(&saved).unwrap().name, "Bursa");
 }

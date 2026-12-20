@@ -21,9 +21,9 @@ impl Session for OfflineSession {
     fn sign_out(&self) {}
 }
 
-/// Only the isolated sticker fixture accepts requests, with a synthetic session.
-struct StickerSession;
-impl Session for StickerSession {
+/// Only isolated loopback fixtures accept requests, with a synthetic session.
+struct FixtureSession;
+impl Session for FixtureSession {
     fn base(&self) -> String { "http://127.0.0.1:17889".into() }
     fn access(&self) -> Result<Access, crate::api::ApiError> {
         Ok(Access { token: "fixture".into(), revision: 1 })
@@ -117,6 +117,23 @@ impl HomeView {
         let voice_case = matches!(screen, "voice-room" | "voice-media");
         let guilds = if chat_case || scroll_case || voice_case || screen == "server-settings" || screen.contains('/') { vec![crate::app_api::GuildSummary { id: "qa-guild".into(), name: "Jubbio Tasarım".into(), is_owner: Some(true), ..Default::default() }] } else { Vec::new() };
         let mut guilds = guilds;
+        if screen == "rail" {
+            me.settings = serde_json::json!({"appearance":{"navigationLayout":"vertical"}});
+            for (id, name) in ["Atlas", "Bora", "Ceviz", "Deniz", "Ekin", "Fener", "Güneş", "Hazar",
+                "Irmak", "Jale", "Kaya", "Lale", "Mavi", "Nehir", "Okyanus", "Poyraz"].into_iter().enumerate() {
+                let id = (id + 1).to_string();
+                let parent = match id.as_str() { "3" | "4" => Some("90"), "6" => Some("91"), _ => None };
+                self.stores.guild_positions.insert(id.clone(), serde_json::json!({
+                    "guild_id": id, "folder_id": parent, "position": format!("a{:02}0", id.parse::<u32>().unwrap()),
+                }));
+                guilds.push(crate::app_api::GuildSummary { id, name: name.into(), ..Default::default() });
+            }
+            for (id, name, position, color) in [("90", "Atölye", "a025", 0x8b5cf6), ("91", "Müzik", "a055", 0x14b8a6)] {
+                self.stores.guild_folders.insert(id.into(), serde_json::json!({
+                    "id": id, "name": name, "position": position, "color": color,
+                }));
+            }
+        }
         if media_case {
             assert!(std::env::var_os("JUBBIO_IMAGE_CACHE").is_some(), "run tools/windows/media-fixture.ps1");
             for id in 0..24 {
@@ -127,8 +144,8 @@ impl HomeView {
                 });
             }
         }
-        let session: crate::C = if screen == "stickers" {
-            std::sync::Arc::new(StickerSession)
+        let session: crate::C = if matches!(screen, "stickers" | "rail") {
+            std::sync::Arc::new(FixtureSession)
         } else {
             std::sync::Arc::new(OfflineSession)
         };
@@ -195,7 +212,7 @@ impl HomeView {
             self.bench_dashboard_widgets(cx);
         } else if screen == "dashboard-scenes" {
             self.bench_dashboard_scenes(cx);
-        } else if screen != "shell" {
+        } else if !matches!(screen, "shell" | "rail") {
             self.open_settings(cx);
             let tab = crate::user_settings::Tab::from_id(screen).unwrap_or(crate::user_settings::Tab::Privacy);
             self.settings_select_tab(tab, cx);
@@ -469,6 +486,12 @@ impl HomeView {
 
     /// Called at the start of every render: drives the scroll and counts the frame.
     pub(crate) fn bench_frame(&mut self, window: &mut gpui::Window) {
+        #[cfg(debug_assertions)]
+        if let Some(bench) = self.bench.as_ref().filter(|b| b.page == "rail") {
+            if std::env::var_os("JUBBIO_RAIL_CHECK").is_some() {
+                self.rail_bench_check(window, bench.started.elapsed());
+            }
+        }
         let Some(bench) = self.bench.as_mut() else { return };
         let now = Instant::now();
         if bench.last_frame.is_none() && bench.window_start == bench.started {

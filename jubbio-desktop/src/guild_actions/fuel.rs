@@ -35,6 +35,7 @@ pub(super) struct Fuel {
     custom: bool,
     custom_input: Entity<TextInput>,
     confirmed: bool,
+    auto_renew: bool,
     placing: bool,
     // the info panel
     info_open: bool,
@@ -43,6 +44,11 @@ pub(super) struct Fuel {
     hover: Hover,
     /// `+N XP` that popped up after the gateway raised the xp.
     xp_gain: Option<(i64, Instant)>,
+}
+
+// The service selects a single source, preferring Nexus for amounts it covers.
+fn placement_max(user: &UserFuelState) -> i64 {
+    user.subscription.available.max(user.inventory.balance)
 }
 
 fn rgb(hex: u32) -> Rgba {
@@ -98,6 +104,14 @@ fn comparison() -> Vec<(&'static str, [Cell; 4])> {
     ]
 }
 
+fn renewal_summary_key(placement: &FuelPlacement) -> &'static str {
+    match (&placement.source, placement.auto_renew) {
+        (_, false) => "fuel.management.off",
+        (ItemFuelSource::Subscription, true) => "fuel.management.nexusRenewal",
+        _ => "fuel.management.inventoryRenewal",
+    }
+}
+
 /// `formatTimeRemaining`: days, else hours; empty when it is past.
 fn time_remaining(date: &str) -> String {
     let Ok(at) = chrono::DateTime::parse_from_rfc3339(date) else { return String::new() };
@@ -107,9 +121,9 @@ fn time_remaining(date: &str) -> String {
     }
     let days = diff / 86_400_000;
     if days > 0 {
-        return format!("{days}d");
+        return format("fuel.time.days", &[("count", &days.to_string())]);
     }
-    format!("{}h", diff / 3_600_000)
+    format("fuel.time.hours", &[("count", &(diff / 3_600_000).to_string())])
 }
 
 /// The radial progress of the level (`levelProgress`, clamped to 0..1).
@@ -133,7 +147,7 @@ impl HomeView {
             // `Number(raw)` clamped to the stock; an empty field is 0 until it is left
             let text = input.read(cx).text().to_owned();
             if let Some(Modal::Fuel(state)) = this.guild_actions.modal.as_mut() {
-                let max = state.user.as_ref().map_or(0, |user| user.total_placeable);
+                let max = state.user.as_ref().map_or(0, placement_max);
                 state.amount = text.parse::<i64>().unwrap_or(0).clamp(0, max);
             }
             cx.notify();
@@ -151,6 +165,7 @@ impl HomeView {
             custom: false,
             custom_input,
             confirmed: false,
+            auto_renew: false,
             placing: false,
             info_open: false,
             info_top: false,
@@ -213,6 +228,11 @@ impl HomeView {
             },
             cx,
         );
+        self.reload_fuel_stock(cx);
+    }
+
+    fn reload_fuel_stock(&mut self, cx: &mut Context<Self>) {
+        let serial = self.guild_actions.serial;
         self.run_in_background(
             |api| crate::rest::fuel::get_user_fuel(&api, None),
             move |this, result, cx| {
@@ -266,15 +286,20 @@ impl HomeView {
     /// `handlePlace`: the amount goes to the server; the page then shows the new level at once.
     fn place_guild_fuel(&mut self, cx: &mut Context<Self>) {
         let Some(state) = self.fuel_state() else { return };
-        let max = state.user.as_ref().map_or(0, |user| user.total_placeable);
+        let max = state.user.as_ref().map_or(0, placement_max);
         if state.placing || !state.confirmed || state.amount <= 0 || state.amount > max {
             return;
         }
         state.placing = true;
-        let (guild, amount) = (state.guild.clone(), state.amount);
+        let (guild, amount, auto_renew) = (state.guild.clone(), state.amount, state.auto_renew);
+        let source = if state.user.as_ref().is_some_and(|u| u.subscription.available >= amount) {
+            ItemFuelSource::Subscription
+        } else {
+            ItemFuelSource::Purchased
+        };
         let serial = self.guild_actions.serial;
         self.run_in_background(
-            move |api| crate::rest::fuel::place_fuel(&api, &guild, &PlaceFuelPayload { amount, source: None }),
+            move |api| crate::rest::fuel::place_fuel(&api, &guild, &PlaceFuelPayload { amount, source: Some(source), auto_renew }),
             move |this, result, cx| {
                 if this.guild_actions.serial != serial {
                     return;
@@ -293,8 +318,15 @@ impl HomeView {
                             }
                             if let Some(user) = state.user.as_mut() {
                                 user.total_placeable -= amount;
+                                if user.subscription.available >= amount {
+                                    user.subscription.available -= amount;
+                                    user.subscription.placed += amount;
+                                } else {
+                                    user.inventory.balance -= amount;
+                                }
                             }
                         }
+                        this.reload_fuel_stock(cx);
                     }
                     Err(_) => {
                         if let Some(state) = this.fuel_state() {
@@ -325,7 +357,9 @@ impl HomeView {
         }
         if let Some(state) = self.fuel_state() {
             state.place_open = true;
-            state.amount = state.amount.clamp(1, state.user.as_ref().map_or(1, |user| user.total_placeable.max(1)));
+            state.auto_renew = false;
+            state.confirmed = false;
+            state.amount = state.amount.clamp(1, state.user.as_ref().map_or(1, |user| placement_max(user).max(1)));
         }
         cx.notify();
     }
@@ -357,6 +391,13 @@ impl HomeView {
     pub(crate) fn guild_fuel_event(&mut self, kind: &str, data: &serde_json::Value, cx: &mut Context<Self>) -> bool {
         let int = |key: &str| data[key].as_i64();
         let guild = crate::wire::id(&data["guild_id"]);
+        if kind.starts_with("fuel_") {
+            if let Some(pending) = data["fuel_attention"].as_bool() {
+                self.stores.fuel_attention = pending;
+                self.refresh_frozen_shell(cx);
+                cx.notify();
+            }
+        }
         match kind {
             "guild_fuel_update" | "guild_boost_tier_change" | "guild_level_up" => {
                 let Some(state) = self.fuel_state().filter(|state| Some(&state.guild) == guild.as_ref()) else { return false };
@@ -395,37 +436,29 @@ impl HomeView {
                 cx.notify();
                 true
             }
-            "fuel_renewal_failed" => {
-                let amount = data["amount"].as_f64();
-                if let Some(user) = self.fuel_state().and_then(|state| state.user.as_mut()) {
-                    for placement in user.placements.iter_mut().filter(|p| Some(&p.guild_id) == guild.as_ref() && Some(p.amount) == amount && !p.in_grace) {
-                        placement.in_grace = true;
-                    }
-                }
-                let name = guild.unwrap_or_default();
-                self.toast(
-                    crate::auth::ToastKind::Warning,
-                    &crate::i18n::format("fuel.refreshFailed", &[("name", &name)]),
-                    crate::i18n::tr("fuel.refillWarning"),
-                    cx,
-                );
-                cx.notify();
+            "fuel_attention_updated" => {
+                self.settings_fetch_fuel(cx);
                 true
             }
-            "fuel_renewal_success" => {
-                let amount = data["amount"].as_f64();
-                let next = data["next_renewal_at"].as_str().map(str::to_owned);
-                if let Some(user) = self.fuel_state().and_then(|state| state.user.as_mut()) {
-                    for placement in user.placements.iter_mut().filter(|p| Some(&p.guild_id) == guild.as_ref() && Some(p.amount) == amount) {
-                        placement.next_renewal_at = next.clone();
-                        placement.in_grace = false;
-                    }
-                    if let Some(balance) = int("remaining_balance") {
-                        user.inventory.balance = balance;
-                    }
+            "fuel_renewal_failed" | "fuel_renewal_success" => {
+                self.settings_fetch_fuel(cx);
+                if self.fuel_state().is_some() {
+                    self.reload_fuel_stock(cx);
                 }
-                cx.notify();
+                if kind == "fuel_renewal_failed" {
+                    let name = guild.unwrap_or_default();
+                    self.toast(
+                        crate::auth::ToastKind::Warning,
+                        &crate::i18n::format("fuel.refreshFailed", &[("name", &name)]),
+                        crate::i18n::tr("fuel.refillWarning"),
+                        cx,
+                    );
+                }
                 true
+            }
+            "fuel_inventory_updated" | "app_resumed" => {
+                self.settings_fetch_fuel(cx);
+                false
             }
             _ => false,
         }
@@ -892,6 +925,36 @@ impl HomeView {
                             .items_center()
                             .gap(px(16.0))
                             .child(place_key)
+                            .children(user.and_then(|u| u.recent_renewals.first()).map(|last| {
+                                let date = chrono::DateTime::parse_from_rfc3339(&last.created_at)
+                                    .map(|d| crate::dates::date(&d.with_timezone(&chrono::Local), crate::dates::DateStyle::Medium))
+                                    .unwrap_or_default();
+                                let name = if last.guild_name.is_empty() {
+                                    format("fuel.management.unknown", &[("id", &last.guild_id)])
+                                } else {
+                                    last.guild_name.clone()
+                                };
+                                div().max_w(px((viewport_w - 96.0).max(200.0))).text_center().whitespace_normal()
+                                    .text_size(px(14.0)).text_color(alpha(white, 0.8))
+                                    .child(format("fuel.management.last", &[("date", &date), ("name", &name), ("amount", &last.amount.to_string())]))
+                            }))
+                            .children(user.filter(|u| u.subscription.placed > 0).map(|u| {
+                                div().text_size(px(14.0)).text_color(alpha(white, 0.8))
+                                    .child(format("fuel.management.assigned", &[("placed", &u.subscription.placed.to_string()), ("total", &u.subscription.total_slots.to_string())]))
+                            }))
+                            .child(
+                                div().id("open-fuel-settings").cursor_pointer().text_size(px(14.0)).text_color(alpha(white, 0.85))
+                                    .flex().items_center().gap(px(8.0))
+                                    .child(div().underline().child(tr("fuel.management.manage")))
+                                    .when(self.stores.fuel_attention, |row| {
+                                        row.child(jubbio_ui::UnreadBadge::mention(1))
+                                    })
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.close_guild_action(cx);
+                                        this.open_settings(cx);
+                                        this.settings_select_tab(crate::user_settings::Tab::Fuel, cx);
+                                    })),
+                            )
                             .child(
                                 div()
                                     .flex()
@@ -1234,16 +1297,13 @@ impl HomeView {
                 let mut list = div().rounded(px(8.0)).border_1().border_color(Theme::border_default()).overflow_hidden().flex().flex_col();
                 let count = placements.len();
                 for (index, placement) in placements.iter().enumerate() {
-                    let (tint, label) = match placement.source {
-                        ItemFuelSource::Subscription => (rgb(0x34d399), tr("fuel.nexusSlot")),
-                        ItemFuelSource::Purchased => (rgb(0xa78bfa), tr("fuel.inventory")),
-                        _ => (rgb(0xfbbf24), tr("fuel.bonus")),
-                    };
-                    let mut caption = label.to_owned();
-                    if let Some(at) = placement.next_renewal_at.as_deref().filter(|_| !placement.in_grace) {
-                        caption.push_str(&format!(" · {}", time_remaining(at)));
-                    } else if !placement.in_grace {
-                        caption.push_str(" · ∞");
+                    let tint = Theme::accent_primary_text();
+                    let mut caption = tr(renewal_summary_key(placement)).to_owned();
+                    if let Some(at) = placement.period_ends_at.as_deref().filter(|_| !placement.in_grace && (placement.source != ItemFuelSource::Subscription || !placement.auto_renew)) {
+                        let remaining = time_remaining(at);
+                        if !remaining.is_empty() {
+                            caption.push_str(&format!(" · {remaining}"));
+                        }
                     }
                     let amount = if placement.amount.fract() == 0.0 { format!("{}", placement.amount as i64) } else { placement.amount.to_string() };
                     list = list.child(
@@ -1277,7 +1337,7 @@ impl HomeView {
                                             .font(crate::theme::inter(FontWeight::MEDIUM))
                                             .text_color(Theme::text_secondary())
                                             .child(SharedString::from(format!("{amount} {}", tr("fuel.fuelUnit"))))
-                                            .when(placement.in_grace, |text| text.child(div().ml(px(4.0)).text_size(px(10.0)).text_color(rgb(0xef4444)).child("grace"))),
+                                            .when(placement.in_grace, |text| text.child(div().ml(px(4.0)).text_size(px(10.0)).text_color(rgb(0xef4444)).child(tr("fuel.management.grace")))),
                                     )
                                     .child(div().text_size(px(11.0)).text_color(Theme::text_tertiary()).child(SharedString::from(caption))),
                             ),
@@ -1454,7 +1514,7 @@ impl HomeView {
     /// `PlaceFuelModal`.
     fn fuel_place_dialog(&mut self, guild_name: &str, cx: &mut Context<Self>) -> AnyElement {
         let Some(Modal::Fuel(state)) = self.guild_actions.modal.as_ref() else { return div().into_any_element() };
-        let max = state.user.as_ref().map_or(0, |user| user.total_placeable);
+        let max = state.user.as_ref().map_or(0, placement_max);
         let (amount, custom, confirmed, placing) = (state.amount, state.custom, state.confirmed, state.placing);
         let custom_input = state.custom_input.clone();
         let can_place = amount > 0 && amount <= max && !placing;
@@ -1536,6 +1596,27 @@ impl HomeView {
                 }),
         );
 
+        let auto_renew = state.auto_renew;
+        let nexus = state.user.as_ref().is_some_and(|u| u.subscription.available >= amount);
+        let note = match (nexus, auto_renew) {
+            (true, true) => "fuel.management.newReserved",
+            (true, false) => "fuel.management.newReleased",
+            (false, true) => "fuel.management.newRecurring",
+            (false, false) => "fuel.management.newOnce",
+        };
+        let toggle = cx.listener(|this: &mut Self, _: &gpui::ClickEvent, _: &mut gpui::Window, cx: &mut Context<Self>| {
+            if let Some(state) = this.fuel_state().filter(|s| !s.placing) {
+                state.auto_renew = !state.auto_renew;
+                state.confirmed = false;
+                cx.notify();
+            }
+        });
+        let renewal = div().flex().flex_col().gap(px(4.0)).p(px(12.0)).rounded(px(12.0)).bg(alpha(Theme::surface_inset(), 0.4))
+            .child(div().flex().items_center().justify_between().text_size(px(14.0)).text_color(Theme::text_primary())
+                .child(tr("fuel.management.auto"))
+                .child(crate::ui::IosSwitch::new("place-fuel-renew", auto_renew).size(crate::ui::SwitchSize::Sm)
+                    .disabled(placing).on_toggle(move |e, w, c| toggle(e, w, c))))
+            .child(div().text_size(px(12.0)).text_color(Theme::text_secondary()).child(format(note, &[("amount", &amount.to_string())])));
         let checkbox = div()
             .id("fuel-confirm")
             .flex()
@@ -1670,6 +1751,7 @@ impl HomeView {
                     .child(slider)
                     .child(grid)
                     .child(div().text_center().text_size(px(12.0)).text_color(Theme::text_muted()).child(format("fuel.placeable", &[("count", &max.to_string())])))
+                    .child(renewal)
                     .child(checkbox)
                     .child(place),
             )
@@ -1691,10 +1773,21 @@ mod tests {
     }
 
     #[test]
+    fn fuel_source_only_affects_the_renewal_explanation() {
+        for source in [ItemFuelSource::Purchased, ItemFuelSource::Bonus, ItemFuelSource::Subscription] {
+            let mut p = FuelPlacement { source, ..Default::default() };
+            assert_eq!(renewal_summary_key(&p), "fuel.management.off");
+            p.auto_renew = true;
+            let expected = if p.source == ItemFuelSource::Subscription { "fuel.management.nexusRenewal" } else { "fuel.management.inventoryRenewal" };
+            assert_eq!(renewal_summary_key(&p), expected);
+        }
+    }
+
+    #[test]
     fn a_passed_date_has_no_time_remaining() {
         assert_eq!(time_remaining("2020-01-01T00:00:00Z"), "");
         assert_eq!(time_remaining("not a date"), "");
         let soon = (chrono::Utc::now() + chrono::Duration::hours(5) + chrono::Duration::minutes(30)).to_rfc3339();
-        assert_eq!(time_remaining(&soon), "5h");
+        assert_eq!(time_remaining(&soon), format("fuel.time.hours", &[("count", "5")]));
     }
 }

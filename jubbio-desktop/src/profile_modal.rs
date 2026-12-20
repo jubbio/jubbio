@@ -270,6 +270,7 @@ impl HomeView {
             banner_url: meta.banner_url.clone(),
             profile_theme: meta.profile_theme.clone(),
             bio: meta.bio.clone(),
+            pronouns: meta.pronouns.clone(),
             muted_until: None,
             last_read_message_id: None,
             allow_direct_messages: meta.allow_direct_messages.clone(),
@@ -318,6 +319,7 @@ impl HomeView {
             banner_url: None,
             profile_theme: None,
             bio: None,
+            pronouns: None,
             muted_until: None,
             last_read_message_id: None,
             allow_direct_messages: None,
@@ -357,6 +359,7 @@ impl HomeView {
             banner_url: None,
             profile_theme: None,
             bio: None,
+            pronouns: user.and_then(|u| u["pronouns"].as_str().map(str::to_owned)),
             muted_until: None,
             last_read_message_id: None,
             allow_direct_messages: None,
@@ -375,7 +378,7 @@ impl HomeView {
         let own = self.data().map(|data| &data.me).filter(|me| me.id == user_id).map(|me| DMParticipant {
             user_id, username: me.username.clone(), display_name: me.display_name.clone().unwrap_or_else(|| me.username.clone()),
             avatar_url: me.avatar_url.clone(), banner_url: me.banner_url.clone(), profile_theme: me.profile_theme.clone(),
-            bio: me.bio.clone(), custom_status: self.self_custom_status(), ..Default::default()
+            bio: me.bio.clone(), pronouns: me.pronouns.clone(), custom_status: self.self_custom_status(), ..Default::default()
         });
         let peers: Vec<&DMParticipant> = self.data().map(|data| data.dms.iter()
             .flat_map(|dm| dm.participant.iter().chain(dm.participants.iter()))
@@ -420,6 +423,11 @@ impl HomeView {
         }
         // The local account can be newer than the cached member detail. Guild overrides win.
         let server_profile = detail.and_then(|row| row.get("server_profile"));
+        if let Some(value) = server_profile.and_then(|p| p["pronouns"].as_str()).filter(|s| !s.is_empty()) {
+            person.pronouns = Some(value.to_owned());
+        } else if let Some(me) = self.data().map(|data| &data.me).filter(|me| me.id == user_id) {
+            person.pronouns.clone_from(&me.pronouns);
+        }
         if let Some(banner) = server_profile.and_then(|p| p["banner_url"].as_str()).filter(|s| !s.is_empty()) {
             person.banner_url = Some(banner.to_owned());
         } else if let Some(me) = self.data().map(|data| &data.me).filter(|me| me.id == user_id) {
@@ -909,6 +917,8 @@ impl HomeView {
                     .child(SharedString::from(format!("@{}", person.username))),
             );
         }
+
+        identity = identity.children(crate::profile_theme::pronouns(person.pronouns.as_deref(), palette.ink));
 
         // Right-side action.
         let action: Option<AnyElement> = if is_self {

@@ -2,7 +2,7 @@
 use super::*;
 use crate::{rest::settings_model::DashboardWidget, ui::icon};
 use chrono::Datelike;
-use gpui::{point, PathBuilder};
+use gpui::point;
 
 const STACKED_EXTRAS_WIDTH: f32 = 435.;
 fn extras_line_height(width: f32) -> f32 {
@@ -33,35 +33,6 @@ pub(super) fn dock_height(width: f32, height: f32) -> f32 {
     } else {
         20. + rows.iter().sum::<f32>() + (rows.len() - 1) as f32 * 10.
     }
-}
-
-fn locate_icon() -> impl IntoElement {
-    gpui::canvas(
-        |_, _, _| (),
-        |bounds, _, window, _| {
-            let center = bounds.center();
-            let mut pen = PathBuilder::stroke(px(1.35));
-            for (x, y) in [(1., 0.), (-1., 0.), (0., 1.), (0., -1.)] {
-                pen.move_to(center + point(px(x * 5.3), px(y * 5.3)));
-                pen.line_to(center + point(px(x * 7.5), px(y * 7.5)));
-            }
-            for radius in [2.1, 5.35] {
-                for i in 0..=32 {
-                    let (sin, cos) = (i as f32 * std::f32::consts::TAU / 32.).sin_cos();
-                    let p = center + point(px(radius * cos), px(radius * sin));
-                    if i == 0 {
-                        pen.move_to(p)
-                    } else {
-                        pen.line_to(p)
-                    }
-                }
-            }
-            if let Ok(path) = pen.build() {
-                window.paint_path(path, gpui::white());
-            }
-        },
-    )
-    .size(px(16.))
 }
 
 fn degrees(n: Option<f64>) -> String {
@@ -123,80 +94,6 @@ fn skeleton(w: Option<f32>, h: f32, r: f32) -> impl IntoElement {
 }
 
 impl HomeView {
-    fn weather_locate(&mut self, cx: &mut Context<Self>) {
-        let Some(state) = self.home_dash.as_mut().filter(|s| !s.weather_busy) else {
-            return;
-        };
-        state.weather_busy = true;
-        state.weather_error = None;
-        state.weather_search = None;
-        state.weather_revision = state.weather_revision.wrapping_add(1);
-        let revision = state.weather_revision;
-        let page = state.weather_input.entity_id();
-        // Windows requires the permission prompt on the foreground UI thread.
-        #[cfg(windows)]
-        let permission = windows::Devices::Geolocation::Geolocator::RequestAccessAsync();
-        let locate = cx.background_spawn(async move {
-            #[cfg(windows)]
-            {
-                use windows::{
-                    Devices::Geolocation::{GeolocationAccessStatus, Geolocator},
-                    Foundation::TimeSpan,
-                };
-                let access = permission.ok()?.get().ok()?;
-                if access != GeolocationAccessStatus::Allowed {
-                    return None;
-                }
-                let position = Geolocator::new()
-                    .ok()?
-                    .GetGeopositionAsyncWithAgeAndTimeout(
-                        TimeSpan {
-                            Duration: 6_000_000_000,
-                        },
-                        TimeSpan { Duration: 100_000_000 },
-                    )
-                    .ok()?
-                    .get()
-                    .ok()?
-                    .Coordinate()
-                    .ok()?;
-                let coords = position.Point().ok()?.Position().ok()?;
-                Some((coords.Latitude, coords.Longitude))
-            }
-            #[cfg(not(windows))]
-            None::<(f64, f64)>
-        });
-        cx.spawn(async move |this, cx| {
-            let location = locate.await;
-            let _ = this.update(cx, |this, cx| {
-                let Some(s) = this
-                    .home_dash
-                    .as_mut()
-                    .filter(|s| s.weather_input.entity_id() == page && s.weather_revision == revision)
-                else {
-                    return;
-                };
-                s.weather_busy = false;
-                if let Some((lat, lon)) = location {
-                    this.dashboard_forecast(
-                        extras::Place {
-                            name: crate::i18n::tr("dashboard.weather.here").into(),
-                            region: None,
-                            lat,
-                            lon,
-                        },
-                        cx,
-                    );
-                } else {
-                    s.weather_error = Some("dashboard.weather.error.location");
-                }
-                cx.notify();
-            });
-        })
-        .detach();
-        cx.notify();
-    }
-
     pub(super) fn weather_body(&self, widget: &DashboardWidget, cx: &mut Context<Self>) -> AnyElement {
         let state = self.home_dash.as_ref().unwrap();
         let picking = state.weather_searching || state.weather_place.is_none();
@@ -276,32 +173,16 @@ impl HomeView {
                 .flex_none()
                 .h(px(42.))
                 .rounded(px(14.))
-                .pl(px(14.))
-                .pr(px(6.))
+                .px(px(14.))
                 .flex()
                 .items_center()
                 .gap(px(8.))
                 .bg(gpui::rgba(0x0b152a8c))
                 .child(icon("icons/lucide-search.svg", 16., gpui::rgba(0xffffffcc)))
                 .child(div().min_w_0().h(px(34.)).flex_1().flex().items_center().child(input))
-                .child(
-                    div()
-                        .id("weather-locate")
-                        .size(px(30.))
-                        .rounded_full()
-                        .flex_none()
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .cursor_pointer()
-                        .bg(gpui::rgba(0xffffff2e))
-                        .hover(|s| s.bg(gpui::rgba(0xffffff4d)))
-                        .when(state.weather_busy, |d| {
-                            d.child(crate::ui::spinner("weather-locating", 16., gpui::white()))
-                        })
-                        .when(!state.weather_busy, |d| d.child(locate_icon()))
-                        .on_click(cx.listener(|this, _, _, cx| this.weather_locate(cx))),
-                );
+                .when(state.weather_busy, |d| {
+                    d.child(crate::ui::spinner("weather-searching", 16., white))
+                });
             body = body.child(head).child(bar);
             if !state.weather_choices.is_empty() {
                 body = body.child(

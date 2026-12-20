@@ -81,6 +81,8 @@ pub struct FriendMetadata {
         deserialize_with = "crate::rest::lenient::opt_string"
     )]
     pub bio: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pronouns: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub allow_direct_messages: Option<FriendMetadataAllowDirectMessages>,
     #[serde(

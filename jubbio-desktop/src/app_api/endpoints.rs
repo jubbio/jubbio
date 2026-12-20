@@ -1,5 +1,5 @@
 //! Endpoint functions. Each one names the route it calls, mirroring the web app's `src/api/*.ts`.
-//! Paths are relative to the base URL (`JUBBIO_API_URL`). All calls send the Bearer token.
+//! Paths are relative to the gateway. All calls send the Bearer token.
 
 use reqwest::Method;
 use serde_json::Value;
@@ -255,6 +255,20 @@ impl AppApi {
         self.run_unit(self.request(Method::DELETE, &path))
     }
 
+    /// The response names only rows actually deleted in this channel.
+    pub(crate) fn delete_selected_messages(&self, guild: Option<&str>, channel: &str, ids: &[String]) -> Result<Vec<String>, ApiError> {
+        #[derive(serde::Deserialize)]
+        struct Deleted {
+            deleted_ids: Vec<String>,
+        }
+        let path = match guild {
+            Some(guild) => format!("/api/v1/guilds/{guild}/channels/{channel}/messages/bulk-delete"),
+            None => format!("/api/v1/dm/{channel}/messages/bulk-delete"),
+        };
+        let response: Deleted = self.run(self.request(Method::POST, &path).json(&serde_json::json!({ "messages": ids })))?;
+        Ok(response.deleted_ids)
+    }
+
     /// `GET /api/v1/guilds/{guild_id}/channels/{channel_id}/messages/pinned` (web `getPinnedMessages`).
     /// The route returns a bare array of message items, newest pin first.
     pub fn list_dm_pinned_messages(&self, channel_id: &str) -> Result<Vec<Message>, ApiError> {
@@ -354,7 +368,7 @@ impl AppApi {
         prev: Option<&str>,
         next: Option<&str>,
         folder: Option<Option<&str>>,
-    ) -> Result<Value, ApiError> {
+    ) -> Result<crate::rest::guilds::UpdateItemPositionResponse, ApiError> {
         let mut body = serde_json::json!({ "prev_item_id": prev, "next_item_id": next });
         if let Some(folder) = folder {
             body["folder_id"] = serde_json::json!(folder);

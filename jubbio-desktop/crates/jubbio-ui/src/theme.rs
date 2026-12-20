@@ -582,6 +582,8 @@ pub mod tw {
         red_300 = 0xfca5a5,
         red_400 = 0xf87171,
         red_500 = 0xef4444,
+        red_400_v4 = 0xff6467,
+        red_500_v4 = 0xfb2c36,
         red_600 = 0xdc2626,
         red_700 = 0xb91c1c,
         red_800 = 0x991b1b,
@@ -772,6 +774,28 @@ pub mod text {
 /// darkened, and always fully opaque so nothing shows through it.
 pub fn popup_surface() -> Rgba {
     Rgba { a: 1.0, ..mix_with_black(Theme::surface_raised(), 0.2) }
+}
+
+/// DropdownMenuContent mixes the unrounded CSS --surface-raised with 20% black.
+/// Keep the original OKLCH coordinates until after the mix, including on light themes.
+pub(crate) fn dropdown_surface() -> Rgba {
+    if custom().lock().unwrap().is_some() {
+        return popup_surface();
+    }
+    let (lightness, chroma, hue) = match Theme::kind() {
+        ThemeKind::Dark => (0.197, 0.006, 285.885),
+        ThemeKind::DarkV2 => (0.208, 0.042, 265.755),
+        ThemeKind::Light => (0.985, 0.002, 247.839),
+    };
+    rgba(oklch(lightness * 0.8, chroma * 0.8, hue, 1.0))
+}
+
+pub(crate) fn dropdown_text() -> Rgba {
+    if Theme::kind() == ThemeKind::Dark && custom().lock().unwrap().is_none() {
+        rgba(oklch(0.894, 0.011, 285.823, 1.0))
+    } else {
+        Theme::text_secondary()
+    }
 }
 
 /// CSS `color-mix(in oklab, color, black <amount>)`: black is OKLab (0, 0, 0), so every OKLab coordinate is scaled by

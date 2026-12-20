@@ -235,6 +235,11 @@ impl HomeView {
                 .flex()
                 .flex_col()
                 .gap(px(12.0))
+                .when(catalog.nexus_discount_percent > 0.0, |d| {
+                    let percent = crate::nexus::nexus_percentage(catalog.nexus_discount_percent as i64, crate::i18n::language());
+                    d.child(div().text_size(px(13.)).whitespace_normal().text_color(Theme::accent_primary_text())
+                        .child(format!("Nexus · {} · {percent}", crate::i18n::tr("subscription.feature.companionDiscountPercent"))))
+                })
                 .when(companion.needs_starter, |d| {
                     d.child(
                         div()

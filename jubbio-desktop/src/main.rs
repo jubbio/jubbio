@@ -232,11 +232,24 @@ fn main() {
             cx.displays().into_iter().find(|display| display.id() != primary)
         }).flatten();
         let display_id = preview_display.as_ref().map(|d| d.id());
+        let rail_bench = bench::requested().as_deref() == Some("rail");
+        if rail_bench && (display_id.is_none() || cx.displays().len() != 2) {
+            eprintln!("rail bench requires a second display");
+            cx.quit();
+            return;
+        }
         let bounds = if let Some(display) = preview_display {
             let screen = display.bounds();
             let size = gpui::size(screen.size.width.min(gpui::px(1280.)), (screen.size.height - gpui::px(64.)).min(gpui::px(800.)));
             eprintln!("bench-display secondary {screen:?}");
-            gpui::WindowBounds::Maximized(gpui::Bounds::centered_at(screen.center(), size))
+            if rail_bench {
+                // Leave room for the Windows per-monitor DPI transition. Maximizing would steal focus.
+                let origin = screen.origin + gpui::point(gpui::px(32.), gpui::px(16.));
+                let size = gpui::size(gpui::px(960.), gpui::px(600.));
+                gpui::WindowBounds::Windowed(gpui::Bounds::new(origin, size))
+            } else {
+                gpui::WindowBounds::Maximized(gpui::Bounds::centered_at(screen.center(), size))
+            }
         } else {
             os::window_state::initial_bounds(cx)
         };
@@ -249,7 +262,7 @@ fn main() {
                     focus: display_id.is_none(),
                     window_min_size: Some(gpui::size(gpui::px(os::window_state::MIN_WIDTH), gpui::px(os::window_state::MIN_HEIGHT))),
                     titlebar: Some(gpui::TitlebarOptions {
-                        title: Some("Jubbio".into()),
+                        title: Some(if rail_bench { "Jubbio Rail Bench" } else { "Jubbio" }.into()),
                         appears_transparent: true,
                         traffic_light_position: {
                             #[cfg(target_os = "macos")]

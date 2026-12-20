@@ -47,6 +47,9 @@ impl HomeView {
         if let Some(modal) = self.voice_permission_modal(cx) {
             return Some(modal);
         }
+        if self.voice.quality_preferences_only && self.voice.quality.is_some() {
+            return self.voice_quality_modal(cx);
+        }
         if self.voice.status == VoiceStatus::Idle {
             return None;
         }

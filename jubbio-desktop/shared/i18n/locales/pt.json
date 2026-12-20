@@ -1,4 +1,128 @@
 {
+  "instance": {
+    "create_guild": "Criar Servidor",
+    "create_guild_error": "Não foi possível criar o servidor."
+  },
+  "openInApp": {
+    "continueWeb": "Continuar no navegador",
+    "desc": "Quer abrir no aplicativo para computador?",
+    "openApp": "Abrir no aplicativo",
+    "title": "Abrir no Jubbio",
+    "trying": "Abrindo o aplicativo…",
+    "tryingDesc": "O aplicativo do Jubbio para computador está abrindo. Se nada acontecer, use os botões abaixo."
+  },
+  "presence": {
+    "dnd": "Não perturbe",
+    "idle": "Ocioso",
+    "members": "Membros",
+    "offline": "Offline",
+    "online": "Online"
+  },
+  "stickers": {
+    "title": "Figurinhas",
+    "personal": "Pacotes",
+    "newPack": "Criar pacote",
+    "packName": "Nome do pacote",
+    "packLinkOnly": "Cole o link de um pacote",
+    "oversizedPack": "Para criar um pacote, cada pacote seu deve ter no máximo 30 figurinhas. Os pacotes de outras pessoas que você instalou não contam.",
+    "renewPackPlan": "Renovar Nexus",
+    "packNameOrLink": "Nome ou link do pacote",
+    "invalidPackLink": "Insira um link válido de pacote do Jubbio.",
+    "packNameLimit": "O nome do pacote pode ter até 40 caracteres.",
+    "previewPack": "Ver pacote",
+    "install": "Instalar",
+    "packCount_one": "{{count}} figurinha",
+    "packCount_other": "{{count}} figurinhas",
+    "packCount_many": "{{count}} figurinhas",
+    "yourPack": "Seu pacote",
+    "uninstall": "Desinstalar",
+    "sharePack": "Copiar link de compartilhamento",
+    "copiedPack": "Link copiado. Cole no chat para compartilhar.",
+    "privatePack": "Privado",
+    "sharedPack": "Compartilhado por link",
+    "revokePack": "Parar de compartilhar",
+    "confirmPack": "Isso excluirá o link e desinstalará o pacote para todos. Continuar?",
+    "deletePack": "Excluir pacote",
+    "selectPack": "Selecionar figurinhas",
+    "editItems": "Editar figurinhas",
+    "toPack": "Adicionar ao pacote",
+    "packFailed": "O pacote está indisponível ou foi alterado. Atualize e tente novamente.",
+    "renewForPack": "Renove o Nexus para adicionar mais figurinhas",
+    "overLimitHint": "Suas figurinhas estão seguras. Você ainda pode editar e compartilhar este pacote. Para adicionar figurinhas de graça, reduza o pacote para menos de 30 figurinhas.",
+    "packFull": "Limite de pacotes atingido. Cada limite é de 30 no plano grátis e 60 no Nexus.",
+    "starPack": "Adicionar pacote aos favoritos",
+    "unstarPack": "Remover pacote dos favoritos",
+    "installedPacks": "Pacotes instalados · {{used}}/{{limit}}",
+    "createPackLimit": "Para criar outro pacote, exclua pelo menos {{remove}} dos seus próprios pacotes.",
+    "installPackLimit": "Para instalar outro pacote, desinstale pelo menos {{remove}} dos pacotes instalados.",
+    "packPlanUpgrade": "Aumente o limite para 60 com o Nexus",
+    "packCreationBlocked": "Você atingiu o limite de criação de pacotes.",
+    "createdPacks": "Pacotes criados · {{used}}/{{limit}}",
+    "doubleCapacity": "O dobro da capacidade com o Nexus",
+    "packUpgrade": "Com o Nexus, crie 60 pacotes, instale 60 pacotes e adicione 60 figurinhas por pacote.",
+    "packPerks": "Nexus · Crie 60 pacotes, instale 60 pacotes e adicione 60 figurinhas por pacote.",
+    "packDenied": "Não é possível adicionar esta figurinha a um pacote.",
+    "packUp": "Mover para antes",
+    "packDown": "Mover para depois",
+    "packHint": "Escolha figurinhas no seletor ou envie as suas.",
+    "packEmpty": "Crie seu primeiro pacote ou instale um por meio de um link.",
+    "recent": "Usadas recentemente",
+    "favoriteAdd": "Adicionar aos Favoritos",
+    "favoriteRemove": "Remover dos Favoritos",
+    "favoriteFull": "Você pode salvar até 50 figurinhas nos favoritos.",
+    "favoriteError": "Não foi possível atualizar as figurinhas favoritas.",
+    "loadError": "Não foi possível carregar. Tente novamente.",
+    "copyAnimation": "Figurinha animada copiada",
+    "copyImage": "Copiar imagem da figurinha",
+    "search": "Pesquisar no Jubbio e no KLIPY",
+    "add": "Adicionar figurinha",
+    "upload": "Enviar figurinha",
+    "editTitle": "Editar figurinha",
+    "manage": "Gerenciar",
+    "back": "Voltar",
+    "save": "Salvar",
+    "remove": "Excluir",
+    "edit": "Editar",
+    "confirm": "Excluir esta figurinha?",
+    "cancel": "Cancelar",
+    "image": "PNG/APNG · 320 × 320 · 512 KB  /  WebM/MP4 · 8 MB",
+    "name": "Nome (2 a 30 caracteres)",
+    "emoji": "Emoji correspondente",
+    "description": "Descrição para leitores de tela",
+    "unmute": "Reproduzir som",
+    "mute": "Silenciar",
+    "empty": "Ainda não há figurinhas aqui",
+    "locked": "Disponível com o Nexus",
+    "packCopy": "Permitir adicionar figurinhas a pacotes pessoais",
+    "packCopyHint": "Os membros podem adicionar figurinhas deste servidor aos pacotes pessoais.",
+    "packCopyError": "Não foi possível atualizar a configuração do pacote. Tente novamente.",
+    "sendDenied": "Você não tem permissão para enviar figurinhas neste canal.",
+    "unavailable": "Figurinha indisponível",
+    "failed": "Não foi possível carregar as figurinhas",
+    "retry": "Tentar novamente",
+    "uploadError": "Não foi possível salvar a figurinha. Verifique sua conexão e tente novamente.",
+    "fileUnsupported": "Tipo de arquivo incompatível. Escolha PNG ou APNG para imagens e WebM ou MP4 para vídeos.",
+    "fileEmpty": "O arquivo selecionado está vazio. Escolha um arquivo com conteúdo.",
+    "fileReadError": "Não foi possível ler o arquivo. Verifique se ele abre no seu dispositivo e selecione-o novamente.",
+    "imageTooLarge": "Esta imagem tem {{size}} KB. Comprima a imagem para 512 KB ou menos.",
+    "videoTooLarge": "O vídeo ultrapassa 8 MB. Corte ou comprima o vídeo e tente novamente.",
+    "imageDimensions": "Esta imagem tem {{width}} × {{height}} pixels. Redimensione para 320 × 320 pixels e tente novamente.",
+    "imageError": "Não foi possível processar a imagem. Exporte novamente como PNG ou APNG. Animações podem ter até 180 quadros.",
+    "metadataError": "Use um nome de 2 a 30 caracteres, uma descrição de até 100 caracteres e um único emoji.",
+    "quota": "Não há mais espaço para figurinhas",
+    "taken": "Este nome já está em uso",
+    "multi": "Selecionar várias",
+    "more": "Mostrar mais",
+    "klipyFailed": "Não foi possível carregar os resultados do KLIPY",
+    "send": "Enviar",
+    "choose": "Escolher imagem ou vídeo",
+    "suggested": "Figurinhas sugeridas",
+    "slots": "espaços",
+    "soundFailed": "Não foi possível reproduzir o som",
+    "videoHint": "Serão usados os primeiros 5 segundos. O áudio é incluído automaticamente e começa silenciado.",
+    "videoError": "Não foi possível processar o vídeo. Exporte novamente como WebM ou MP4 e tente de novo.",
+    "encoderBusy": "O processamento de vídeo está ocupado. Tente novamente em instantes."
+  },
   "tray": {
     "show": "Abrir o Jubbio",
     "autoLaunch": "Iniciar com o sistema",
@@ -8,6 +132,20 @@
     "friendRequestBody": "{{name}} enviou-te um pedido de amizade."
   },
   "poll": {
+    "answers": "Opções",
+    "cancel": "Cancelar",
+    "create": "Criar",
+    "createDesc": "Faça uma pergunta aos membros do canal",
+    "creating": "Criando...",
+    "days": "dias",
+    "daysShort": "d",
+    "endConfirmButton": "Encerrar",
+    "hours": "horas",
+    "loadingMore": "Carregando...",
+    "minutesFull": "minutos",
+    "minutesShort": "m",
+    "settings": "Configurações",
+    "voters": "Participantes que votaram",
     "createDescription": "Faça uma pergunta, adicione opções e recolha votos.",
     "characterUnit": "caracteres",
     "reasonQuestion": "Escreve uma pergunta",
@@ -364,6 +502,14 @@
     "together_many": "Com {{count}} outros"
   },
   "common": {
+    "apply": "Aplicar",
+    "clear": "Limpar",
+    "create": "Criar",
+    "dismiss": "Fechar",
+    "previous": "Anterior",
+    "soon": "Em breve",
+    "submit": "Enviar",
+    "you": "Você",
     "save": "Salvar",
     "cancel": "Cancelar",
     "delete": "Excluir",
@@ -475,6 +621,7 @@
     "settings": "Configurações"
   },
   "sidebar": {
+    "searchPlaceholder": "Pesquisar",
     "suggestedFriends": "Amigos Sugeridos",
     "noMessages": "Nenhuma mensagem ainda",
     "startChatting": "Comece a conversar com seus amigos",
@@ -495,6 +642,7 @@
     "addFriendCta": "Adicionar amigos"
   },
   "app": {
+    "feedback": "Enviar feedback ou relatar um erro",
     "reload": "Recarregar",
     "welcomeTitle": "Bem-vindo ao Jubbio",
     "welcomeDesc": "Escolha uma conversa na barra lateral para começar a conversar com seus amigos.",
@@ -524,6 +672,9 @@
       "goHome": "Ir para a Página Inicial"
     },
     "errorBoundary": {
+      "reportError": "Relatar erro",
+      "reportFailed": "Falha ao enviar o relatório de erro.",
+      "reportSent": "Relatório de erro enviado. Obrigado!",
       "autoFixing": "Tentando Correção Automática...",
       "pageLoadError": "Erro ao Carregar Página",
       "unexpectedError": "Algo Deu Errado",
@@ -568,6 +719,9 @@
     }
   },
   "friends": {
+    "unblockConfirmDescription": "Tem certeza de que deseja desbloquear @{{username}}?",
+    "unblockConfirmTitle": "Desbloquear",
+    "unblocking": "Desbloqueando…",
     "all": "Todos",
     "online": "Online",
     "pending": "Pendente",
@@ -656,6 +810,13 @@
     "unblockConfirm": "Tem certeza de que deseja desbloquear @{{username}}? Essa pessoa poderá enviar mensagens e pedidos de amizade novamente."
   },
   "chat": {
+    "addFile": "Adicionar arquivo",
+    "noChannelsFound": "Nenhum canal encontrado",
+    "noEmojisFound": "Nenhum emoji encontrado",
+    "noResultsFound": "Nenhum resultado encontrado",
+    "removeFromFavorites": "Remover dos Favoritos",
+    "searching": "Pesquisando...",
+    "suggestions": "Sugestões",
     "users": "Utilizadores",
     "roles": "Cargos",
     "specialMentions": "Menções especiais",
@@ -762,6 +923,15 @@
     "pinMessageCtx": "Fixar Mensagem",
     "copyMessageText": "Copiar Texto",
     "deleteMessageCtx": "Excluir Mensagem",
+    "selectMessage": "Selecionar",
+    "messagesSelected": "Seleção ({{count}}/{{limit}})",
+    "deleteSelected": "Excluir seleção",
+    "bulkDeleteTitle": "Excluir mensagens",
+    "bulkDeleteConfirm": "Excluir as mensagens selecionadas ({{count}}) para todos?",
+    "bulkDeleting": "Excluindo mensagens",
+    "bulkDeleted": "Mensagens excluídas",
+    "bulkDeleteFailed": "Falha ao excluir algumas mensagens",
+    "bulkDeleteProgress": "{{deleted}}/{{total}} excluídas",
     "memberModeration": "Moderação de Membros",
     "adminModeration": "Moderação de Admin",
     "reportMessage": "Denunciar Mensagem",
@@ -797,6 +967,7 @@
     "typingOne": "está digitando",
     "typingAndMore": "e {{count}} mais estão digitando",
     "newMessagesLabel": "Novas Mensagens",
+    "clearSearch": "Limpar pesquisa",
     "searchGif": "Pesquisar no Klipy",
     "categories": "Categorias",
     "trendingSearches": "Pesquisas em Alta",
@@ -888,6 +1059,9 @@
     "crop": "Cortar",
     "send": "Enviar",
     "message": {
+      "deleted": "Esta mensagem não está mais disponível.",
+      "deletedLabel": "Excluído",
+      "embedSuppressFailed": "Não foi possível ocultar a prévia do link.",
       "pinned": "Esta mensagem está fixada",
       "ephemeralTooltip": "Esta mensagem só é visível para você. Outros não podem vê-la.",
       "blockedContent": "Conteúdo oculto porque você bloqueou esta pessoa",
@@ -943,6 +1117,20 @@
     }
   },
   "server": {
+    "camera": "Câmera",
+    "cameraDevice": "Câmera",
+    "copiedToClipboard": "Copiado para a área de transferência.",
+    "grantPermission": "Conceder permissão",
+    "loading_members": "Carregando membros…",
+    "micPermissionDesc": "Permita o acesso ao microfone para ver os dispositivos disponíveis.",
+    "micPermissionNeeded": "É necessário permitir o acesso ao microfone",
+    "name": "Nome do Servidor",
+    "name_placeholder": "Nome do Servidor",
+    "noDevicesFound": "Nenhum dispositivo encontrado",
+    "settings": "Configurações do Servidor",
+    "total": "Total",
+    "unpinMessage": "Desafixar Mensagem",
+    "viewProfile": "Ver Perfil",
     "invite": "Convidar para o Servidor",
     "leave": "Sair do servidor",
     "leaveConfirm": "Tem certeza de que deseja sair de {{name}}?",
@@ -1252,6 +1440,7 @@
     "noReasonSpecified": "Nenhuma razão especificada",
     "cancel": "Cancelar",
     "createModal": {
+      "templateServerNameRequired": "O nome do servidor deve ter pelo menos 2 caracteres",
       "title": "Criar Servidor",
       "chooseTitle": "Adicionar um servidor",
       "chooseDesc": "Crie seu próprio servidor ou entre em um existente.",
@@ -1536,6 +1725,8 @@
       "visibilityPrivate": "Privado (somente por convite)"
     },
     "members": {
+      "minChars": "Digite pelo menos 3 caracteres",
+      "typeToSearch": "Digite para pesquisar...",
       "title": "Gerenciamento de Membros",
       "description": "Visualizar e gerenciar membros do servidor",
       "searchPlaceholder": "Pesquisar membros...",
@@ -1850,6 +2041,7 @@
       "boostChannelDefault": "Usar canal do sistema (padrão)"
     },
     "onboarding": {
+      "loadMore": "Carregar mais",
       "joinMethod": "Método de Entrada",
       "joinMethodDesc": "Determine como novos membros entram no seu servidor.",
       "direct": "Aberto a todos",
@@ -1927,6 +2119,7 @@
       "syncFailed": "Falha ao sincronizar permissões"
     },
     "channelSettings": {
+      "streamChannel": "Canal de Transmissão",
       "generalTab": "Geral",
       "permissionsTab": "Permissões",
       "generalGroup": "Geral",
@@ -2108,6 +2301,7 @@
       "grantAccess": "Conceder Acesso ({{count}})"
     },
     "imageCrop": {
+      "zoom": "Zoom",
       "title": "Cortar Imagem",
       "description": "Zoom e girar a imagem",
       "cancelBtn": "Cancelar",
@@ -2174,6 +2368,28 @@
     "noAccess": "Sua função não inclui esta página."
   },
   "adminAudit": {
+    "targets": {
+      "user": "Usuário",
+      "guild": "Servidor",
+      "channel": "Canal",
+      "badge": "Distintivo",
+      "application": "Aplicativo",
+      "device": "Dispositivo",
+      "ip": "Endereço IP",
+      "message": "Mensagem",
+      "rule": "Regra",
+      "subscription": "Assinatura",
+      "instance": "Instância",
+      "gift": "Presente",
+      "case": "Caso",
+      "sanction": "Sanção",
+      "appeal": "Recurso",
+      "contact_message": "Mensagem de contato",
+      "report": "Denúncia",
+      "changelog": "Registro de alterações",
+      "sticker_pack": "Pacote de figurinhas",
+      "record": "Registro"
+    },
     "title": "Registro de auditoria",
     "subtitle": "Cada ação dos administradores: quem fez, quando e com que resultado. Os registros não podem ser editados nem excluídos.",
     "search": "Buscar caminho, ação, alvo…",
@@ -2218,6 +2434,13 @@
     }
   },
   "moderation": {
+    "appealMinLength": "Digite pelo menos 3 caracteres",
+    "bio": "Sobre",
+    "dnd": "Não perturbe",
+    "idle": "Ocioso",
+    "offline": "Offline",
+    "passwordMinLength": "Pelo menos 8 caracteres",
+    "showDetails": "Ver Detalhes",
     "panel": {
       "change": "Alterar",
       "stepOf": "Etapa {{step}} de {{total}}",
@@ -2758,6 +2981,8 @@
     "hideDetails": "Ocultar detalhes"
   },
   "notifications": {
+    "enable": "Ativar",
+    "enableBanner": "Ative as notificações para não perder nada",
     "settings": "Configurações de Notificação",
     "inheritFromServer": "Usar Padrão do Servidor",
     "allMessages": "Todas as Mensagens",
@@ -3015,6 +3240,15 @@
     "saveFailed": "Falha ao salvar as configurações de idioma e hora"
   },
   "voice": {
+    "custom": "Personalizado",
+    "customMode": "Personalizado",
+    "micVolume": "Volume do microfone",
+    "muteMic": "Silenciar Microfone",
+    "muteStream": "Silenciar Áudio da Transmissão",
+    "resolution": "Resolução",
+    "sharing": "Compartilhando tela",
+    "streamVolume": "Volume da transmissão",
+    "unmuteStream": "Ativar Áudio da Transmissão",
     "nativeEncryptionEnabled": "Mídia de saída: E2EE ativo",
     "nativeEncryptionDisabled": "E2EE desativado; transporte criptografado",
     "nativeEncryptionFailed": "Falha na criptografia. Verifique a chave. A criptografia permanece ativa.",
@@ -3150,12 +3384,16 @@
       "manualDesc": "Resolução e FPS manuais"
     },
     "streamQuality": {
+      "lockedBadge": "Nexus",
       "title": "Qualidade do Stream",
       "desc": "Ajustar as configurações de qualidade do compartilhamento de tela",
       "manualDesc": "Resolução e FPS manuais",
       "qualityNote": "As configurações de qualidade são aplicadas instantaneamente sem interromper seu stream."
     },
     "stats": {
+      "loss": "Perda de Pacotes",
+      "targetBitrate": "Alvo",
+      "title": "Estatísticas da conexão",
       "microphoneBitrate": "Upload do microfone",
       "channelBitrate": "Limite de áudio do canal",
       "bitrateHint": "A taxa de bits do microfone ao vivo é atualizada a cada 1,5 segundos. Silêncio e condições de rede podem mantê-la abaixo do limite do canal.",
@@ -3484,6 +3722,12 @@
       "codeCouldNotBeSent": "Falha ao enviar o código"
     },
     "deleteAccountModal": {
+      "providerWarning": "Verifique sua conta e confirme a exclusão.",
+      "googleStart": "Verificar com o Google",
+      "appleStart": "Verificar com a Apple",
+      "appleOpen": "Abra a Apple e volte aqui após a verificação",
+      "appleRestart": "Reiniciar a verificação com a Apple",
+      "failed": "Não foi possível confirmar a exclusão da conta. Tente novamente.",
       "title": "Deletar Conta",
       "description": "Esta ação não pode ser desfeita. Insira as informações necessárias para excluir sua conta.",
       "criticalWarning": "Aviso Crítico",
@@ -3597,6 +3841,7 @@
     "devNotice": "Esta seção ainda está em desenvolvimento. Você pode encontrar bugs ou recursos incompletos."
   },
   "profile": {
+    "verification": "Verificação",
     "displayName": "Nome de Exibição",
     "username": "Nome de Usuário",
     "email": "Email",
@@ -3660,6 +3905,11 @@
     "displayNameLabel": "Nome de Exibição",
     "displayNamePlaceholder": "Seu nome de exibição",
     "aboutMe": "Sobre Mim",
+    "pronouns": "Pronomes",
+    "pronounsPlaceholder": "she/her, he/him, they/them",
+    "pronounsHint": "Aparecem abaixo do seu nome de usuário no perfil.",
+    "serverPronouns": "Pronomes no servidor",
+    "serverPronounsHint": "Deixe em branco para usar os pronomes do seu perfil.",
     "aboutMePlaceholder": "Escreva uma breve descrição sobre você...",
     "accountDetails": "Detalhes da Conta",
     "accountDetailsDesc": "Data de criação da conta e outras informações.",
@@ -3886,6 +4136,7 @@
       "invalidPassword": "Senha incorreta."
     },
     "turnstile": {
+      "errorDesc": "Falha na verificação. Por favor, tente novamente.",
       "title": "Verificação de Segurança",
       "description": "Por favor, complete a verificação abaixo para continuar.",
       "verifying": "Verificando...",
@@ -3894,6 +4145,8 @@
     }
   },
   "auditLog": {
+    "searchAction": "Pesquisar",
+    "searchTarget": "Pesquisar",
     "tabAll": "Todos os Logs",
     "tabSecurity": "Eventos de Segurança",
     "filterAction": "Filtro de Ação",
@@ -4113,6 +4366,13 @@
     "removedPermissions": "Permissões removidas"
   },
   "dm": {
+    "accept": "Aceitar",
+    "applicationIdCopied": "ID do aplicativo copiado",
+    "blockedByUser": "Este usuário bloqueou você",
+    "decline": "Recusar",
+    "groupDM": "DM em Grupo",
+    "showProfile": "Ver Perfil",
+    "unblock": "Desbloquear",
     "botAccount": "Conta de bot",
     "botDescription": "Esta conta é uma aplicação automatizada. Solicitações de amizade e chamadas privadas não são suportadas.",
     "botApplicationId": "ID da Aplicação",
@@ -4523,6 +4783,10 @@
     "brandStatement": "Construa sua comunidade,\nmantenha-se conectado."
   },
   "donate": {
+    "paymentError": "Pagamento falhou. Por favor, tente novamente.",
+    "paymentTitle": "Pagamento",
+    "securePayment": "Protegido por um sistema de pagamento seguro",
+    "thanks": "Agradecemos sua doação!",
     "pageTitle": "Doar - Jubbio",
     "pageDescription": "Apoie Jubbio com uma doação para ajudar a financiar infraestrutura e desenvolvimento.",
     "badge": "Suporte Jubbio",
@@ -4961,7 +5225,7 @@
       "paymentQuestion": "Quais métodos de pagamento vocês aceitam?",
       "paymentAnswer": "Você pode pagar com cartões de crédito ou débito. Todos os pagamentos são processados através da infraestrutura de pagamento segura da iyzico. As informações do seu cartão nunca são armazenadas por Jubbio.",
       "planChangeQuestion": "Posso mudar de mensal para anual?",
-      "planChangeAnswer": "Sim, você pode alterar seu plano a qualquer momento. Ao mudar para o plano anual, você terá um desconto de 20%.",
+      "planChangeAnswer": "Podes adicionar um ano a partir do fim da subscrição Web. Ao avançar para o pagamento, a renovação automática é desativada. Consulta os preços e a poupança nos pacotes.",
       "activationQuestion": "Quando os recursos se tornam ativos?",
       "activationAnswer": "Todos os recursos do Nexus são ativados em sua conta imediatamente após a confirmação do pagamento. Não há entrega física envolvida."
     },
@@ -4970,6 +5234,8 @@
     "upgrade": "Fazer upgrade"
   },
   "creatorPanel": {
+    "connectAccount": "Conectar sua conta da plataforma {{platform}}",
+    "linked": "Vinculado",
     "fetchError": "Falha ao carregar as configurações do criador",
     "fillRequired": "Nome da plataforma e do canal são obrigatórios",
     "saved": "Configurações de transmissão salvas",
@@ -5812,6 +6078,8 @@
     }
   },
   "profileModal": {
+    "accountCreation": "Conta criada",
+    "andMoreServers": "e mais {{count}}",
     "profile": "Perfil",
     "userProfileAndNotes": "Perfil do usuário e notas",
     "removeFromFavorites": "Remover dos favoritos",
@@ -6089,6 +6357,7 @@
     "description": "Preencha o formulário e envie"
   },
   "oauth2": {
+    "authorizeFailed": "Falha na autorização",
     "serversLoadFailed": "Não foi possível carregar seus servidores. Por favor, tente novamente.",
     "addToServer": "Adicionar ao Servidor",
     "selectServer": "Selecione um servidor...",
@@ -6283,6 +6552,7 @@
     "unknownPermissions": "Permissões desconhecidas"
   },
   "discover": {
+    "allServers": "Todos os servidores",
     "title": "Descobrir Comunidades",
     "heroTitle": "Encontre sua comunidade em Jubbio",
     "heroTitleBefore": "Encontre sua comunidade,",
@@ -6686,6 +6956,8 @@
       "slashCommands": "Comandos de Barra"
     },
     "deleteModal": {
+      "hidePassword": "Ocultar senha",
+      "showPassword": "Mostrar senha",
       "title": "Excluir Aplicativo",
       "description": "Esta ação não pode ser desfeita. Insira as informações necessárias para excluir o aplicativo.",
       "checking": "Verificando...",
@@ -6720,6 +6992,27 @@
       "saving": "Salvando..."
     },
     "generalTab": {
+      "listingCheck": {
+        "has_description": "A descrição deve ter pelo menos 50 caracteres.",
+        "has_avatar": "O aplicativo precisa de um ícone.",
+        "has_tags": "É necessário ter pelo menos uma tag.",
+        "has_privacy_policy": "É necessário informar a URL da política de privacidade.",
+        "has_terms_of_service": "É necessário informar a URL dos termos de serviço.",
+        "has_min_guilds": "O bot deve estar em pelo menos 5 servidores.",
+        "is_active": "O aplicativo deve estar ativo."
+      },
+      "cancelListing": "Retirar solicitação",
+      "listingActive": "Ativo",
+      "listingApprovedDesc": "Seu aplicativo está visível na loja.",
+      "listingNotListed": "Não listado",
+      "listingPending": "Em revisão",
+      "listingPendingDesc": "Sua solicitação está em análise. Após a aprovação, seu aplicativo aparecerá na loja.",
+      "listingRejected": "Rejeitado",
+      "rejectionReason": "Motivo da rejeição",
+      "storeListing": "Solicitação de publicação na loja",
+      "storeListingDesc": "Para publicar seu aplicativo na loja, cumpra os requisitos abaixo e envie-o para análise.",
+      "storeVisibilityDescNew": "Seu aplicativo precisa de aprovação para aparecer na loja.",
+      "submitForReview": "Enviar para análise",
       "title": "Informações do Aplicativo",
       "subtitle": "Gerencie as informações gerais e configurações do seu aplicativo.",
       "identity": "Identidade do Aplicativo",
@@ -7457,7 +7750,7 @@
           "content": [
             {
               "type": "paragraph",
-              "text": "Os pacotes de acesso Nexus de 1, 3 e 12 meses são adquiridos com pagamento único e não renovam automaticamente. O tempo adicional comprado enquanto o acesso Nexus permanecer é adicionado à validade existente após a confirmação do pagamento."
+              "text": "As novas subscrições Nexus de 1 e 12 meses na Web renovam-se automaticamente até ao cancelamento. Pacotes de 3 meses, presentes e extensões são compras únicas. O tempo adicional é somado à data de fim atual após a confirmação do pagamento."
             },
             {
               "type": "paragraph",
@@ -7651,7 +7944,7 @@
               "type": "list",
               "items": [
                 "Tipo de Serviço: Serviço de assinatura digital",
-                "Períodos de Assinatura: Mensal ou Anual",
+                "Nexus por 1, 3 ou 12 meses",
                 "Preço: O valor especificado no momento do pedido (IVA incluído)"
               ]
             }
@@ -7734,7 +8027,7 @@
           "content": [
             {
               "type": "paragraph",
-              "text": "Os pacotes de acesso Nexus de 1, 3 e 12 meses são adquiridos com pagamento único e não renovam automaticamente. O tempo adicional comprado enquanto o acesso Nexus permanecer é adicionado à validade existente após a confirmação do pagamento."
+              "text": "As novas subscrições Nexus de 1 e 12 meses na Web renovam-se automaticamente até ao cancelamento. Pacotes de 3 meses, presentes e extensões são compras únicas. O tempo adicional é somado à data de fim atual após a confirmação do pagamento."
             },
             {
               "type": "paragraph",
@@ -8212,6 +8505,7 @@
     }
   },
   "admin": {
+    "revoke": "Revogar",
     "usersSearchField": "Campo de pesquisa",
     "usersEmailSearchPlaceholder": "Digite o e-mail ou seu prefixo...",
     "usersSearchFields": {
@@ -8493,6 +8787,7 @@
       }
     },
     "contactMessages": {
+      "colMessage": "Mensagem",
       "title": "Mensagens de Contato",
       "totalCount": "{{count}} mensagens",
       "loadError": "Falha ao carregar mensagens",
@@ -8671,14 +8966,17 @@
     },
     "comparison": {
       "title": "{{plan}} altera os recursos {{count}}",
-      "description": "Grátis e {{plan}}, lado a lado. Recursos e limites vêm dos planos atuais.",
+      "description": "Compara a conta gratuita com o {{plan}}. Alguns limites aumentam com o nível de combustível do servidor.",
       "features": "Preços e recursos",
       "recommended": "Recomendado",
       "appearance": "Aparência",
       "media": "Chat e mídia",
       "community": "Comunidade e benefícios",
       "included": "Incluído",
-      "notIncluded": "Não incluído"
+      "notIncluded": "Não incluído",
+      "video": "Transmissão e câmara",
+      "stickers": "Autocolantes",
+      "characters": "Personagens e Jubit"
     },
     "packages": {
       "title": "Escolha seu pacote",
@@ -8734,20 +9032,31 @@
     "feature": {
       "maxDMs": "Canais de DM Ativos",
       "maxGuilds": "Servidores que é possível entrar",
-      "customTheme": "Tema do Aplicativo",
+      "customTheme": "Cores personalizadas",
       "profileTheme": "Tema do Perfil",
-      "fuelAmount": "Fuel Mensal",
-      "uploadLimit": "Limite de Upload de Arquivo",
-      "profileBanner": "Banner Personalizado",
+      "fuelAmount": "Espaços de combustível",
+      "uploadLimit": "Envio total por mensagem",
+      "profileBanner": "Banner animado de perfil",
       "serverProfile": "Edição de Perfil do Servidor",
       "animatedAvatar": "Avatar Animado",
       "maxOwnedGuilds": "Servidores Possuíveis de Possuir",
-      "crossGuildEmoji": "Emoji Entre Servidores",
+      "crossGuildEmoji": "Emojis e reações entre servidores",
       "maxMessageLength": "Limite de Caracteres da Mensagem",
-      "badge": "Emblema Especial",
-      "emojiSlots": "Espaços para Emoji"
+      "badge": "Emblema Nexus por nível",
+      "emojiSlots": "Espaços para Emoji",
+      "screenShareQuality": "Partilha de ecrã",
+      "cameraQuality": "Qualidade da câmara",
+      "nameStyles": "Estilos de nome",
+      "createdStickerPacks": "Pacotes criados",
+      "installedStickerPacks": "Pacotes instalados",
+      "stickersPerPack": "Autocolantes por pacote",
+      "personalStickers": "Autocolantes pessoais",
+      "nexusStickers": "Autocolantes exclusivos Nexus",
+      "companionDiscountPercent": "Desconto em personagens e itens",
+      "exclusiveCompanionItems": "Compra de itens exclusivos"
     },
     "checkout": {
+      "paymentConfigMissing": "O pagamento não está configurado.",
       "title": "Finalizar Compra",
       "payment": "Pagamento",
       "summary": "Resumo do Pedido",
@@ -8829,7 +9138,25 @@
       "giftInfo": "Esta assinatura foi ativada como presente"
     },
     "giftCodePlaceholder": "GIFT-XXXX-XXXX-XXXX-XXXX-XXXX",
-    "redeem": "Resgatar"
+    "redeem": "Resgatar",
+    "perks": {
+      "notes": {
+        "screenShareQuality": "Escolhe a qualidade ao partilhar. O nível do servidor pode permitir até 1080p a 60 FPS para outros membros.",
+        "cameraQuality": "Escolhe a qualidade na chamada. A partir do nível 2 todos podem usar 1080p. A qualidade depende do dispositivo e da ligação.",
+        "uploadLimit": "Total de até 10 ficheiros. O limite gratuito sobe para 50 MB no nível 2 e 100 MB no nível 3.",
+        "crossGuildEmoji": "É necessária permissão para emojis externos no canal de destino.",
+        "customTheme": "Os temas claro, escuro e do sistema são gratuitos. Ajusta a cor de destaque, o modo e a intensidade.",
+        "profileBanner": "As imagens estáticas são gratuitas para todos.",
+        "profileTheme": "Escolhe duas cores ou usa as do banner.",
+        "serverProfile": "Nome, pronomes, biografia, avatar, banner e tema por servidor. Os membros precisam de permissão de edição. O proprietário pode alterar tudo gratuitamente exceto o tema.",
+        "badge": "Por meses completos cobertos, Bronze aos 3, Silver aos 6 e Gold aos 12. Pausas de até 7 dias mantêm a sequência.",
+        "fuelAmount": "Os espaços são partilhados entre servidores e não acumulam mensalmente. Os níveis 0–3 dão 50, 100, 150 e 250 lugares para cada tipo de emoji, estático e animado.",
+        "nexusStickers": "Abre os autocolantes na conversa para usar pacotes oficiais com a marca Nexus.",
+        "companionDiscountPercent": "Aplica-se ao desbloqueio de personagens e à compra de itens elegíveis com Jubit.",
+        "exclusiveCompanionItems": "Compra com Jubit durante a subscrição e mantém os itens quando terminar."
+      },
+      "uploadError": "Os ficheiros excedem o total de {{limit}} por mensagem. Seleciona menos ou envia em separado."
+    }
   },
   "connections": {
     "connectedAccounts": "Contas Conectadas",
@@ -9067,6 +9394,55 @@
     "close": "fechar"
   },
   "fuel": {
+    "management": {
+      "withdraw": "Retirar combustível",
+      "withdrawLocked": "O combustível fica bloqueado nos primeiros 15 dias. Você pode retirá-lo a partir de {{date}}.",
+      "withdrawNotice": "Seu apoio a este servidor termina imediatamente e a renovação automática é desativada. Você pode usar o combustível em outro servidor até {{date}}.",
+      "withdrawUnavailable": "Não há tempo restante para transferir neste período.",
+      "transferable": "Combustível disponível para transferência",
+      "transferExpires": "Você pode usar este combustível em outro servidor até {{date}}. A transferência não estende o prazo.",
+      "chooseServer": "Escolha um servidor",
+      "noDestination": "Não há outro servidor disponível",
+      "transfer": "Transferir combustível",
+      "moveFailed": "Não foi possível concluir a operação. Confira seu combustível e tente novamente.",
+      "reminders": "Servidores aguardando combustível",
+      "expired": "Seu apoio com combustível terminou · {{amount}}",
+      "insufficient": "Seu saldo não cobre a quantidade de combustível necessária ({{amount}}). Tentaremos novamente no fim do período de carência.",
+      "refill": "Adicionar combustível",
+      "dismiss": "Dispensar notificação",
+      "attention": "Nova notificação em Meu combustível",
+      "title": "Meu combustível",
+      "manage": "Gerenciar meu combustível",
+      "available": "Combustível disponível",
+      "reserved": "Combustível Nexus destinado aos servidores",
+      "inventory": "Saldo do inventário",
+      "next": "Combustível necessário do seu inventário para as próximas renovações · {{amount}} no total",
+      "none": "Nenhuma renovação automática usará combustível do seu inventário.",
+      "help": "Se desativar a renovação, seu apoio continuará até o fim do período. Sua assinatura e as cobranças não mudarão.",
+      "servers": "Servidores que você apoia atualmente",
+      "auto": "Renovar automaticamente",
+      "on": "Renovação automática ativada",
+      "off": "Renovação automática desativada",
+      "nexusRenewal": "O apoio continua automaticamente com o Nexus",
+      "inventoryRenewal": "A renovação automática usa combustível do seu inventário",
+      "grace": "Período de carência",
+      "nexus": "Combustível Nexus",
+      "renew": "Em {{date}}, usaremos {{amount}} de combustível do seu inventário.",
+      "retry": "Combustível insuficiente. Tentaremos usar {{amount}} de combustível novamente em {{date}}.",
+      "end": "Termina em {{date}}. Não será usado mais combustível.",
+      "last": "Último desconto automático · {{date}} · {{name}} · −{{amount}} de combustível",
+      "assigned": "Combustível Nexus destinado aos servidores · {{placed}} de {{total}}",
+      "continue": "Nada será descontado do inventário. Desative a renovação agora para liberar este combustível Nexus em {{date}}.",
+      "release": "Termina em {{date}}. Você poderá reutilizar este combustível se o Nexus estiver ativo.",
+      "newReserved": "Combustível Nexus reservado para este servidor enquanto sua assinatura estiver ativa · {{amount}}",
+      "newReleased": "Combustível Nexus reservado para este servidor por 30 dias · {{amount}}",
+      "newRecurring": "Usa {{amount}} de combustível do seu inventário agora e a cada 30 dias.",
+      "newOnce": "Usa {{amount}} de combustível do seu inventário uma única vez. O apoio dura 30 dias.",
+      "recent": "Últimos descontos automáticos",
+      "loadFailed": "Não foi possível carregar seu combustível.",
+      "saveFailed": "Não foi possível salvar sua preferência de renovação. Tente novamente.",
+      "unknown": "Servidor #{{id}}"
+    },
     "title": "Potencializar Servidor",
     "heroHeadline": "Potencializar",
     "heroHeadlineAccent": "Seu Servidor",
@@ -9085,7 +9461,7 @@
     "comparison": "Comparação de Nível",
     "boosters": "Abastecedores de Tanque",
     "myFuel": "Meu Combustível",
-    "noFuelYet": "Nenhum combustível colocado ainda",
+    "noFuelYet": "No momento, você não apoia este servidor com combustível.",
     "noFuelDesc": "Coloque combustível neste servidor para aumentar seu nível e desbloquear benefícios para todos.",
     "firstFuel": "Colocar Meu Primeiro Combustível",
     "gracePeriod": "Período de Carência",
@@ -9093,7 +9469,7 @@
     "noBoosters": "Ninguém abasteceu ainda",
     "noBoostersDesc": "Seja o primeiro a colocar combustível!",
     "beFirstBooster": "Seja o primeiro a colocar combustível!",
-    "noFuelPlaced": "Nenhum combustível colocado ainda",
+    "noFuelPlaced": "No momento, você não apoia nenhum servidor com combustível.",
     "startByPlacing": "Comece colocando combustível em um servidor",
     "tank": "Tanque",
     "weeklyBonus": "Bônus semanal",
@@ -9781,6 +10157,7 @@
       "saved": "Guardado"
     },
     "focus": {
+      "sessions_many": "{{count}} sessões hoje",
       "focus": "Foco",
       "shortBreak": "Pausa curta",
       "longBreak": "Pausa longa",
@@ -10133,6 +10510,9 @@
     "player": "Jogador"
   },
   "referrals": {
+    "points_many": "{{count}} Jubit",
+    "remaining_many": "Faltam {{count}} Jubit",
+    "confirmDescription_many": "Ative {{days}} dias de Nexus por {{count}} Jubit. Sem pagamento automático.",
     "signupReward": "Recompensa de registo por convite",
     "registrationNoticeTitle": "O seu código de convite foi adicionado",
     "registrationNoticeDescription": "O código será validado quando concluir o registo. Você e o seu amigo ganham 2 Jubit cada um depois de as verificações necessárias serem concluídas.",
@@ -10211,6 +10591,9 @@
     }
   },
   "tasks": {
+    "availableCount_many": "{{count}} tarefas",
+    "perPerson_many": "{{count}} Jubit por pessoa",
+    "inviteReward_many": "{{count}} Jubit para cada pessoa por convite válido",
     "previousTask": "Deslocar para a tarefa anterior",
     "nextTask": "Deslocar para a tarefa seguinte",
     "dailyTitle": "Tarefas diárias",
@@ -10468,6 +10851,7 @@
     }
   },
   "adminMail": {
+    "selected_many": "{{count}} selecionadas",
     "title": "Caixa de e-mail",
     "search": "Buscar remetente, assunto ou texto…",
     "loadFailed": "Não foi possível carregar.",
@@ -10624,6 +11008,14 @@
       }
     },
     "broadcast": {
+      "recipients_many": "{{count}} destinatários",
+      "skipped_many": "{{count}} pessoas ignoradas (sem e-mail utilizável)",
+      "unverifiedIncluded_many": "{{count}} e-mails não verificados",
+      "send_many": "Enviar para {{count}} pessoas",
+      "confirm_many": "Este e-mail será enviado a {{count}} pessoas e não pode ser desfeito. Enviar?",
+      "confirmSend_many": "Sim, enviar para {{count}} pessoas",
+      "queued_many": "{{count}} e-mails na fila",
+      "countChanged_many": "O público mudou: agora são {{count}} pessoas. Revise e envie novamente.",
       "open": "E-mail para donos de bots",
       "title": "E-mail para donos de bots",
       "hint": "Um e-mail por pessoa entra na fila e é enviado em segundo plano. Quem tem vários bots o recebe uma única vez.",

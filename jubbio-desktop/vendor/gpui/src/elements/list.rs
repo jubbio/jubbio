@@ -1355,8 +1355,19 @@ impl Element for List {
 
         // JUBBIO PATCH: advance the smooth wheel-scroll animation one frame before laying out, so
         // this frame renders the eased position. Request another frame while it is still running.
-        let easing = state.pending_scroll != px(0.);
-        if state.step_scroll_animation(bounds.size.height) {
+        let delta = window.middle_scroll_delta(Rc::as_ptr(&self.state.0) as usize);
+        let mut scrolling = state.pending_scroll != px(0.);
+        if delta != px(0.) {
+            state.clear_pending_wheel_scroll();
+            let height = bounds.size.height;
+            let top = state.current_scroll_top_px(height);
+            scrolling = (delta < px(0.) && top > px(0.))
+                || (delta > px(0.) && top < state.measured_scroll_max(height));
+            if scrolling {
+                state.scroll_by_px(delta, height);
+                window.request_animation_frame();
+            }
+        } else if state.step_scroll_animation(bounds.size.height) {
             window.request_animation_frame();
         }
 
@@ -1396,7 +1407,7 @@ impl Element for List {
 
         state.last_layout_bounds = Some(bounds);
         state.last_padding = Some(padding);
-        if easing && state.scroll_handler.is_some() {
+        if scrolling && state.scroll_handler.is_some() {
             let event = ListScrollEvent {
                 visible_range: state.visible_range(bounds.size.height, &layout.scroll_top),
                 count: state.items.summary().count,
@@ -1420,6 +1431,9 @@ impl Element for List {
         cx: &mut App,
     ) {
         let current_view = window.current_view();
+        if self.state.0.borrow().measured_scroll_max(bounds.size.height) > px(0.) {
+            window.track_middle_scroll(Rc::as_ptr(&self.state.0) as usize, prepaint.hitbox.id);
+        }
         window.with_content_mask(Some(ContentMask { bounds }), |window| {
             for item in &mut prepaint.layout.item_layouts {
                 item.element.paint(window, cx);

@@ -6,7 +6,29 @@ use serde_json::Value;
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
+pub struct FuelReminder {
+    pub placement_id: String,
+    pub guild_id: String,
+    pub guild_name: String,
+    pub amount: i64,
+    pub in_grace: bool,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct FuelTransfer {
+    pub placement_id: String,
+    pub guild_id: String,
+    pub guild_name: String,
+    pub amount: i64,
+    pub source: ItemFuelSource,
+    pub expires_at: String,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
 pub struct UserFuelState {
+    pub transfers: Vec<FuelTransfer>,
     #[serde(deserialize_with = "crate::rest::lenient::or_default")]
     pub subscription: FuelSubscription,
     #[serde(deserialize_with = "crate::rest::lenient::or_default")]
@@ -19,6 +41,8 @@ pub struct UserFuelState {
     pub streak: FuelStreak,
     #[serde(deserialize_with = "crate::rest::lenient::or_default")]
     pub placements: Vec<FuelPlacement>,
+    pub recent_renewals: Vec<FuelRenewal>,
+    pub refill_reminders: Vec<FuelReminder>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub placements_pagination: Option<PlacementsPagination>,
 }
@@ -54,7 +78,20 @@ pub struct FuelStreak {
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
+pub struct FuelRenewal {
+    pub guild_id: String,
+    pub guild_name: String,
+    pub amount: i64,
+    pub created_at: String,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
 pub struct FuelPlacement {
+    pub withdrawable_at: Option<String>,
+    pub guild_name: String,
+    pub auto_renew: bool,
+    pub period_ends_at: Option<String>,
     #[serde(deserialize_with = "crate::rest::lenient::string")]
     pub placement_id: String,
     #[serde(deserialize_with = "crate::rest::lenient::string")]
@@ -207,6 +244,7 @@ pub struct GuildBooster {
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct PlaceFuelPayload {
+    pub auto_renew: bool,
     #[serde(deserialize_with = "crate::rest::lenient::int")]
     pub amount: i64,
     #[serde(skip_serializing_if = "Option::is_none")]

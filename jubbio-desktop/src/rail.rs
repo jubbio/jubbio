@@ -10,6 +10,8 @@ use gpui::{
 };
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
+mod drag;
+pub(crate) use drag::RailDrag;
 mod menu;
 mod tooltip;
 
@@ -230,21 +232,16 @@ impl HomeView {
         lines
     }
 
-    fn rail_rows(&self) -> Vec<Row> {
-        self.rail_rows_with(self.display_expanded())
+    fn rail_entries(&self) -> Vec<Entry> {
+        let mut seen = HashSet::new();
+        let ids: Vec<_> = self.display_guilds().iter().map(|guild| guild.id.clone())
+            .filter(|id| !id.trim().is_empty() && seen.insert(id.clone())).collect();
+        sorted_list(self.display_stores(), &ids)
     }
 
     /// The rows with the folders open as `expanded` says (the overlay keeps its own open folders).
     pub(crate) fn rail_rows_with(&self, expanded_folders: &HashSet<String>) -> Vec<Row> {
         let guilds = self.display_guilds();
-        let ids: Vec<String> = {
-            let mut seen = HashSet::new();
-            guilds
-                .iter()
-                .map(|guild| guild.id.clone())
-                .filter(|id| !id.trim().is_empty() && seen.insert(id.clone()))
-                .collect()
-        };
         let index_of: HashMap<&str, usize> = guilds
             .iter()
             .enumerate()
@@ -255,7 +252,9 @@ impl HomeView {
         }];
         let stores = self.display_stores();
         let folders = &stores.guild_folders;
-        for entry in sorted_list(stores, &ids) {
+        let mut entries = self.rail_entries();
+        self.rail_drag.project(&mut entries);
+        for entry in entries {
             if let Some(guild) = &entry.guild {
                 if let Some(&index) = index_of.get(guild.as_str()) {
                     let guild = &guilds[index];
@@ -323,101 +322,61 @@ impl HomeView {
         if !self.expanded.remove(id) {
             self.expanded.insert(id.to_owned());
         }
-        if let Some(user) = self.data().map(|data| data.me.id) {
+        if let Some(user) = self.data().filter(|_| self.bench.is_none()).map(|data| data.me.id) {
             save_expanded(user, &self.expanded);
         }
-        cx.notify();
+        self.refresh_rail(cx);
     }
 
     /// The tiles of the navigation in order: home, servers and folders. An open folder's tile and its
     /// servers share one tinted group. `horizontal` lays them out for the bottom bar.
     fn rail_items(&mut self, horizontal: bool, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let rows = self.rail_rows();
+        let rows = self.rail_rows_with(self.display_expanded());
+        let target = self.rail_drag.begin_layout(horizontal);
         let mut out: Vec<AnyElement> = Vec::new();
-        let mut group: Option<(Rgba, Vec<AnyElement>)> = None;
-        let flush = |out: &mut Vec<AnyElement>, group: &mut Option<(Rgba, Vec<AnyElement>)>| {
-            if let Some((color, children)) = group.take() {
-                let frame = div()
-                    .flex_none()
-                    .flex()
-                    .items_center()
-                    .gap(px(6.0))
-                    .rounded(px(12.0))
-                    .bg(Rgba { a: 0.125, ..color });
-                out.push(
-                    if horizontal {
-                        frame.h(px(52.0)).px(px(4.0)).children(children)
-                    } else {
-                        frame.w(px(52.0)).py(px(4.0)).flex_col().children(children)
+        let mut rows = rows.into_iter().enumerate().peekable();
+        while let Some((slot, row)) = rows.next() {
+            let (id, tile) = match row {
+                Row::Home { mentions } => {
+                    out.push(self.tile(slot, None, "J".into(), None, Marks { mentions, ..Default::default() },
+                        vec![crate::i18n::tr("nav.home").to_owned()], horizontal, cx));
+                    continue;
+                }
+                Row::Server { index, marks, name, avatar, tip, .. } => {
+                    let id = self.display_guilds()[index].id.clone();
+                    let tile = self.tile(slot, Some(index), name, avatar, marks, tip, horizontal, cx);
+                    let tile = self.rail_drag.sortable(&id, false, None, tile, cx);
+                    (id, tile)
+                }
+                Row::Folder { id, color, expanded, previews, marks, tip } => {
+                    let tile = self.folder_tile(slot, &id, color, expanded, previews, marks, tip, horizontal, cx);
+                    let mut tile = self.rail_drag.sortable(&id, true, None, tile, cx);
+                    if expanded {
+                        let moving = self.rail_drag.moving(&id);
+                        let mut children = Vec::new();
+                        while let Some((slot, Row::Server { index, name, avatar, marks, tip, .. })) =
+                            rows.next_if(|(_, row)| matches!(row, Row::Server { tint: Some(_), .. }))
+                        {
+                            if moving { continue; }
+                            let guild = self.display_guilds()[index].id.clone();
+                            let child = self.tile(slot, Some(index), name, avatar, marks, tip, horizontal, cx);
+                            children.push(self.rail_drag.sortable(&guild, false, Some(&id), child, cx));
+                        }
+                        if !moving {
+                            let frame = div().flex_none().flex().items_center().gap(px(6.0))
+                                .rounded(px(12.0)).bg(Rgba { a: 0.125, ..color }).child(tile).children(children);
+                            tile = if horizontal {
+                                frame.h(px(52.0)).px(px(4.0))
+                            } else {
+                                frame.w(px(52.0)).py(px(4.0)).flex_col()
+                            }.into_any_element();
+                        }
                     }
-                    .into_any_element(),
-                );
-            }
-        };
-        for (slot, row) in rows.into_iter().enumerate() {
-            let mut opens = false;
-            let (element, folder_tint): (AnyElement, Option<(Rgba, bool)>) = match row {
-                Row::Home { mentions } => (
-                    self.tile(
-                        slot,
-                        None,
-                        "J".to_owned(),
-                        None,
-                        Marks {
-                            mentions,
-                            ..Default::default()
-                        },
-                        vec![crate::i18n::tr("nav.home").to_owned()],
-                        horizontal,
-                        cx,
-                    ),
-                    None,
-                ),
-                Row::Server {
-                    index,
-                    tint,
-                    marks,
-                    name,
-                    avatar,
-                    tip,
-                } => (
-                    self.tile(slot, Some(index), name, avatar, marks, tip, horizontal, cx),
-                    tint.map(|color| (color, false)),
-                ),
-                Row::Folder {
-                    id,
-                    color,
-                    expanded,
-                    previews,
-                    marks,
-                    tip,
-                } => {
-                    let element = self.folder_tile(slot, &id, color, expanded, previews, marks, tip, horizontal, cx);
-                    opens = expanded;
-                    (element, Some((color, true)))
+                    (id, tile)
                 }
             };
-            match folder_tint {
-                // an open folder's button starts its group, its servers continue it
-                Some((color, true)) => {
-                    flush(&mut out, &mut group);
-                    if opens {
-                        group = Some((color, vec![element]));
-                    } else {
-                        out.push(element);
-                    }
-                }
-                Some((color, false)) => match group.as_mut() {
-                    Some((_, children)) => children.push(element),
-                    None => group = Some((color, vec![element])),
-                },
-                None => {
-                    flush(&mut out, &mut group);
-                    out.push(element);
-                }
-            }
+            drag::push_item(&mut out, tile, &id, target.as_ref(), horizontal);
         }
-        flush(&mut out, &mut group);
         out
     }
 
@@ -855,6 +814,7 @@ impl HomeView {
             .child(
                 div()
                     .id(ElementId::Name(format!("tile-face-{slot}").into()))
+                    .debug_selector(|| format!("tile-face-{slot}"))
                     .absolute()
                     .left(px(tile_x + 22.0 * (1.0 - k)))
                     .top(px(tile_y + 22.0 * (1.0 - k)))
@@ -886,7 +846,7 @@ impl HomeView {
                         .absolute()
                         .left(px(tile_x + 28.0))
                         .top(px(if slot == 0 {tile_y - 4.0} else {tile_y + 28.0}))
-                        .child(count_badge(marks.mentions, Theme::surface_base()).metrics(20.0, 20.0, 12.0, 4.0)),
+                        .child(crate::ui::UnreadBadge::mention(marks.mentions)),
                 )
             })
             .when(timeout,|tile|tile.child(div().absolute().left(px(tile_x-6.0)).top(px(tile_y-4.0)).size(px(20.0)).rounded_full().shadow_lg().border_2().border_color(Theme::surface_base()).bg(crate::theme::tw::amber_400()).flex().items_center().justify_center().child(crate::ui::icon("icons/server-timeout.svg",14.0,crate::theme::tw::black()))))
@@ -970,6 +930,9 @@ impl HomeView {
         let grid = div().size_full().flex().flex_col().items_center().justify_center()
             .gap(px(2.0)).child(top).child(bottom);
         let folder = id.to_owned();
+        let menu_open = self.open_menu.as_ref().is_some_and(|open| {
+            matches!(&open.owner, crate::menus::Owner::Folder(owner) if owner == id)
+        });
         div()
             .id(ElementId::Integer(slot as u64))
             .relative()
@@ -987,9 +950,12 @@ impl HomeView {
                 div()
                     .id(ElementId::Name(format!("folder-face-{slot}").into()))
                     .debug_selector(|| format!("folder-face-{slot}"))
+                    // As with server faces, the inset must not increase the sortable cell's height.
+                    .absolute()
+                    .left(px(4.0))
+                    .top(px(if horizontal { 10.0 } else { 0.0 }))
+                    .child(crate::ui::anchor::surface_probe(format!("rail-folder-{slot}")))
                     .size(px(44.0))
-                    .ml(px(4.0))
-                    .mt(px(if horizontal { 10.0 } else { 0.0 }))
                     .overflow_hidden()
                     .rounded(px(radius))
                     .border_2()
@@ -1017,25 +983,125 @@ impl HomeView {
                         .child(count_badge(marks.mentions, Theme::surface_raised())),
                 )
             })
-            .simple_tooltip_at(
-                format!("rail-folder-{slot}"),
-                tip.clone(),
-                if horizontal {
-                    crate::ui::Side::Top
-                } else {
-                    crate::ui::Side::Right
-                },
-            )
             .press_scale(true)
             .on_mouse_down(MouseButton::Right, cx.listener({
                 let folder = folder.clone();
                 move |this, event: &gpui::MouseDownEvent, window, cx| {
                     cx.stop_propagation();
-                    this.open_folder_menu(folder.clone(), event.position, window, cx);
+                    let center = crate::ui::anchor::bounds(&format!("rail-folder-{slot}"))
+                        .map_or(event.position, |face| face.center());
+                    this.open_folder_menu(folder.clone(), center, horizontal, window, cx);
                 }
             }))
+            // Bubble listeners run in reverse: hide the tooltip before stop_propagation.
+            .when(!menu_open, |tile| tile.simple_tooltip_at(
+                format!("rail-folder-{slot}"),
+                tip,
+                if horizontal { crate::ui::Side::Top } else { crate::ui::Side::Right },
+            ))
             .on_click(cx.listener(move |this, _, _, cx| this.toggle_folder(&folder, cx)))
             .into_any_element()
+    }
+}
+
+#[cfg(test)]
+#[gpui::test]
+fn folder_menu_matches_web_in_both_navigation_layouts(cx: &mut gpui::TestAppContext) {
+    use gpui::{point, size, Modifiers};
+
+    struct Fixture(Entity<HomeView>, bool);
+    impl Render for Fixture {
+        fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            let horizontal = self.1;
+            self.0.update(cx, |view, cx| {
+                let tile = view.folder_tile(0, "90", gpui::rgb(0x6366f1), horizontal, vec![],
+                    Marks::default(), vec!["Klasör".into()], horizontal, cx);
+                div().size_full()
+                    .child(div().absolute().top(px(220.)).left(px(246.)).child(tile))
+                    .children(view.open_menu.as_ref().map(|open| open.menu.clone()))
+            })
+        }
+    }
+
+    cx.update(jubbio_ui::init);
+    for horizontal in [false, true] {
+        let (fixture, visual) = cx.add_window_view(|_, cx| {
+            Fixture(cx.new(|cx| {
+                let mut view = HomeView::create(cx, false);
+                view.stores.guild_folders.insert("90".into(), serde_json::json!({
+                    "name": "Çok uzun klasör ismi — İstanbul'daki tüm topluluklar ve müzik 🎵"
+                }));
+                view
+            }), horizontal)
+        });
+        visual.simulate_resize(size(px(720.), px(480.)));
+        visual.update(|window, app| window.draw(app).clear());
+        let face = visual.debug_bounds("folder-face-0").unwrap();
+        let click = face.origin + point(px(9.), px(12.));
+        visual.simulate_mouse_move(click, None, Modifiers::none());
+        visual.simulate_mouse_down(click, MouseButton::Right, Modifiers::none());
+        visual.simulate_mouse_up(click, MouseButton::Right, Modifiers::none());
+        assert!(!crate::ui::tooltip::is_active(&"rail-folder-0".into()));
+        crate::ui::occluder::begin_frame();
+        visual.update(|window, app| window.draw(app).clear());
+
+        // Chromium measurements of GuildFolder.tsx at the default font size.
+        let panel = crate::ui::occluder::rects()[0];
+        assert_eq!(panel.size, size(px(200.), px(133.)));
+        let offset = if horizontal { point(px(-100.), px(-139.)) } else { point(px(51.), px(-67.)) };
+        assert_eq!(panel.origin, face.origin + offset);
+        for (selector, x, y, w, h) in [
+            ("menu-color-heading", 6., 6., 188., 33.),
+            ("menu-color-label", 22., 14., 156., 16.),
+        ] {
+            let bounds = visual.debug_bounds(selector).unwrap();
+            assert_eq!(bounds.origin, panel.origin + point(px(x), px(y)), "{selector}");
+            assert_eq!(bounds.size, size(px(w), px(h)), "{selector}");
+        }
+        let heading = visual.debug_bounds("menu-color-heading").unwrap();
+        visual.simulate_click(heading.center(), Modifiers::none());
+        visual.update(|_, app| assert!(fixture.read(app).0.read(app).open_menu.is_some()));
+        if horizontal {
+            visual.simulate_click(panel.origin + point(px(40.), px(60.)), Modifiers::none());
+        } else {
+            visual.simulate_keystrokes("down enter");
+        }
+        visual.update(|_, app| {
+            let view = fixture.read(app).0.read(app);
+            assert!(view.open_menu.is_none());
+            assert!(view.folder_modal.is_some());
+        });
+    }
+}
+
+#[cfg(test)]
+#[gpui::test]
+fn horizontal_rail_aligns_open_and_closed_folders_with_servers(cx: &mut gpui::TestAppContext) {
+    struct Strip(Entity<HomeView>);
+
+    impl Render for Strip {
+        fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            let strip = self.0.update(cx, |view, cx| view.rail_strip(cx));
+            div().flex().h(px(64.)).w_full().child(strip)
+        }
+    }
+
+    cx.update(jubbio_ui::init);
+    let (_, visual) = cx.add_window_view(|_, cx| Strip(cx.new(|cx| {
+        let mut view = HomeView::create(cx, false);
+        view.bench_start("rail".into(), cx);
+        view.expanded.insert("90".into());
+        view
+    })));
+    visual.simulate_resize(gpui::size(px(1200.), px(100.)));
+    visual.update(|window, cx| window.draw(cx).clear());
+
+    // The bench has two free servers, an expanded folder with two members, a free server and a closed folder.
+    let server = visual.debug_bounds("tile-face-1").unwrap();
+    assert_eq!(server.center().y, px(32.));
+    for id in ["folder-face-3", "tile-face-4", "tile-face-5", "tile-face-6", "folder-face-7"] {
+        let face = visual.debug_bounds(id).unwrap();
+        assert_eq!((face.top(), face.bottom()), (server.top(), server.bottom()), "{id}");
     }
 }
 

@@ -1,4 +1,128 @@
 {
+  "instance": {
+    "create_guild": "Créer un serveur",
+    "create_guild_error": "Impossible de créer le serveur."
+  },
+  "openInApp": {
+    "continueWeb": "Continuer dans le navigateur",
+    "desc": "Veux-tu ouvrir ce contenu dans l’application de bureau ?",
+    "openApp": "Ouvrir dans l’application",
+    "title": "Ouvrir dans Jubbio",
+    "trying": "Ouverture de l’application…",
+    "tryingDesc": "L’application de bureau Jubbio s’ouvre. Si rien ne se passe, utilise les boutons ci-dessous."
+  },
+  "presence": {
+    "dnd": "Ne pas déranger",
+    "idle": "Inactif",
+    "members": "Membres",
+    "offline": "Hors ligne",
+    "online": "En ligne"
+  },
+  "stickers": {
+    "title": "Autocollants",
+    "personal": "Packs",
+    "newPack": "Créer un pack",
+    "packName": "Nom du pack",
+    "packLinkOnly": "Colle le lien d’un pack",
+    "oversizedPack": "Pour créer un pack, chacun de tes propres packs doit contenir au maximum 30 autocollants. Les packs d’autres personnes que tu as installés ne comptent pas.",
+    "renewPackPlan": "Renouveler Nexus",
+    "packNameOrLink": "Nom ou lien du pack",
+    "invalidPackLink": "Saisis un lien valide vers un pack Jubbio.",
+    "packNameLimit": "Le nom d’un pack peut contenir jusqu’à 40 caractères.",
+    "previewPack": "Voir le pack",
+    "install": "Installer",
+    "packCount_one": "{{count}} autocollant",
+    "packCount_other": "{{count}} autocollants",
+    "packCount_many": "{{count}} autocollants",
+    "yourPack": "Ton pack",
+    "uninstall": "Désinstaller",
+    "sharePack": "Copier le lien de partage",
+    "copiedPack": "Lien copié. Colle-le dans le chat pour le partager.",
+    "privatePack": "Privé",
+    "sharedPack": "Partagé par lien",
+    "revokePack": "Arrêter le partage",
+    "confirmPack": "Le lien sera supprimé et le pack sera désinstallé pour tout le monde. Continuer ?",
+    "deletePack": "Supprimer le pack",
+    "selectPack": "Sélectionner des autocollants",
+    "editItems": "Modifier les autocollants",
+    "toPack": "Ajouter au pack",
+    "packFailed": "Le pack est indisponible ou a changé. Actualise la page et réessaie.",
+    "renewForPack": "Renouvelle Nexus pour ajouter d’autres autocollants",
+    "overLimitHint": "Tes autocollants sont conservés. Tu peux toujours modifier et partager ce pack. Pour ajouter gratuitement des autocollants, réduis leur nombre à moins de 30.",
+    "packFull": "Limite de packs atteinte. Chaque limite est de 30 avec l’offre gratuite et de 60 avec Nexus.",
+    "starPack": "Ajouter le pack aux favoris",
+    "unstarPack": "Retirer le pack des favoris",
+    "installedPacks": "Packs installés · {{used}}/{{limit}}",
+    "createPackLimit": "Pour créer un pack, supprime au moins {{remove}} de tes propres packs.",
+    "installPackLimit": "Pour installer un pack, désinstalle au moins {{remove}} des packs déjà installés.",
+    "packPlanUpgrade": "Passe à 60 avec Nexus",
+    "packCreationBlocked": "Tu as atteint la limite de création de packs.",
+    "createdPacks": "Packs créés · {{used}}/{{limit}}",
+    "doubleCapacity": "Capacité doublée avec Nexus",
+    "packUpgrade": "Avec Nexus, crée 60 packs, installe 60 packs et ajoute 60 autocollants par pack.",
+    "packPerks": "Nexus · Crée 60 packs, installe 60 packs et ajoute 60 autocollants par pack.",
+    "packDenied": "Cet autocollant ne peut pas être ajouté à un pack.",
+    "packUp": "Avancer",
+    "packDown": "Reculer",
+    "packHint": "Choisis des autocollants dans le sélecteur ou importe les tiens.",
+    "packEmpty": "Crée ton premier pack ou installe-en un à partir d’un lien.",
+    "recent": "Utilisés récemment",
+    "favoriteAdd": "Ajouter aux favoris",
+    "favoriteRemove": "Retirer des favoris",
+    "favoriteFull": "Tu peux enregistrer jusqu’à 50 autocollants dans tes favoris.",
+    "favoriteError": "Impossible de mettre à jour les autocollants favoris.",
+    "loadError": "Chargement impossible. Réessaie.",
+    "copyAnimation": "Autocollant animé copié",
+    "copyImage": "Copier l’image de l’autocollant",
+    "search": "Rechercher dans Jubbio et KLIPY",
+    "add": "Ajouter un autocollant",
+    "upload": "Importer un autocollant",
+    "editTitle": "Modifier l’autocollant",
+    "manage": "Gérer",
+    "back": "Retour",
+    "save": "Enregistrer",
+    "remove": "Supprimer",
+    "edit": "Modifier",
+    "confirm": "Supprimer cet autocollant ?",
+    "cancel": "Annuler",
+    "image": "PNG/APNG · 320 × 320 · 512 Ko  /  WebM/MP4 · 8 Mo",
+    "name": "Nom (2 à 30 caractères)",
+    "emoji": "Émoji associé",
+    "description": "Description pour les lecteurs d’écran",
+    "unmute": "Activer le son",
+    "mute": "Couper le son",
+    "empty": "Aucun autocollant ici pour le moment",
+    "locked": "Disponible avec Nexus",
+    "packCopy": "Autoriser l’ajout d’autocollants aux packs personnels",
+    "packCopyHint": "Les membres peuvent ajouter les autocollants de ce serveur à leurs packs personnels.",
+    "packCopyError": "Impossible de mettre à jour le paramètre du pack. Réessaie.",
+    "sendDenied": "Tu n’as pas l’autorisation d’envoyer des autocollants dans ce salon.",
+    "unavailable": "Autocollant indisponible",
+    "failed": "Impossible de charger les autocollants",
+    "retry": "Réessayer",
+    "uploadError": "Impossible d’enregistrer l’autocollant. Vérifie ta connexion et réessaie.",
+    "fileUnsupported": "Type de fichier non pris en charge. Choisis PNG ou APNG pour les images, WebM ou MP4 pour les vidéos.",
+    "fileEmpty": "Le fichier sélectionné est vide. Choisis un fichier avec du contenu.",
+    "fileReadError": "Impossible de lire le fichier. Vérifie qu’il s’ouvre sur ton appareil et sélectionne-le à nouveau.",
+    "imageTooLarge": "Cette image pèse {{size}} Ko. Compresse-la à 512 Ko ou moins.",
+    "videoTooLarge": "La vidéo dépasse 8 Mo. Raccourcis-la ou compresse-la et réessaie.",
+    "imageDimensions": "Cette image mesure {{width}} × {{height}} pixels. Redimensionne-la à 320 × 320 pixels et réessaie.",
+    "imageError": "Impossible de traiter l’image. Exporte-la à nouveau au format PNG ou APNG. Les animations sont limitées à 180 images.",
+    "metadataError": "Utilise un nom de 2 à 30 caractères, une description de 100 caractères maximum et un seul émoji.",
+    "quota": "Aucun emplacement disponible pour les autocollants",
+    "taken": "Ce nom est déjà utilisé",
+    "multi": "Sélection multiple",
+    "more": "Afficher plus",
+    "klipyFailed": "Impossible de charger les résultats de KLIPY",
+    "send": "Envoyer",
+    "choose": "Choisir une image ou une vidéo",
+    "suggested": "Autocollants suggérés",
+    "slots": "emplacements",
+    "soundFailed": "Impossible de lire le son",
+    "videoHint": "Les 5 premières secondes sont utilisées. Le son est inclus automatiquement et coupé au démarrage.",
+    "videoError": "Impossible de traiter la vidéo. Exporte-la à nouveau au format WebM ou MP4 et réessaie.",
+    "encoderBusy": "Le service de traitement vidéo est occupé. Réessaie dans quelques instants."
+  },
   "tray": {
     "show": "Ouvrir Jubbio",
     "autoLaunch": "Lancer au démarrage",
@@ -8,6 +132,20 @@
     "friendRequestBody": "{{name}} vous a envoyé une demande d'ami."
   },
   "poll": {
+    "answers": "Options",
+    "cancel": "Annuler",
+    "create": "Créer",
+    "createDesc": "Pose une question aux membres du salon",
+    "creating": "Création...",
+    "days": "jours",
+    "daysShort": "j",
+    "endConfirmButton": "Terminer",
+    "hours": "heures",
+    "loadingMore": "Chargement...",
+    "minutesFull": "minutes",
+    "minutesShort": "m",
+    "settings": "Paramètres",
+    "voters": "Votants",
     "createDescription": "Posez une question, ajoutez des choix et recueillez des votes.",
     "characterUnit": "caractères",
     "reasonQuestion": "Écris une question",
@@ -364,6 +502,14 @@
     "together_many": "Avec {{count}} autres"
   },
   "common": {
+    "apply": "Appliquer",
+    "clear": "Effacer",
+    "create": "Créer",
+    "dismiss": "Fermer",
+    "previous": "Précédent",
+    "soon": "Bientôt disponible",
+    "submit": "Soumettre",
+    "you": "Vous",
     "save": "Enregistrer",
     "cancel": "Annuler",
     "delete": "Supprimer",
@@ -475,6 +621,7 @@
     "settings": "Paramètres"
   },
   "sidebar": {
+    "searchPlaceholder": "Rechercher",
     "suggestedFriends": "Amis suggérés",
     "noMessages": "Pas encore de messages",
     "startChatting": "Commencez à discuter avec vos amis",
@@ -495,6 +642,7 @@
     "addFriendCta": "Ajouter des amis"
   },
   "app": {
+    "feedback": "Envoyer un commentaire ou signaler un bug",
     "reload": "Recharger",
     "welcomeTitle": "Bienvenue sur Jubbio",
     "welcomeDesc": "Choisissez une conversation dans la barre latérale pour commencer à discuter avec vos amis.",
@@ -524,6 +672,9 @@
       "goHome": "Aller à l'accueil"
     },
     "errorBoundary": {
+      "reportError": "Signaler l’erreur",
+      "reportFailed": "Échec de l'envoi du rapport d'erreur.",
+      "reportSent": "Rapport d'erreur envoyé. Merci !",
       "autoFixing": "Tentative de réparation automatique...",
       "pageLoadError": "Erreur de chargement de la page",
       "unexpectedError": "Quelque chose s'est mal passé",
@@ -568,6 +719,9 @@
     }
   },
   "friends": {
+    "unblockConfirmDescription": "Veux-tu vraiment débloquer @{{username}} ?",
+    "unblockConfirmTitle": "Débloquer",
+    "unblocking": "Déblocage en cours…",
     "all": "Tous",
     "online": "En ligne",
     "pending": "En attente",
@@ -656,6 +810,13 @@
     "unblockConfirm": "Voulez-vous vraiment débloquer @{{username}} ? Cette personne pourra de nouveau vous écrire et vous envoyer des demandes d'ami."
   },
   "chat": {
+    "addFile": "Ajouter un fichier",
+    "noChannelsFound": "Aucun canal trouvé",
+    "noEmojisFound": "Aucun emoji trouvé",
+    "noResultsFound": "Aucun résultat trouvé",
+    "removeFromFavorites": "Retirer des favoris",
+    "searching": "Recherche...",
+    "suggestions": "Suggestions",
     "users": "Utilisateurs",
     "roles": "Rôles",
     "specialMentions": "Mentions spéciales",
@@ -762,6 +923,15 @@
     "pinMessageCtx": "Épingler le message",
     "copyMessageText": "Copier le texte",
     "deleteMessageCtx": "Supprimer le message",
+    "selectMessage": "Sélectionner",
+    "messagesSelected": "Sélection ({{count}}/{{limit}})",
+    "deleteSelected": "Supprimer la sélection",
+    "bulkDeleteTitle": "Supprimer les messages",
+    "bulkDeleteConfirm": "Supprimer les messages sélectionnés ({{count}}) pour tout le monde ?",
+    "bulkDeleting": "Suppression en cours",
+    "bulkDeleted": "Messages supprimés",
+    "bulkDeleteFailed": "Suppression incomplète",
+    "bulkDeleteProgress": "{{deleted}}/{{total}} supprimés",
     "memberModeration": "Modération des membres",
     "adminModeration": "Modération admin",
     "reportMessage": "Signaler le message",
@@ -797,6 +967,7 @@
     "typingOne": "est en train de taper",
     "typingAndMore": "et {{count}} autres sont en train de taper",
     "newMessagesLabel": "Nouveaux messages",
+    "clearSearch": "Effacer la recherche",
     "searchGif": "Rechercher dans Klipy",
     "categories": "Catégories",
     "trendingSearches": "Recherches tendance",
@@ -888,6 +1059,9 @@
     "crop": "Recadrer",
     "send": "Envoyer",
     "message": {
+      "deleted": "Ce message n’est plus disponible.",
+      "deletedLabel": "Supprimé",
+      "embedSuppressFailed": "Impossible de masquer l’aperçu du lien.",
       "pinned": "Ce message est épinglé",
       "ephemeralTooltip": "Ce message est uniquement visible par vous. Les autres ne peuvent pas le voir.",
       "blockedContent": "Contenu caché car vous avez bloqué cette personne",
@@ -943,6 +1117,20 @@
     }
   },
   "server": {
+    "camera": "Caméra",
+    "cameraDevice": "Caméra",
+    "copiedToClipboard": "Copié dans le presse-papiers.",
+    "grantPermission": "Autoriser",
+    "loading_members": "Chargement des membres…",
+    "micPermissionDesc": "Autorise l’accès au micro pour voir les appareils disponibles.",
+    "micPermissionNeeded": "Autorisation d’accès au micro requise",
+    "name": "Nom du serveur",
+    "name_placeholder": "Nom du serveur",
+    "noDevicesFound": "Aucun appareil trouvé",
+    "settings": "Paramètres du serveur",
+    "total": "Total",
+    "unpinMessage": "Détacher le message",
+    "viewProfile": "Voir le profil",
     "invite": "Inviter sur le serveur",
     "leave": "Quitter le serveur",
     "leaveConfirm": "Êtes-vous sûr de vouloir quitter {{name}} ?",
@@ -1252,6 +1440,7 @@
     "noReasonSpecified": "Aucune raison spécifiée",
     "cancel": "Annuler",
     "createModal": {
+      "templateServerNameRequired": "Le nom du serveur doit contenir au moins 2 caractères",
       "title": "Créer un serveur",
       "chooseTitle": "Ajouter un serveur",
       "chooseDesc": "Créez votre propre serveur ou rejoignez-en un existant.",
@@ -1536,6 +1725,8 @@
       "visibilityPrivate": "Privé (sur invitation uniquement)"
     },
     "members": {
+      "minChars": "Entrez au moins 3 caractères",
+      "typeToSearch": "Saisissez pour rechercher...",
       "title": "Gestion des Membres",
       "description": "Afficher et gérer les membres du serveur",
       "searchPlaceholder": "Rechercher des membres...",
@@ -1850,6 +2041,7 @@
       "boostChannelDefault": "Utiliser le canal système (par défaut)"
     },
     "onboarding": {
+      "loadMore": "Charger Plus",
       "joinMethod": "Méthode de participation",
       "joinMethodDesc": "Déterminez comment les nouveaux membres rejoignent votre serveur.",
       "direct": "Ouvert à tous",
@@ -1927,6 +2119,7 @@
       "syncFailed": "Échec de la synchronisation des autorisations"
     },
     "channelSettings": {
+      "streamChannel": "Canal de streaming",
       "generalTab": "Général",
       "permissionsTab": "Autorisations",
       "generalGroup": "Général",
@@ -2108,6 +2301,7 @@
       "grantAccess": "Accorder l'accès ({{count}})"
     },
     "imageCrop": {
+      "zoom": "Zoom",
       "title": "Rogner l'image",
       "description": "Zoomer et faire pivoter l'image",
       "cancelBtn": "Annuler",
@@ -2174,6 +2368,28 @@
     "noAccess": "Votre rôle n’inclut pas cette page."
   },
   "adminAudit": {
+    "targets": {
+      "user": "Utilisateur",
+      "guild": "Serveur",
+      "channel": "Canal",
+      "badge": "Badge",
+      "application": "Application",
+      "device": "Appareil",
+      "ip": "Adresse IP",
+      "message": "Message",
+      "rule": "Règle",
+      "subscription": "Abonnement",
+      "instance": "Instance",
+      "gift": "Cadeau",
+      "case": "Dossier",
+      "sanction": "Sanction",
+      "appeal": "Appel",
+      "contact_message": "Message de contact",
+      "report": "Signalement",
+      "changelog": "Journal des modifications",
+      "sticker_pack": "Pack d’autocollants",
+      "record": "Entrée"
+    },
     "title": "Journal d’audit",
     "subtitle": "Chaque action des administrateurs : qui l’a faite, quand et avec quel résultat. Les entrées ne peuvent être ni modifiées ni supprimées.",
     "search": "Rechercher chemin, action, cible…",
@@ -2218,6 +2434,13 @@
     }
   },
   "moderation": {
+    "appealMinLength": "Entrez au moins 3 caractères",
+    "bio": "À propos",
+    "dnd": "Ne pas déranger",
+    "idle": "Inactif",
+    "offline": "Hors ligne",
+    "passwordMinLength": "Au moins 8 caractères",
+    "showDetails": "Voir les détails",
     "panel": {
       "change": "Modifier",
       "stepOf": "Étape {{step}} sur {{total}}",
@@ -2758,6 +2981,8 @@
     "hideDetails": "Masquer les détails"
   },
   "notifications": {
+    "enable": "Activer",
+    "enableBanner": "Active les notifications pour ne rien manquer",
     "settings": "Paramètres de notification",
     "inheritFromServer": "Utiliser la valeur par défaut du serveur",
     "allMessages": "Tous les messages",
@@ -3015,6 +3240,15 @@
     "saveFailed": "Échec de l'enregistrement des paramètres de langue et d'heure"
   },
   "voice": {
+    "custom": "Personnalisé",
+    "customMode": "Personnalisé",
+    "micVolume": "Volume du micro",
+    "muteMic": "Couper le microphone",
+    "muteStream": "Mettre le son du flux en sourdine",
+    "resolution": "Résolution",
+    "sharing": "Partage d'écran",
+    "streamVolume": "Volume de la diffusion",
+    "unmuteStream": "Réactiver le son du flux",
     "nativeEncryptionEnabled": "Médias sortants : E2EE actif",
     "nativeEncryptionDisabled": "E2EE désactivé ; transport chiffré",
     "nativeEncryptionFailed": "Échec du chiffrement. Vérifiez la clé. Le chiffrement reste actif.",
@@ -3150,12 +3384,16 @@
       "manualDesc": "Résolution manuelle et FPS"
     },
     "streamQuality": {
+      "lockedBadge": "Nexus",
       "title": "Qualité du flux",
       "desc": "Ajustez les paramètres de qualité du partage d’écran",
       "manualDesc": "Résolution manuelle et FPS",
       "qualityNote": "Les réglages de qualité sont appliqués instantanément sans interruption de votre stream."
     },
     "stats": {
+      "loss": "Pertes de paquets",
+      "targetBitrate": "Cible",
+      "title": "Statistiques de connexion",
       "microphoneBitrate": "Téléversement du microphone",
       "channelBitrate": "Limite audio du canal",
       "bitrateHint": "Le débit binaire du microphone en direct se met à jour toutes les 1,5 seconde. Le silence et les conditions réseau peuvent le maintenir en dessous de la limite de canal.",
@@ -3484,6 +3722,12 @@
       "codeCouldNotBeSent": "Échec de l'envoi du code"
     },
     "deleteAccountModal": {
+      "providerWarning": "Vérifie ton compte, puis confirme sa suppression.",
+      "googleStart": "Vérifier avec Google",
+      "appleStart": "Vérifier avec Apple",
+      "appleOpen": "Ouvre Apple et reviens ici après la vérification",
+      "appleRestart": "Relancer la vérification avec Apple",
+      "failed": "Impossible de confirmer la suppression du compte. Réessaie.",
       "title": "Supprimer le compte",
       "description": "Cette action est irréversible. Entrez les informations requises pour supprimer votre compte.",
       "criticalWarning": "Avertissement critique",
@@ -3597,6 +3841,7 @@
     "devNotice": "Cette section est encore en développement. Vous pouvez rencontrer des bugs ou des fonctionnalités incomplètes."
   },
   "profile": {
+    "verification": "Vérification",
     "displayName": "Nom affiché",
     "username": "Nom d'utilisateur",
     "email": "E-mail",
@@ -3660,6 +3905,11 @@
     "displayNameLabel": "Nom affiché",
     "displayNamePlaceholder": "Votre nom d'affichage",
     "aboutMe": "À propos de moi",
+    "pronouns": "Pronoms",
+    "pronounsPlaceholder": "she/her, he/him, they/them",
+    "pronounsHint": "Visibles sous ton nom d’utilisateur dans ton profil.",
+    "serverPronouns": "Pronoms sur ce serveur",
+    "serverPronounsHint": "Laisse ce champ vide pour utiliser les pronoms de ton profil.",
     "aboutMePlaceholder": "Écrivez une courte description de vous-même...",
     "accountDetails": "Détails du compte",
     "accountDetailsDesc": "Date de création du compte et autres informations.",
@@ -3886,6 +4136,7 @@
       "invalidPassword": "Mot de passe incorrect."
     },
     "turnstile": {
+      "errorDesc": "La vérification a échoué. Veuillez réessayer.",
       "title": "Vérification de sécurité",
       "description": "Veuillez compléter la vérification ci-dessous pour continuer.",
       "verifying": "Vérification...",
@@ -3894,6 +4145,8 @@
     }
   },
   "auditLog": {
+    "searchAction": "Rechercher",
+    "searchTarget": "Rechercher",
     "tabAll": "Tous les journaux",
     "tabSecurity": "Événements de sécurité",
     "filterAction": "Filtre d'action",
@@ -4113,6 +4366,13 @@
     "removedPermissions": "Permissions retirées"
   },
   "dm": {
+    "accept": "Accepter",
+    "applicationIdCopied": "Identifiant de l’application copié",
+    "blockedByUser": "Cet utilisateur t’a bloqué",
+    "decline": "Refuser",
+    "groupDM": "DM de groupe",
+    "showProfile": "Voir le profil",
+    "unblock": "Débloquer",
     "botAccount": "Compte bot",
     "botDescription": "Ce compte est une application automatisée. Les demandes d'amis et les appels privés ne sont pas pris en charge.",
     "botApplicationId": "ID de l'application",
@@ -4523,6 +4783,10 @@
     "brandStatement": "Construisez votre communauté,\nrestez connecté."
   },
   "donate": {
+    "paymentError": "Paiement échoué. Veuillez réessayer.",
+    "paymentTitle": "Paiement",
+    "securePayment": "Paiement protégé par un système sécurisé",
+    "thanks": "Merci pour ton don !",
     "pageTitle": "Faire un don - Jubbio",
     "pageDescription": "Soutenez Jubbio avec un don pour aider à financer l'infrastructure et le développement.",
     "badge": "Soutenir Jubbio",
@@ -4961,7 +5225,7 @@
       "paymentQuestion": "Quels moyens de paiement acceptez-vous ?",
       "paymentAnswer": "Vous pouvez payer avec des cartes de crédit ou de débit. Tous les paiements sont traités via l'infrastructure de paiement sécurisée d'iyzico. Les informations de votre carte ne sont jamais stockées par Jubbio.",
       "planChangeQuestion": "Puis-je passer d'un abonnement mensuel à un abonnement annuel ?",
-      "planChangeAnswer": "Oui, vous pouvez changer de plan à tout moment. Lorsque vous passez au plan annuel, vous bénéficiez d'une réduction de 20 %.",
+      "planChangeAnswer": "Vous pouvez ajouter un an à partir de la fin de votre abonnement Web. Le passage au paiement désactive le renouvellement automatique. Consultez les forfaits pour voir les prix et les économies.",
       "activationQuestion": "Quand les fonctionnalités deviennent-elles actives ?",
       "activationAnswer": "Toutes les fonctionnalités de Nexus sont activées sur votre compte immédiatement après la confirmation de votre paiement. Il n'y a pas de livraison physique."
     },
@@ -4970,6 +5234,8 @@
     "upgrade": "Améliorer"
   },
   "creatorPanel": {
+    "connectAccount": "Associer ton compte {{platform}}",
+    "linked": "Lié",
     "fetchError": "Échec du chargement des paramètres du créateur",
     "fillRequired": "Le nom de la plateforme et du canal est requis",
     "saved": "Paramètres de diffusion enregistrés",
@@ -5812,6 +6078,8 @@
     }
   },
   "profileModal": {
+    "accountCreation": "Compte créé",
+    "andMoreServers": "et {{count}} de plus",
     "profile": "Profil",
     "userProfileAndNotes": "Profil utilisateur et notes",
     "removeFromFavorites": "Retirer des favoris",
@@ -6089,6 +6357,7 @@
     "description": "Remplissez le formulaire et soumettez"
   },
   "oauth2": {
+    "authorizeFailed": "Échec de l'autorisation",
     "serversLoadFailed": "Impossible de charger vos serveurs. Veuillez réessayer.",
     "addToServer": "Ajouter au serveur",
     "selectServer": "Sélectionnez un serveur...",
@@ -6283,6 +6552,7 @@
     "unknownPermissions": "Autorisations inconnues"
   },
   "discover": {
+    "allServers": "Tous les serveurs",
     "title": "Découvrir des communautés",
     "heroTitle": "Trouvez votre communauté dans Jubbio",
     "heroTitleBefore": "Trouvez votre communauté,",
@@ -6686,6 +6956,8 @@
       "slashCommands": "Commandes Slash"
     },
     "deleteModal": {
+      "hidePassword": "Masquer le mot de passe",
+      "showPassword": "Afficher le mot de passe",
       "title": "Supprimer l'application",
       "description": "Cette action est irréversible. Saisissez les informations requises pour supprimer l'application.",
       "checking": "Vérification...",
@@ -6720,6 +6992,27 @@
       "saving": "Enregistrement..."
     },
     "generalTab": {
+      "listingCheck": {
+        "has_description": "La description doit contenir au moins 50 caractères.",
+        "has_avatar": "L’application doit avoir une icône.",
+        "has_tags": "Au moins une étiquette est requise.",
+        "has_privacy_policy": "L’URL de la politique de confidentialité est requise.",
+        "has_terms_of_service": "L’URL des conditions d’utilisation est requise.",
+        "has_min_guilds": "Le bot doit être présent sur au moins 5 serveurs.",
+        "is_active": "L’application doit être active."
+      },
+      "cancelListing": "Retirer la demande",
+      "listingActive": "Actif",
+      "listingApprovedDesc": "Ton application est visible dans la boutique.",
+      "listingNotListed": "Non répertoriée",
+      "listingPending": "En cours d'examen",
+      "listingPendingDesc": "Ta demande est en cours d’examen. Ton application apparaîtra dans la boutique une fois approuvée.",
+      "listingRejected": "Refusé",
+      "rejectionReason": "Motif du refus",
+      "storeListing": "Demande de publication en boutique",
+      "storeListingDesc": "Pour publier ton application dans la boutique, remplis les conditions ci-dessous et soumets-la pour examen.",
+      "storeVisibilityDescNew": "Ton application doit être approuvée pour apparaître dans la boutique.",
+      "submitForReview": "Soumettre pour examen",
       "title": "Infos sur l'application",
       "subtitle": "Gérez les informations générales et les paramètres de votre application.",
       "identity": "Identité de l'Application",
@@ -7457,7 +7750,7 @@
           "content": [
             {
               "type": "paragraph",
-              "text": "Les forfaits d'accès Nexus pour 1, 3 et 12 mois sont achetés avec un paiement unique et ne se renouvellent pas automatiquement. Le temps supplémentaire acheté alors que l'accès Nexus reste est ajouté à l'expiration existante après confirmation du paiement."
+              "text": "Les nouveaux abonnements Nexus de 1 et 12 mois sur le Web se renouvellent automatiquement jusqu’à résiliation. Les forfaits de 3 mois, les cadeaux et les prolongations sont des achats uniques. La durée supplémentaire s’ajoute à l’échéance actuelle après confirmation du paiement."
             },
             {
               "type": "paragraph",
@@ -7651,7 +7944,7 @@
               "type": "list",
               "items": [
                 "Type de service : Service d'abonnement numérique",
-                "Périodes d'abonnement : Mensuelle ou annuelle",
+                "Nexus pour 1, 3 ou 12 mois",
                 "Prix : Le montant spécifié au moment de la commande (TVA incluse)"
               ]
             }
@@ -7734,7 +8027,7 @@
           "content": [
             {
               "type": "paragraph",
-              "text": "Les forfaits d'accès Nexus pour 1, 3 et 12 mois sont achetés avec un paiement unique et ne se renouvellent pas automatiquement. Le temps supplémentaire acheté alors que l'accès Nexus reste est ajouté à l'expiration existante après confirmation du paiement."
+              "text": "Les nouveaux abonnements Nexus de 1 et 12 mois sur le Web se renouvellent automatiquement jusqu’à résiliation. Les forfaits de 3 mois, les cadeaux et les prolongations sont des achats uniques. La durée supplémentaire s’ajoute à l’échéance actuelle après confirmation du paiement."
             },
             {
               "type": "paragraph",
@@ -8212,6 +8505,7 @@
     }
   },
   "admin": {
+    "revoke": "Révoquer",
     "usersSearchField": "Champ de recherche",
     "usersEmailSearchPlaceholder": "Entrez l'e-mail ou son préfixe…",
     "usersSearchFields": {
@@ -8493,6 +8787,7 @@
       }
     },
     "contactMessages": {
+      "colMessage": "Message",
       "title": "Messages de contact",
       "totalCount": "{{count}} messages",
       "loadError": "Échec du chargement des messages",
@@ -8671,14 +8966,17 @@
     },
     "comparison": {
       "title": "{{plan}} modifie les fonctionnalités de {{count}}",
-      "description": "Gratuit et {{plan}}, côte à côte. Les fonctionnalités et limites proviennent des abonnements actuels.",
+      "description": "Comparez le compte gratuit et {{plan}}. Certaines limites augmentent selon le niveau de carburant du serveur.",
       "features": "Tarifs et fonctionnalités",
       "recommended": "Recommandé",
       "appearance": "Apparence",
       "media": "Discussion et médias",
       "community": "Communauté et avantages",
       "included": "Inclus",
-      "notIncluded": "Non inclus"
+      "notIncluded": "Non inclus",
+      "video": "Diffusion et caméra",
+      "stickers": "Autocollants",
+      "characters": "Personnages et Jubit"
     },
     "packages": {
       "title": "Choisissez votre forfait",
@@ -8734,20 +9032,31 @@
     "feature": {
       "maxDMs": "Canaux DM actifs",
       "maxGuilds": "Serveurs auxquels on peut se joindre",
-      "customTheme": "Thème de l'application",
+      "customTheme": "Couleurs personnalisées",
       "profileTheme": "Thème du profil",
-      "fuelAmount": "Crédit mensuel",
-      "uploadLimit": "Limite de téléchargement de fichiers",
-      "profileBanner": "Bannière personnalisée",
+      "fuelAmount": "Emplacements de carburant",
+      "uploadLimit": "Envoi total par message",
+      "profileBanner": "Bannière de profil animée",
       "serverProfile": "Édition du profil du serveur",
       "animatedAvatar": "Avatar animé",
       "maxOwnedGuilds": "Serveurs possédables",
-      "crossGuildEmoji": "Emoji inter-serveurs",
+      "crossGuildEmoji": "Émojis et réactions entre serveurs",
       "maxMessageLength": "Limite de caractères par message",
-      "badge": "Badge spécial",
-      "emojiSlots": "Emplacements d'emoji"
+      "badge": "Badge Nexus évolutif",
+      "emojiSlots": "Emplacements d'emoji",
+      "screenShareQuality": "Partage d’écran",
+      "cameraQuality": "Qualité de la caméra",
+      "nameStyles": "Styles de nom",
+      "createdStickerPacks": "Packs créés",
+      "installedStickerPacks": "Packs installés",
+      "stickersPerPack": "Autocollants par pack",
+      "personalStickers": "Autocollants personnels",
+      "nexusStickers": "Autocollants réservés à Nexus",
+      "companionDiscountPercent": "Réduction sur les personnages et objets",
+      "exclusiveCompanionItems": "Achat d’objets exclusifs"
     },
     "checkout": {
+      "paymentConfigMissing": "Le paiement n’est pas configuré.",
       "title": "Passer à la caisse",
       "payment": "Paiement",
       "summary": "Résumé de la commande",
@@ -8829,7 +9138,25 @@
       "giftInfo": "Cet abonnement a été activé en cadeau"
     },
     "giftCodePlaceholder": "GIFT-XXXX-XXXX-XXXX-XXXX-XXXX",
-    "redeem": "Utiliser"
+    "redeem": "Utiliser",
+    "perks": {
+      "notes": {
+        "screenShareQuality": "Choisissez la qualité du partage. Le niveau du serveur peut aussi donner accès au 1080p à 60 FPS aux autres membres.",
+        "cameraQuality": "Réglez la qualité en appel. Dès le niveau 2, le 1080p est accessible à tous. La qualité dépend de l’appareil et de la connexion.",
+        "uploadLimit": "Total de 10 fichiers maximum. La limite gratuite passe à 50 Mo au niveau 2 et à 100 Mo au niveau 3.",
+        "crossGuildEmoji": "Le salon de destination doit autoriser les émojis externes.",
+        "customTheme": "Les thèmes clair, sombre et système sont gratuits. Réglez la couleur d’accentuation, le mode et l’intensité.",
+        "profileBanner": "Les images fixes sont gratuites pour tous.",
+        "profileTheme": "Choisissez deux couleurs ou reprenez celles de la bannière.",
+        "serverProfile": "Nom, pronoms, bio, avatar, bannière et thème par serveur. Les membres doivent avoir le droit de modifier leur profil. Le propriétaire peut tout modifier gratuitement sauf le thème.",
+        "badge": "Selon les mois entiers couverts, Bronze dès 3 mois, Silver dès 6 et Gold dès 12. Les pauses de 7 jours maximum préservent la série.",
+        "fuelAmount": "Emplacements répartis entre serveurs sans cumul mensuel. Les niveaux 0 à 3 offrent 50, 100, 150 et 250 places pour chaque type d’émoji, fixe ou animé.",
+        "nexusStickers": "Ouvrez les autocollants du chat pour utiliser les packs officiels marqués Nexus.",
+        "companionDiscountPercent": "Valable pour le déblocage de personnages et les objets éligibles achetés en Jubit.",
+        "exclusiveCompanionItems": "Achetez ces objets en Jubit pendant votre abonnement et gardez-les à son expiration."
+      },
+      "uploadError": "Les fichiers dépassent le total de {{limit}} par message. Sélectionnez-en moins ou envoyez-les séparément."
+    }
   },
   "connections": {
     "connectedAccounts": "Comptes connectés",
@@ -9067,6 +9394,55 @@
     "close": "fermer"
   },
   "fuel": {
+    "management": {
+      "withdraw": "Retirer le carburant",
+      "withdrawLocked": "Le carburant est bloqué pendant les 15 premiers jours. Tu pourras le retirer à partir du {{date}}.",
+      "withdrawNotice": "Ton soutien à ce serveur prend fin immédiatement et le renouvellement automatique est désactivé. Tu peux utiliser ce carburant sur un autre serveur jusqu’au {{date}}.",
+      "withdrawUnavailable": "Il ne reste plus de temps à transférer pour cette période.",
+      "transferable": "Carburant à transférer",
+      "transferExpires": "Tu peux utiliser ce carburant sur un autre serveur jusqu’au {{date}}. Le transfert ne prolonge pas sa durée de validité.",
+      "chooseServer": "Choisir un serveur",
+      "noDestination": "Aucun autre serveur disponible",
+      "transfer": "Transférer le carburant",
+      "moveFailed": "L’opération a échoué. Vérifie l’état de ton carburant et réessaie.",
+      "reminders": "Serveurs en attente de carburant",
+      "expired": "Ton soutien a pris fin · Carburant apporté · {{amount}}",
+      "insufficient": "Ton solde est insuffisant pour cet apport de carburant ({{amount}}). Nous réessaierons à la fin du délai de grâce.",
+      "refill": "Ajouter du carburant",
+      "dismiss": "Fermer la notification",
+      "attention": "Nouvelle notification dans Mon carburant",
+      "title": "Mon carburant",
+      "manage": "Gérer mon carburant",
+      "available": "Carburant disponible",
+      "reserved": "Carburant Nexus attribué aux serveurs",
+      "inventory": "Solde de l’inventaire",
+      "next": "Carburant à prélever sur ton inventaire pour les prochains renouvellements · {{amount}} au total",
+      "none": "Aucun renouvellement automatique n’utilisera le carburant de ton inventaire.",
+      "help": "Si tu désactives le renouvellement, ton soutien reste actif jusqu’à la fin de la période. Ton abonnement et ta facturation restent inchangés.",
+      "servers": "Serveurs que tu soutiens actuellement",
+      "auto": "Renouveler automatiquement",
+      "on": "Renouvellement automatique activé",
+      "off": "Renouvellement automatique désactivé",
+      "nexusRenewal": "Le soutien se poursuit automatiquement avec Nexus",
+      "inventoryRenewal": "Renouvellement automatique avec le carburant de ton inventaire",
+      "grace": "Délai de grâce",
+      "nexus": "Carburant Nexus",
+      "renew": "Prélèvement sur ton inventaire le {{date}} · {{amount}} de carburant",
+      "retry": "Carburant insuffisant. Nouvelle tentative de prélèvement le {{date}} · {{amount}} de carburant",
+      "end": "Prend fin le {{date}}. Aucun autre prélèvement de carburant ne sera effectué.",
+      "last": "Dernier prélèvement automatique · {{date}} · {{name}} · −{{amount}} de carburant",
+      "assigned": "Carburant Nexus attribué aux serveurs · {{placed}} sur {{total}}",
+      "continue": "Aucun prélèvement sur ton inventaire. Désactive le renouvellement maintenant pour libérer ce carburant Nexus le {{date}}.",
+      "release": "Prend fin le {{date}}. Tu pourras réutiliser ce carburant si Nexus est actif.",
+      "newReserved": "Carburant Nexus réservé à ce serveur tant que ton abonnement est actif · {{amount}}",
+      "newReleased": "Carburant Nexus réservé à ce serveur pour 30 jours · {{amount}}",
+      "newRecurring": "Carburant prélevé sur ton inventaire maintenant, puis tous les 30 jours · {{amount}} par prélèvement",
+      "newOnce": "Prélèvement unique sur ton inventaire pour 30 jours de soutien · {{amount}} de carburant",
+      "recent": "Derniers prélèvements automatiques",
+      "loadFailed": "Impossible de charger ton carburant.",
+      "saveFailed": "Impossible d’enregistrer ta préférence de renouvellement. Réessaie.",
+      "unknown": "Serveur n° {{id}}"
+    },
     "title": "Améliorer le serveur",
     "heroHeadline": "Améliorer",
     "heroHeadlineAccent": "Votre Serveur",
@@ -9085,7 +9461,7 @@
     "comparison": "Comparaison des Niveaux",
     "boosters": "Remplisseurs de Réservoir",
     "myFuel": "Mon Carburant",
-    "noFuelYet": "Aucun carburant placé pour le moment",
+    "noFuelYet": "Tu ne soutiens pas ce serveur avec du carburant pour le moment.",
     "noFuelDesc": "Placez du carburant dans ce serveur pour augmenter son niveau et débloquer des avantages pour tout le monde.",
     "firstFuel": "Déposer Mon Premier Carburant",
     "gracePeriod": "Période de Grâce",
@@ -9093,7 +9469,7 @@
     "noBoosters": "Personne n'a encore alimenté",
     "noBoostersDesc": "Soyez le premier à déposer du carburant !",
     "beFirstBooster": "Soyez le premier à déposer du carburant !",
-    "noFuelPlaced": "Aucun carburant placé pour le moment",
+    "noFuelPlaced": "Tu ne soutiens actuellement aucun serveur avec du carburant.",
     "startByPlacing": "Commencez par placer du carburant dans un serveur",
     "tank": "Réservoir",
     "weeklyBonus": "Bonus Hebdomadaire",
@@ -9781,6 +10157,7 @@
       "saved": "Enregistré"
     },
     "focus": {
+      "sessions_many": "{{count}} sessions aujourd’hui",
       "focus": "Concentration",
       "shortBreak": "Pause courte",
       "longBreak": "Pause longue",
@@ -10133,6 +10510,9 @@
     "player": "Joueur"
   },
   "referrals": {
+    "points_many": "{{count}} Jubit",
+    "remaining_many": "Encore {{count}} Jubit nécessaires",
+    "confirmDescription_many": "Activez {{days}} jours de Nexus pour {{count}} Jubit. Aucun paiement automatique.",
     "signupReward": "Récompense d’inscription par parrainage",
     "registrationNoticeTitle": "Votre code de parrainage a été ajouté",
     "registrationNoticeDescription": "Le code sera validé à la fin de votre inscription. Vous et votre ami gagnerez chacun 2 Jubit une fois les vérifications requises réussies.",
@@ -10211,6 +10591,9 @@
     }
   },
   "tasks": {
+    "availableCount_many": "{{count}} tâches",
+    "perPerson_many": "{{count}} Jubit par personne",
+    "inviteReward_many": "{{count}} Jubit pour chaque personne par invitation valide",
     "previousTask": "Faire défiler jusqu’à la tâche précédente",
     "nextTask": "Faire défiler jusqu’à la tâche suivante",
     "dailyTitle": "Tâches quotidiennes",
@@ -10468,6 +10851,7 @@
     }
   },
   "adminMail": {
+    "selected_many": "{{count}} sélectionnées",
     "title": "Boîte mail",
     "search": "Rechercher un expéditeur, un objet ou un texte…",
     "loadFailed": "Chargement impossible.",
@@ -10624,6 +11008,14 @@
       }
     },
     "broadcast": {
+      "recipients_many": "{{count}} destinataires",
+      "skipped_many": "{{count}} personnes ignorées (aucun e-mail utilisable)",
+      "unverifiedIncluded_many": "{{count}} e-mails non vérifiés",
+      "send_many": "Envoyer à {{count}} personnes",
+      "confirm_many": "Cet e-mail sera envoyé à {{count}} personnes et ne peut pas être annulé. L’envoyer ?",
+      "confirmSend_many": "Oui, envoyer à {{count}} personnes",
+      "queued_many": "{{count}} e-mails mis en file d’attente",
+      "countChanged_many": "L’audience a changé : elle compte maintenant {{count}} personnes. Vérifiez-la et renvoyez.",
       "open": "E-mail aux propriétaires de bots",
       "title": "E-mail aux propriétaires de bots",
       "hint": "Un e-mail par personne est mis en file d’attente et envoyé en arrière-plan. Une personne qui possède plusieurs bots ne le reçoit qu’une fois.",

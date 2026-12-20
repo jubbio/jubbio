@@ -1535,6 +1535,8 @@
     "tdLinkEmbedLe": "Embed links",
     "tdDosyaEkle": "Attach files",
     "tdHariciEmojilerKullan": "Use external emojis",
+    "sendStickers": "Send stickers",
+    "useExternalStickers": "Use external stickers",
     "tdEveryoneHereKullan": "Use @everyone/@here",
     "tdKaliteKontrol": "Quality control",
     "tdAktiviteleriKullan": "Use activities"

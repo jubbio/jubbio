@@ -14,6 +14,7 @@ impl HomeView {
 
     pub(crate) fn overlay_card_close(&mut self, cx: &mut Context<Self>) {
         if self.overlay.card.take().is_some() {
+            self.reaction_hover.dismiss();
             cx.notify();
         }
     }

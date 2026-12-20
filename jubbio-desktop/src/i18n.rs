@@ -146,13 +146,54 @@ pub(crate) fn tr_dynamic(key: &str) -> &'static str {
     lookup(key).unwrap_or("")
 }
 
+// Integer cardinal categories used by i18next (Intl.PluralRules) for the supported locales.
+fn plural_suffix(language: &str, count: i64) -> &'static str {
+    let n = count.unsigned_abs();
+    match language {
+        _ if n == 1 => "one",
+        "fr" | "pt" if n == 0 => "one",
+        "es" | "fr" | "pt" if n > 0 && n % 1_000_000 == 0 => "many",
+        "ru" | "uk" if n % 10 == 1 && n % 100 != 11 => "one",
+        "ru" | "uk" | "pl" if (2..=4).contains(&(n % 10)) && !(12..=14).contains(&(n % 100)) => "few",
+        "ru" | "uk" | "pl" => "many",
+        _ => "other",
+    }
+}
+
+#[test]
+fn integer_plural_categories_match_web() {
+    for lang in ["ru", "uk", "pl"] {
+        assert_eq!(plural_suffix(lang, 1), "one");
+        assert_eq!(plural_suffix(lang, 21), if lang == "pl" { "many" } else { "one" });
+        for count in [2, 3, 4, 22, -24] {
+            assert_eq!(plural_suffix(lang, count), "few");
+        }
+        for count in [0, 5, 11, 12, 13, 14, 111, 112] {
+            assert_eq!(plural_suffix(lang, count), "many");
+        }
+    }
+    for lang in ["fr", "pt", "es"] {
+        assert_eq!(plural_suffix(lang, 0), if lang == "es" { "other" } else { "one" });
+        assert_eq!(plural_suffix(lang, 1_000_000), "many");
+    }
+    assert_eq!(plural_suffix("tr", 0), "other");
+    assert_eq!(plural_suffix("en", -1), "one");
+}
+
 pub(crate) fn format(key: &str, arguments: &[(&str, &str)]) -> String {
-    // Plural keys: `key_one` / `key_other` by `count`, like i18next.
     let plural = arguments
         .iter()
         .find(|(name, _)| *name == "count")
         .and_then(|(_, value)| value.parse::<i64>().ok())
-        .and_then(|count| lookup(&format!("{key}_{}", if count == 1 { "one" } else { "other" })));
+        .and_then(|count| {
+            let suffix = plural_suffix(language(), count);
+            let localized = lookup(&format!("{key}_{suffix}"));
+            if localized.is_none() && matches!(suffix, "few" | "many") {
+                lookup(&format!("{key}_other"))
+            } else {
+                localized
+            }
+        });
     let template = plural.or_else(|| lookup(key)).unwrap_or(key);
     let mut out = String::with_capacity(template.len());
     let mut remaining = template;

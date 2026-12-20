@@ -389,6 +389,12 @@ impl TextInput {
         window.focus(&self.focus_handle);
     }
 
+    pub(crate) fn focus_for_typing(&self, window: &mut Window, cx: &Context<Self>) {
+        if let Some(bounds) = self.last_bounds {
+            window.focus_for_input(&self.focus_handle, ElementInputHandler::new(bounds, cx.entity()), cx);
+        }
+    }
+
     pub fn is_focused(&self, window: &Window) -> bool {
         self.focus_handle.is_focused(window)
     }
@@ -606,6 +612,10 @@ impl TextInput {
     }
 
     fn copy(&mut self, _: &Copy, _: &mut Window, cx: &mut Context<Self>) {
+        self.copy_selection(cx);
+    }
+
+    pub(crate) fn copy_selection(&self, cx: &mut App) {
         if !self.selected_range.is_empty() && !self.masked {
             cx.write_to_clipboard(ClipboardItem::new_string(
                 self.content[self.selected_range.clone()].to_string(),

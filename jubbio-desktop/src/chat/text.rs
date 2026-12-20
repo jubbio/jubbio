@@ -1109,6 +1109,9 @@ impl Flow<'_, '_> {
                     .max_w_full()
                     .cursor_pointer()
                     .child(child)
+                    // Keep the link's click handler, but don't let the page clear the
+                    // text selection that just started inside the link.
+                    .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
                     .on_click(self.cx.listener(move |this, _, _, cx| {
                         cx.stop_propagation();
                         if this.message_ui.selection.key == selection_key

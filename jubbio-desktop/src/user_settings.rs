@@ -13,6 +13,20 @@
 //! modals. Out of scope (separate workers): Subscription / Nexus, Admin / Moderation.
 mod layout;
 mod hooks;
+mod fuel;
+
+pub(crate) fn settings_indicator() -> impl IntoElement {
+    div()
+        .absolute()
+        .right(px(-1.0))
+        .top(px(-1.0))
+        .size(px(11.0))
+        .rounded_full()
+        .border_2()
+        .border_color(Theme::surface_base())
+        .bg(gpui::rgb(0xef4444))
+}
+
 pub(crate) use crate::scroll_cull::{cull, page};
 
 #[path = "user_settings_devices.rs"]
@@ -54,6 +68,7 @@ pub enum Tab {
     ServerProfiles,
     Referrals,
     Subscription,
+    Fuel,
     Privacy,
     BlockedUsers,
     Voice,
@@ -82,6 +97,7 @@ impl Tab {
             Tab::ServerProfiles => "server-profiles",
             Tab::Referrals => "referrals",
             Tab::Subscription => "subscription",
+            Tab::Fuel => "fuel",
             Tab::Privacy => "privacy",
             Tab::BlockedUsers => "blocked-users",
             Tab::Voice => "voice",
@@ -109,6 +125,7 @@ impl Tab {
             Tab::Referrals => ("icons/solar-users-group-rounded-bold-duotone.svg", 16.0),
             // The web shows the Nexus badge picture (24px); see `panel_tabs`.
             Tab::Subscription => ("", 24.0),
+            Tab::Fuel => ("icons/solar-gas-station-bold-duotone.svg", 18.0),
             Tab::Privacy => ("icons/solar-shield-bold-duotone.svg", 16.0),
             Tab::BlockedUsers => ("icons/solar-forbidden-bold-duotone.svg", 16.0),
             Tab::Voice => ("icons/solar-microphone-bold-duotone.svg", 16.0),
@@ -131,6 +148,7 @@ impl Tab {
             Tab::ServerProfiles => ("settings.serverProfiles", "settings.accountGroup"),
             Tab::Referrals => ("referrals.title", "settings.accountGroup"),
             Tab::Subscription => ("settings.subscription", "settings.accountGroup"),
+            Tab::Fuel => ("fuel.management.title", "settings.accountGroup"),
             Tab::Privacy => ("settings.privacy", "settings.privacySecurityGroup"),
             Tab::BlockedUsers => ("settings.blockedUsers", "settings.privacySecurityGroup"),
             Tab::Voice => ("settings.voice", "settings.appSettingsGroup"),
@@ -162,6 +180,7 @@ pub(crate) const TABS: &[Tab] = &[
     Tab::ServerProfiles,
     Tab::Referrals,
     Tab::Subscription,
+    Tab::Fuel,
     Tab::Privacy,
     Tab::BlockedUsers,
     Tab::Voice,
@@ -194,8 +213,10 @@ pub struct SettingsState {
     pub developer: DeveloperDraft,
     /// Language & time page working copy.
     pub language_time: LanguageTimeDraft,
-    /// Badge visibility page: fetched own badges (`None` = not yet fetched / reset).
+    /// Own badges shared by the visibility controls and both profile previews.
     pub badges: Option<crate::home::Fetch<Vec<crate::rest::badge::ManagedBadge>>>,
+    /// Keep badge requests alive across tab and guild changes, until this panel closes.
+    badge_task: Option<gpui::Task<()>>,
     /// Badge id currently being toggled (shows a spinner), React `saving`.
     pub badge_saving: Option<i64>,
     /// Connections page: fetched linked accounts.
@@ -213,6 +234,7 @@ pub struct SettingsState {
     pub server_profile: Option<server_profile_page::ServerProfileDraft>,
     /// Blocked-users page: the id currently being unblocked (shows a spinner).
     pub unblocking: Option<i64>,
+    fuel: fuel::FuelSettings,
     pub blocked_ui: blocked_page::BlockedUi,
     pub deleted_ui: deleted_page::DeletedUi,
     pub whats_new_ui: whats_new_page::WhatsNewUi,
@@ -267,8 +289,10 @@ pub struct SettingsState {
 pub struct ProfileDraft {
     pub display_name: gpui::Entity<crate::input::TextInput>,
     pub bio: gpui::Entity<crate::input::TextInput>,
+    pub pronouns: gpui::Entity<crate::input::TextInput>,
     pub orig_display_name: String,
     pub orig_bio: String,
+    pub orig_pronouns: String,
     /// Cover: a preset slug, a `#rrggbb` colour, an http URL or empty (web `formData.banner`).
     pub banner: String,
     pub orig_banner: String,
@@ -301,6 +325,7 @@ impl SettingsState {
             developer: DeveloperDraft::default(),
             language_time: LanguageTimeDraft::default(),
             badges: None,
+            badge_task: None,
             badge_saving: None,
             connections: None,
             connections_ui: Default::default(),
@@ -310,6 +335,7 @@ impl SettingsState {
             profile: None,
             server_profile: None,
             unblocking: None,
+            fuel: Default::default(),
             blocked_ui: Default::default(),
             deleted_ui: Default::default(),
             whats_new_ui: Default::default(),
@@ -449,31 +475,31 @@ impl HomeView {
         cx.notify();
     }
 
-    /// The own badges for the Profile page's "badge visibility" section (web `BadgeVisibilitySettings`).
-    fn settings_fetch_badges(&mut self, session: crate::C, epoch: u64, cx: &mut Context<Self>) {
-        if let Some(state) = self.settings.as_mut() {
-            state.badges = Some(crate::home::Fetch::Loading);
+    fn settings_fetch_badges(&mut self, session: crate::C, cx: &mut Context<Self>) {
+        use crate::home::Fetch;
+        let Some(state) = self.settings.as_mut() else { return };
+        if state.badge_saving.is_some() || matches!(state.badges, Some(Fetch::Loading))
+            || (state.active == Tab::ServerProfiles && matches!(state.badges, Some(Fetch::Ready(_))))
+        {
+            return;
         }
+        state.badges = Some(Fetch::Loading);
         let work = cx.background_spawn(async move {
             let api = crate::app_api::AppApi::for_session(session, 0)?;
             crate::rest::badge::get_own_badges(&api)
         });
-        cx.spawn(async move |this, cx| {
+        state.badge_task = Some(cx.spawn(async move |this, cx| {
             let result = work.await;
             let _ = this.update(cx, |this, cx| {
                 if let Some(state) = this.settings.as_mut() {
-                    if state.fetch_epoch != epoch {
-                        return;
-                    }
                     state.badges = Some(match result {
-                        Ok(resp) => crate::home::Fetch::Ready(resp.badges),
-                        Err(e) => crate::home::Fetch::Failed(e.message),
+                        Ok(resp) => Fetch::Ready(resp.badges),
+                        Err(e) => Fetch::Failed(e.message),
                     });
                 }
                 cx.notify();
             });
-        })
-        .detach();
+        }));
     }
 
     /// The active sessions for the Privacy page's "session management" section (web `DeviceManagement`).
@@ -1389,6 +1415,7 @@ impl HomeView {
 
     /// Persists a badge visibility change (React `toggle` → `updateVisibility(hiddenIds)`).
     fn settings_toggle_badge(&mut self, id: i64, visible: bool, cx: &mut Context<Self>) {
+        let Some(session) = self.data().map(|data| data.session.clone()) else { return };
         let Some(state) = self.settings.as_mut() else { return };
         if state.badge_saving.is_some() {
             return;
@@ -1401,13 +1428,12 @@ impl HomeView {
             .map(|b| b.id)
             .collect();
         state.badge_saving = Some(id);
-        let Some(session) = self.data().map(|data| data.session.clone()) else { return };
         cx.notify();
         let work = cx.background_spawn(async move {
             let api = crate::app_api::AppApi::for_session(session, 0)?;
             crate::rest::badge::update_visibility(&api, &hidden)
         });
-        cx.spawn(async move |this, cx| {
+        state.badge_task = Some(cx.spawn(async move |this, cx| {
             let result = work.await;
             let _ = this.update(cx, |this, cx| {
                 if let Some(state) = this.settings.as_mut() {
@@ -1418,8 +1444,7 @@ impl HomeView {
                 }
                 cx.notify();
             });
-        })
-        .detach();
+        }));
     }
 }
 

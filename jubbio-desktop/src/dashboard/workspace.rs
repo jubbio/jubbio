@@ -1043,17 +1043,6 @@ impl HomeView {
         if let Some(state) = self.home_dash.as_mut() {
             state.rendering_widget = None;
         }
-        if self.home_dash.as_ref().is_some_and(|s| s.link_dialog) {
-            board = board.child(self.dashboard_link_dialog(cx));
-        }
-        if self
-            .home_dash
-            .as_ref()
-            .and_then(|s| s.editor.as_ref())
-            .is_some_and(|editor| editor.from_composer.is_none())
-        {
-            board = board.child(self.dashboard_editor_dialog(window, cx));
-        }
         let entity = cx.entity();
         board = board.child(
             gpui::canvas(
@@ -1229,8 +1218,21 @@ impl HomeView {
             )
             .into_any_element()
     }
-    /// Like the React portal, attach to the viewport, outside the scrollable board.
-    pub(crate) fn dashboard_library(&self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+    /// Mount dialogs at the window root so the sidebar, grid height and scroll offset
+    /// cannot move the card or limit its backdrop.
+    pub(crate) fn dashboard_dialog_layer(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let state = self.home_dash.as_ref().filter(|state| state.loaded_on_open)?;
+        if state.link_dialog {
+            return Some(self.dashboard_link_dialog(cx));
+        }
+        // The chat composer mounts its scheduler through message_overlay_layer.
+        if state.editor.as_ref().is_some_and(|editor| editor.from_composer.is_none()) {
+            return Some(self.dashboard_editor_dialog(window, cx));
+        }
+        self.dashboard_library(window, cx)
+    }
+
+    fn dashboard_library(&self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         let state = self.home_dash.as_ref().filter(|s| s.library)?;
         let widgets = state.draft.as_ref()?;
         let view = cx.entity();

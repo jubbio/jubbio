@@ -1740,7 +1740,9 @@ impl HomeView {
                 .text_size(px(11.0)).font_weight(FontWeight::SEMIBOLD).text_color(color)
                 .child(icon(glyph, 14.0, color)).child(s(label)).into_any_element()
         };
-        let header = if expanded {
+        let header = if self.selecting_messages() {
+            self.message_selection_header(expanded, cx)
+        } else if expanded {
             let mut extra: Vec<AnyElement> = Vec::new();
             match post.status {
                 crate::rest::types::forum::ItemPostStatus::Resolved => extra.push(badge("forum-status-badge", tw::emerald_400(), "icons/solar-check-circle-bold-duotone.svg", status_word(&post.status).to_string())),

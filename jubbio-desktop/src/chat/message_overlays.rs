@@ -12,6 +12,7 @@ use serde_json::Value;
 #[derive(Default)]
 pub(crate) struct State {
     pub delete_confirmation: Option<Message>,
+    pub(super) bulk: super::bulk_delete::MessageSelection,
     pub composer_retry: std::collections::HashMap<String, std::time::Instant>,
     pub(super) poll_creator: Option<super::poll_creator::PollCreator>,
     pub(super) expiry: super::expiry::State,
@@ -268,11 +269,12 @@ impl HomeView {
             }
             return true;
         }
-        false
+        self.dismiss_message_selection(cx)
     }
 
     pub(crate) fn message_overlay_layer(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
-        self.message_delete_layer(cx)
+        self.bulk_delete_layer(cx)
+            .or_else(|| self.message_delete_layer(cx))
             .or_else(|| self.oversized_upload_layer(cx))
             .or_else(|| self.upload_nexus_layer(window, cx))
             .or_else(|| self.composer_schedule_layer(window, cx))

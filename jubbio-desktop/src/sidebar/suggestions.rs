@@ -49,7 +49,7 @@ impl HomeView {
                 .on_click(cx.listener(move |this, _, _, cx| {
                     if this.home_sidebar.dragged.get() { return; }
                     let meta = &profile_friend.user_metadata;
-                    let mut data = serde_json::json!({ "id": id, "user_id": id, "username": meta.username, "display_name": meta.display_name, "avatar_url": meta.avatar_url, "banner_url": meta.banner_url, "profile_theme": meta.profile_theme, "bio": meta.bio });
+                    let mut data = serde_json::json!({ "id": id, "user_id": id, "username": meta.username, "display_name": meta.display_name, "avatar_url": meta.avatar_url, "banner_url": meta.banner_url, "profile_theme": meta.profile_theme, "bio": meta.bio, "pronouns": meta.pronouns });
                     if let Some(fields) = data.as_object_mut() { fields.retain(|_, value| !value.is_null()); }
                     let user = this.stores.users.entry(id.to_string()).or_insert_with(|| serde_json::json!({}));
                     crate::wire::merge(user, &data);

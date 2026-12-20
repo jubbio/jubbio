@@ -1,4 +1,23 @@
 {
+  "instance": {
+    "create_guild": "Create Server",
+    "create_guild_error": "Could not create the server."
+  },
+  "openInApp": {
+    "continueWeb": "Continue in browser",
+    "desc": "Would you like to open this in the desktop app?",
+    "openApp": "Open in app",
+    "title": "Open in Jubbio",
+    "trying": "Opening app…",
+    "tryingDesc": "The Jubbio desktop app is opening. If nothing happens, use the buttons below."
+  },
+  "presence": {
+    "dnd": "Do Not Disturb",
+    "idle": "Idle",
+    "members": "Members",
+    "offline": "Offline",
+    "online": "Online"
+  },
   "stickers": {
     "title": "Stickers",
     "personal": "Packs",
@@ -115,6 +134,20 @@
     "saveError": "Couldn't save badge visibility. Please try again."
   },
   "poll": {
+    "answers": "Options",
+    "cancel": "Cancel",
+    "create": "Create",
+    "createDesc": "Ask the members of this channel a question",
+    "creating": "Creating...",
+    "days": "days",
+    "daysShort": "d",
+    "endConfirmButton": "End",
+    "hours": "hours",
+    "loadingMore": "Loading...",
+    "minutesFull": "minutes",
+    "minutesShort": "m",
+    "settings": "Settings",
+    "voters": "Voters",
     "createDescription": "Ask a question, add options and collect votes.",
     "characterUnit": "characters",
     "reasonQuestion": "Write a question",
@@ -470,6 +503,14 @@
     "openRoom": "Open room"
   },
   "common": {
+    "apply": "Apply",
+    "clear": "Clear",
+    "create": "Create",
+    "dismiss": "Close",
+    "previous": "Previous",
+    "soon": "Coming Soon",
+    "submit": "Submit",
+    "you": "You",
     "save": "Save",
     "cancel": "Cancel",
     "delete": "Delete",
@@ -577,6 +618,7 @@
     "settings": "Settings"
   },
   "sidebar": {
+    "searchPlaceholder": "Search",
     "suggestedFriends": "Suggested Friends",
     "noMessages": "No messages yet",
     "startChatting": "Start chatting with your friends",
@@ -597,6 +639,7 @@
     "addFriendCta": "Add friends"
   },
   "app": {
+    "feedback": "Send feedback or report a bug",
     "reload": "Reload",
     "welcomeTitle": "Welcome to Jubbio",
     "welcomeDesc": "Pick a conversation from the sidebar to start chatting with your friends.",
@@ -626,6 +669,9 @@
       "goHome": "Go to Home"
     },
     "errorBoundary": {
+      "reportError": "Report error",
+      "reportFailed": "Failed to send error report.",
+      "reportSent": "Error report sent. Thank you!",
       "autoFixing": "Attempting Auto Fix...",
       "pageLoadError": "Page Load Error",
       "unexpectedError": "Something Went Wrong",
@@ -670,6 +716,9 @@
     }
   },
   "friends": {
+    "unblockConfirmDescription": "Are you sure you want to unblock @{{username}}?",
+    "unblockConfirmTitle": "Unblock",
+    "unblocking": "Unblocking…",
     "all": "All",
     "online": "Online",
     "pending": "Pending",
@@ -758,6 +807,13 @@
     "unblockConfirm": "Are you sure you want to unblock @{{username}}? They will be able to message you and send you friend requests again."
   },
   "chat": {
+    "addFile": "Add file",
+    "noChannelsFound": "No channels found",
+    "noEmojisFound": "No emoji found",
+    "noResultsFound": "No results found",
+    "removeFromFavorites": "Remove from Favorites",
+    "searching": "Searching...",
+    "suggestions": "Suggestions",
     "users": "Users",
     "roles": "Roles",
     "specialMentions": "Special mentions",
@@ -864,6 +920,15 @@
     "pinMessageCtx": "Pin Message",
     "copyMessageText": "Copy Text",
     "deleteMessageCtx": "Delete Message",
+    "selectMessage": "Select",
+    "messagesSelected": "{{count}}/{{limit}} selected",
+    "deleteSelected": "Delete selected",
+    "bulkDeleteTitle": "Delete messages",
+    "bulkDeleteConfirm": "Delete the selected messages ({{count}}) for everyone?",
+    "bulkDeleting": "Deleting messages",
+    "bulkDeleted": "Messages deleted",
+    "bulkDeleteFailed": "Couldn’t delete all messages",
+    "bulkDeleteProgress": "{{deleted}}/{{total}} deleted",
     "memberModeration": "Member Moderation",
     "adminModeration": "Admin Moderation",
     "reportMessage": "Report Message",
@@ -991,6 +1056,9 @@
     "crop": "Crop",
     "send": "Send",
     "message": {
+      "deleted": "This message is no longer available.",
+      "deletedLabel": "Deleted",
+      "embedSuppressFailed": "Could not hide the link preview.",
       "pinned": "This message is pinned",
       "ephemeralTooltip": "This message is only visible to you. Others cannot see it.",
       "blockedContent": "Content hidden because you blocked this person",
@@ -1046,6 +1114,20 @@
     }
   },
   "server": {
+    "camera": "Camera",
+    "cameraDevice": "Camera",
+    "copiedToClipboard": "Copied to clipboard.",
+    "grantPermission": "Grant permission",
+    "loading_members": "Loading members…",
+    "micPermissionDesc": "Allow microphone access to see available devices.",
+    "micPermissionNeeded": "Microphone permission required",
+    "name": "Server Name",
+    "name_placeholder": "Server Name",
+    "noDevicesFound": "No devices found",
+    "settings": "Server Settings",
+    "total": "Total",
+    "unpinMessage": "Unpin Message",
+    "viewProfile": "View Profile",
     "invite": "Invite to Server",
     "leave": "Leave Server",
     "leaveConfirm": "Are you sure you want to leave {{name}}?",
@@ -1355,6 +1437,7 @@
     "noReasonSpecified": "No reason specified",
     "cancel": "Cancel",
     "createModal": {
+      "templateServerNameRequired": "Server name must be at least 2 characters",
       "title": "Create Server",
       "chooseTitle": "Add a Server",
       "chooseDesc": "Create your own server or join an existing one.",
@@ -1639,6 +1722,8 @@
       "visibilityPrivate": "Private (invite only)"
     },
     "members": {
+      "minChars": "Enter at least 3 characters",
+      "typeToSearch": "Type to search...",
       "title": "Member Management",
       "description": "View and manage server members",
       "searchPlaceholder": "Search members...",
@@ -1953,6 +2038,7 @@
       "boostChannelDefault": "Use system channel (default)"
     },
     "onboarding": {
+      "loadMore": "Load more",
       "joinMethod": "Join Method",
       "joinMethodDesc": "Determine how new members join your server.",
       "direct": "Open to All",
@@ -2030,6 +2116,7 @@
       "syncFailed": "Failed to sync permissions"
     },
     "channelSettings": {
+      "streamChannel": "Stream Channel",
       "generalTab": "General",
       "permissionsTab": "Permissions",
       "generalGroup": "General",
@@ -2211,6 +2298,7 @@
       "grantAccess": "Grant Access ({{count}})"
     },
     "imageCrop": {
+      "zoom": "Zoom",
       "title": "Crop Image",
       "description": "Zoom and rotate the image",
       "cancelBtn": "Cancel",
@@ -2277,6 +2365,28 @@
     "noAccess": "Your role does not include this page."
   },
   "adminAudit": {
+    "targets": {
+      "user": "User",
+      "guild": "Server",
+      "channel": "Channel",
+      "badge": "Badge",
+      "application": "Application",
+      "device": "Device",
+      "ip": "IP address",
+      "message": "Message",
+      "rule": "Rule",
+      "subscription": "Subscription",
+      "instance": "Instance",
+      "gift": "Gift",
+      "case": "Case",
+      "sanction": "Sanction",
+      "appeal": "Appeal",
+      "contact_message": "Contact message",
+      "report": "Report",
+      "changelog": "Changelog",
+      "sticker_pack": "Sticker pack",
+      "record": "Record"
+    },
     "title": "Audit log",
     "subtitle": "Every action admins take, who did it, when, and what came of it. Records cannot be edited or deleted.",
     "search": "Search path, action, target…",
@@ -2321,6 +2431,13 @@
     }
   },
   "moderation": {
+    "appealMinLength": "Enter at least 3 characters",
+    "bio": "About",
+    "dnd": "Do Not Disturb",
+    "idle": "Idle",
+    "offline": "Offline",
+    "passwordMinLength": "At least 8 characters",
+    "showDetails": "View Details",
     "panel": {
       "change": "Change",
       "stepOf": "Step {{step}} of {{total}}",
@@ -2861,6 +2978,8 @@
     "hideDetails": "Hide details"
   },
   "notifications": {
+    "enable": "Enable",
+    "enableBanner": "Turn on notifications so you don’t miss anything",
     "settings": "Notification Settings",
     "inheritFromServer": "Use Server Default",
     "allMessages": "All Messages",
@@ -3118,6 +3237,15 @@
     "saveFailed": "Failed to save language and time settings"
   },
   "voice": {
+    "custom": "Custom",
+    "customMode": "Custom",
+    "micVolume": "Microphone volume",
+    "muteMic": "Mute Microphone",
+    "muteStream": "Mute Stream Audio",
+    "resolution": "Resolution",
+    "sharing": "Screen sharing",
+    "streamVolume": "Stream volume",
+    "unmuteStream": "Unmute Stream Audio",
     "nativeEncryptionEnabled": "Outgoing media: E2EE enabled",
     "nativeEncryptionDisabled": "E2EE off; transport encryption active",
     "nativeEncryptionFailed": "Encryption failed. Check the shared key. Encryption remains enabled.",
@@ -3253,12 +3381,16 @@
       "manualDesc": "Manual resolution and FPS"
     },
     "streamQuality": {
+      "lockedBadge": "Nexus",
       "title": "Stream Quality",
       "desc": "Adjust screen share quality settings",
       "manualDesc": "Manual resolution and FPS",
       "qualityNote": "Quality settings are applied instantly without interrupting your stream."
     },
     "stats": {
+      "loss": "Packet Loss",
+      "targetBitrate": "Target",
+      "title": "Connection statistics",
       "microphoneBitrate": "Microphone upload",
       "channelBitrate": "Channel audio limit",
       "bitrateHint": "Live microphone bitrate updates every 1.5 seconds. Silence and network conditions can keep it below the channel limit.",
@@ -3706,6 +3838,7 @@
     "devNotice": "This section is still in development. You may encounter bugs or incomplete features."
   },
   "profile": {
+    "verification": "Verification",
     "displayName": "Display Name",
     "username": "Username",
     "email": "Email",
@@ -3769,6 +3902,11 @@
     "displayNameLabel": "Display Name",
     "displayNamePlaceholder": "Your display name",
     "aboutMe": "About Me",
+    "pronouns": "Pronouns",
+    "pronounsPlaceholder": "she/her, he/him, they/them",
+    "pronounsHint": "Shown below your username on your profile.",
+    "serverPronouns": "Server pronouns",
+    "serverPronounsHint": "Leave blank to use your profile pronouns.",
     "aboutMePlaceholder": "Write a short description about yourself...",
     "accountDetails": "Account Details",
     "accountDetailsDesc": "Account creation date and other information.",
@@ -3995,6 +4133,7 @@
       "invalidPassword": "Incorrect password."
     },
     "turnstile": {
+      "errorDesc": "Verification failed. Please try again.",
       "title": "Security Verification",
       "description": "Please complete the verification below to continue.",
       "verifying": "Verifying...",
@@ -4003,6 +4142,8 @@
     }
   },
   "auditLog": {
+    "searchAction": "Search",
+    "searchTarget": "Search",
     "tabAll": "All Logs",
     "tabSecurity": "Security Events",
     "filterAction": "Action Filter",
@@ -4222,6 +4363,13 @@
     "removedPermissions": "Removed Permissions"
   },
   "dm": {
+    "accept": "Accept",
+    "applicationIdCopied": "Application ID copied",
+    "blockedByUser": "This user has blocked you",
+    "decline": "Decline",
+    "groupDM": "Group DM",
+    "showProfile": "View Profile",
+    "unblock": "Unblock",
     "botAccount": "Bot account",
     "botDescription": "This account is an automated application. Friend requests and private calls are not supported.",
     "botApplicationId": "Application ID",
@@ -4632,6 +4780,10 @@
     "brandStatement": "Build your community,\nstay connected."
   },
   "donate": {
+    "paymentError": "Payment failed. Please try again.",
+    "paymentTitle": "Payment",
+    "securePayment": "Protected by secure payment processing",
+    "thanks": "Thank you for your donation!",
     "pageTitle": "Donate - Jubbio",
     "pageDescription": "Support Jubbio with a donation to help fund infrastructure and development.",
     "badge": "Support Jubbio",
@@ -5070,7 +5222,7 @@
       "paymentQuestion": "What payment methods do you accept?",
       "paymentAnswer": "You can pay with credit or debit cards. All payments are processed through iyzico's secure payment infrastructure. Your card information is never stored by Jubbio.",
       "planChangeQuestion": "Can I switch from monthly to yearly?",
-      "planChangeAnswer": "Yes, you can change your plan anytime. When you switch to the yearly plan, you'll enjoy a 20% discount.",
+      "planChangeAnswer": "You can add a year to your web subscription. The extra time starts at your current end date. Proceeding to payment turns off automatic renewal. See the packages for current prices and savings.",
       "activationQuestion": "When do features become active?",
       "activationAnswer": "All Nexus features are activated on your account immediately after your payment is confirmed. There is no physical delivery involved."
     },
@@ -5079,6 +5231,8 @@
     "upgrade": "Upgrade"
   },
   "creatorPanel": {
+    "connectAccount": "Connect your {{platform}} account",
+    "linked": "Linked",
     "fetchError": "Failed to load creator settings",
     "fillRequired": "Platform and channel name are required",
     "saved": "Stream settings saved",
@@ -5921,6 +6075,8 @@
     }
   },
   "profileModal": {
+    "accountCreation": "Account created",
+    "andMoreServers": "and {{count}} more",
     "profile": "Profile",
     "userProfileAndNotes": "User profile and notes",
     "removeFromFavorites": "Remove from favorites",
@@ -6198,6 +6354,7 @@
     "description": "Fill out the form and submit"
   },
   "oauth2": {
+    "authorizeFailed": "Authorization failed",
     "serversLoadFailed": "Could not load your servers. Please try again.",
     "addToServer": "Add to Server",
     "selectServer": "Select a server...",
@@ -6392,6 +6549,7 @@
     "unknownPermissions": "Unknown permissions"
   },
   "discover": {
+    "allServers": "All servers",
     "title": "Discover Communities",
     "heroTitle": "Find your community in Jubbio",
     "heroTitleBefore": "Find your community,",
@@ -6795,6 +6953,8 @@
       "slashCommands": "Slash Commands"
     },
     "deleteModal": {
+      "hidePassword": "Hide password",
+      "showPassword": "Show password",
       "title": "Delete Application",
       "description": "This action cannot be undone. Enter the required information to delete the application.",
       "checking": "Checking...",
@@ -6829,6 +6989,27 @@
       "saving": "Saving..."
     },
     "generalTab": {
+      "listingCheck": {
+        "has_description": "Description must be at least 50 characters",
+        "has_avatar": "Application icon is required",
+        "has_tags": "At least 1 tag is required",
+        "has_privacy_policy": "Privacy policy URL is required",
+        "has_terms_of_service": "Terms of service URL is required",
+        "has_min_guilds": "Bot must be in at least 5 servers",
+        "is_active": "Application must be active"
+      },
+      "cancelListing": "Withdraw submission",
+      "listingActive": "Active",
+      "listingApprovedDesc": "Your app is visible in the store.",
+      "listingNotListed": "Not listed",
+      "listingPending": "Under review",
+      "listingPendingDesc": "Your submission is under review. Your app will appear in the store once approved.",
+      "listingRejected": "Rejected",
+      "rejectionReason": "Rejection reason",
+      "storeListing": "Store submission",
+      "storeListingDesc": "To list your app in the store, meet the requirements below and submit it for review.",
+      "storeVisibilityDescNew": "Your app needs approval to appear in the store.",
+      "submitForReview": "Submit for review",
       "title": "Application Info",
       "subtitle": "Manage your application's general information and settings.",
       "identity": "Application Identity",
@@ -7566,7 +7747,7 @@
           "content": [
             {
               "type": "paragraph",
-              "text": "Nexus access packages for 1, 3 and 12 months are purchased with a one-time payment and do not renew automatically. Additional time purchased while Nexus access remains is added to the existing expiry after payment confirmation."
+              "text": "New 1- and 12-month Nexus web subscriptions renew automatically until canceled. Three-month packages, gifts and extensions are one-time purchases. Confirmed extensions start at the existing end date."
             },
             {
               "type": "paragraph",
@@ -7760,7 +7941,7 @@
               "type": "list",
               "items": [
                 "Service Type: Digital subscription service",
-                "Subscription Periods: Monthly or Yearly",
+                "1, 3 or 12 months of Nexus",
                 "Price: The amount specified at the time of order (VAT included)"
               ]
             }
@@ -7843,7 +8024,7 @@
           "content": [
             {
               "type": "paragraph",
-              "text": "Nexus access packages for 1, 3 and 12 months are purchased with a one-time payment and do not renew automatically. Additional time purchased while Nexus access remains is added to the existing expiry after payment confirmation."
+              "text": "New 1- and 12-month Nexus web subscriptions renew automatically until canceled. Three-month packages, gifts and extensions are one-time purchases. Confirmed extensions start at the existing end date."
             },
             {
               "type": "paragraph",
@@ -8321,6 +8502,7 @@
     }
   },
   "admin": {
+    "revoke": "Revoke",
     "usersSearchField": "Search field",
     "usersEmailSearchPlaceholder": "Enter email or its prefix…",
     "usersSearchFields": {
@@ -8602,6 +8784,7 @@
       }
     },
     "contactMessages": {
+      "colMessage": "Message",
       "title": "Contact Messages",
       "totalCount": "{{count}} messages",
       "loadError": "Failed to load messages",
@@ -8780,14 +8963,17 @@
     },
     "comparison": {
       "title": "{{plan}} changes {{count}} features",
-      "description": "Free and {{plan}}, side by side. Features and limits come from the current plans.",
+      "description": "Compare a free account with {{plan}}. Some limits also increase with the server’s fuel level.",
       "features": "Pricing and features",
       "recommended": "Recommended",
       "appearance": "Appearance",
       "media": "Chat and media",
       "community": "Community and benefits",
       "included": "Included",
-      "notIncluded": "Not included"
+      "notIncluded": "Not included",
+      "video": "Streaming and camera",
+      "stickers": "Stickers",
+      "characters": "Characters and Jubit"
     },
     "packages": {
       "title": "Choose your package",
@@ -8843,20 +9029,31 @@
     "feature": {
       "maxDMs": "Active DM Channels",
       "maxGuilds": "Joinable Servers",
-      "customTheme": "App Theme",
+      "customTheme": "Custom app colors",
       "profileTheme": "Profile Theme",
-      "fuelAmount": "Monthly Fuel",
-      "uploadLimit": "File Upload Limit",
-      "profileBanner": "Custom Banner",
+      "fuelAmount": "Server fuel slots",
+      "uploadLimit": "Total upload per message",
+      "profileBanner": "Animated profile banner",
       "serverProfile": "Server Profile Editing",
       "animatedAvatar": "Animated Avatar",
       "maxOwnedGuilds": "Ownable Servers",
-      "crossGuildEmoji": "Cross-Server Emoji",
+      "crossGuildEmoji": "Cross-server emoji and reactions",
       "maxMessageLength": "Message Character Limit",
-      "badge": "Special Badge",
-      "emojiSlots": "Emoji Slots"
+      "badge": "Tiered Nexus badge",
+      "emojiSlots": "Emoji Slots",
+      "screenShareQuality": "Screen sharing",
+      "cameraQuality": "Camera quality",
+      "nameStyles": "Custom name styles",
+      "createdStickerPacks": "Packs you can create",
+      "installedStickerPacks": "Packs you can install",
+      "stickersPerPack": "Stickers per pack",
+      "personalStickers": "Personal sticker capacity",
+      "nexusStickers": "Nexus-only stickers",
+      "companionDiscountPercent": "Character and item discount",
+      "exclusiveCompanionItems": "Exclusive item purchases"
     },
     "checkout": {
+      "paymentConfigMissing": "Payment is not configured.",
       "title": "Checkout",
       "payment": "Payment",
       "summary": "Order Summary",
@@ -8938,7 +9135,25 @@
       "giftInfo": "This subscription was activated as a gift"
     },
     "giftCodePlaceholder": "GIFT-XXXX-XXXX-XXXX-XXXX-XXXX",
-    "redeem": "Redeem"
+    "redeem": "Redeem",
+    "perks": {
+      "notes": {
+        "screenShareQuality": "Choose quality while sharing. Server levels can unlock up to 1080p at 60 FPS for others.",
+        "cameraQuality": "Choose camera quality during a call. Everyone gets 1080p on level 2+ servers. Actual quality depends on your device and connection.",
+        "uploadLimit": "Combined size of up to 10 files per message. Free limits rise to 50 MB at level 2 and 100 MB at level 3.",
+        "crossGuildEmoji": "Requires external emoji permission in the destination channel.",
+        "customTheme": "Light, dark and system themes are free. Customize accent color, color mode and intensity.",
+        "profileBanner": "Static images are free for everyone.",
+        "profileTheme": "Pick two colors or sample your banner.",
+        "serverProfile": "Set a name, pronouns, bio, avatar, banner and theme per server. Members need profile editing permission. Owners can edit everything except the theme for free.",
+        "badge": "Based on full months covered. Bronze at 3, Silver at 6 and Gold at 12. Gaps of up to 7 days preserve the streak.",
+        "fuelAmount": "Slots are shared across servers and do not accumulate monthly. Server levels 0–3 allow 50, 100, 150 and 250 slots each for static and animated emoji.",
+        "nexusStickers": "Open the sticker picker in chat to use official packs marked Nexus.",
+        "companionDiscountPercent": "Applies to character unlocks and eligible items bought with Jubit.",
+        "exclusiveCompanionItems": "Buy these items with Jubit while subscribed and keep them after your membership ends."
+      },
+      "uploadError": "The combined files exceed {{limit}} per message. Select fewer files or send them separately."
+    }
   },
   "connections": {
     "connectedAccounts": "Connected Accounts",
@@ -9175,6 +9390,55 @@
     "close": "close"
   },
   "fuel": {
+    "management": {
+      "withdraw": "Withdraw fuel",
+      "withdrawLocked": "Fuel is locked for the first 15 days. You can withdraw it from {{date}}.",
+      "withdrawNotice": "Support for this server ends immediately and auto-renewal turns off. You can use the fuel on another server until {{date}}.",
+      "withdrawUnavailable": "There is no time left to transfer in this period.",
+      "transferable": "Fuel available to transfer",
+      "transferExpires": "You can use this fuel on another server until {{date}}. Transferring it won’t extend the expiry date.",
+      "chooseServer": "Choose a server",
+      "noDestination": "No other server is available",
+      "transfer": "Transfer fuel",
+      "moveFailed": "Could not move your fuel. Check its current status and try again.",
+      "reminders": "Servers waiting for fuel",
+      "expired": "Your support of {{amount}} fuel has ended.",
+      "insufficient": "Your balance is too low for {{amount}} fuel. Renewal will retry at the end of the grace period.",
+      "refill": "Add fuel",
+      "dismiss": "Dismiss notification",
+      "attention": "New notification in My Fuel",
+      "title": "My fuel",
+      "manage": "Manage my fuel",
+      "available": "Available fuel",
+      "reserved": "Nexus fuel assigned to servers",
+      "inventory": "Inventory balance",
+      "next": "Upcoming renewals need a total of {{amount}} fuel from your inventory.",
+      "none": "No automatic renewals will use your inventory.",
+      "help": "Turning off renewal keeps your support active until the period ends. Your subscription and billing stay the same.",
+      "servers": "Servers you currently support",
+      "auto": "Auto-renew",
+      "on": "Auto-renewal on",
+      "off": "Auto-renewal off",
+      "nexusRenewal": "Continues automatically with Nexus",
+      "inventoryRenewal": "Renews automatically using fuel from your inventory",
+      "grace": "Grace period",
+      "nexus": "Nexus fuel",
+      "renew": "Uses {{amount}} fuel from your inventory on {{date}}.",
+      "retry": "Not enough fuel. We’ll retry using {{amount}} fuel on {{date}}.",
+      "end": "Ends on {{date}}. No more fuel will be used.",
+      "last": "Last automatic deduction · {{date}} · {{name}} · −{{amount}} fuel",
+      "assigned": "{{placed}} of {{total}} Nexus fuel assigned to servers.",
+      "continue": "No inventory charge. Turn off now to release this Nexus fuel on {{date}}.",
+      "release": "Ends on {{date}}. You can reuse this fuel if Nexus is active.",
+      "newReserved": "Reserves {{amount}} Nexus fuel for this server while your subscription is active.",
+      "newReleased": "Reserves {{amount}} Nexus fuel for this server for 30 days.",
+      "newRecurring": "Uses {{amount}} fuel from your inventory now and every 30 days.",
+      "newOnce": "Uses {{amount}} fuel from your inventory once. Support lasts 30 days.",
+      "recent": "Recent automatic deductions",
+      "loadFailed": "Could not load your fuel.",
+      "saveFailed": "Could not save your renewal preference. Try again.",
+      "unknown": "Server #{{id}}"
+    },
     "title": "Power Up Server",
     "heroHeadline": "Power Up",
     "heroHeadlineAccent": "Your Server",
@@ -9193,7 +9457,7 @@
     "comparison": "Tier Comparison",
     "boosters": "Tank Fillers",
     "myFuel": "My Fuel",
-    "noFuelYet": "No fuel placed yet",
+    "noFuelYet": "You’re not currently supporting this server with fuel.",
     "noFuelDesc": "Place fuel in this server to boost its tier and unlock perks for everyone.",
     "firstFuel": "Drop My First Fuel",
     "gracePeriod": "Grace Period",
@@ -9201,7 +9465,7 @@
     "noBoosters": "No one's fueled up yet",
     "noBoostersDesc": "Be the first to drop some fuel!",
     "beFirstBooster": "Be the first to drop some fuel!",
-    "noFuelPlaced": "No fuel placed yet",
+    "noFuelPlaced": "You’re not currently supporting any servers with fuel.",
     "startByPlacing": "Start by placing fuel in a server",
     "tank": "Tank",
     "weeklyBonus": "Weekly bonus",

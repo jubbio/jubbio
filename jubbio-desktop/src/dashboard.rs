@@ -1137,6 +1137,7 @@ impl HomeView {
                 });
                 let body = div()
                     .id(SharedString::from(format!("edit-todo-{}", todo.id)))
+                    .debug_selector(|| format!("edit-todo-{}", todo.id))
                     .flex_1()
                     .min_w_0()
                     .flex()
@@ -1639,6 +1640,7 @@ impl HomeView {
         let link = |id: &'static str, disabled: bool| {
             div()
                 .id(id)
+                .debug_selector(|| id.to_owned())
                 .h(px(32.0))
                 .px(px(12.0))
                 .flex()

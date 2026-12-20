@@ -417,6 +417,8 @@ impl HomeView {
                         .bg(control_base)
                         .cursor_pointer()
                         .hover(|s| s.bg(alpha(Theme::surface_inset(), 0.6)))
+                        .relative()
+                        .when(self.stores.fuel_attention, |el| el.child(crate::user_settings::settings_indicator()))
                         .on_click(cx.listener(|this, _, _, cx| this.open_settings(cx)))
                         .child(icon("icons/solar-settings-bold.svg", 20.0, Theme::text_secondary())),
                 )

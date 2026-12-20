@@ -1,8 +1,9 @@
 //! The sticky preview card of the Profile tab (web `ProfileSettings.tsx` `<aside>`): the themed
 //! frame, the cover, the overlapping avatar with its presence badge, the custom status bubble
-//! (`CustomStatusBubble.tsx`), the name, the bio and the account creation date.
-use crate::home::HomeView;
+//! (`CustomStatusBubble.tsx`), the name, visible badges, the bio and the account creation date.
+use crate::home::{Fetch, HomeView};
 use crate::profile_theme::Palette;
+use crate::rest::badge::{ManagedBadge, UserBadge};
 use crate::theme::{alpha, tw, Theme};
 use crate::ui::icon;
 use gpui::{div, img, prelude::*, px, AnyElement, Context, FontWeight, SharedString};
@@ -45,7 +46,34 @@ impl StatusSurface {
     }
 }
 
+fn visible_profile_badges(badges: &[ManagedBadge]) -> Vec<UserBadge> {
+    badges.iter().filter(|badge| !badge.hidden).map(|badge| UserBadge {
+        id: badge.id,
+        name: badge.name.clone(),
+        name_translations: badge.name_translations.clone(),
+        description: badge.description.clone(),
+        description_translations: badge.description_translations.clone(),
+        icon_url: badge.icon_url.clone(),
+        ..Default::default()
+    }).collect()
+}
+
 impl HomeView {
+    pub(crate) fn profile_preview_badges(&self, palette: &Palette) -> Option<gpui::Div> {
+        let (badges, loading) = match self.settings.as_ref()?.badges.as_ref()? {
+            Fetch::Loading => (Vec::new(), true),
+            Fetch::Ready(badges) => (visible_profile_badges(badges), false),
+            Fetch::Failed(_) => return None,
+        };
+        if !loading && badges.is_empty() {
+            return None;
+        }
+        Some(div().mt(px(8.0)).child(
+            crate::ui::UserBadges::new("settings-profile-preview", self.data()?.me.id, badges, loading)
+                .skeleton_color(alpha(palette.inset, 0.5)),
+        ))
+    }
+
     pub(crate) fn profile_preview_cover(
         &mut self,
         banner: Option<&str>,
@@ -84,6 +112,7 @@ impl HomeView {
         let (editing, status_input, status_emoji) = (draft.status_editing, draft.status_input.clone(), draft.status_emoji.clone());
         let typed_name = draft.display_name.read(cx).text().trim().to_owned();
         let bio = draft.bio.read(cx).text().trim().to_owned();
+        let pronouns = draft.pronouns.read(cx).text().trim().to_owned();
         let avatar_removed = draft.avatar_removed;
         let avatar_pick = draft.avatar_preview.clone();
         let banner_pick = draft.banner_preview.clone();
@@ -169,7 +198,8 @@ impl HomeView {
                     .line_height(px(16.0))
                     .text_color(palette.tertiary())
                     .child(SharedString::from(format!("@{username}"))),
-            );
+            )
+            .children(crate::profile_theme::pronouns(Some(&pronouns), palette.ink));
         let date = chrono::DateTime::parse_from_rfc3339(&created)
             .ok()
             .map(|d| crate::dates::date(&d.with_timezone(&chrono::Local), crate::dates::DateStyle::Short))
@@ -193,7 +223,8 @@ impl HomeView {
                             .child(avatar)
                             .child(div().flex_1().min_w_0().mt(px(28.0)).ml(px(16.0)).child(bubble)),
                     )
-                    .child(name_row),
+                    .child(name_row)
+                    .children(self.profile_preview_badges(&palette)),
             )
             .children((!bio.is_empty()).then(|| {
                 div()
@@ -227,8 +258,6 @@ impl HomeView {
                             .child(SharedString::from(date)),
                     ),
             );
-        let _ = user_id;
-
         crate::ui::setting_panel::preview_card(body, &palette)
     }
 
@@ -477,6 +506,26 @@ impl HomeView {
             crate::media::picture(image, "profile-status-emoji").size(px(16.0)).object_fit(gpui::ObjectFit::Contain)
         });
         Some(div().size(px(16.0)).flex_none().children(picture).into_any_element())
+    }
+}
+
+#[cfg(test)]
+mod badge_tests {
+    use super::*;
+
+    #[test]
+    fn preview_only_shows_visible_badges_in_profile_order() {
+        let mut badges = [
+            ManagedBadge { id: 3, icon_url: Some("badge.svg".into()), ..Default::default() },
+            ManagedBadge { id: 2, hidden: true, ..Default::default() },
+            ManagedBadge { id: 1, name_translations: Some([("tr".into(), "Kurucu".into())].into()), ..Default::default() },
+        ];
+        let visible = visible_profile_badges(&badges);
+        assert_eq!(visible.iter().map(|badge| badge.id).collect::<Vec<_>>(), [3, 1]);
+        assert_eq!(visible[0].icon_url.as_deref(), Some("badge.svg"));
+        assert_eq!(visible[1].name_translations.as_ref().unwrap()["tr"], "Kurucu");
+        badges.iter_mut().for_each(|badge| badge.hidden = true);
+        assert!(visible_profile_badges(&badges).is_empty());
     }
 }
 

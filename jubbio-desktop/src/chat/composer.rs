@@ -796,15 +796,17 @@ impl HomeView {
         use crate::i18n::{format, tr};
         let (channel, limit) = self.message_ui.oversized_upload.as_ref()?;
         if !self.open_scope().is_some_and(|(_, open)| &open == channel) { return None; }
-        let limit = format!("{limit}MB");
+        let offer_upgrade = !self.has_nexus();
+        let limit = format!("{limit} MB");
         let view = cx.entity();
         Some(crate::ui::ConfirmDialog::new("oversized-chat-upload", format("chat.fileTooLarge", &[("limit", &limit)]))
-            .description(format("chat.fileTooLargeDesc", &[("limit", &limit)]))
+            .description(format("subscription.perks.uploadError", &[("limit", &limit)]))
             .icon("icons/solar-danger-triangle-bold.svg")
-            .confirm_label(tr("chat.boostForMore")).cancel_label(tr("common.close"))
-            .on_confirm(cx.listener(|this, _, _, cx| {
+            .confirm_label(tr(if offer_upgrade { "chat.boostForMore" } else { "common.close" }))
+            .show_cancel(offer_upgrade).cancel_label(tr("common.close"))
+            .on_confirm(cx.listener(move |this, _, _, cx| {
                 this.dismiss_oversized_upload(cx);
-                this.open_upload_nexus(cx);
+                if offer_upgrade && !this.has_nexus() { this.open_upload_nexus(cx); }
             }))
             .on_cancel(cx.listener(|this, _, _, cx| { this.dismiss_oversized_upload(cx); }))
             .on_dismiss(move |_, cx| view.update(cx, |this, cx| { this.dismiss_oversized_upload(cx); }))
@@ -1058,21 +1060,74 @@ impl HomeView {
             .into_any_element())
     }
 
-    pub(super) fn paste_composer_attachment(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.editing.is_some() || self.composer_is_restricted() || !self.message_channel_permission(32768)
-            || !gpui::Focusable::focus_handle(self.composer.read(cx), cx).is_focused(window)
+    /// Called from the page's key capture only when no other field has focus.
+    pub(crate) fn chat_input_shortcut(&mut self, event: &gpui::KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let key = &event.keystroke;
+        let m = key.modifiers;
+        let shortcut = m.secondary() && !m.alt && !m.shift;
+        let copy = shortcut && key.key == "c";
+        let paste = shortcut && key.key == "v";
+        let printable = !m.control && !m.platform && !m.alt && !m.function
+            && key.key_char.as_deref().is_some_and(|s| !s.is_empty() && !s.contains(char::is_control));
+        if !(copy || paste || printable) || self.settings_overlay_open() || jubbio_ui::focus::dialog_open(window)
+            || self.menu_open || self.open_menu.is_some() || self.user_popover.is_some()
+            || self.profile_modal.is_some() || self.gallery.is_some() || self.forum_create.is_some() || self.forum_edit.is_some()
+            || self.forward.is_some() || self.report.is_some() || self.reactions_dialog.is_some()
+            || self.message_ui.attachment_preview_closing.is_some() || self.message_ui.attachment_rename.is_some()
+            || self.message_ui.crop.is_some() || self.message_ui.emoji_picker.is_some() || self.message_ui.sticker_panel.is_some()
         {
-            return;
+            return false;
         }
+        if copy && !self.attachment_preview_open() {
+            let selected = self.selected_message_text();
+            if !selected.is_empty() {
+                cx.write_to_clipboard(gpui::ClipboardItem::new_string(selected));
+                return true;
+            }
+        }
+        let focus = gpui::Focusable::focus_handle(self.composer.read(cx), cx);
+        // The outer composer box can remain mounted while a slash-command form
+        // replaces its editor. Only the rendered TextInput has the Paste binding.
+        if window.highest_precedence_binding_for_action_in(&crate::input::Paste, &focus).is_none() {
+            return false;
+        }
+        if copy {
+            self.composer.update(cx, |input, cx| input.copy_selection(cx));
+            return true;
+        }
+        let Some((_, channel)) = self.open_scope() else { return false };
+        if self.composer_is_restricted() || self.composer_retry_remaining().is_some()
+            || self.message_ui.composer_sending.contains_key(&channel)
+        {
+            return false;
+        }
+        self.message_ui.selection = Default::default();
+        self.composer.update(cx, |input, cx| input.focus_for_typing(window, cx));
+        cx.notify();
+        if paste {
+            // Reuse the same attachment capture and text paste actions as a focused composer.
+            window.dispatch_action(Box::new(crate::input::Paste), cx);
+        }
+        // Let the platform deliver typed text once, with its keyboard layout and IME.
+        paste
+    }
+
+    pub(super) fn paste_composer_attachment(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.composer.read(cx).is_focused(window) { return; }
         let Some((_, channel)) = self.open_scope() else { return };
         #[cfg(windows)]
-        {
+        if !cfg!(test) {
             let paths = windows_clipboard_paths();
             if !paths.is_empty() {
+                // Always consume Explorer files. add_composer_paths checks permissions;
+                // falling through to text paste would expose local paths in the draft.
                 cx.stop_propagation();
                 self.add_composer_paths(channel, paths, cx);
                 return;
             }
+        }
+        if self.editing.is_some() || self.composer_is_restricted() || !self.message_channel_permission(32768) {
+            return;
         }
         let item = cx.read_from_clipboard();
         let image = item.as_ref().and_then(|item| item.entries().iter().find_map(|entry| match entry {
@@ -1083,6 +1138,7 @@ impl HomeView {
         // carry nothing but the standard bitmap. Text on the clipboard still pastes as text.
         #[cfg(windows)]
         let image = image.or_else(|| {
+            if cfg!(test) { return None; }
             if item.as_ref().and_then(|item| item.text()).is_some_and(|text| !text.is_empty()) { return None; }
             windows_clipboard_bitmap().map(|bytes| gpui::Image::from_bytes(gpui::ImageFormat::Bmp, bytes))
         });

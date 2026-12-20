@@ -107,6 +107,33 @@ fn fixture(replies: Vec<(u16, Value)>) -> (AppApi, Arc<Login>, std::thread::Join
 }
 
 #[test]
+fn gateway_redirects_stay_on_the_original_origin() {
+    use std::net::TcpListener;
+    let gateway = TcpListener::bind("127.0.0.1:0").unwrap();
+    let other = TcpListener::bind("127.0.0.1:0").unwrap();
+    let base = format!("http://{}", gateway.local_addr().unwrap());
+    let external = format!("http://{}/elsewhere", other.local_addr().unwrap());
+    let server = std::thread::spawn(move || {
+        for target in ["/on-origin", &external] {
+            let (mut socket, _) = gateway.accept().unwrap();
+            let mut reader = BufReader::new(&socket);
+            let mut line = String::new();
+            while reader.read_line(&mut line).unwrap() > 0 && line != "\r\n" {
+                line.clear();
+            }
+            write!(socket, "HTTP/1.1 307 Temporary Redirect\r\nLocation: {target}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").unwrap();
+        }
+    });
+    let api = AppApi::with_base(base, "test-session").unwrap();
+    let response = api.client.get(format!("{}/start", api.base())).send().unwrap();
+    assert_eq!(response.url().path(), "/on-origin");
+    assert_eq!(response.status(), 307);
+    server.join().unwrap();
+    other.set_nonblocking(true).unwrap();
+    assert_eq!(other.accept().unwrap_err().kind(), std::io::ErrorKind::WouldBlock);
+}
+
+#[test]
 fn cold_start_pool_lives_only_in_its_session_and_never_caches_bearer_headers() {
     let (api, session, server) = fixture(vec![(200, json!({})), (200, json!({}))]);
     assert!(session.pool.get().is_some());

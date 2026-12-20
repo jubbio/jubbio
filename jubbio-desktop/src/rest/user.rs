@@ -32,6 +32,8 @@ pub struct UpdatedProfileUser {
     pub banner_url: Option<String>,
     #[serde(deserialize_with = "crate::rest::lenient::opt_string")]
     pub bio: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pronouns: Option<String>,
     /// auth-service migration 20260707130000: nullable varchar(100).
     pub profile_theme: Option<String>,
 }
@@ -107,6 +109,8 @@ pub struct UserProfileData {
         deserialize_with = "crate::rest::lenient::opt_string"
     )]
     pub bio: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pronouns: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub avatar: Option<crate::rest::Upload>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -140,6 +144,8 @@ pub struct UpdateUserProfileJsonData {
         deserialize_with = "crate::rest::lenient::opt_string"
     )]
     pub bio: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pronouns: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -339,6 +345,7 @@ pub fn update_user_profile(api: &AppApi, data: &UserProfileData) -> Result<Updat
         .optional_text("username", data.username.as_ref())
         .optional_text("email", data.email.as_ref())
         .optional_text("bio", data.bio.as_ref())
+        .optional_text("pronouns", data.pronouns.as_ref())
         .optional_file("avatar", data.avatar.as_ref())
         .optional_file("banner", data.banner.as_ref())
         .optional_text(

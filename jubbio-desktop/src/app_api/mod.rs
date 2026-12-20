@@ -67,7 +67,7 @@ impl AppApi {
         }
         Ok(me)
     }
-    /// Uses `JUBBIO_API_URL` (default `https://gateway.jubbio.com`), same as `crate::api::base_url`.
+    /// Uses the same gateway as sign-in, including development-only overrides.
     pub fn new(access_token: impl Into<String>) -> Result<Self, ApiError> {
         Self::with_base(crate::api::base_url(), access_token)
     }
@@ -76,6 +76,18 @@ impl AppApi {
         let client = Client::builder()
             .timeout(Duration::from_secs(20))
             .user_agent(crate::api::user_agent())
+            // A 307/308 could otherwise replay the body and installation ID to a different server.
+            .redirect(reqwest::redirect::Policy::custom(|attempt| {
+                let next = attempt.url();
+                if next.username().is_empty()
+                    && next.password().is_none()
+                    && attempt.previous().first().is_some_and(|first| first.origin() == next.origin())
+                {
+                    reqwest::redirect::Policy::default().redirect(attempt)
+                } else {
+                    attempt.stop()
+                }
+            }))
             .build()
             .map_err(|e| ApiError::local(crate::i18n::format("auth.unexpectedError", &[("e", &(e).to_string())])))?;
         Ok(Self::with_client(client, base.into(), access_token.into()))

@@ -8,7 +8,7 @@
 use crate::style::StyledExt;
 use crate::theme::{alpha, radius, text, Theme};
 use gpui::{
-    div, prelude::*, px, AnyElement, App, ElementId, IntoElement, ParentElement, Timer, Window,
+    div, prelude::*, px, AnyElement, App, ElementId, IntoElement, ParentElement, Window,
 };
 use std::time::Duration;
 
@@ -154,10 +154,10 @@ fn changed(state: &gpui::Entity<State>, open_delay: u64, close_delay: u64, cx: &
         return;
     }
     let delay = Duration::from_millis(if wanted { open_delay } else { close_delay });
-    let state = state.clone();
+    let state = state.downgrade();
     cx.spawn(async move |cx| {
         if !delay.is_zero() {
-            Timer::after(delay).await;
+            cx.background_executor().timer(delay).await;
         }
         let _ = state.update(cx, |state, cx| {
             if state.generation == generation && state.open != state.wanted() {
@@ -171,8 +171,13 @@ fn changed(state: &gpui::Entity<State>, open_delay: u64, close_delay: u64, cx: &
 
 impl RenderOnce for HoverCard {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        // Retire the keyed state and its timers while disabled, even if the
+        // pointer was on the card when it disappeared.
+        if !self.enabled {
+            return div().id(self.id).relative().child(self.trigger);
+        }
         let state = window.use_keyed_state((self.id.clone(), "hover-card"), cx, |_, _| State::default());
-        let is_open = self.enabled && state.read(cx).open;
+        let is_open = state.read(cx).open;
         let (open_delay, close_delay) = (self.open_delay, self.close_delay);
         let (trigger_state, card_state) = (state.clone(), state);
         let card_id = self.id.clone();
@@ -244,5 +249,85 @@ impl RenderOnce for HoverCard {
             .child(self.trigger)
             // deferred: drawn after the rest of the page, so later siblings cannot paint over the card
             .when(is_open, |wrapper| wrapper.child(gpui::deferred(frame.child(card)).with_priority(30)))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use gpui::{point, Context, Render, TestAppContext};
+
+    #[derive(Default)]
+    struct Example {
+        covered: bool,
+        disabled: bool,
+    }
+
+    impl Render for Example {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            div().size_full().child(
+                HoverCard::new("trigger", div().size(px(100.0)))
+                    .enabled(!self.disabled)
+                    .align(HoverAlign::Start)
+                    .delays(0, 0)
+                    .child(div().debug_selector(|| "preview".into()).size(px(60.0))),
+            )
+            .child(gpui::deferred(
+                div().absolute().top(px(300.0)).size(px(100.0)).on_mouse_move(|_, _, cx| cx.stop_propagation())
+            ).with_priority(50))
+            .when(self.covered, |root| root.child(div().absolute().inset_0().occlude()))
+        }
+    }
+
+    #[gpui::test]
+    fn covering_the_trigger_ends_hover_without_a_mouse_move(cx: &mut TestAppContext) {
+        let (view, cx) = cx.add_window_view(|_, _| Example::default());
+        cx.simulate_mouse_move(point(px(30.0), px(30.0)), None, Default::default());
+        assert!(cx.debug_bounds("preview").is_some());
+        view.update(cx, |view, cx| {
+            view.covered = true;
+            cx.notify();
+        });
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("preview").is_none());
+    }
+
+    #[gpui::test]
+    fn foreground_mouse_handler_cannot_swallow_card_leave(cx: &mut TestAppContext) {
+        let (_, cx) = cx.add_window_view(|_, _| Example::default());
+        cx.simulate_mouse_move(point(px(30.0), px(30.0)), None, Default::default());
+        let card = cx.debug_bounds("preview").unwrap();
+        cx.simulate_mouse_move(card.center(), None, Default::default());
+        assert!(cx.debug_bounds("preview").is_some());
+        cx.simulate_mouse_move(point(px(20.0), px(320.0)), None, Default::default());
+        assert!(cx.debug_bounds("preview").is_none());
+    }
+
+    #[gpui::test]
+    fn deactivating_the_window_ends_hover(cx: &mut TestAppContext) {
+        let (_, cx) = cx.add_window_view(|_, _| Example::default());
+        cx.update(|window, _| window.activate_window());
+        cx.run_until_parked();
+        cx.simulate_mouse_move(point(px(30.0), px(30.0)), None, Default::default());
+        assert!(cx.debug_bounds("preview").is_some());
+        cx.deactivate_window();
+        assert!(cx.debug_bounds("preview").is_none());
+    }
+
+    #[gpui::test]
+    fn disabling_while_over_card_does_not_restore_it_on_enable(cx: &mut TestAppContext) {
+        let (view, cx) = cx.add_window_view(|_, _| Example::default());
+        cx.simulate_mouse_move(point(px(30.0), px(30.0)), None, Default::default());
+        let card = cx.debug_bounds("preview").unwrap();
+        cx.simulate_mouse_move(card.center(), None, Default::default());
+        assert!(cx.debug_bounds("preview").is_some());
+        for disabled in [true, false] {
+            view.update(cx, |view, cx| {
+                view.disabled = disabled;
+                cx.notify();
+            });
+            cx.run_until_parked();
+            assert!(cx.debug_bounds("preview").is_none());
+        }
     }
 }

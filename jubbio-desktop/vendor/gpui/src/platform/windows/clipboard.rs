@@ -4,7 +4,8 @@ use anyhow::Result;
 use collections::{FxHashMap, FxHashSet};
 use itertools::Itertools;
 use windows::Win32::{
-    Foundation::{HANDLE, HGLOBAL},
+    Foundation::{HANDLE, HGLOBAL, HWND},
+    UI::Input::KeyboardAndMouse::GetActiveWindow,
     System::{
         DataExchange::{
             CloseClipboard, CountClipboardFormats, EmptyClipboard, EnumClipboardFormats,
@@ -74,11 +75,15 @@ enum ClipboardFormatType {
 }
 
 pub(crate) fn write_to_clipboard(item: ClipboardItem) {
-    with_clipboard(|| write_to_clipboard_inner(item));
+    // EmptyClipboard assigns ownership to the window passed to OpenClipboard.
+    let owner = unsafe { GetActiveWindow() };
+    if let Some(Err(err)) = with_clipboard((!owner.is_invalid()).then_some(owner), || write_to_clipboard_inner(item)) {
+        log::error!("Failed to write to clipboard: {err}");
+    }
 }
 
 pub(crate) fn read_from_clipboard() -> Option<ClipboardItem> {
-    with_clipboard(|| {
+    with_clipboard(None, || {
         with_best_match_format(|item_format| match format_to_type(item_format) {
             ClipboardFormatType::Text => read_string_from_clipboard(),
             ClipboardFormatType::Image => read_image_from_clipboard(item_format),
@@ -88,11 +93,11 @@ pub(crate) fn read_from_clipboard() -> Option<ClipboardItem> {
     .flatten()
 }
 
-fn with_clipboard<F, T>(f: F) -> Option<T>
+fn with_clipboard<F, T>(owner: Option<HWND>, f: F) -> Option<T>
 where
     F: FnOnce() -> T,
 {
-    match unsafe { OpenClipboard(None) } {
+    match unsafe { OpenClipboard(owner) } {
         Ok(()) => {
             let result = f();
             if let Err(e) = unsafe { CloseClipboard() } {

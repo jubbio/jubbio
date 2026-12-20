@@ -786,6 +786,8 @@ pub struct GuildMemberDetail {
         deserialize_with = "crate::rest::lenient::opt_string"
     )]
     pub bio: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pronouns: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub roles: Option<Vec<GuildMemberDetailRoles>>,
     #[serde(
@@ -1774,6 +1776,8 @@ pub struct ServerProfile {
         deserialize_with = "crate::rest::lenient::opt_string"
     )]
     pub bio: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pronouns: Option<String>,
     #[serde(deserialize_with = "crate::rest::lenient::int")]
     pub flags: i64,
 }
@@ -1817,6 +1821,8 @@ pub struct GetServerProfileResponse {
         deserialize_with = "crate::rest::lenient::opt_string"
     )]
     pub bio: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pronouns: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub roles: Option<Vec<GuildMemberDetailRoles>>,
     #[serde(
@@ -1917,6 +1923,8 @@ pub struct UpdateServerProfilePayload {
         deserialize_with = "crate::rest::lenient::opt_string"
     )]
     pub bio: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pronouns: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -2695,6 +2703,7 @@ pub fn update_server_profile(
         .optional_text("nickname", data.nickname.as_ref())
         .optional_text("profile_theme", data.profile_theme.as_ref())
         .optional_text("bio", data.bio.as_ref())
+        .optional_text("pronouns", data.pronouns.as_ref())
         .optional_file("avatar", data.avatar.as_ref())
         .optional_file("banner", data.banner.as_ref())
         .optional_text("avatar_url", data.avatar_url.as_ref().filter(|_| data.avatar.is_none()))

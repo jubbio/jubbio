@@ -256,6 +256,7 @@ pub struct HomeView {
     pub(crate) dm_menu: crate::dm_cards::menu::State,
     pub(crate) message_ui: crate::chat::message_overlays::State,
     pub nav: crate::navigation::History,
+    pub(crate) route_motion: crate::navigation::RouteMotion,
     pub shell: crate::shell::Shell,
     /// Whether the right-hand DM profile panel is shown (React `DMPage` `showUserProfile`, default
     /// open on a desktop-width window). The DM header's users-group "toggle profile" button
@@ -348,6 +349,7 @@ pub struct HomeView {
     pub(crate) app_tour: crate::app_tour::TourState,
     /// Scroll of the navigation rail / bottom strip (only one is shown); the app tour reveals its targets.
     pub(crate) rail_scroll: gpui::ScrollHandle,
+    pub(crate) rail_drag: crate::rail::RailDrag,
     /// Create / edit folder dialog (`folder_modal.rs`).
     pub(crate) folder_modal: Option<crate::folder_modal::FolderModal>,
     /// The server whose current timeout is shown in the dialog.
@@ -577,6 +579,7 @@ impl HomeView {
             open_menu: None,
             dm_menu: Default::default(),
             nav: Default::default(),
+            route_motion: Default::default(),
             shell: Default::default(),
             dm_profile_open: crate::dm_profile::pref::show_user_profile(),
             friends_ui,
@@ -615,6 +618,7 @@ impl HomeView {
             shortcuts_open: false,
             app_tour: Default::default(),
             rail_scroll: gpui::ScrollHandle::new(),
+            rail_drag: Default::default(),
             folder_modal: None,
             timeout_modal: None,
             timeout_modal_timer: None,
@@ -2145,6 +2149,8 @@ impl HomeView {
                                 "user-panel-settings",
                                 false,
                             )
+                            .relative()
+                            .when(self.stores.fuel_attention, |el| el.child(crate::user_settings::settings_indicator()))
                             .on_click(cx.listener(|this, _, _, cx| this.open_settings(cx))),
                         ),
                 );
@@ -2690,6 +2696,7 @@ impl Render for HomeView {
             state.content_scroll.set_offset(gpui::point(gpui::px(0.0), gpui::px(-*value)));
         }
         self.cache_message_permissions();
+        self.sync_message_selection();
         jubbio_ui::occluder::begin_frame();
         *self.chat_drop_target.borrow_mut() = None;
         self.viewport_w =f32::from(window.viewport_size().width);
@@ -2706,11 +2713,19 @@ impl Render for HomeView {
             }
         }
         self.scale_factor = window.scale_factor();
-        let tip_layer = crate::ui::tooltip::layer(window);
+        let tip_layer = (!self.rail_drag.active()).then(|| crate::ui::tooltip::layer(window)).flatten();
         let moderation_blocked = self.moderation_blocks_current_scope();
         let in_app =
             !self.updater.gate && !moderation_blocked && matches!(self.load, Load::Ready(_))
                 && self.realtime.snapshot_ready && self.realtime.error.is_none();
+        if !in_app || self.settings_overlay_open() {
+            self.rail_drag.cancel();
+        }
+        if !in_app || self.settings_overlay_open() || self.profile_modal.is_some() || self.gallery.is_some()
+            || self.reactions_dialog.is_some() || self.open_menu.is_some() || self.menu_open
+        {
+            self.reaction_hover.dismiss();
+        }
         if !in_app || !self.stream_native_visible_scope() {
             self.invalidate_stream_settings();
         }
@@ -2744,6 +2759,7 @@ impl Render for HomeView {
         let preview = !moderation_blocked && self.startup_shell();
         let banners = if in_app || preview { self.top_banners(cx) } else { Vec::new() };
         let body = self.render_body(window, moderation_blocked, bar_under_panel, cx);
+        self.route_motion.schedule(window);
         self.sync_crop_preview_atlas(window);
         let message_overlay = in_app.then(|| self.message_overlay_layer(window, cx)).flatten();
         let controls_over_panel = bar_under_panel.then(|| self.window_controls_overlay(window, cx));
@@ -2762,6 +2778,10 @@ impl Render for HomeView {
                     this.voice_capture_modifiers(event.modifiers, cx);
                 }))
                 .capture_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, window, cx| {
+                    if this.rail_drag_key(event, window, cx) {
+                        cx.stop_propagation();
+                        return;
+                    }
                     if this.app_tour.is_active() { return; }
                     // The Voice page's shortcut editor owns every key while it waits for a binding.
                     if crate::user_settings_voice::capture_active(this.settings.as_ref())
@@ -2824,7 +2844,6 @@ impl Render for HomeView {
                         this.add_composer_paths(channel, paths.paths().to_vec(), cx);
                     }
                 }))
-                .on_mouse_move(cx.listener(|this, event: &gpui::MouseMoveEvent, _, cx| this.reaction_hover_pointer_moved(event.position, cx)))
                 .on_mouse_up(MouseButton::Left, cx.listener(|this, _, _, _| this.message_ui.selection.dragging = false))
                 .on_mouse_up_out(MouseButton::Left, cx.listener(|this, _, _, _| this.message_ui.selection.dragging = false))
                 .flex()
@@ -2869,7 +2888,7 @@ impl Render for HomeView {
                 .children(bar)
                 .children(banners)
                 .child(div().relative().flex_1().min_h_0().w_full().when(bar_under_panel, |d| d.mt(px(-TITLE_BAR_IN_APP))).child(body).child(crate::ui::scrollbar::drag_guard()))
-                .children(self.dashboard_library(window, cx))
+                .children(self.dashboard_dialog_layer(window, cx))
                 .children(tip_layer)
                 .children(controls_over_panel)
                 .children(self.voice_fullscreen_layer(cx))
@@ -2883,6 +2902,7 @@ impl Render for HomeView {
                 .children(self.changelog_layer(window, cx))
                 .children(self.watch_together_player(cx).map(|player| gpui::deferred(player).with_priority(180)))
                 .children(self.app_tour_layer(cx))
+                .child(self.rail_drag_layer(window, cx))
                 .child(gpui::deferred(
                     gpui::canvas(|_, _, _| (), |_, _, _, _| crate::video::finish_chat_media_frame())
                         .absolute().size_0()
@@ -2947,7 +2967,10 @@ impl HomeView {
             self.realtime.activation = Some(cx.observe_window_activation(window, |this, window, cx| {
                 this.set_toasts_active(window.is_window_active(), cx);
                 this.overlay_main_active(window.is_window_active(), cx);
-                if !window.is_window_active(){crate::ui::scrollbar::cancel_drag();}
+                if !window.is_window_active() {
+                    crate::ui::scrollbar::cancel_drag();
+                    if this.rail_drag.cancel() { this.refresh_rail(cx); }
+                }
                 if window.is_window_active() {
                     this.check_session_expiry(cx);
                     this.moderation_refresh_on_focus(cx);
@@ -3003,7 +3026,7 @@ impl HomeView {
                 let guild_preview = self.guild_preview_layer(cx);
                 let reactions = self.reactions_dialog_layer(cx);
                 // the progress line and Sonner: both float above the page and take no room
-                let progress = self.route_progress_bar(window);
+                let progress = self.route_progress_bar();
                 let toasts = div().children(progress).child(self.auth_toasts(cx)).into_any_element();
                 if self.server.is_some() {
                     let (sidebar, content) = self.server_page(window, cx);

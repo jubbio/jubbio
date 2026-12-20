@@ -35,7 +35,7 @@ pub enum Event {
     Overlay,
 }
 
-#[derive(Clone, Default)]
+#[derive(Clone, Default, PartialEq, Eq)]
 pub struct Filters {
     pub ptt: Option<String>,
     pub mute: Option<String>,
@@ -86,10 +86,25 @@ impl Inner {
 
 static STATE: OnceLock<Arc<Inner>> = OnceLock::new();
 
-/// Starts (or re-attaches to) the app-wide hook. The returned `Hook` owns the event receiver; dropping
-/// it only stops delivery, the OS hook stays installed until the process exits.
+/// The current view owns the shortcut settings. A replaced view must not clear its successor's bindings.
 pub struct Hook {
     inner: Arc<Inner>,
+    #[cfg(windows)]
+    owner: tokio::sync::mpsc::WeakUnboundedSender<Event>,
+}
+
+#[cfg(windows)]
+impl Drop for Hook {
+    fn drop(&mut self) {
+        let Some(owner) = self.owner.upgrade() else { return };
+        let Ok(mut tx) = self.inner.tx.lock() else { return };
+        if tx.as_ref().is_some_and(|active| active.same_channel(&owner)) {
+            *tx = None;
+            *self.inner.filters.lock().unwrap_or_else(|e| e.into_inner()) = Filters::default();
+            self.inner.ptt_active.store(false, std::sync::atomic::Ordering::SeqCst);
+            platform::filters_changed(&self.inner);
+        }
+    }
 }
 
 impl Hook {
@@ -103,6 +118,9 @@ impl Hook {
         // unmute causes: only a different binding may release a held key.
         let mut rebound = false;
         if let Ok(mut current) = self.inner.filters.lock() {
+            if *current == filters {
+                return;
+            }
             rebound = current.ptt != filters.ptt;
             *current = filters;
         }
@@ -110,6 +128,8 @@ impl Hook {
         if rebound && self.inner.ptt_active.swap(false, std::sync::atomic::Ordering::SeqCst) {
             self.inner.send(Event::Ptt(false));
         }
+        #[cfg(windows)]
+        platform::filters_changed(&self.inner);
     }
 }
 
@@ -125,7 +145,7 @@ fn modifiers_held_match(combo: &Combo, inner: &Inner) -> bool {
         && (is("Meta") || combo.meta == inner.meta.load(SeqCst))
 }
 
-/// Installs the OS hook once per process.
+/// Windows keeps one message loop and changes its subscriptions with the active bindings.
 fn installed() -> &'static Arc<Inner> {
     STATE.get_or_init(|| {
         let inner = Arc::new(Inner {
@@ -145,10 +165,15 @@ fn installed() -> &'static Arc<Inner> {
 pub fn start() -> (Hook, UnboundedReceiver<Event>) {
     let inner = installed();
     let (tx, events) = tokio::sync::mpsc::unbounded_channel();
+    let hook = Hook {
+        inner: inner.clone(),
+        #[cfg(windows)]
+        owner: tx.downgrade(),
+    };
     if let Ok(mut current) = inner.tx.lock() {
         *current = Some(tx);
     }
-    (Hook { inner: inner.clone() }, events)
+    (hook, events)
 }
 
 #[cfg(windows)]
@@ -158,7 +183,9 @@ mod platform {
     use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
     use windows_sys::Win32::UI::Input::KeyboardAndMouse::GetAsyncKeyState;
     use windows_sys::Win32::UI::WindowsAndMessaging::{
-        CallNextHookEx, DispatchMessageW, GetMessageW, GetSystemMetrics, SetTimer, SM_SWAPBUTTON, KBDLLHOOKSTRUCT, MSLLHOOKSTRUCT, MSG, SetWindowsHookExW,
+        CallNextHookEx, DispatchMessageW, GetMessageW, GetSystemMetrics, KillTimer, PeekMessageW,
+        PostThreadMessageW, SetTimer, SetWindowsHookExW, UnhookWindowsHookEx, HHOOK, KBDLLHOOKSTRUCT,
+        MSLLHOOKSTRUCT, MSG, PM_NOREMOVE, SM_SWAPBUTTON, WM_APP,
         WH_KEYBOARD_LL, WH_MOUSE_LL, WM_KEYDOWN, WM_KEYUP, WM_LBUTTONDOWN, WM_LBUTTONUP,
         WM_MBUTTONDOWN, WM_MBUTTONUP, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SYSKEYDOWN, WM_SYSKEYUP,
         WM_XBUTTONDOWN, WM_XBUTTONUP,
@@ -216,6 +243,9 @@ mod platform {
     }
 
     fn watch_keys(inner: &Inner, down: impl Fn(u32) -> bool) {
+        if !inner.ptt_active.load(Ordering::SeqCst) {
+            return;
+        }
         sync_modifiers(inner, None, &down);
         if inner.ptt_active.load(Ordering::SeqCst)
             && (!down(PTT_KEY.load(Ordering::SeqCst))
@@ -470,22 +500,96 @@ mod platform {
         })
     }
 
-    pub fn install(_inner: Arc<Inner>) {
+    static THREAD_ID: AtomicU32 = AtomicU32::new(0);
+    const REFRESH_BINDINGS: u32 = WM_APP + 1;
+
+    pub(super) fn filters_changed(inner: &Arc<Inner>) {
+        let id = THREAD_ID.load(Ordering::Acquire);
+        if id != 0 && STATE.get().is_some_and(|active| Arc::ptr_eq(active, inner)) {
+            // The worker reads the latest settings, never a pointer from a window message.
+            unsafe { PostThreadMessageW(id, REFRESH_BINDINGS, 0, 0) };
+        }
+    }
+
+    #[derive(Default, Debug, PartialEq, Eq)]
+    struct Needed {
+        keyboard: bool,
+        mouse: bool,
+        watch: bool,
+    }
+
+    fn needed(filters: &Filters) -> Needed {
+        let ptt = filters.ptt_combo();
+        let mut result = Needed {
+            // A modifier release must immediately end a mouse PTT chord.
+            keyboard: ptt.as_ref().is_some_and(|c| c.ctrl || c.alt || c.shift || c.meta),
+            watch: ptt.is_some(),
+            ..Needed::default()
+        };
+        for combo in [ptt, filters.mute_combo(), filters.deafen_combo(), filters.overlay_combo()].into_iter().flatten() {
+            result.mouse |= combo.mouse;
+            result.keyboard |= !combo.mouse;
+        }
+        result
+    }
+
+    #[derive(Default)]
+    struct Subscriptions {
+        keys: HHOOK,
+        buttons: HHOOK,
+        timer: usize,
+    }
+
+    impl Subscriptions {
+        // All handles are installed and released on the message-loop thread.
+        fn update(&mut self, need: Needed) {
+            unsafe {
+                if !need.keyboard && !self.keys.is_null() {
+                    UnhookWindowsHookEx(std::mem::take(&mut self.keys));
+                }
+                if !need.mouse && !self.buttons.is_null() {
+                    UnhookWindowsHookEx(std::mem::take(&mut self.buttons));
+                }
+                if !need.watch && self.timer != 0 {
+                    KillTimer(std::ptr::null_mut(), std::mem::take(&mut self.timer));
+                }
+                if need.keyboard && self.keys.is_null() {
+                    self.keys = SetWindowsHookExW(WH_KEYBOARD_LL, Some(keyboard), std::ptr::null_mut(), 0);
+                }
+                if need.mouse && self.buttons.is_null() {
+                    self.buttons = SetWindowsHookExW(WH_MOUSE_LL, Some(mouse), std::ptr::null_mut(), 0);
+                }
+                if need.watch && self.timer == 0 {
+                    self.timer = SetTimer(std::ptr::null_mut(), 0, WATCH_MS, Some(watch));
+                }
+            }
+        }
+    }
+
+    impl Drop for Subscriptions {
+        fn drop(&mut self) {
+            self.update(Needed::default());
+        }
+    }
+
+    pub fn install(inner: Arc<Inner>) {
         std::thread::Builder::new()
             .name("jubbio-global-hook".into())
             .spawn(move || unsafe {
-                let keyboard = SetWindowsHookExW(WH_KEYBOARD_LL, Some(super::platform::keyboard), std::ptr::null_mut(), 0);
-                let mouse_hook = SetWindowsHookExW(WH_MOUSE_LL, Some(super::platform::mouse), std::ptr::null_mut(), 0);
-                if keyboard.is_null() && mouse_hook.is_null() {
-                    return;
-                }
-                // no event arrives for a missed release, so the held key is also polled
-                SetTimer(std::ptr::null_mut(), 0, WATCH_MS, Some(watch));
                 let mut message: MSG = std::mem::zeroed();
+                // Publish the thread only after its queue exists. The first read covers earlier edits.
+                PeekMessageW(&mut message, std::ptr::null_mut(), 0, 0, PM_NOREMOVE);
+                THREAD_ID.store(windows_sys::Win32::System::Threading::GetCurrentThreadId(), Ordering::Release);
+                let mut subscriptions = Subscriptions::default();
+                subscriptions.update(needed(&inner.filters()));
                 while GetMessageW(&mut message, std::ptr::null_mut(), 0, 0) > 0 {
-                    // Low-level hooks deliver through their callbacks; the timer needs the dispatch.
-                    DispatchMessageW(&message);
+                    if message.message == REFRESH_BINDINGS {
+                        subscriptions.update(needed(&inner.filters()));
+                    } else {
+                        DispatchMessageW(&message);
+                    }
                 }
+                THREAD_ID.store(0, Ordering::Release);
             })
             .ok();
     }
@@ -493,6 +597,25 @@ mod platform {
     #[cfg(test)]
     mod tests {
         use super::*;
+
+        #[test]
+        fn windows_subscriptions_follow_active_shortcuts() {
+            let mut filters = Filters::default();
+            assert_eq!(needed(&filters), Needed::default());
+            filters.overlay = Some("Ctrl+KeyO".into());
+            assert_eq!(needed(&filters), Needed { keyboard: true, mouse: false, watch: false });
+            filters.mute = Some("Mouse3".into());
+            assert_eq!(needed(&filters), Needed { keyboard: true, mouse: true, watch: false });
+            filters.overlay = None;
+            assert_eq!(needed(&filters), Needed { keyboard: false, mouse: true, watch: false });
+            filters.ptt = Some("Shift+Mouse4".into());
+            assert_eq!(needed(&filters), Needed { keyboard: true, mouse: true, watch: true });
+            filters.mute = None;
+            filters.ptt = Some("KeyV".into());
+            assert_eq!(needed(&filters), Needed { keyboard: true, mouse: false, watch: true });
+            filters.ptt = Some(String::new());
+            assert_eq!(needed(&filters), Needed::default());
+        }
 
         fn inner() -> (Inner, tokio::sync::mpsc::UnboundedReceiver<Event>) {
             let (tx, events) = tokio::sync::mpsc::unbounded_channel();
@@ -734,6 +857,8 @@ mod tests {
         let bound = Filters { ptt: Some("KeyV".into()), ..Default::default() };
         let (tx, mut events) = tokio::sync::mpsc::unbounded_channel();
         let hook = Hook {
+            #[cfg(windows)]
+            owner: tx.downgrade(),
             inner: Arc::new(Inner {
                 filters: Mutex::new(bound.clone()),
                 tx: Mutex::new(Some(tx)),

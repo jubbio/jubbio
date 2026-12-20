@@ -20,6 +20,7 @@ pub(crate) fn fill_identity(person: &mut crate::app_api::DMParticipant, fallback
         banner_url,
         profile_theme,
         bio,
+        pronouns,
         is_bot,
         application_id,
         muted_until,
@@ -71,6 +72,7 @@ pub(crate) fn overlay_identity(person: &mut crate::app_api::DMParticipant, user:
         ("avatar_url", &mut person.avatar_url),
         ("banner_url", &mut person.banner_url),
         ("bio", &mut person.bio),
+        ("pronouns", &mut person.pronouns),
         ("profile_theme", &mut person.profile_theme),
         ("allow_direct_messages", &mut person.allow_direct_messages),
     ] {
@@ -152,6 +154,20 @@ impl ProfileStore {
         if let Some(profile) = self.users.get_mut(&user) {
             profile.member_details.remove(guild);
         }
+    }
+
+    /// Expire the fetch while keeping the new, guild-scoped value visible on an open card.
+    pub fn member_profile_changed(&mut self, user: i64, guild: &str, patch: &serde_json::Value) {
+        self.invalidate_member(user, guild);
+        let Some(profile) = self.users.get_mut(&user) else { return };
+        let Some(value) = patch.get("pronouns") else { return };
+        // A reset broadcasts the effective account value with the override bit cleared.
+        let overridden = patch["flags"].as_u64().unwrap_or_default() & (1 << 5) != 0;
+        let mut detail = serde_json::json!({ "pronouns": value });
+        if overridden {
+            detail["server_profile"] = serde_json::json!({ "pronouns": value });
+        }
+        profile.member_details.insert(guild.to_owned(), detail);
     }
 
     pub fn invalidate_relations(&mut self) {
@@ -248,12 +264,29 @@ mod tests {
 
     #[test]
     fn partial_socket_updates_keep_missing_fields_and_honour_nulls() {
-        let mut person = DMParticipant { user_id: 77, bio: Some("old".into()), profile_theme: Some("theme".into()), ..Default::default() };
+        let mut person = DMParticipant { user_id: 77, bio: Some("old".into()), pronouns: Some("o".into()), profile_theme: Some("theme".into()), ..Default::default() };
         overlay_identity(&mut person, &json!({"display_name":"New name"}));
         assert_eq!(person.bio.as_deref(), Some("old"));
-        overlay_identity(&mut person, &json!({"bio":"new", "profile_theme":null}));
+        assert_eq!(person.pronouns.as_deref(), Some("o"));
+        overlay_identity(&mut person, &json!({"pronouns":"they/them"}));
+        assert_eq!(person.pronouns.as_deref(), Some("they/them"));
+        overlay_identity(&mut person, &json!({"bio":"new", "profile_theme":null, "pronouns":null}));
+        assert!(person.pronouns.is_none());
         assert_eq!(person.bio.as_deref(), Some("new"));
         assert!(person.profile_theme.is_none());
+    }
+
+    #[test]
+    fn pronouns_updates_are_scoped_and_reset_allows_new_account_values() {
+        let mut store = ProfileStore::default();
+        store.users.entry(7).or_default().member_details.insert("b".into(), json!({"pronouns":"other"}));
+        store.member_profile_changed(7, "a", &json!({"flags":32, "pronouns":"they/them"}));
+        assert_eq!(store.users[&7].member_details["a"]["server_profile"]["pronouns"], "they/them");
+        assert_eq!(store.users[&7].member_details["b"]["pronouns"], "other");
+        store.member_profile_changed(7, "a", &json!({"flags":0, "pronouns":"o"}));
+        assert!(store.users[&7].member_details["a"].get("server_profile").is_none());
+        assert_eq!(store.users[&7].member_details["a"]["pronouns"], "o");
+        assert!(store.reserve(7, Section::MemberDetails("a".into())).is_some());
     }
 
     #[test]

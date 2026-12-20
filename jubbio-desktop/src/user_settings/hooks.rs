@@ -27,6 +27,7 @@ impl HomeView {
             Tab::Profile => self.settings.as_ref().and_then(|state| state.profile.as_ref()).map(|profile| {
                 profile.display_name.read(cx).text() != profile.orig_display_name
                     || profile.bio.read(cx).text() != profile.orig_bio
+                    || profile.pronouns.read(cx).text().trim() != profile.orig_pronouns
                     || profile.banner != profile.orig_banner
                     || profile.theme != profile.orig_theme
                     || profile.avatar_removed
@@ -38,6 +39,7 @@ impl HomeView {
                 draft.guild.is_some()
                     && (draft.nickname.read(cx).text() != draft.orig_nickname
                         || draft.bio.read(cx).text() != draft.orig_bio
+                        || draft.pronouns.read(cx).text().trim() != draft.orig_pronouns
                         || draft.theme != draft.orig_theme
                         || draft.files_changed())
             }),
@@ -70,11 +72,11 @@ impl HomeView {
         match active {
             Tab::Profile => {
                 // Build the display-name + bio editors from the current user (React formData init).
-                let (name, bio) = self
+                let (name, bio, pronouns) = self
                     .data()
                     .map(|d| {
                         let me = &d.me;
-                        (me.display_name.clone().unwrap_or_default(), me.bio.clone().unwrap_or_default())
+                        (me.display_name.clone().unwrap_or_default(), me.bio.clone().unwrap_or_default(), me.pronouns.clone().unwrap_or_default())
                     })
                     .unwrap_or_default();
                 let name_input = cx.new(|cx| {
@@ -97,6 +99,7 @@ impl HomeView {
                     .detach();
                 cx.subscribe(&status_input, |this, _, _: &crate::input::Cancel, cx| this.profile_status_cancel(cx))
                     .detach();
+                let pronouns_input = crate::user_settings_profile::pronouns_input(&pronouns, cx);
                 let bio_input = cx.new(|cx| {
                     let mut input = crate::input::TextInput::new(
                         crate::i18n::tr("profile.aboutMePlaceholder"),
@@ -115,8 +118,10 @@ impl HomeView {
                     state.profile = Some(ProfileDraft {
                         display_name: name_input,
                         bio: bio_input,
+                        pronouns: pronouns_input,
                         orig_display_name: name,
                         orig_bio: bio,
+                        orig_pronouns: pronouns,
                         banner: banner.clone(),
                         orig_banner: banner,
                         theme: theme.clone(),
@@ -133,15 +138,17 @@ impl HomeView {
                         status_emoji: String::new(),
                     });
                 }
-                self.settings_fetch_badges(session.clone(), epoch, cx);
+                self.settings_fetch_badges(session, cx);
             }
             Tab::ServerProfiles => {
                 let draft = Self::server_profile_draft(cx);
                 if let Some(state) = self.settings.as_mut() {
                     state.server_profile = Some(draft);
                 }
+                self.settings_fetch_badges(session, cx);
             }
             Tab::Connections => self.settings_fetch_connections(session, epoch, cx),
+            Tab::Fuel => self.settings_fetch_fuel(cx),
             Tab::DeletedServers => self.settings_fetch_deleted(session, epoch, cx),
             Tab::WhatsNew => self.settings_fetch_whats_new(None, cx),
             Tab::Privacy => {
@@ -407,6 +414,7 @@ impl HomeView {
             Tab::Overlay => self.settings_overlay_page(cx),
             Tab::DeletedServers => self.settings_deleted_page(cx),
             Tab::WhatsNew => self.settings_whats_new_page(cx),
+            Tab::Fuel => self.settings_fuel_page(cx),
             Tab::Subscription => self.settings_subscription_page(_window, cx),
         }
     }
@@ -420,10 +428,11 @@ impl HomeView {
                 .settings
                 .as_ref()
                 .and_then(|s| s.profile.as_ref())
-                .map(|p| (p.display_name.clone(), p.bio.clone(), p.orig_display_name.clone(), p.orig_bio.clone()));
-            if let Some((name_input, bio_input, name, bio)) = reset {
+                .map(|p| (p.display_name.clone(), p.bio.clone(), p.orig_display_name.clone(), p.orig_bio.clone(), p.pronouns.clone(), p.orig_pronouns.clone()));
+            if let Some((name_input, bio_input, name, bio, pronouns_input, pronouns)) = reset {
                 name_input.update(cx, |input, cx| input.set_text(&name, cx));
                 bio_input.update(cx, |input, cx| input.set_text(&bio, cx));
+                pronouns_input.update(cx, |input, cx| input.set_text(&pronouns, cx));
             }
             if let Some(profile) = self.settings.as_mut().and_then(|s| s.profile.as_mut()) {
                 profile.banner = profile.orig_banner.clone();

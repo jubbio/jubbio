@@ -18,6 +18,7 @@ pub(crate) use transform::ScaleTransform;
 pub fn uniform_scale(child: impl IntoElement, factor: f32) -> UniformScale {
     UniformScale {
         child: child.into_any_element(),
+        translation_y: Pixels::ZERO,
         factor: if factor.is_finite() && factor > 0.0 {
             factor
         } else {
@@ -30,9 +31,22 @@ pub fn uniform_scale(child: impl IntoElement, factor: f32) -> UniformScale {
 pub struct UniformScale {
     child: AnyElement,
     factor: f32,
+    translation_y: Pixels,
 }
 
 impl UniformScale {
+    /// Translate after scaling, keeping layout unchanged and hitboxes aligned with paint.
+    pub fn translate_y(mut self, offset: Pixels) -> Self {
+        self.translation_y = offset;
+        self
+    }
+
+    fn transform(&self, bounds: Bounds<Pixels>) -> ScaleTransform {
+        let mut transform = ScaleTransform::around(bounds.center(), self.factor);
+        transform.offset.y += self.translation_y;
+        transform
+    }
+
     /// JUBBIO PATCH: replace the factor (lets `with_animation` drive a scale-in/out).
     pub fn factor(mut self, factor: f32) -> Self {
         self.factor = if factor.is_finite() && factor > 0.0 { factor } else { 1.0 };
@@ -67,7 +81,7 @@ impl Element for UniformScale {
         window: &mut Window,
         cx: &mut App,
     ) {
-        let transform = ScaleTransform::around(bounds.center(), self.factor);
+        let transform = self.transform(bounds);
         window.with_subtree_scale(transform, |window| self.child.prepaint(window, cx));
     }
     fn paint(
@@ -80,7 +94,7 @@ impl Element for UniformScale {
         window: &mut Window,
         cx: &mut App,
     ) {
-        let transform = ScaleTransform::around(bounds.center(), self.factor);
+        let transform = self.transform(bounds);
         window.with_subtree_scale(transform, |window| self.child.paint(window, cx));
     }
 }

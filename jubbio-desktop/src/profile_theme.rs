@@ -3,7 +3,22 @@
 //! tokens. `UserProfileMenu`, the profile modal, the DM profile panel and `UserDetailsPopover` all
 //! build their colours from this one type so the theme rules stay in one place.
 use crate::theme::{alpha, mix, tw, Theme};
-use gpui::Rgba;
+use gpui::{div, prelude::*, px, Div, Rgba};
+
+/// A compact, theme-aware label. Empty values leave no row or margin.
+pub(crate) fn pronouns(value: Option<&str>, ink: Rgba) -> Option<Div> {
+    let text = value?.trim();
+    if text.is_empty() {
+        return None;
+    }
+    Some(div().mt(px(5.0)).min_w_0().flex().child(
+        div().min_w_0().max_w_full().rounded(px(6.0)).px(px(7.0)).py(px(2.0))
+            .bg(alpha(ink, 0.08)).text_color(alpha(ink, 0.88))
+            .text_size(px(12.0)).line_height(px(16.0))
+            .font(crate::theme::inter(gpui::FontWeight::MEDIUM))
+            .child(text.to_owned()),
+    ))
+}
 
 /// Default link colours when there is no profile theme (React's `--profile-link` fallback).
 const LINK: u32 = 0x60a5fa;

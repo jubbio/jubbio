@@ -628,7 +628,7 @@ impl HomeView {
                         .border_color(Theme::border_subtle())
                         .bg(alpha(Theme::surface_base(), 0.5))
                         .child(
-                            DialogButton::new("voice-quality-apply", crate::i18n::tr("messageExpiry.apply"))
+                            DialogButton::new("voice-quality-apply", crate::i18n::tr(if self.voice.quality_preferences_only { "common.save" } else { "messageExpiry.apply" }))
                                 .primary()
                                 .on_click(cx.listener(|this, _, _, cx| this.apply_voice_quality(cx))),
                         ),
@@ -1229,7 +1229,7 @@ fn quality_readout(resolution: String, fps: i64, kbps: i64, ceiling: i64) -> gpu
         )
 }
 
-/// `PresetRow`: radio dot, title, then the detail (or the Nexus pill when the server policy locks the preset).
+/// Always display the preset resolution and frame rate, including on locked presets.
 fn quality_row(
     id: String,
     label: String,
@@ -1270,7 +1270,8 @@ fn quality_row(
                 .text_color(if selected { Theme::text_primary() } else { Theme::text_secondary() })
                 .child(SharedString::from(label)),
         )
-        .child(if locked {
+        .child(div().text_size(px(12.0)).text_color(Theme::text_secondary()).child(SharedString::from(detail)))
+        .when(locked, |row| row.child(
             div()
                 .flex()
                 .items_center()
@@ -1284,14 +1285,7 @@ fn quality_row(
                 .text_color(Theme::text_secondary())
                 .child(crate::ui::icon("icons/solar-lock-keyhole-minimalistic-bold.svg", 12.0, Theme::text_secondary()))
                 .child(crate::i18n::tr("header.nexus"))
-                .into_any_element()
-        } else {
-            div()
-                .text_size(px(12.0))
-                .text_color(Theme::text_muted())
-                .child(SharedString::from(detail))
-                .into_any_element()
-        })
+        ))
 }
 
 /// `Segmented`: a labelled row of options; the ones above the server policy are dimmed with a lock.

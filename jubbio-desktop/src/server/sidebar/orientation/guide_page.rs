@@ -284,6 +284,9 @@ impl HomeView {
         let name_of = |id: &str| channels.iter().find(|ch| ch.id == id).map(|ch| ch.name.clone());
         let avatar_of = |id: &str| channels.iter().find(|ch| ch.id == id).and_then(|ch| ch.avatar_url.clone());
         let resource_ids: Vec<String> = guide.resource_channel_ids.iter().filter(|id| channels.iter().any(|ch| &ch.id == *id)).cloned().collect();
+        // Each group restarts CSS --i at zero. Only the longest visible group sets the deadline.
+        let rows = guide.tasks.len().max(resource_ids.len()).max(usize::from(!guide.welcome.is_empty()));
+        let entrance = self.route_motion.guide(rows);
         let empty = guide.welcome.is_empty() && guide.tasks.is_empty() && resource_ids.is_empty() && description.is_none();
         let t = crate::i18n::tr;
         let cream = palette("cream");
@@ -424,7 +427,7 @@ impl HomeView {
                                     .child(SharedString::from(welcome.clone())),
                             ),
                     )
-                    .into_any_element(),
+                    .map(|row| entrance.item(0, row)),
             )
         });
 
@@ -434,7 +437,7 @@ impl HomeView {
             let done = guide.tasks.iter().filter(|task| done_ids.contains(&task.id)).count();
             let all_done = done == total;
             let mut list = div().flex().flex_col().gap(px(8.0));
-            for task in &guide.tasks {
+            for (index, task) in guide.tasks.iter().enumerate() {
                 let finished = done_ids.contains(&task.id);
                 let target = name_of(&task.channel_id);
                 let channel_id = task.channel_id.clone();
@@ -496,7 +499,8 @@ impl HomeView {
                                         ))
                                 })),
                         )
-                        .child(crate::ui::icon("icons/lucide-arrow-right.svg", 16.0, cream.muted)),
+                        .child(crate::ui::icon("icons/lucide-arrow-right.svg", 16.0, cream.muted))
+                        .map(|row| entrance.item(index, row)),
                 );
             }
             card(
@@ -555,7 +559,7 @@ impl HomeView {
         let peach = palette("peach");
         let resources_card = (!resource_ids.is_empty()).then(|| {
             let mut list = div().flex().flex_col().gap(px(8.0));
-            for id in &resource_ids {
+            for (index, id) in resource_ids.iter().enumerate() {
                 let meta = guide.resources.iter().find(|r| &r.channel_id == id);
                 let icon_url = meta.and_then(|m| m.icon_url.clone()).filter(|u| !u.is_empty()).or_else(|| avatar_of(id));
                 let title = meta.map(|m| m.title.clone()).filter(|t| !t.is_empty()).or_else(|| name_of(id)).unwrap_or_default();
@@ -577,7 +581,8 @@ impl HomeView {
                                     div().max_h(px(36.0)).overflow_hidden().text_size(px(12.0)).line_height(px(18.0)).text_color(peach.secondary).child(SharedString::from(m.description.clone()))
                                 })),
                         )
-                        .child(crate::ui::icon("icons/lucide-arrow-right.svg", 16.0, peach.muted)),
+                        .child(crate::ui::icon("icons/lucide-arrow-right.svg", 16.0, peach.muted))
+                        .map(|row| entrance.item(index, row)),
                 );
             }
             card(

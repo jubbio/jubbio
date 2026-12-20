@@ -1535,6 +1535,8 @@
     "tdLinkEmbedLe": "Встроенные ссылки",
     "tdDosyaEkle": "Приложить файлы",
     "tdHariciEmojilerKullan": "Использовать внешние эмоджики",
+    "sendStickers": "Отправлять стикеры",
+    "useExternalStickers": "Использовать внешние стикеры",
     "tdEveryoneHereKullan": "Использовать @% 1/@here",
     "tdKaliteKontrol": "Контроль качества",
     "tdAktiviteleriKullan": "Деятельность по использованию"

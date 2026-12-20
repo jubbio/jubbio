@@ -38,6 +38,9 @@ fn pack_catalog(path: &std::path::Path, output: &std::path::Path) {
     std::fs::write(output, index).unwrap();
 }
 
+#[path = "packaging/windows/version.rs"]
+mod windows_version;
+
 fn main() {
     use std::path::PathBuf;
 
@@ -82,9 +85,7 @@ fn main() {
         } else {
             std::fs::write(output, []).expect("write the developer build's empty updater resource");
         }
-        embed_resource::compile("app.rc", embed_resource::NONE)
-            .manifest_required()
-            .expect("failed to embed the Windows application icon");
+        windows_version::compile();
     }
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("macos") {
         println!("cargo:rerun-if-changed=src/voice/capture/camera.m");

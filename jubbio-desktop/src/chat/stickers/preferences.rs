@@ -12,13 +12,13 @@ pub(crate) struct Preferences {
 }
 
 impl Preferences {
-    pub(super) fn saved(&self, id: &str) -> bool {
+    pub(crate) fn saved(&self, id: &str) -> bool {
         self.favorites.iter().any(|row| row.id == id)
     }
 }
 
 impl HomeView {
-    pub(super) fn ensure_sticker_preferences(&mut self, refresh: bool, cx: &mut Context<Self>) {
+    pub(crate) fn ensure_sticker_preferences(&mut self, refresh: bool, cx: &mut Context<Self>) {
         let Some(uid) = self.data().map(|data| data.me.id) else {
             return;
         };

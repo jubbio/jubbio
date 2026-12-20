@@ -31,6 +31,16 @@ struct FontInfo {
     is_system_font: bool,
 }
 
+impl RenderGlyphParams {
+    fn texture_type(&self) -> DWRITE_TEXTURE_TYPE {
+        if self.filtered_grayscale {
+            DWRITE_TEXTURE_CLEARTYPE_3x1
+        } else {
+            DWRITE_TEXTURE_ALIASED_1x1
+        }
+    }
+}
+
 pub(crate) struct DirectWriteTextSystem(RwLock<DirectWriteState>);
 
 // A null owner asks DirectWrite to copy the entire file. Keep the backing
@@ -744,7 +754,11 @@ impl DirectWriteState {
                 rendering_mode,
                 DWRITE_MEASURING_MODE_NATURAL,
                 grid_fit_mode,
-                DWRITE_TEXT_ANTIALIAS_MODE_GRAYSCALE,
+                if params.filtered_grayscale {
+                    DWRITE_TEXT_ANTIALIAS_MODE_CLEARTYPE
+                } else {
+                    DWRITE_TEXT_ANTIALIAS_MODE_GRAYSCALE
+                },
                 baseline_origin_x,
                 baseline_origin_y,
             )
@@ -755,7 +769,7 @@ impl DirectWriteState {
     fn raster_bounds(&self, params: &RenderGlyphParams) -> Result<Bounds<DevicePixels>> {
         let glyph_analysis = self.create_glyph_run_analysis(params)?;
 
-        let bounds = unsafe { glyph_analysis.GetAlphaTextureBounds(DWRITE_TEXTURE_ALIASED_1x1)? };
+        let bounds = unsafe { glyph_analysis.GetAlphaTextureBounds(params.texture_type())? };
 
         if bounds.right < bounds.left {
             Ok(Bounds {
@@ -817,13 +831,14 @@ impl DirectWriteState {
         params: &RenderGlyphParams,
         glyph_bounds: Bounds<DevicePixels>,
     ) -> Result<Vec<u8>> {
-        let mut bitmap_data =
-            vec![0u8; glyph_bounds.size.width.0 as usize * glyph_bounds.size.height.0 as usize];
+        let pixels = glyph_bounds.size.width.0 as usize * glyph_bounds.size.height.0 as usize;
+        let channels = if params.filtered_grayscale { 3 } else { 1 };
+        let mut bitmap_data = vec![0u8; pixels * channels];
 
         let glyph_analysis = self.create_glyph_run_analysis(params)?;
         unsafe {
             glyph_analysis.CreateAlphaTexture(
-                DWRITE_TEXTURE_ALIASED_1x1,
+                params.texture_type(),
                 &RECT {
                     left: glyph_bounds.origin.x.0,
                     top: glyph_bounds.origin.y.0,
@@ -834,6 +849,18 @@ impl DirectWriteState {
             )?;
         }
 
+        if params.filtered_grayscale {
+            // Keep the green luminance weight and split the rest equally
+            // between the outer samples, independent of RGB/BGR panel order.
+            // The filtered mask still takes one channel in the glyph atlas.
+            for i in 0..pixels {
+                let left = bitmap_data[3 * i] as u16;
+                let center = bitmap_data[3 * i + 1] as u16;
+                let right = bitmap_data[3 * i + 2] as u16;
+                bitmap_data[i] = ((left + 3 * center + right + 2) / 5) as u8;
+            }
+            bitmap_data.truncate(pixels);
+        }
         Ok(bitmap_data)
     }
 

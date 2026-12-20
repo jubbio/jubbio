@@ -201,7 +201,11 @@ impl HomeView {
         let content = if floating_chat {
             // Room chat has its own channel header and floating message card.
             self.composer.update(cx, |input, cx| input.set_placeholder(placeholder, cx));
-            let header = self.channel_chat_header("#", open_name, open_topic, cx);
+            let header = if self.selecting_messages() {
+                self.message_selection_header(true, cx)
+            } else {
+                self.channel_chat_header("#", open_name, open_topic, cx)
+            };
             let body = if self.search_visible() {
                 self.search_panel(cx)
             } else {
@@ -958,7 +962,7 @@ impl HomeView {
 
 /// Side of a channel row's leading tile: the picture of a channel with an avatar and the icon tile of one without share it.
 const CHANNEL_TILE: f32 = 24.0;
-const CHANNEL_ICON_SIZE: f32 = 16.0;
+const CHANNEL_ICON_SIZE: f32 = 18.0;
 /// Keep the tile centered 22px from the left edge of the row.
 const CHANNEL_ROW_HORIZONTAL_PADDING: f32 = 22.0 - CHANNEL_TILE / 2.0;
 /// Height of a channel row: the tile sits the same distance from the top, bottom and left.
@@ -1004,8 +1008,7 @@ pub(crate) fn channel_topic_preview(topic: &str) -> gpui::StyledText {
 }
 
 impl HomeView {
-    /// `ChannelButton` (Slint): 44px row, 32px icon tile, name + topic, markers and the mention badge,
-    /// with the unread pill at the row's left edge.
+    /// Sidebar channel row with an avatar or type icon, name, topic and unread indicators.
     fn channel_button(&mut self, channel: &Channel, selected: bool, manage: bool, can_move_voice: bool, has_participants: bool, cx: &mut Context<Self>) -> AnyElement {
         use crate::theme::{alpha, tw};
         let id = channel.id.clone();
@@ -1125,8 +1128,6 @@ impl HomeView {
                     .flex()
                     .items_center()
                     .justify_center()
-                    .rounded(px(4.0))
-                    .when(avatar_url.is_none(), |tile| tile.bg(alpha(Theme::surface_inset(), 0.5)))
                     .child(tile)
                     .when(avatar_url.is_some(), |tile| tile.child(
                         div().absolute().right(px(-6.0)).bottom(px(-6.0)).size(px(16.0))
@@ -1148,7 +1149,7 @@ impl HomeView {
                 let channel = channel.id.clone();
                 row.child(div().flex_none()
                     .debug_selector(move || format!("sidebar-channel-mention-{channel}-{mentions}-{selected}"))
-                    .child(crate::home::count_badge(mentions, Theme::surface_base()).metrics(20.0, 20.0, 12.0, 4.0)))
+                    .child(crate::ui::UnreadBadge::mention(mentions)))
             })
             .when_some(channel.user_limit.filter(|limit| has_limit && *limit > 0), |row, limit| {
                 let count = participants.len() as i64;

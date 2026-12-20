@@ -118,7 +118,7 @@ impl HomeView {
     /// `handlePurchase` on the desktop: open the web checkout in the browser.
     pub(super) fn nexus_purchase(&mut self, cx: &mut Context<Self>) {
         if !self.guard_moderation(crate::moderation_ui::Action::PaymentPurchase, None, cx) { return; }
-        let Some((_, pricing, is_gift)) = self.nexus_selection() else { return };
+        let Some((plan, pricing, is_gift)) = self.nexus_selection() else { return };
         let gift = is_gift.then(|| {
             let state = self.nexus.as_ref().expect("open");
             GiftTarget {
@@ -143,18 +143,43 @@ impl HomeView {
         let url = checkout_url(&checkout_base(), pricing.backend_id, pricing.interval, me.as_ref().map(|(id, name)| (*id, name.as_str())), gift.as_ref());
         crate::platform::open_url(&url);
         if let Some(state) = self.nexus.as_mut() {
+            state.pending_checkout = Some((plan.id, is_gift));
             state.prepaid_open = false;
             state.checkout_error = None;
         }
         cx.notify();
     }
 
-    /// `jubbio://checkout/success`: the web page finished the payment. Refresh what the plan page shows, tell the
-    /// person, go to the home page (React `useDeepLink`).
+    /// The browser return opens a receipt. Only an authenticated status response grants access.
     pub(crate) fn nexus_checkout_success(&mut self, cx: &mut Context<Self>) {
         self.refresh_subscription_status(cx);
-        self.toast(crate::auth::ToastKind::Success, crate::i18n::tr("subscription.checkout.activated"), "", cx);
-        self.open_home(cx);
+        if let Some((plan_id, is_gift)) = self.nexus.as_mut().and_then(|s| s.pending_checkout.take()) {
+            self.nexus_set_view(NexusView::Success { plan_id, is_gift }, cx);
+        } else {
+            self.toast(crate::auth::ToastKind::Success, crate::i18n::tr("subscription.checkout.success"), "", cx);
+            self.open_home(cx);
+        }
+    }
+
+    pub(super) fn nexus_success_body(&self, id: &str, gift: bool, cx: &mut Context<Self>) -> AnyElement {
+        let Some(state) = self.nexus.as_ref() else { return div().into_any_element() };
+        let plan = match &state.plans {
+            Fetch::Ready(plans) => plans.iter().find(|p| p.id == id),
+            _ => None,
+        };
+        let manage = !gift && state.current.as_ref().is_some_and(is_active);
+        div().w_full().min_w_0().flex().flex_col().gap(px(18.))
+            .child(benefits::heading(tr(if gift { "subscription.celebration.giftTitle" } else { "subscription.checkout.success" })))
+            .child(div().text_size(px(14.)).whitespace_normal().text_color(Theme::text_secondary())
+                .child(tr(if gift { "subscription.celebration.giftMessage" } else { "subscription.checkout.includes" })))
+            .children(plan.map(|p| self.nexus_summary(p, state.features_expanded, cx)))
+            .child(div().id("nexus-receipt-continue").cursor_pointer().py(px(12.)).rounded(px(10.))
+                .text_center().bg(Theme::accent_primary()).text_color(Theme::text_on_accent())
+                .child(tr(if manage { "subscription.manage.title" } else { "nexus.backToPlans" }))
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.nexus_set_view(if manage { NexusView::Manage } else { NexusView::Plans }, cx)
+                })))
+            .into_any_element()
     }
 
     /// Refresh the account-wide feature gates, independently of the Nexus page being open.
@@ -173,6 +198,17 @@ impl HomeView {
                 }
                 if let Ok(status) = result {
                     this.stores.subscription = status.subscription.and_then(|sub| serde_json::to_value(sub).ok());
+                    if let Some(state) = this.nexus.as_mut() {
+                        let catalog = match &state.plans {
+                            Fetch::Ready(plans) => plans.as_slice(),
+                            _ => &[],
+                        };
+                        let had_membership = state.current.is_some();
+                        state.current = stored_membership(this.stores.subscription.as_ref(), catalog);
+                        if had_membership != state.current.is_some() && matches!(state.view, NexusView::Manage | NexusView::Plans) {
+                            state.view = if state.current.is_some() { NexusView::Manage } else { NexusView::Plans };
+                        }
+                    }
                     cx.notify();
                 }
             },

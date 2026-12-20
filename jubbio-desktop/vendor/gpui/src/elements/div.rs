@@ -31,7 +31,7 @@ use smallvec::SmallVec;
 use stacksafe::{StackSafe, stacksafe};
 use std::{
     any::{Any, TypeId},
-    cell::RefCell,
+    cell::{Cell, RefCell},
     cmp::Ordering,
     fmt::Debug,
     marker::PhantomData,
@@ -530,7 +530,7 @@ impl Interactivity {
             self.hover_listener.is_none(),
             "calling on_hover more than once on the same element is not supported"
         );
-        self.hover_listener = Some(Box::new(listener));
+        self.hover_listener = Some(Rc::new(listener));
     }
 
     /// Use the given callback to construct a new tooltip view when the mouse hovers over this element.
@@ -1539,7 +1539,7 @@ pub struct Interactivity {
     pub(crate) can_drop_predicate: Option<CanDropPredicate>,
     pub(crate) click_listeners: Vec<ClickListener>,
     pub(crate) drag_listener: Option<(Arc<dyn Any>, DragListener)>,
-    pub(crate) hover_listener: Option<Box<dyn Fn(&bool, &mut Window, &mut App)>>,
+    pub(crate) hover_listener: Option<crate::window::HoverListener>,
     pub(crate) tooltip_builder: Option<TooltipBuilder>,
     pub(crate) window_control: Option<WindowControlArea>,
     pub(crate) hitbox_behavior: HitboxBehavior,
@@ -2312,10 +2312,13 @@ impl Interactivity {
 
             if let Some(hover_listener) = self.hover_listener.take() {
                 let hitbox = hitbox.clone();
-                let was_hovered = element_state
+                let active = element_state
                     .hover_state
                     .get_or_insert_with(Default::default)
                     .clone();
+                if active.get().is_some() {
+                    active.set(Some(hitbox.id));
+                }
                 let has_mouse_down = element_state
                     .pending_mouse_down
                     .get_or_insert_with(Default::default)
@@ -2328,12 +2331,14 @@ impl Interactivity {
                     let is_hovered = has_mouse_down.borrow().is_none()
                         && !cx.has_active_drag()
                         && hitbox.is_hovered(window);
-                    let mut was_hovered = was_hovered.borrow_mut();
-
-                    if is_hovered != *was_hovered {
-                        *was_hovered = is_hovered;
-                        drop(was_hovered);
-
+                    if is_hovered != active.get().is_some() {
+                        active.set(is_hovered.then_some(hitbox.id));
+                        if is_hovered {
+                            window.active_hovers.push(crate::window::ActiveHover {
+                                hitbox: active.clone(),
+                                listener: hover_listener.clone(),
+                            });
+                        }
                         hover_listener(&is_hovered, window, cx);
                     }
                 });
@@ -2490,6 +2495,19 @@ impl Interactivity {
             let hitbox = hitbox.clone();
             let current_view = window.current_view();
             let scroll_key = std::rc::Rc::as_ptr(&scroll_offset) as usize;
+            if overflow.y == Overflow::Scroll && scroll_max.height > Pixels::ZERO {
+                window.track_middle_scroll(scroll_key, hitbox.id);
+                let delta = window.middle_scroll_delta(scroll_key);
+                if delta != Pixels::ZERO {
+                    let mut offset = scroll_offset.borrow_mut();
+                    let next = (offset.y - delta).clamp(-scroll_max.height, Pixels::ZERO);
+                    if next != offset.y {
+                        smooth_scroll::cancel(scroll_key);
+                        offset.y = next;
+                        window.request_animation_frame();
+                    }
+                }
+            }
             let direct_wheel_scroll = self.direct_wheel_scroll;
             window.on_mouse_event(move |event: &ScrollWheelEvent, phase, window, cx| {
                 if phase == DispatchPhase::Bubble && hitbox.should_handle_scroll(window) {
@@ -2661,7 +2679,7 @@ impl Interactivity {
 pub struct InteractiveElementState {
     pub(crate) focus_handle: Option<FocusHandle>,
     pub(crate) clicked_state: Option<Rc<RefCell<ElementClickedState>>>,
-    pub(crate) hover_state: Option<Rc<RefCell<bool>>>,
+    pub(crate) hover_state: Option<Rc<Cell<Option<HitboxId>>>>,
     pub(crate) pending_mouse_down: Option<Rc<RefCell<Option<MouseDownEvent>>>>,
     press_motion: Option<Box<crate::PressMotion>>,
     pub(crate) scroll_offset: Option<Rc<RefCell<Point<Pixels>>>>,

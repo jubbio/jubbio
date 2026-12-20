@@ -182,6 +182,8 @@ pub struct CurrentUser {
     pub profile_theme: Option<String>,
     pub allow_direct_messages: Option<String>,
     pub bio: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pronouns: Option<String>,
     pub settings: Value,
     pub subscription: Option<Value>,
     pub presence_status: Value,
@@ -568,6 +570,8 @@ pub struct DMParticipant {
     pub banner_url: Option<String>,
     pub profile_theme: Option<String>,
     pub bio: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pronouns: Option<String>,
     pub muted_until: Option<String>,
     #[serde(deserialize_with = "de_opt_id")]
     pub last_read_message_id: Option<String>,
@@ -642,6 +646,8 @@ pub struct FriendMetadata {
     pub banner_url: Option<String>,
     pub profile_theme: Option<String>,
     pub bio: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pronouns: Option<String>,
     pub allow_direct_messages: Option<String>,
 }
 

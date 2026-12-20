@@ -33,6 +33,7 @@ impl HomeView {
         }
         // A recording belongs to the channel it was started in.
         self.voice_rec = None;
+        self.reaction_hover.dismiss();
         self.reply = None;
         self.editing = None;
         self.draft_scope = scope;
@@ -279,10 +280,20 @@ impl HomeView {
     }
 
     pub fn delete_message(&mut self, message_id: String, cx: &mut Context<Self>) {
-        let Some((guild, channel)) = self.open_scope() else { return; };
+        self.request_message_delete(message_id, |_, _, _| {}, cx);
+    }
+
+    /// Returns false if no request was started, in which case there is no completion callback.
+    pub(crate) fn request_message_delete(
+        &mut self,
+        message_id: String,
+        done: impl FnOnce(&mut Self, bool, &mut Context<Self>) + 'static,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some((guild, channel)) = self.open_scope() else { return false; };
         let action = if guild.is_some() { crate::moderation_ui::Action::MessageSend } else { crate::moderation_ui::Action::DmSend };
-        if !self.guard_moderation(action, guild.as_deref(), cx) { return; }
-        if !self.message_ui.deletes_pending.insert(message_id.clone()) { return; }
+        if !self.guard_moderation(action, guild.as_deref(), cx) { return false; }
+        if !self.message_ui.deletes_pending.insert(message_id.clone()) { return false; }
         let source = (guild.clone(), channel.clone());
         let target = message_id.clone();
         self.run_in_background(move |api| match &guild {
@@ -298,7 +309,9 @@ impl HomeView {
                 if this.editing.as_deref() == Some(&message_id) { this.cancel_compose(cx); }
                 cx.notify();
             }
+            done(this, result.is_ok(), cx);
         }, cx);
+        true
     }
 
     /// Save a message to the bookmarks inbox (React context-menu "Save Message" / `addBookmark`).

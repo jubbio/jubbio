@@ -172,7 +172,7 @@
       "content": [
         {
           "type": "paragraph",
-          "text": "Nexus 1, 3 ve 12 aylık süre paketleri tek seferlik ödeme ile sunulur ve otomatik yenilenmez. Mevcut Nexus süresi varken satın alınan ek süre, ödeme onayından sonra mevcut bitiş tarihine eklenir."
+          "text": "Web üzerinden başlatılan 1 ve 12 aylık Nexus abonelikleri iptal edilene kadar otomatik yenilenir. 3 aylık paketler, hediyeler ve mevcut üyeliğe ek süre alımları tek seferliktir. Ödemesi onaylanan ek süre mevcut bitiş tarihine eklenir."
         },
         {
           "type": "paragraph",

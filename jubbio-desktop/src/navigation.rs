@@ -5,26 +5,30 @@
 use crate::home::HomeView;
 use gpui::Context;
 
+mod entrance;
 mod history;
 mod message;
+pub(crate) use entrance::RouteMotion;
 pub(crate) use history::next_request_epoch;
 pub use history::{History, Route};
 
 impl HomeView {
     /// React `PageProgressBar` (mounted in `RootLayout`): on every route change the accent line starts at 0, jumps to 100%
     /// after 100 ms (a 300 ms ease-out) and is gone at 500 ms.
-    pub(crate) fn route_progress_bar(&mut self, window: &mut gpui::Window) -> Option<gpui::AnyElement> {
+    pub(crate) fn route_progress_bar(&mut self) -> Option<gpui::AnyElement> {
         use gpui::IntoElement as _;
         let route = self.active_route();
         if self.nav.progress_route.as_ref() != Some(&route) {
+            self.route_motion.navigate(&route);
             self.nav.progress_route = Some(route);
             self.nav.progress_at = Some(std::time::Instant::now());
         }
         let seconds = self.nav.progress_at?.elapsed().as_secs_f32();
         if seconds >= 0.5 {
+            self.nav.progress_at = None;
             return None;
         }
-        window.request_animation_frame();
+        self.route_motion.progress_visible();
         let progress = if seconds < 0.1 {
             0.0
         } else {

@@ -6,6 +6,7 @@
 //! child, and clear the option when it emits `MenuEvent::Closed`.
 mod hover;
 use super::icon;
+use super::tooltip::{RichLabel, Side, SimpleTooltip};
 use gpui::AnimationExt as _;
 use crate::theme::{alpha, tw, Theme};
 use gpui::{
@@ -19,11 +20,12 @@ pub struct MenuEntry {
     pub action: SharedString,
     pub label: SharedString,
     pub description: SharedString,
+    pub tooltip: Option<RichLabel>,
     pub shortcut: SharedString,
     pub icon: Option<&'static str>,
     /// Optional 36px coloured icon tile used by rich dropdown rows.
     pub icon_tile: Option<(gpui::Rgba, gpui::Rgba)>,
-    /// A tint for the plain icon (React `text-green-400` on a menu item's icon).
+    /// A tint for the plain icon or a coloured heading.
     pub icon_color: Option<gpui::Rgba>,
     pub separator: bool,
     pub disabled: bool,
@@ -88,6 +90,10 @@ impl MenuEntry {
         Self { label: label.into(), heading: true, disabled: true, ..Self::default() }
     }
 
+    pub fn color_heading(label: impl Into<SharedString>, color: gpui::Rgba) -> Self {
+        Self::heading(label).icon_color(color)
+    }
+
     pub fn icon(mut self, path: &'static str) -> Self {
         self.icon = Some(path);
         self
@@ -105,6 +111,11 @@ impl MenuEntry {
 
     pub fn description(mut self, text: impl Into<SharedString>) -> Self {
         self.description = text.into();
+        self
+    }
+
+    pub fn rich_tooltip(mut self, label: RichLabel) -> Self {
+        self.tooltip = Some(label);
         self
     }
 
@@ -168,13 +179,24 @@ impl MenuEntry {
         self
     }
 
-    fn height(&self) -> f32 {
+    fn label_line_height(&self, dropdown: bool) -> f32 {
+        if self.icon_tile.is_some() {
+            20.0
+        } else if dropdown {
+            19.5 // DropdownMenuItem inherits line-height: 1.5 at 13px.
+        } else {
+            18.0
+        }
+    }
+
+    fn height(&self, dropdown: bool) -> f32 {
         if let Some((_, line, top, bottom, lines)) = self.note {
             line * lines as f32 + top + bottom
         } else if self.slider.is_some() {
             68.0
         } else if self.heading {
-            32.0
+            // A colour heading also has a 1px bottom border and 4px bottom margin.
+            if self.icon_color.is_some() { 37.0 } else { 32.0 }
         } else if self.separator {
             13.0
         } else if self.icon_tile.is_some() {
@@ -182,7 +204,7 @@ impl MenuEntry {
         } else if !self.description.is_empty() {
             50.0
         } else {
-            34.0
+            self.label_line_height(dropdown) + 16.0
         }
     }
 
@@ -214,6 +236,7 @@ pub struct Menu {
     snap_right: Option<Pixels>,
     position: Point<Pixels>,
     width: f32,
+    dropdown: bool,
     focus: FocusHandle,
     restore_focus: Option<FocusHandle>,
     picked_shift: bool,
@@ -293,6 +316,7 @@ impl Menu {
             snap_right,
             position,
             width: 224.0,
+            dropdown: false,
             focus: cx.focus_handle(),
             restore_focus: None,
             picked_shift: false,
@@ -315,6 +339,123 @@ impl Menu {
         // right aligned under its trigger: keep the right edge when the width changes
         if let Some(right) = self.snap_right { self.position.x = right - px(self.width); }
     }
+
+    fn rows_height(&self, entries: &[MenuEntry]) -> f32 {
+        entries.iter().map(|entry| entry.height(self.dropdown)).sum()
+    }
+
+    fn label_font(&self, weight: FontWeight) -> gpui::Font {
+        let mut font = crate::theme::inter(weight);
+        if self.dropdown {
+            // Browser-default Inter uses proportional digits and pair kerning.
+            // DirectWrite requires the OpenType kern feature to be requested.
+            static FEATURES: std::sync::OnceLock<gpui::FontFeatures> = std::sync::OnceLock::new();
+            font.features = FEATURES.get_or_init(|| {
+                gpui::FontFeatures(std::sync::Arc::new(vec![("kern".to_owned(), 1)]))
+            }).clone();
+        }
+        font
+    }
+
+    /// Measure the original glyph clusters, including kerning. Chromium positions
+    /// the ellipsis at the cut, without kerning it against the last visible letter.
+    fn dropdown_line(
+        label: SharedString,
+        width: Pixels,
+        shape: impl Fn(SharedString) -> gpui::ShapedLine,
+    ) -> (gpui::ShapedLine, Option<(gpui::ShapedLine, Pixels)>) {
+        // CSS nowrap collapses line breaks. shape_line requires a single line.
+        let label = if label.contains(['\r', '\n', '\t']) {
+            label.split_ascii_whitespace().collect::<Vec<_>>().join(" ").into()
+        } else {
+            label
+        };
+        let line = shape(label);
+        if line.width <= width {
+            return (line, None);
+        }
+        let ellipsis = shape("…".into());
+        let end = line.index_for_x(width - ellipsis.width).unwrap_or(0);
+        let x = line.x_for_index(end);
+        let prefix = shape(line.text[..end].to_owned().into());
+        (prefix, Some((ellipsis, x)))
+    }
+
+    /// At fractional Windows DPI, Taffy snaps the box before DirectWrite positions
+    /// glyphs. Keep the CSS left inset fractional and snap the text baseline once.
+    fn label_content(&self, entry: &MenuEntry, row_top: Option<f32>) -> gpui::AnyElement {
+        let label = entry.label.clone();
+        let Some(row_top) = row_top else { return label.into_any_element() };
+        #[cfg(target_os = "windows")]
+        let heading = entry.heading;
+        let inset = if entry.heading { 16.0 } else if entry.icon.is_some() { 8.0 + 16.0 + 8.0 } else { 8.0 };
+        let left = px(PANEL_PADDING + inset);
+        let top = px(row_top + 8.0);
+        let height = px(if entry.heading { 16.0 } else { entry.label_line_height(true) });
+        gpui::canvas(
+            move |bounds, window, _| {
+                let style = window.text_style();
+                let size = style.font_size.to_pixels(window.rem_size());
+                let (line, suffix) = Self::dropdown_line(label, bounds.size.width, |text| {
+                    let run = style.to_run(text.len());
+                    window.text_system().shape_line(text, size, &[run], None)
+                });
+                let scale = window.scale_factor();
+                let baseline = (height + line.ascent - line.descent) / 2.0;
+                // GPUI floors glyph positions to quarter pixels. Half a step
+                // selects the nearest horizontal variant instead.
+                let dx = left + (px(0.125) - (left * scale).round()) / scale;
+                // Chromium rounds the baseline in CSS pixels before device scaling.
+                // GPUI floors the glyph origin, so aim at the middle of the target pixel.
+                let target = ((top + baseline.floor()).round() * scale).round();
+                let dy = (target - (top * scale).round() + px(0.5)) / scale - baseline;
+                (line, suffix, bounds.origin + gpui::point(dx, dy))
+            },
+            move |_, (line, suffix, origin), window, cx| {
+                let Some((ellipsis, x)) = suffix else {
+                    let _ = line.paint(origin, height, window, cx);
+                    return;
+                };
+                let mut paint = |window: &mut Window| {
+                    let _ = line.paint(origin, height, window, cx);
+                    let _ = ellipsis.paint(origin + gpui::point(x, px(0.0)), height, window, cx);
+                };
+                #[cfg(target_os = "windows")]
+                if heading {
+                    return window.with_filtered_grayscale(paint);
+                }
+                paint(window);
+            },
+        ).w_full().h(height).into_any_element()
+    }
+
+    fn content_height(&self, entries: &[MenuEntry], is_main: bool) -> f32 {
+        let quick = if is_main && !self.quick.is_empty() { QUICK_HEIGHT } else { 0.0 };
+        self.rows_height(entries) + PANEL_PADDING * 2.0 + quick
+    }
+
+    /// Borderless DropdownMenuContent with align="center" around a trigger.
+    pub fn place_centered_dropdown(
+        &mut self,
+        trigger: gpui::Bounds<Pixels>,
+        side: crate::Side,
+        gap: f32,
+        width: f32,
+        window: &Window,
+    ) {
+        self.dropdown = true;
+        self.set_width(width);
+        let height = px(self.content_height(&self.entries, true)
+            .min(MAX_HEIGHT.min(f32::from(window.viewport_size().height) - 16.0)));
+        let center = trigger.center();
+        let left = center.x - px(self.width / 2.0);
+        let origin = match side {
+            crate::Side::Top => gpui::point(left, trigger.top() - px(gap) - height),
+            crate::Side::Bottom => gpui::point(left, trigger.bottom() + px(gap)),
+            crate::Side::Right => gpui::point(trigger.right() + px(gap), center.y - height / 2.0),
+        };
+        self.position = gpui::point(origin.x.round(), origin.y.round());
+    }
     /// Let the opener handle its own second click. Otherwise mouse-down
     /// dismisses the panel and the subsequent click immediately reopens it.
     pub fn set_toggle_trigger(&mut self, trigger: gpui::Bounds<Pixels>) {
@@ -323,15 +464,13 @@ impl Menu {
 
     /// Align above the trigger with an exact gap, retaining the panel's window collision handling.
     pub fn place_above(&mut self, trigger: gpui::Bounds<Pixels>, gap: f32, window: &Window) {
-        let quick = if self.quick.is_empty() { 0.0 } else { QUICK_HEIGHT };
-        let height = (self.entries.iter().map(MenuEntry::height).sum::<f32>() + PANEL_PADDING * 2.0 + quick)
+        let height = self.content_height(&self.entries, true)
             .min(MAX_HEIGHT.min(f32::from(window.viewport_size().height) - 16.0));
         self.position = gpui::point(trigger.left(), trigger.top() - px(height + gap));
     }
     /// `align="end"` above the trigger: right edges aligned, an exact gap.
     pub fn place_above_end(&mut self, trigger: gpui::Bounds<Pixels>, gap: f32, window: &Window) {
-        let quick = if self.quick.is_empty() { 0.0 } else { QUICK_HEIGHT };
-        let height = (self.entries.iter().map(MenuEntry::height).sum::<f32>() + PANEL_PADDING * 2.0 + quick)
+        let height = self.content_height(&self.entries, true)
             .min(MAX_HEIGHT.min(f32::from(window.viewport_size().height) - 16.0));
         self.position = gpui::point(trigger.right() - px(self.width), trigger.top() - px(height + gap));
     }
@@ -341,8 +480,7 @@ impl Menu {
     }
     /// Prefer the bottom edge and flip when there is more room above the trigger.
     pub fn place_dropdown_end(&mut self, trigger: gpui::Bounds<Pixels>, gap: f32, window: &Window) {
-        let quick = if self.quick.is_empty() { 0.0 } else { QUICK_HEIGHT };
-        let height = (self.entries.iter().map(MenuEntry::height).sum::<f32>() + PANEL_PADDING * 2.0 + quick).min(MAX_HEIGHT);
+        let height = self.content_height(&self.entries, true).min(MAX_HEIGHT);
         let below = window.viewport_size().height - trigger.bottom();
         if below < px(height + gap + 8.0) && trigger.top() > below {
             self.place_above_end(trigger, gap, window);
@@ -512,6 +650,7 @@ impl Menu {
         &self,
         id: (&'static str, usize),
         entry: &MenuEntry,
+        dropdown_row_top: Option<f32>,
         highlighted: bool,
         cx: &mut Context<Self>,
         on_hover: impl Fn(&mut Self, &mut Context<Self>) + 'static,
@@ -528,6 +667,23 @@ impl Menu {
                 .into_any_element();
         }
         if entry.heading {
+            if let Some(color) = entry.icon_color {
+                return div()
+                    .debug_selector(|| "menu-color-heading".into())
+                    .w_full().flex_none().h(px(33.0)).mb(px(4.0))
+                    .flex().items_center().px(px(16.0))
+                    .border_b_1().border_color(Theme::border_subtle())
+                    .child(
+                        div().debug_selector(|| "menu-color-label".into())
+                            .min_w_0()
+                            .when(dropdown_row_top.is_none(), |label| label.truncate())
+                            .when(dropdown_row_top.is_some(), |label| label.w_full())
+                            .text_size(px(12.0)).line_height(px(16.0))
+                            .font(self.label_font(FontWeight::SEMIBOLD))
+                            .text_color(color).child(self.label_content(entry, dropdown_row_top)),
+                    )
+                    .into_any_element();
+            }
             return div().w_full().h(px(32.0)).flex_none().px(px(12.0)).flex().items_center()
                 .text_size(px(12.0)).line_height(px(16.0)).font(crate::theme::inter(FontWeight::SEMIBOLD))
                 .text_color(Theme::text_secondary()).child(entry.label.clone()).into_any_element();
@@ -571,15 +727,18 @@ impl Menu {
                 .child(entry.label.clone()).into_any_element();
         }
         let foreground = if entry.destructive {
-            tw::red_400()
+            // DropdownMenu uses Tailwind v4 red-400 and red-500.
+            if self.dropdown { tw::red_400_v4() } else { tw::red_400() }
         } else if highlighted {
             Theme::text_primary()
+        } else if self.dropdown {
+            crate::theme::dropdown_text()
         } else {
             Theme::text_secondary()
         };
         let background = if highlighted && !entry.disabled {
             if entry.destructive {
-                alpha(tw::red_500(), 0.2)
+                alpha(if self.dropdown { tw::red_500_v4() } else { tw::red_500() }, 0.2)
             } else {
                 Theme::interactive_muted()
             }
@@ -590,9 +749,9 @@ impl Menu {
         let move_hover = on_hover.clone();
         let has_icon = entry.icon.is_some();
         let has_avatar = !entry.avatar_label.is_empty();
-        div()
+        let row = div()
             .id(id)
-            .h(px(entry.height()))
+            .h(px(entry.height(self.dropdown)))
             .w_full()
             .flex_none()
             .px(px(8.0))
@@ -688,10 +847,10 @@ impl Menu {
                             .truncate()
                             .text_size(px(if entry.icon_tile.is_some() { 14.0 } else { 13.0 }))
                             // Pin line boxes so label+description sit tight (GPUI phi() otherwise spreads them).
-                            .line_height(px(if entry.icon_tile.is_some() { 20.0 } else { 18.0 }))
-                            .font(crate::theme::inter(FontWeight::MEDIUM))
+                            .line_height(px(entry.label_line_height(self.dropdown)))
+                            .font(self.label_font(FontWeight::MEDIUM))
                             .text_color(foreground)
-                            .child(entry.label.clone()),
+                            .child(self.label_content(entry, dropdown_row_top)),
                     )
                     .when(!entry.description.is_empty(), |c| {
                         c.child(
@@ -738,22 +897,29 @@ impl Menu {
                             .child(icon("icons/lucide-check.svg", 14.0, Theme::text_primary()))
                     })
             }))
+            .into_any_element();
+        let Some(tooltip) = &entry.tooltip else { return row };
+        // Keep the row's own hover handler for menu navigation, including on disabled items.
+        let key = SharedString::from(format!("menu-tooltip-{}", entry.action));
+        div()
+            .id(key.clone())
+            .w_full()
+            .flex_none()
+            .child(row)
+            .rich_tooltip(key, entry.label.clone(), Side::Top, tooltip.clone())
             .into_any_element()
     }
 
     fn panel(&self, entries: &[MenuEntry], height_limit: f32, is_main: bool) -> gpui::Div {
-        let quick = if is_main && !self.quick.is_empty() { QUICK_HEIGHT } else { 0.0 };
-        let content: f32 = entries.iter().map(MenuEntry::height).sum::<f32>() + PANEL_PADDING * 2.0 + quick;
+        let content = self.content_height(entries, is_main);
         div()
             .w(px(if is_main { self.width } else { Self::WIDTH }))
-            // +2: the 1px border (a token colour, so dark themes draw it as the raised edge) is inside the box
-            .h(px(content.min(height_limit) + 2.0))
+            .h(px(content.min(height_limit) + if self.dropdown { 0.0 } else { 2.0 }))
             .flex_none()
-            .rounded(px(PANEL_RADIUS))
-            .border_1()
-            .border_color(Theme::border_default())
-            .bg(crate::theme::popup_surface())
-            .shadow_lg()
+            .when(self.dropdown, |panel| panel.rounded(px(8.0)))
+            .when(!self.dropdown, |panel| panel.rounded(px(PANEL_RADIUS))
+                .border_1().border_color(Theme::border_default()).shadow_lg())
+            .bg(if self.dropdown { crate::theme::dropdown_surface() } else { crate::theme::popup_surface() })
             .occlude()
     }
 }
@@ -770,6 +936,9 @@ impl Render for Menu {
         let height_limit = MAX_HEIGHT.min(f32::from(viewport.height) - 16.0);
 
         let mut rows = Vec::with_capacity(entries.len());
+        let align_labels = self.dropdown && cfg!(target_os = "windows") && gpui::text_scale() == 1.0;
+        let fractional_dpi = window.scale_factor().fract() != 0.0;
+        let mut row_top = PANEL_PADDING;
         for (index, entry) in entries.iter().enumerate() {
             let entry_for_click = entry.clone();
             let opens_sub = !entry.submenu.is_empty();
@@ -777,6 +946,7 @@ impl Render for Menu {
             rows.push(self.row(
                 ("menu-row", index),
                 entry,
+                (align_labels && (entry.heading || fractional_dpi)).then_some(row_top),
                 self.active == Some(index) && !(self.in_submenu && !opens_sub),
                 cx,
                 move |this, _| {
@@ -807,6 +977,7 @@ impl Render for Menu {
                     }
                 },
             ));
+            if align_labels { row_top += entry.height(true); }
         }
 
         // Submenu of the active row: to the right of the panel, flipped when it would leave the window.
@@ -815,15 +986,15 @@ impl Render for Menu {
             if parent.submenu.is_empty() {
                 return None;
             }
-            let top: f32 = PANEL_PADDING + entries[..index].iter().map(MenuEntry::height).sum::<f32>();
+            let top = PANEL_PADDING + self.rows_height(&entries[..index]);
             // Vertical collision: keep the submenu inside the window, sliding it up or down; when it fits
             // neither way its height shrinks (it scrolls) until it does.
             let viewport_h = f32::from(viewport.height);
             let available = (viewport_h - 16.0).max(0.0);
             let quick_h = if self.quick.is_empty() { 0.0 } else { QUICK_HEIGHT };
-            let main_h = (entries.iter().map(MenuEntry::height).sum::<f32>() + PANEL_PADDING * 2.0 + quick_h).min(height_limit);
+            let main_h = self.content_height(&entries, true).min(height_limit);
             let menu_top = f32::from(self.position.y).min(viewport_h - main_h - 8.0).max(8.0);
-            let sub_content = parent.submenu.iter().map(MenuEntry::height).sum::<f32>() + PANEL_PADDING * 2.0;
+            let sub_content = self.content_height(&parent.submenu, false);
             let sub_limit = 320.0_f32.min(available);
             let sub_h = sub_content.min(sub_limit);
             let wanted = menu_top + quick_h + top - PANEL_PADDING;
@@ -841,6 +1012,7 @@ impl Render for Menu {
                     self.row(
                         ("menu-sub-row", sub_index),
                         sub,
+                        None,
                         self.in_submenu && self.sub_active == Some(sub_index),
                         cx,
                         move |this, _| {
@@ -926,7 +1098,7 @@ impl Render for Menu {
             anchored()
                 .position(self.position)
                 .anchor(Corner::TopLeft)
-                .snap_to_window_with_margin(px(8.0))
+                .snap_to_window_with_margin(px(if self.dropdown { 0.0 } else { 8.0 }))
                 .child(
                     div()
                         .relative()
@@ -983,6 +1155,34 @@ impl Render for Menu {
 mod tests {
     use super::*;
     use gpui::{point, size, Modifiers, TestAppContext, VisualTestContext};
+
+    #[gpui::test]
+    fn dropdown_ellipsis_uses_shaped_positions(cx: &mut TestAppContext) {
+        cx.update(crate::init);
+        cx.add_empty_window().update(|window, _| {
+            let mut font = crate::theme::inter(FontWeight::SEMIBOLD);
+            font.features = gpui::FontFeatures(std::sync::Arc::new(vec![("kern".into(), 1)]));
+            let shape = |text: SharedString| {
+                let mut run = window.text_style().to_run(text.len());
+                run.font = font.clone();
+                window.text_system().shape_line(text, px(12.0), &[run], None)
+            };
+            let title: SharedString = "Çalışma AVATAR Takımı ve arkadaşlar".into();
+            let full = shape(title.clone());
+            let (exact, suffix) = Menu::dropdown_line(title.clone(), full.width, shape);
+            assert_eq!(exact.text, title);
+            assert!(suffix.is_none());
+
+            let visible = "Çalışma AVATAR";
+            let cut = full.x_for_index(visible.len());
+            let width = cut + shape("…".into()).width;
+            let (prefix, suffix) = Menu::dropdown_line(title, width, shape);
+            let (dots, x) = suffix.expect("truncated title");
+            assert_eq!(prefix.text.as_ref(), visible);
+            assert_eq!(dots.text.as_ref(), "…");
+            assert_eq!(x + dots.width, width);
+        });
+    }
 
     struct MenuFixture {
         menu: Option<Entity<Menu>>,

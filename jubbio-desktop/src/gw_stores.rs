@@ -45,6 +45,8 @@ pub(crate) struct GatewayStores {
     pub friendship_revision: Option<String>,
     pub reads: HashMap<String, ChannelRead>,
     pub unread_guilds: Entities,
+    #[serde(default)]
+    pub fuel_attention: bool,
     pub changelog: Option<Value>,
     pub subscription: Option<Value>,
     /// Guild emoji: guild_id → (emoji_id → emoji data). Mirrors `useGuildEmojisStore`.
@@ -191,6 +193,9 @@ impl GatewayStores {
             for user in rows(&channel["recipients"]) {
                 self.update_user(user);
             }
+        }
+        if let Some(pending) = data["fuel_attention"].as_bool() {
+            self.fuel_attention = pending;
         }
         if data["changelog"].is_object() {
             self.changelog = Some(data["changelog"].clone());
@@ -455,7 +460,7 @@ impl GatewayStores {
                     let patch = &data["changes"];
                     if patch["server_profile"].is_object() {
                         if let Ok(id) = user.parse() {
-                            self.profiles.invalidate_member(id, &guild);
+                            self.profiles.member_profile_changed(id, &guild, &patch["server_profile"]);
                         }
                     }
                     if me == Some(user.as_str()) {

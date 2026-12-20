@@ -210,6 +210,7 @@ impl HomeView {
         self.stores.emoji_requests.clear();
         self.store_oauth = None;
         self.realtime.generation = self.realtime.generation.wrapping_add(1);
+        self.rail_drag = Default::default();
         self.realtime.message_receipts.clear();
         self.realtime.task = None;
         self.realtime.games.stop();
@@ -799,6 +800,7 @@ impl HomeView {
                     }
                 }
                 GatewayEvent::MessageDeleted(deleted) => {
+                    changed |= self.record_selected_delete(&deleted.channel_id, &deleted.message_id);
                     changed |= self.inbox_delete_message(&deleted.message_id);
                     if let Some(rows) = self.open_messages(&deleted.channel_id) {
                         if rows.iter().any(|row| row.id == deleted.message_id) {
@@ -1611,6 +1613,7 @@ pub(crate) fn apply_user_patch(dms: &mut [crate::app_api::DMChannel], friends: &
             ("avatar_url", &mut meta.avatar_url),
             ("banner_url", &mut meta.banner_url),
             ("bio", &mut meta.bio),
+            ("pronouns", &mut meta.pronouns),
             ("profile_theme", &mut meta.profile_theme),
             ("allow_direct_messages", &mut meta.allow_direct_messages),
         ] {

@@ -11,110 +11,105 @@ use gpui::{div, img, point, prelude::*, px, AnyElement, Bounds, Context, Corner,
 use std::collections::HashMap;
 use std::time::Duration;
 
-pub struct ReactionHover {
+#[derive(Clone)]
+pub(crate) struct ReactionHover {
+    pub window: gpui::WindowId,
     pub message_id: String,
     pub emoji: String,
     pub count: i64,
-    /// Where the popup points (the top centre of the chip).
+    /// The top of the chip, offset horizontally to centre the card.
     pub at: gpui::Point<Pixels>,
-    /// Where the pointer was when the card opened.
-    pub pointer: gpui::Point<Pixels>,
+}
+
+impl ReactionHover {
+    fn same_chip(&self, other: &Self) -> bool {
+        self.window == other.window && self.message_id == other.message_id && self.emoji == other.emoji
+    }
 }
 
 #[derive(Default)]
 pub struct ReactionSummaries {
-    pub open: Option<ReactionHover>,
-    /// The chips and the card the pointer is on now. Events for two elements can arrive in either order within
-    /// one pointer move (the card is drawn above its chip), so each is tracked on its own and a close only
-    /// happens when none is hovered.
-    pub hovered_chips: std::collections::HashSet<(String, String)>,
-    pub card_hovered: bool,
-    pub loading: bool,
+    open: Option<ReactionHover>,
+    chip: Option<ReactionHover>,
+    card_hovered: bool,
+    /// Dropping the task cancels a pending open or close, even on a quick re-entry.
+    timer: Option<gpui::Task<()>>,
+    loading: bool,
     /// `(message id, emoji)` to the users and the count they were fetched for.
-    pub cache: HashMap<(String, String), (i64, Vec<ReactionUser>)>,
+    cache: HashMap<(String, String), (i64, Vec<ReactionUser>)>,
 }
 
 impl ReactionSummaries {
+    pub(crate) fn dismiss(&mut self) {
+        self.timer = None;
+        self.chip = None;
+        self.open = None;
+        self.card_hovered = false;
+        self.loading = false;
+    }
+
     pub(crate) fn dismiss_removed_reaction(&mut self, message_id: String, emoji: String) {
         let key = (message_id, emoji);
-        self.hovered_chips.remove(&key);
         self.cache.remove(&key);
-        if self.open.as_ref().is_some_and(|open| open.message_id == key.0 && open.emoji == key.1) {
-            // An unmounted chip doesn't have to send a pointer-leave event.
-            self.open = None;
-            self.card_hovered = false;
-            self.loading = false;
+        if self.open.iter().chain(&self.chip).any(|target| target.message_id == key.0 && target.emoji == key.1) {
+            self.dismiss();
         }
     }
 }
 
 impl HomeView {
-    /// The pointer entered or left a reaction chip (`from_card` false) or the popup itself.
-    pub(crate) fn reaction_hover_changed(
-        &mut self,
-        over: bool,
-        from_card: bool,
-        message_id: String,
-        emoji: String,
-        count: i64,
-        at: gpui::Point<Pixels>,
-        pointer: gpui::Point<Pixels>,
-        cx: &mut Context<Self>,
-    ) {
-        let key = (message_id.clone(), emoji.clone());
+    /// Enter and leave can arrive in either order when passing between the chip and its card.
+    pub(crate) fn reaction_hover_changed(&mut self, over: bool, from_card: bool, target: ReactionHover, cx: &mut Context<Self>) {
+        let state = &mut self.reaction_hover;
         if from_card {
-            self.reaction_hover.card_hovered = over;
+            if !state.open.as_ref().is_some_and(|open| open.same_chip(&target)) {
+                return;
+            }
+            state.card_hovered = over;
         } else if over {
-            self.reaction_hover.hovered_chips.insert(key.clone());
+            if state.open.as_ref().is_some_and(|open| open.window != target.window) {
+                state.dismiss();
+                cx.notify();
+            }
+            state.chip = Some(target);
+        } else if state.chip.as_ref().is_some_and(|chip| chip.same_chip(&target)) {
+            state.chip = None;
         } else {
-            self.reaction_hover.hovered_chips.remove(&key);
-        }
-        // Scrolling moves chips under a pointer that did not move: those hover changes are not the user's, and the
-        // open card stays where it is (React: a fixed portal; the browser fires no mouseleave on scroll).
-        if self.reaction_hover.open.as_ref().is_some_and(|open| open.pointer == pointer) {
             return;
         }
-        cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(Duration::from_millis(if over { 200 } else { 100 })).await;
+
+        state.timer = None;
+        if state.card_hovered {
+            return;
+        }
+        let delay = match (&state.chip, &state.open) {
+            (Some(chip), Some(open)) if chip.same_chip(open) => return,
+            (Some(_), _) => 200,
+            (None, Some(_)) => 100,
+            (None, None) => return,
+        };
+        state.timer = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(Duration::from_millis(delay)).await;
             let _ = this.update(cx, |this, cx| {
-                if over {
-                    // still on it after the delay, and not already showing it
-                    let on_it = if from_card { this.reaction_hover.card_hovered } else { this.reaction_hover.hovered_chips.contains(&key) };
-                    let showing = this.reaction_hover.open.as_ref().is_some_and(|open| (open.message_id.clone(), open.emoji.clone()) == key);
-                    // a chip under the open card never takes over while the pointer is on the card
-                    if on_it && !showing && !from_card && !this.reaction_hover.card_hovered {
-                        this.show_reaction_hover(message_id, emoji, count, at, pointer, cx);
-                    }
+                if let Some(chip) = this.reaction_hover.chip.clone() {
+                    this.show_reaction_hover(chip, cx);
                 } else {
-                    this.close_reaction_hover_if_idle(cx);
+                    this.reaction_hover.dismiss();
+                    cx.notify();
                 }
             });
-        })
-        .detach();
+        }));
     }
 
-    fn close_reaction_hover_if_idle(&mut self, cx: &mut Context<Self>) {
-        if self.reaction_hover.hovered_chips.is_empty() && !self.reaction_hover.card_hovered && self.reaction_hover.open.take().is_some() {
-            cx.notify();
-        }
-    }
-
-    /// Any pointer move: after a scroll left the card open over nothing, the first real move closes it
-    /// (the browser's deferred mouseleave).
-    pub(crate) fn reaction_hover_pointer_moved(&mut self, pointer: gpui::Point<Pixels>, cx: &mut Context<Self>) {
-        if self.reaction_hover.open.as_ref().is_some_and(|open| open.pointer != pointer) {
-            self.close_reaction_hover_if_idle(cx);
-        }
-    }
-
-    fn show_reaction_hover(&mut self, message_id: String, emoji: String, count: i64, at: gpui::Point<Pixels>, pointer: gpui::Point<Pixels>, cx: &mut Context<Self>) {
+    fn show_reaction_hover(&mut self, chip: ReactionHover, cx: &mut Context<Self>) {
+        let (message_id, emoji, count) = (chip.message_id.clone(), chip.emoji.clone(), chip.count);
         let key = (message_id.clone(), emoji.clone());
         let needs_fetch = match self.reaction_hover.cache.get(&key) {
             None => true,
             Some((_, users)) if users.is_empty() => true,
             Some((fetched, _)) => count <= 3 && *fetched != count,
         };
-        self.reaction_hover.open = Some(ReactionHover { message_id: message_id.clone(), emoji: emoji.clone(), count, at, pointer });
+        self.reaction_hover.open = Some(chip);
         self.reaction_hover.loading = false;
         cx.notify();
         if !needs_fetch {
@@ -146,11 +141,14 @@ impl HomeView {
     }
 
     /// The popup, `None` while closed.
-    pub(crate) fn reaction_hover_layer(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let (message_id, emoji, count, at) = {
-            let open = self.reaction_hover.open.as_ref()?;
-            (open.message_id.clone(), open.emoji.clone(), open.count, open.at)
-        };
+    pub(crate) fn reaction_hover_layer(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+        // The mini overlay shares HomeView with the main window.
+        let open = self.reaction_hover.open.as_ref()?;
+        if open.window != window.window_handle().window_id() {
+            return None;
+        }
+        let target = open.clone();
+        let (message_id, emoji, count, at) = (open.message_id.clone(), open.emoji.clone(), open.count, open.at);
         let users: Vec<ReactionUser> = self
             .reaction_hover
             .cache
@@ -173,13 +171,15 @@ impl HomeView {
             let _ = this;
             div()
                 .id(SharedString::from(format!("reaction-user-{index}")))
+                .debug_selector(|| format!("reaction-user-{index}"))
                 .cursor_pointer()
                 .font(crate::theme::inter(FontWeight::MEDIUM))
                 .text_color(Theme::text_primary())
                 .hover(|s| s.underline())
                 .child(crate::name_style::name(user.user_id, name_of(user)))
                 .on_click(cx.listener(move |this, event: &gpui::ClickEvent, _, cx| {
-                    this.reaction_hover.open = None;
+                    cx.stop_propagation();
+                    this.reaction_hover.dismiss();
                     let anchor = Bounds { origin: event.position(), size: gpui::size(px(0.0), px(0.0)) };
                     this.open_user_popover(id, is_self, anchor, cx);
                 }))
@@ -250,13 +250,12 @@ impl HomeView {
                         .child(div().text_color(Theme::text_muted()).child(SharedString::from(reacted))),
                 )
                 .on_click(cx.listener(move |this, _, _, cx| {
-                    this.reaction_hover.open = None;
+                    this.reaction_hover.dismiss();
                     this.open_reactions_dialog(open_message.clone(), open_emoji.clone(), cx);
                 }))
                 .into_any_element()
         };
 
-        let (hover_message, hover_emoji) = (message_id, emoji);
         let card = div()
             .w(px(256.0))
             .py(px(10.0))
@@ -276,12 +275,13 @@ impl HomeView {
         // pointer stays "on the card" while it crosses it (an `anchored` child's margin would be ignored).
         let card = div()
             .id("reaction-popup")
+            .debug_selector(|| "reaction-popup".into())
             // the card and its transparent gap block the mouse: the chips of the row above (under the card) must not
             // react while the pointer travels over it
             .occlude()
             .pb(px(8.0))
-            .on_hover(cx.listener(move |this, over: &bool, window, cx| {
-                this.reaction_hover_changed(*over, true, hover_message.clone(), hover_emoji.clone(), count, at, window.mouse_position(), cx);
+            .on_hover(cx.listener(move |this, over: &bool, _, cx| {
+                this.reaction_hover_changed(*over, true, target.clone(), cx);
             }))
             .child(card);
 
@@ -297,6 +297,203 @@ impl HomeView {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    fn hover_fixture(cx: &mut gpui::TestAppContext) -> (gpui::Entity<HomeView>, &mut gpui::VisualTestContext, Bounds<Pixels>) {
+        cx.update(|cx| {
+            jubbio_ui::init(cx);
+            crate::input::bind_keys(cx);
+        });
+        let (view, cx) = cx.add_window_view(|_, cx| {
+            let mut home = HomeView::create(cx, false);
+            home.bench_start("chat-history".into(), cx);
+            home.bench = None;
+            for emoji in ["❤", "👍"] {
+                home.open_rows_mut().unwrap()[495].reactions.push(crate::app_api::Reaction { emoji: emoji.into(), count: 1, me: false });
+                home.reaction_hover.cache.insert(("495".into(), emoji.into()), (1, vec![ReactionUser { user_id: 100, username: "Tester".into(), ..Default::default() }]));
+            }
+            home
+        });
+        cx.simulate_resize(gpui::size(px(1280.0), px(960.0)));
+        view.read_with(cx, |home, _| home.server.as_ref().unwrap().messages_list.scroll_to_bottom());
+        cx.update(|window, cx| window.draw(cx).clear());
+        let chip = crate::ui::anchor::bounds("reaction-chip-495-0").expect("visible reaction");
+        cx.simulate_mouse_move(chip.center(), None, Default::default());
+        (view, cx, chip)
+    }
+
+    fn advance(cx: &mut gpui::VisualTestContext, ms: u64) {
+        cx.executor().advance_clock(Duration::from_millis(ms));
+        cx.run_until_parked();
+        cx.update(|window, cx| window.draw(cx).clear());
+    }
+
+    #[gpui::test]
+    fn stationary_window_exit_closes_reaction(cx: &mut gpui::TestAppContext) {
+        let (view, cx, chip) = hover_fixture(cx);
+        advance(cx, 210);
+        assert!(view.read_with(cx, |home, _| home.reaction_hover.open.is_some()));
+        cx.simulate_event(gpui::MouseExitEvent { position: chip.center(), ..Default::default() });
+        advance(cx, 110);
+        assert!(view.read_with(cx, |home, _| home.reaction_hover.open.is_none()));
+    }
+
+    #[gpui::test]
+    fn scrolling_the_row_away_then_moving_off_chat_closes_reaction(cx: &mut gpui::TestAppContext) {
+        let (view, cx, _) = hover_fixture(cx);
+        advance(cx, 210);
+        assert!(view.read_with(cx, |home, _| home.reaction_hover.open.is_some()));
+        view.update(cx, |home, cx| {
+            home.server.as_ref().unwrap().messages_list.scroll_to(Default::default());
+            cx.notify();
+        });
+        cx.update(|window, cx| window.draw(cx).clear());
+        cx.simulate_mouse_move(point(px(32.0), px(120.0)), None, Default::default());
+        advance(cx, 110);
+        assert!(view.read_with(cx, |home, _| home.reaction_hover.open.is_none()));
+    }
+
+    #[gpui::test]
+    fn settings_cancels_a_pending_reaction(cx: &mut gpui::TestAppContext) {
+        let (view, cx, _) = hover_fixture(cx);
+        advance(cx, 100);
+        view.update(cx, |home, cx| {
+            home.settings = Some(crate::user_settings::SettingsState::new());
+            cx.notify();
+        });
+        advance(cx, 150);
+        assert!(view.read_with(cx, |home, _| home.reaction_hover.open.is_none()));
+    }
+
+    #[gpui::test]
+    fn card_and_gap_keep_the_hover_until_both_surfaces_are_left(cx: &mut gpui::TestAppContext) {
+        let (view, cx, chip) = hover_fixture(cx);
+        advance(cx, 210);
+        let popup = cx.debug_bounds("reaction-popup").unwrap();
+        let gap = point(chip.center().x, chip.top() - px(4.0));
+        assert!(popup.contains(&gap));
+        cx.simulate_mouse_move(gap, None, Default::default());
+        advance(cx, 120);
+        cx.simulate_mouse_move(popup.center(), None, Default::default());
+        advance(cx, 120);
+        assert!(view.read_with(cx, |home, _| home.reaction_hover.card_hovered));
+
+        let away = point(px(32.0), px(120.0));
+        cx.simulate_mouse_move(away, None, Default::default());
+        advance(cx, 60);
+        assert!(cx.debug_bounds("reaction-popup").is_some());
+        cx.simulate_mouse_move(chip.center(), None, Default::default());
+        advance(cx, 60);
+        assert!(cx.debug_bounds("reaction-popup").is_some());
+        cx.simulate_mouse_move(away, None, Default::default());
+        advance(cx, 110);
+        assert!(cx.debug_bounds("reaction-popup").is_none());
+    }
+
+    #[gpui::test]
+    fn reentering_a_chip_restarts_the_open_delay(cx: &mut gpui::TestAppContext) {
+        let (_, cx, chip) = hover_fixture(cx);
+        advance(cx, 150);
+        cx.simulate_mouse_move(point(px(32.0), px(120.0)), None, Default::default());
+        cx.simulate_mouse_move(chip.center(), None, Default::default());
+        advance(cx, 100);
+        assert!(cx.debug_bounds("reaction-popup").is_none());
+        advance(cx, 110);
+        assert!(cx.debug_bounds("reaction-popup").is_some());
+    }
+
+    #[gpui::test]
+    fn moving_to_another_emoji_replaces_the_target_and_then_closes(cx: &mut gpui::TestAppContext) {
+        let (view, cx, _) = hover_fixture(cx);
+        advance(cx, 210);
+        let next = crate::ui::anchor::bounds("reaction-chip-495-1").unwrap();
+        cx.simulate_mouse_move(next.center(), None, Default::default());
+        advance(cx, 210);
+        view.read_with(cx, |home, _| assert_eq!(home.reaction_hover.open.as_ref().unwrap().emoji, "👍"));
+        cx.simulate_mouse_move(point(px(32.0), px(120.0)), None, Default::default());
+        advance(cx, 110);
+        assert!(cx.debug_bounds("reaction-popup").is_none());
+    }
+
+    #[gpui::test]
+    fn leaving_chat_with_the_pointer_on_the_card_dismisses_it(cx: &mut gpui::TestAppContext) {
+        let (view, cx, _) = hover_fixture(cx);
+        advance(cx, 210);
+        let popup = cx.debug_bounds("reaction-popup").unwrap();
+        cx.simulate_mouse_move(popup.center(), None, Default::default());
+        view.update(cx, |home, cx| home.select(None, cx));
+        advance(cx, 10);
+        assert!(cx.debug_bounds("reaction-popup").is_none());
+        assert!(view.read_with(cx, |home, _| home.reaction_hover.open.is_none()));
+    }
+
+    #[gpui::test]
+    fn settings_dismisses_an_open_card_and_does_not_restore_it(cx: &mut gpui::TestAppContext) {
+        let (view, cx, _) = hover_fixture(cx);
+        advance(cx, 210);
+        let popup = cx.debug_bounds("reaction-popup").unwrap();
+        cx.simulate_mouse_move(popup.center(), None, Default::default());
+        for settings in [Some(crate::user_settings::SettingsState::new()), None] {
+            view.update(cx, |home, cx| {
+                home.settings = settings;
+                cx.notify();
+            });
+            advance(cx, 10);
+            assert!(cx.debug_bounds("reaction-popup").is_none());
+            assert!(view.read_with(cx, |home, _| home.reaction_hover.open.is_none()));
+        }
+    }
+
+    #[gpui::test]
+    fn unmounting_the_chip_during_the_delay_cancels_the_popup(cx: &mut gpui::TestAppContext) {
+        let (view, cx, _) = hover_fixture(cx);
+        advance(cx, 100);
+        view.update(cx, |home, cx| {
+            home.open_rows_mut().unwrap()[495].reactions.clear();
+            cx.notify();
+        });
+        cx.update(|window, cx| window.draw(cx).clear());
+        advance(cx, 150);
+        view.read_with(cx, |home, _| {
+            assert!(home.reaction_hover.chip.is_none());
+            assert!(home.reaction_hover.open.is_none());
+        });
+        assert!(cx.debug_bounds("reaction-popup").is_none());
+    }
+
+    #[gpui::test]
+    fn clicking_a_name_dismisses_the_card_and_only_opens_the_profile(cx: &mut gpui::TestAppContext) {
+        let (view, cx, _) = hover_fixture(cx);
+        advance(cx, 210);
+        let name = cx.debug_bounds("reaction-user-0").unwrap();
+        cx.simulate_mouse_move(name.center(), None, Default::default());
+        cx.simulate_click(name.center(), Default::default());
+        view.read_with(cx, |home, _| {
+            assert!(home.user_popover.is_some());
+            assert!(home.reactions_dialog.is_none());
+            assert!(home.reaction_hover.open.is_none());
+            assert!(!home.reaction_hover.card_hovered);
+        });
+    }
+
+    #[gpui::test]
+    fn clicking_the_card_opens_details_and_allows_the_next_hover(cx: &mut gpui::TestAppContext) {
+        let (view, cx, chip) = hover_fixture(cx);
+        advance(cx, 210);
+        let popup = cx.debug_bounds("reaction-popup").unwrap();
+        let emoji = point(popup.left() + px(32.0), popup.center().y);
+        cx.simulate_mouse_move(emoji, None, Default::default());
+        cx.simulate_click(emoji, Default::default());
+        view.update(cx, |home, cx| {
+            assert!(home.reactions_dialog.is_some());
+            assert!(!home.reaction_hover.card_hovered);
+            assert!(home.reaction_hover.open.is_none());
+            home.close_reactions_dialog(cx);
+        });
+        cx.run_until_parked();
+        cx.simulate_mouse_move(chip.center(), None, Default::default());
+        advance(cx, 210);
+        assert!(cx.debug_bounds("reaction-popup").is_some());
+    }
 
     #[gpui::test]
     fn removing_the_hovered_reaction_closes_the_card_without_pointer_motion(cx: &mut gpui::TestAppContext) {
@@ -315,9 +512,9 @@ mod tests {
             let at = point(px(100.0), px(100.0));
             let key = (message_id.clone(), emoji.clone());
             view.reaction_hover.open = Some(ReactionHover {
-                message_id: message_id.clone(), emoji, count: 1, at, pointer: at,
+                message_id: message_id.clone(), emoji, count: 1, at, window: Default::default(),
             });
-            view.reaction_hover.hovered_chips.insert(key.clone());
+            view.reaction_hover.chip = view.reaction_hover.open.clone();
             view.reaction_hover.cache.insert(key.clone(), (1, Vec::new()));
             view.reaction_hover.card_hovered = true;
             view.reaction_hover.loading = true;
@@ -330,7 +527,7 @@ mod tests {
 
             assert!(view.open_rows().unwrap()[0].reactions.is_empty());
             assert!(view.reaction_hover.open.is_none());
-            assert!(!view.reaction_hover.hovered_chips.contains(&key));
+            assert!(view.reaction_hover.chip.is_none());
             assert!(!view.reaction_hover.cache.contains_key(&key));
             assert!(!view.reaction_hover.card_hovered);
             assert!(!view.reaction_hover.loading);

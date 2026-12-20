@@ -34,7 +34,12 @@ pub fn register_trap(handle: &FocusHandle) {
 
 /// The newest dialog card that is in the drawn frame (one that was just closed is ignored).
 fn topmost_trap(window: &Window) -> Option<FocusHandle> {
-    TRAPS.with(|traps| traps.borrow().iter().rev().filter_map(|weak| weak.upgrade()).find(|handle| handle.contains(handle, window)))
+    TRAPS.with(|traps| traps.borrow().iter().rev().filter_map(|weak| weak.upgrade()).find(|handle| handle.is_rendered(window)))
+}
+
+/// Whether a dialog is blocking keyboard input to the page behind it.
+pub fn dialog_open(window: &Window) -> bool {
+    topmost_trap(window).is_some()
 }
 
 /// Whether the keyboard focus is inside the newest open dialog.

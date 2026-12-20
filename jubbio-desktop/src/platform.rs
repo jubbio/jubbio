@@ -203,25 +203,22 @@ fn file_url(path: &Path) -> String {
     url
 }
 
-/// The server address for `name` (`JUBBIO_API_URL`, `JUBBIO_WEBSOCKET_URL` ...): the environment value in a
-/// development build; in a release build only a secure one (`https` / `wss`, or `http` / `ws` to this
-/// machine). The account's token goes to this address, so a stray or planted variable must not be able to
-/// send it over plain text to another host.
+/// Production endpoints are part of the build. TLS alone does not identify a Jubbio server.
+/// Development builds can still point the client at a local or staging service.
 pub fn env_endpoint(name: &str, default: &str) -> String {
-    let named = std::env::var(name).ok().map(|value| value.trim().to_owned()).filter(|value| !value.is_empty());
-    match named {
-        Some(value) if cfg!(debug_assertions) || endpoint_is_secure(&value) => value,
-        _ => default.to_owned(),
-    }
+    resolve_endpoint(default, cfg!(debug_assertions), || std::env::var(name).ok())
 }
 
-fn endpoint_is_secure(value: &str) -> bool {
-    let Ok(url) = reqwest::Url::parse(value) else { return false };
-    match url.scheme() {
-        "https" | "wss" => url.host_str().is_some_and(|host| !host.is_empty()),
-        "http" | "ws" => matches!(url.host_str(), Some("localhost" | "127.0.0.1" | "[::1]" | "::1")),
-        _ => false,
+fn resolve_endpoint(default: &str, development: bool, read: impl FnOnce() -> Option<String>) -> String {
+    if development {
+        if let Some(value) = read() {
+            let value = value.trim();
+            if !value.is_empty() {
+                return value.to_owned();
+            }
+        }
     }
+    default.to_owned()
 }
 
 /// Whether `url` is a web address that may be handed to the shell: `http(s)://host`, with no
@@ -276,7 +273,29 @@ mod tests {
 
 #[cfg(test)]
 mod url_tests {
-    use super::is_web_url;
+    use super::{is_web_url, resolve_endpoint};
+
+    #[test]
+    fn production_endpoints_never_consult_the_environment() {
+        for default in [
+            "https://gateway.jubbio.com",
+            "wss://realtime.jubbio.com/",
+            "wss://livekit.jubbio.com",
+            "https://jubbio.com",
+        ] {
+            assert_eq!(resolve_endpoint(default, false, || panic!("read an override")), default);
+        }
+    }
+
+    #[test]
+    fn development_endpoints_keep_local_and_staging_overrides() {
+        let default = "https://gateway.jubbio.com";
+        for url in ["http://127.0.0.1:8080", "ws://localhost:7880", "https://staging.example.test"] {
+            assert_eq!(resolve_endpoint(default, true, || Some(format!(" {url} "))), url);
+        }
+        assert_eq!(resolve_endpoint(default, true, || Some("  ".into())), default);
+        assert_eq!(resolve_endpoint(default, true, || None), default);
+    }
 
     #[test]
     fn only_web_addresses_reach_the_shell() {

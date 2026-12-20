@@ -1,4 +1,127 @@
 {
+  "instance": {
+    "create_guild": "Server aanmaken",
+    "create_guild_error": "De server kon niet worden gemaakt."
+  },
+  "openInApp": {
+    "continueWeb": "Doorgaan in de browser",
+    "desc": "Wil je dit in de desktopapp openen?",
+    "openApp": "Openen in de app",
+    "title": "Openen in Jubbio",
+    "trying": "App wordt geopend…",
+    "tryingDesc": "De Jubbio-desktopapp wordt geopend. Gebeurt er niets? Gebruik dan de knoppen hieronder."
+  },
+  "presence": {
+    "dnd": "Niet storen",
+    "idle": "Inactief",
+    "members": "Leden",
+    "offline": "Offline",
+    "online": "Online"
+  },
+  "stickers": {
+    "title": "Stickers",
+    "personal": "Pakketten",
+    "newPack": "Pakket maken",
+    "packName": "Pakketnaam",
+    "packLinkOnly": "Plak een link naar een pakket",
+    "oversizedPack": "Om een nieuw pakket te maken, mag elk van je eigen pakketten maximaal 30 stickers bevatten. Geïnstalleerde pakketten van anderen tellen niet mee.",
+    "renewPackPlan": "Nexus verlengen",
+    "packNameOrLink": "Pakketnaam of link",
+    "invalidPackLink": "Voer een geldige link naar een Jubbio-pakket in.",
+    "packNameLimit": "Een pakketnaam mag maximaal 40 tekens bevatten.",
+    "previewPack": "Pakket bekijken",
+    "install": "Installeren",
+    "packCount_one": "{{count}} sticker",
+    "packCount_other": "{{count}} stickers",
+    "yourPack": "Jouw pakket",
+    "uninstall": "Deïnstalleren",
+    "sharePack": "Deellink kopiëren",
+    "copiedPack": "Link gekopieerd. Plak de link in de chat om het pakket te delen.",
+    "privatePack": "Privé",
+    "sharedPack": "Gedeeld via link",
+    "revokePack": "Delen stoppen",
+    "confirmPack": "De link wordt verwijderd en het pakket wordt bij iedereen gedeïnstalleerd. Doorgaan?",
+    "deletePack": "Pakket verwijderen",
+    "selectPack": "Stickers selecteren",
+    "editItems": "Stickers bewerken",
+    "toPack": "Toevoegen aan pakket",
+    "packFailed": "Het pakket is niet beschikbaar of is gewijzigd. Vernieuw de pagina en probeer het opnieuw.",
+    "renewForPack": "Verleng Nexus om meer stickers toe te voegen",
+    "overLimitHint": "Je stickers blijven bewaard. Je kunt dit pakket nog steeds bewerken en delen. Zorg dat het pakket minder dan 30 stickers bevat om gratis stickers toe te voegen.",
+    "packFull": "Pakketlimiet bereikt. Elke limiet is 30 voor gratis accounts en 60 met Nexus.",
+    "starPack": "Pakket toevoegen aan favorieten",
+    "unstarPack": "Pakket uit favorieten verwijderen",
+    "installedPacks": "Geïnstalleerde pakketten · {{used}}/{{limit}}",
+    "createPackLimit": "Verwijder minstens {{remove}} van je eigen pakketten om een nieuw pakket te maken.",
+    "installPackLimit": "Verwijder minstens {{remove}} van je geïnstalleerde pakketten om een nieuw pakket te installeren.",
+    "packPlanUpgrade": "Verhoog de limiet naar 60 met Nexus",
+    "packCreationBlocked": "Je hebt de limiet voor het maken van pakketten bereikt.",
+    "createdPacks": "Gemaakte pakketten · {{used}}/{{limit}}",
+    "doubleCapacity": "Dubbele capaciteit met Nexus",
+    "packUpgrade": "Met Nexus kun je 60 pakketten maken, 60 pakketten installeren en 60 stickers per pakket toevoegen.",
+    "packPerks": "Nexus · Je kunt 60 pakketten maken, 60 pakketten installeren en 60 stickers per pakket toevoegen.",
+    "packDenied": "Je kunt deze sticker niet aan een pakket toevoegen.",
+    "packUp": "Naar voren verplaatsen",
+    "packDown": "Naar achteren verplaatsen",
+    "packHint": "Kies stickers uit de lijst of upload je eigen stickers.",
+    "packEmpty": "Maak je eerste pakket of installeer er een via een link.",
+    "recent": "Onlangs gebruikt",
+    "favoriteAdd": "Aan favorieten toevoegen",
+    "favoriteRemove": "Uit favorieten verwijderen",
+    "favoriteFull": "Je kunt maximaal 50 stickers als favoriet opslaan.",
+    "favoriteError": "De favoriete stickers konden niet worden bijgewerkt.",
+    "loadError": "Laden mislukt. Probeer het opnieuw.",
+    "copyAnimation": "Geanimeerde sticker gekopieerd",
+    "copyImage": "Stickerafbeelding kopiëren",
+    "search": "Zoeken in Jubbio en KLIPY",
+    "add": "Sticker toevoegen",
+    "upload": "Sticker uploaden",
+    "editTitle": "Sticker bewerken",
+    "manage": "Beheren",
+    "back": "Terug",
+    "save": "Opslaan",
+    "remove": "Verwijderen",
+    "edit": "Bewerken",
+    "confirm": "Deze sticker verwijderen?",
+    "cancel": "Annuleren",
+    "image": "PNG/APNG · 320 × 320 · 512 KB  /  WebM/MP4 · 8 MB",
+    "name": "Naam (2–30 tekens)",
+    "emoji": "Bijpassende emoji",
+    "description": "Beschrijving voor schermlezers",
+    "unmute": "Geluid afspelen",
+    "mute": "Dempen",
+    "empty": "Hier zijn nog geen stickers",
+    "locked": "Beschikbaar met Nexus",
+    "packCopy": "Toevoegen van stickers aan persoonlijke pakketten toestaan",
+    "packCopyHint": "Leden kunnen stickers van deze server aan hun persoonlijke pakketten toevoegen.",
+    "packCopyError": "De pakketinstelling kon niet worden bijgewerkt. Probeer het opnieuw.",
+    "sendDenied": "Je mag geen stickers versturen in dit kanaal.",
+    "unavailable": "Sticker niet beschikbaar",
+    "failed": "Stickers konden niet worden geladen",
+    "retry": "Opnieuw proberen",
+    "uploadError": "De sticker kon niet worden opgeslagen. Controleer je verbinding en probeer het opnieuw.",
+    "fileUnsupported": "Bestandstype niet ondersteund. Kies PNG of APNG voor afbeeldingen en WebM of MP4 voor video's.",
+    "fileEmpty": "Het geselecteerde bestand is leeg. Kies een bestand met inhoud.",
+    "fileReadError": "Het bestand kon niet worden gelezen. Controleer of je het op je apparaat kunt openen en selecteer het opnieuw.",
+    "imageTooLarge": "Deze afbeelding is {{size}} KB groot. Comprimeer de afbeelding tot maximaal 512 KB.",
+    "videoTooLarge": "De video is groter dan 8 MB. Kort de video in of comprimeer deze en probeer het opnieuw.",
+    "imageDimensions": "Deze afbeelding is {{width}} × {{height}} pixels. Wijzig de afmetingen naar 320 × 320 pixels en probeer het opnieuw.",
+    "imageError": "De afbeelding kon niet worden verwerkt. Exporteer deze opnieuw als PNG of APNG. Animaties mogen maximaal 180 frames bevatten.",
+    "metadataError": "Gebruik een naam van 2–30 tekens, een beschrijving van maximaal 100 tekens en één emoji.",
+    "quota": "Geen ruimte meer voor stickers",
+    "taken": "Deze naam is al in gebruik",
+    "multi": "Meerdere selecteren",
+    "more": "Meer tonen",
+    "klipyFailed": "De resultaten van KLIPY konden niet worden geladen",
+    "send": "Versturen",
+    "choose": "Afbeelding of video kiezen",
+    "suggested": "Voorgestelde stickers",
+    "slots": "plekken",
+    "soundFailed": "Geluid kon niet worden afgespeeld",
+    "videoHint": "De eerste 5 seconden worden gebruikt. Eventueel geluid wordt automatisch toegevoegd en staat eerst uit.",
+    "videoError": "De video kon niet worden verwerkt. Exporteer deze opnieuw als WebM of MP4 en probeer het nogmaals.",
+    "encoderBusy": "De videoverwerking is bezet. Probeer het zo nog een keer."
+  },
   "tray": {
     "show": "Jubbio openen",
     "autoLaunch": "Met het systeem starten",
@@ -8,6 +131,20 @@
     "friendRequestBody": "{{name}} heeft je een vriendschapsverzoek gestuurd."
   },
   "poll": {
+    "answers": "Opties",
+    "cancel": "Annuleren",
+    "create": "Aanmaken",
+    "createDesc": "Stel de leden van dit kanaal een vraag",
+    "creating": "Creating...",
+    "days": "dagen",
+    "daysShort": "d",
+    "endConfirmButton": "Beëindigen",
+    "hours": "uur",
+    "loadingMore": "Loading...",
+    "minutesFull": "minuten",
+    "minutesShort": "m",
+    "settings": "Instellingen",
+    "voters": "Stemmers",
     "createDescription": "Stel een vraag, voeg opties toe en verzamel stemmen.",
     "characterUnit": "tekens",
     "reasonQuestion": "Schrijf een vraag",
@@ -363,6 +500,14 @@
     "openRoom": "Ruimte openen"
   },
   "common": {
+    "apply": "Toepassen",
+    "clear": "Wissen",
+    "create": "Aanmaken",
+    "dismiss": "Sluiten",
+    "previous": "Vorige",
+    "soon": "Binnenkort",
+    "submit": "Indienen",
+    "you": "U",
     "save": "Opslaan",
     "cancel": "Annuleren",
     "delete": "Verwijderen",
@@ -470,6 +615,7 @@
     "settings": "Instellingen"
   },
   "sidebar": {
+    "searchPlaceholder": "Zoeken",
     "suggestedFriends": "Voorgestelde vrienden",
     "noMessages": "Nog geen berichten",
     "startChatting": "Begin met chatten met uw vrienden",
@@ -490,6 +636,7 @@
     "addFriendCta": "Vrienden toevoegen"
   },
   "app": {
+    "feedback": "Feedback geven of een fout melden",
     "reload": "Herladen",
     "welcomeTitle": "Welkom bij Jubbio",
     "welcomeDesc": "Kies een gesprek uit de zijbalk om met uw vrienden te beginnen chatten.",
@@ -519,6 +666,9 @@
       "goHome": "Naar startpagina"
     },
     "errorBoundary": {
+      "reportError": "Fout melden",
+      "reportFailed": "Foutrapport verzenden mislukt.",
+      "reportSent": "Foutrapport verzonden. Dank u!",
       "autoFixing": "Automatisch oplossen...",
       "pageLoadError": "Fout bij laden pagina",
       "unexpectedError": "Er is iets misgegaan",
@@ -563,6 +713,9 @@
     }
   },
   "friends": {
+    "unblockConfirmDescription": "Weet je zeker dat je @{{username}} wilt deblokkeren?",
+    "unblockConfirmTitle": "Deblokkeren",
+    "unblocking": "Deblokkeren…",
     "all": "Alle",
     "online": "Online",
     "pending": "In behandeling",
@@ -651,6 +804,13 @@
     "unblockConfirm": "Weet je zeker dat je @{{username}} wilt deblokkeren? Die persoon kan je weer berichten en vriendschapsverzoeken sturen."
   },
   "chat": {
+    "addFile": "Bestand toevoegen",
+    "noChannelsFound": "Geen kanalen gevonden",
+    "noEmojisFound": "Geen emoji gevonden",
+    "noResultsFound": "Geen resultaten gevonden",
+    "removeFromFavorites": "Uit favorieten verwijderen",
+    "searching": "Searching...",
+    "suggestions": "Suggesties",
     "users": "Gebruikers",
     "roles": "Rollen",
     "specialMentions": "Speciale vermeldingen",
@@ -757,6 +917,15 @@
     "pinMessageCtx": "Bericht vastmaken",
     "copyMessageText": "Tekst kopiëren",
     "deleteMessageCtx": "Bericht verwijderen",
+    "selectMessage": "Selecteren",
+    "messagesSelected": "{{count}}/{{limit}} geselecteerd",
+    "deleteSelected": "Selectie verwijderen",
+    "bulkDeleteTitle": "Berichten verwijderen",
+    "bulkDeleteConfirm": "Geselecteerde berichten ({{count}}) voor iedereen verwijderen?",
+    "bulkDeleting": "Berichten verwijderen…",
+    "bulkDeleted": "Berichten verwijderd",
+    "bulkDeleteFailed": "Niet alle berichten zijn verwijderd",
+    "bulkDeleteProgress": "{{deleted}}/{{total}} verwijderd",
     "memberModeration": "Ledenmoderatie",
     "adminModeration": "Beheerdermoderatie",
     "reportMessage": "Bericht melden",
@@ -792,6 +961,7 @@
     "typingOne": "is aan het typen",
     "typingAndMore": "en {{count}} meer zijn aan het typen",
     "newMessagesLabel": "Nieuwe berichten",
+    "clearSearch": "Zoekopdracht wissen",
     "searchGif": "Zoeken in Klipy",
     "categories": "Categorieën",
     "trendingSearches": "Trending zoekopdrachten",
@@ -883,6 +1053,9 @@
     "crop": "Bijsnijden",
     "send": "Versturen",
     "message": {
+      "deleted": "Dit bericht is niet meer beschikbaar.",
+      "deletedLabel": "Verwijderd",
+      "embedSuppressFailed": "Het linkvoorbeeld kon niet worden verborgen.",
       "pinned": "Dit bericht is vastgemaakt",
       "ephemeralTooltip": "Dit bericht is alleen zichtbaar voor u. Anderen kunnen het niet zien.",
       "blockedContent": "Inhoud verborgen omdat u deze persoon heeft geblokkeerd",
@@ -938,6 +1111,20 @@
     }
   },
   "server": {
+    "camera": "Camera",
+    "cameraDevice": "Camera",
+    "copiedToClipboard": "Gekopieerd naar klembord.",
+    "grantPermission": "Toestemming geven",
+    "loading_members": "Leden laden…",
+    "micPermissionDesc": "Geef toegang tot je microfoon om de beschikbare apparaten te zien.",
+    "micPermissionNeeded": "Toegang tot de microfoon vereist",
+    "name": "Servernaam",
+    "name_placeholder": "Servernaam",
+    "noDevicesFound": "Geen apparaten gevonden",
+    "settings": "Serverinstellingen",
+    "total": "Totaal",
+    "unpinMessage": "Bericht losmaken",
+    "viewProfile": "Profiel bekijken",
     "invite": "Uitnodigen voor server",
     "leave": "Server verlaten",
     "leaveConfirm": "Weet u zeker dat u {{name}} wilt verlaten?",
@@ -1247,6 +1434,7 @@
     "noReasonSpecified": "Geen reden opgegeven",
     "cancel": "Annuleren",
     "createModal": {
+      "templateServerNameRequired": "De servernaam moet minstens 2 tekens bevatten",
       "title": "Server aanmaken",
       "chooseTitle": "Een server toevoegen",
       "chooseDesc": "Maak uw eigen server of join een bestaande.",
@@ -1531,6 +1719,8 @@
       "visibilityPrivate": "Privé (alleen op uitnodiging)"
     },
     "members": {
+      "minChars": "Voer minimaal 3 tekens in",
+      "typeToSearch": "Typ om te zoeken...",
       "title": "Ledenbeheer",
       "description": "Serverleden bekijken en beheren",
       "searchPlaceholder": "Leden zoeken...",
@@ -1845,6 +2035,7 @@
       "boostChannelDefault": "Systeemkanaal gebruiken (standaard)"
     },
     "onboarding": {
+      "loadMore": "Meer laden",
       "joinMethod": "Aanmeldingsmethode",
       "joinMethodDesc": "Bepaal hoe nieuwe leden uw server joinen.",
       "direct": "Open voor iedereen",
@@ -1922,6 +2113,7 @@
       "syncFailed": "Synchroniseren van machtigingen mislukt"
     },
     "channelSettings": {
+      "streamChannel": "Streamkanaal",
       "generalTab": "Algemeen",
       "permissionsTab": "Machtigingen",
       "generalGroup": "Algemeen",
@@ -2103,6 +2295,7 @@
       "grantAccess": "Toegang verlenen ({{count}})"
     },
     "imageCrop": {
+      "zoom": "Zoom",
       "title": "Afbeelding bijsnijden",
       "description": "Zoom in en roteer de afbeelding",
       "cancelBtn": "Annuleren",
@@ -2169,6 +2362,28 @@
     "noAccess": "Uw rol bevat deze pagina niet."
   },
   "adminAudit": {
+    "targets": {
+      "user": "Gebruiker",
+      "guild": "Server",
+      "channel": "Kanaal",
+      "badge": "Badge",
+      "application": "Applicatie",
+      "device": "Apparaat",
+      "ip": "IP-adres",
+      "message": "Bericht",
+      "rule": "Regel",
+      "subscription": "Abonnement",
+      "instance": "Instantie",
+      "gift": "Cadeau",
+      "case": "Zaak",
+      "sanction": "Sanctie",
+      "appeal": "Bezwaar",
+      "contact_message": "Contactbericht",
+      "report": "Melding",
+      "changelog": "Wijzigingslogboek",
+      "sticker_pack": "Stickerpakket",
+      "record": "Vermelding"
+    },
     "title": "Auditlog",
     "subtitle": "Elke actie van beheerders: wie het deed, wanneer en met welk resultaat. Items kunnen niet worden bewerkt of verwijderd.",
     "search": "Zoek pad, actie, doel…",
@@ -2213,6 +2428,13 @@
     }
   },
   "moderation": {
+    "appealMinLength": "Voer minimaal 3 tekens in",
+    "bio": "Over",
+    "dnd": "Niet storen",
+    "idle": "Inactief",
+    "offline": "Offline",
+    "passwordMinLength": "Minimaal 8 tekens",
+    "showDetails": "Details bekijken",
     "panel": {
       "change": "Wijzigen",
       "stepOf": "Stap {{step}} van {{total}}",
@@ -2753,6 +2975,8 @@
     "hideDetails": "Details verbergen"
   },
   "notifications": {
+    "enable": "Inschakelen",
+    "enableBanner": "Schakel meldingen in zodat je niets mist",
     "settings": "Meldingsinstellingen",
     "inheritFromServer": "Serverstandaard gebruiken",
     "allMessages": "Alle berichten",
@@ -3010,6 +3234,15 @@
     "saveFailed": "Taal- en tijdinstellingen opslaan mislukt"
   },
   "voice": {
+    "custom": "Aangepast",
+    "customMode": "Aangepast",
+    "micVolume": "Microfoonvolume",
+    "muteMic": "Microfoon dempen",
+    "muteStream": "Streamaudio dempen",
+    "resolution": "Resolutie",
+    "sharing": "Scherm delen",
+    "streamVolume": "Streamvolume",
+    "unmuteStream": "Streamaudio dempen opheffen",
     "nativeEncryptionEnabled": "Uitgaande media: E2EE actief",
     "nativeEncryptionDisabled": "E2EE uit; transport versleuteld",
     "nativeEncryptionFailed": "Versleuteling mislukt. Controleer de sleutel. Versleuteling blijft actief.",
@@ -3145,12 +3378,16 @@
       "manualDesc": "Handmatige resolutie en FPS"
     },
     "streamQuality": {
+      "lockedBadge": "Nexus",
       "title": "Streamkwaliteit",
       "desc": "Schermdeelaars kwaliteitsinstellingen aanpassen",
       "manualDesc": "Handmatige resolutie en FPS",
       "qualityNote": "Kwaliteitsinstellingen worden direct toegepast zonder uw stream te onderbreken."
     },
     "stats": {
+      "loss": "Pakketverlies",
+      "targetBitrate": "Doel",
+      "title": "Verbindingsstatistieken",
       "microphoneBitrate": "Microfoon upload",
       "channelBitrate": "Kanaal audiolimiet",
       "bitrateHint": "Live microfoon bitsnelheid updates elke 1,5 seconden. Stilte en netwerkomstandigheden kunnen het onder de kanaallimiet houden.",
@@ -3479,6 +3716,12 @@
       "codeCouldNotBeSent": "Code sturen mislukt"
     },
     "deleteAccountModal": {
+      "providerWarning": "Verifieer je account en bevestig daarna de verwijdering.",
+      "googleStart": "Verifiëren met Google",
+      "appleStart": "Verifiëren met Apple",
+      "appleOpen": "Open Apple en kom na de verificatie hier terug",
+      "appleRestart": "Apple-verificatie opnieuw starten",
+      "failed": "Het verwijderen van je account kon niet worden bevestigd. Probeer het opnieuw.",
       "title": "Account verwijderen",
       "description": "Deze actie kan niet ongedaan worden gemaakt. Voer de vereiste informatie in om uw account te verwijderen.",
       "criticalWarning": "Kritieke waarschuwing",
@@ -3592,6 +3835,7 @@
     "devNotice": "Deze sectie is nog in ontwikkeling. U kunt fouten of onvolledige functies tegenkomen."
   },
   "profile": {
+    "verification": "Verificatie",
     "displayName": "Weergavenaam",
     "username": "Gebruikersnaam",
     "email": "E-mail",
@@ -3655,6 +3899,11 @@
     "displayNameLabel": "Weergavenaam",
     "displayNamePlaceholder": "Uw weergavenaam",
     "aboutMe": "Over mij",
+    "pronouns": "Voornaamwoorden",
+    "pronounsPlaceholder": "she/her, he/him, they/them",
+    "pronounsHint": "Zichtbaar onder je gebruikersnaam in je profiel.",
+    "serverPronouns": "Voornaamwoorden op deze server",
+    "serverPronounsHint": "Laat dit leeg om de voornaamwoorden van je profiel te gebruiken.",
     "aboutMePlaceholder": "Schrijf een korte beschrijving over uzelf...",
     "accountDetails": "Accountgegevens",
     "accountDetailsDesc": "Aanmaakdatum van account en andere informatie.",
@@ -3881,6 +4130,7 @@
       "invalidPassword": "Onjuist wachtwoord."
     },
     "turnstile": {
+      "errorDesc": "Verificatie mislukt. Probeer het opnieuw.",
       "title": "Beveiligingsverificatie",
       "description": "Voltooi de onderstaande verificatie om door te gaan.",
       "verifying": "Verifying...",
@@ -3889,6 +4139,8 @@
     }
   },
   "auditLog": {
+    "searchAction": "Zoeken",
+    "searchTarget": "Zoeken",
     "tabAll": "Alle logboeken",
     "tabSecurity": "Beveiligingsgebeurtenissen",
     "filterAction": "Actiefilter",
@@ -4108,6 +4360,13 @@
     "removedPermissions": "Verwijderde machtigingen"
   },
   "dm": {
+    "accept": "Accepteren",
+    "applicationIdCopied": "Applicatie-ID gekopieerd",
+    "blockedByUser": "Deze gebruiker heeft je geblokkeerd",
+    "decline": "Weigeren",
+    "groupDM": "Groeps-DM",
+    "showProfile": "Profiel bekijken",
+    "unblock": "Deblokkeren",
     "botAccount": "Botaccount",
     "botDescription": "Dit account is een geautomatiseerde applicatie. Vriendschapsverzoeken en privégesprekken worden niet ondersteund.",
     "botApplicationId": "Applicatie-ID",
@@ -4518,6 +4777,10 @@
     "brandStatement": "Bouw uw community,\nblijf verbonden."
   },
   "donate": {
+    "paymentError": "Betaling mislukt. Probeer het opnieuw.",
+    "paymentTitle": "Betaling",
+    "securePayment": "Beschermd door beveiligde betalingsverwerking",
+    "thanks": "Bedankt voor je donatie!",
     "pageTitle": "Doneren - Jubbio",
     "pageDescription": "Ondersteun Jubbio met een donatie om infrastructuur en ontwikkeling te financieren.",
     "badge": "Jubbio ondersteunen",
@@ -4956,7 +5219,7 @@
       "paymentQuestion": "Welke betaalmethoden accepteert u?",
       "paymentAnswer": "U kunt betalen met credit- of debetkaarten. Alle betalingen worden verwerkt via de veilige betalingsinfrastructuur van iyzico. Uw kaartgegevens worden nooit opgeslagen door Jubbio.",
       "planChangeQuestion": "Kan ik van maandelijks naar jaarlijks overstappen?",
-      "planChangeAnswer": "Ja, u kunt uw plan op elk moment wijzigen. Wanneer u overschakelt naar het jaarlijkse plan, geniet u van 20% korting.",
+      "planChangeAnswer": "Je kunt vanaf de einddatum een jaar toevoegen aan je webabonnement. Zodra je doorgaat naar betaling stopt automatische verlenging. Bekijk de prijzen en besparingen bij de pakketten.",
       "activationQuestion": "Wanneer worden functies actief?",
       "activationAnswer": "Alle Nexus-functies worden onmiddellijk geactiveerd op uw account nadat uw betaling is bevestigd. Er is geen fysieke levering bij betrokken."
     },
@@ -4965,6 +5228,8 @@
     "upgrade": "Upgraden"
   },
   "creatorPanel": {
+    "connectAccount": "Je account bij {{platform}} koppelen",
+    "linked": "Gekoppeld",
     "fetchError": "Creatorinstellingen laden mislukt",
     "fillRequired": "Platform en kanaalnaam zijn verplicht",
     "saved": "Streaminstellingen opgeslagen",
@@ -5807,6 +6072,8 @@
     }
   },
   "profileModal": {
+    "accountCreation": "Account aangemaakt",
+    "andMoreServers": "en nog {{count}}",
     "profile": "Profiel",
     "userProfileAndNotes": "Gebruikersprofiel en notities",
     "removeFromFavorites": "Uit favorieten verwijderen",
@@ -6084,6 +6351,7 @@
     "description": "Vul het formulier in en dien het in"
   },
   "oauth2": {
+    "authorizeFailed": "Autorisatie mislukt",
     "serversLoadFailed": "Uw servers konden niet worden geladen. Probeer het opnieuw.",
     "addToServer": "Toevoegen aan server",
     "selectServer": "Selecteer een server...",
@@ -6278,6 +6546,7 @@
     "unknownPermissions": "Onbekende machtigingen"
   },
   "discover": {
+    "allServers": "Alle servers",
     "title": "Communities ontdekken",
     "heroTitle": "Vind uw community in Jubbio",
     "heroTitleBefore": "Vind uw community,",
@@ -6681,6 +6950,8 @@
       "slashCommands": "Slash-opdrachten"
     },
     "deleteModal": {
+      "hidePassword": "Wachtwoord verbergen",
+      "showPassword": "Wachtwoord tonen",
       "title": "Applicatie verwijderen",
       "description": "Deze actie kan niet ongedaan worden gemaakt. Voer de vereiste informatie in om de applicatie te verwijderen.",
       "checking": "Checking...",
@@ -6715,6 +6986,27 @@
       "saving": "Saving..."
     },
     "generalTab": {
+      "listingCheck": {
+        "has_description": "De beschrijving moet minstens 50 tekens bevatten.",
+        "has_avatar": "Een app-pictogram is vereist.",
+        "has_tags": "Minstens één tag is vereist.",
+        "has_privacy_policy": "De URL van het privacybeleid is vereist.",
+        "has_terms_of_service": "De URL van de servicevoorwaarden is vereist.",
+        "has_min_guilds": "De bot moet op minstens 5 servers staan.",
+        "is_active": "De app moet actief zijn."
+      },
+      "cancelListing": "Aanvraag intrekken",
+      "listingActive": "Actief",
+      "listingApprovedDesc": "Je app is zichtbaar in de winkel.",
+      "listingNotListed": "Niet vermeld",
+      "listingPending": "In beoordeling",
+      "listingPendingDesc": "Je aanvraag wordt beoordeeld. Na goedkeuring verschijnt je app in de winkel.",
+      "listingRejected": "Afgewezen",
+      "rejectionReason": "Reden van afwijzing",
+      "storeListing": "Aanvraag voor de winkel",
+      "storeListingDesc": "Om je app in de winkel te plaatsen, moet je aan de onderstaande eisen voldoen en je app ter beoordeling indienen.",
+      "storeVisibilityDescNew": "Je app moet worden goedgekeurd om in de winkel te verschijnen.",
+      "submitForReview": "Ter beoordeling indienen",
       "title": "Applicatie-informatie",
       "subtitle": "Beheer de algemene informatie en instellingen van uw applicatie.",
       "identity": "Applicatie-identiteit",
@@ -7452,7 +7744,7 @@
           "content": [
             {
               "type": "paragraph",
-              "text": "Nexus toegangspakketten voor 1, 3 en 12 maanden worden gekocht met een eenmalige betaling en niet automatisch verlengd. Extra tijd gekocht terwijl Nexus toegang blijft toegevoegd aan het bestaande verstrijken na bevestiging van de betaling."
+              "text": "Nieuwe Nexus-webabonnementen van 1 en 12 maanden worden automatisch verlengd tot opzegging. Pakketten van 3 maanden, cadeaus en extra tijd zijn eenmalige aankopen. Extra tijd begint na bevestiging van betaling op de huidige einddatum."
             },
             {
               "type": "paragraph",
@@ -7646,7 +7938,7 @@
               "type": "list",
               "items": [
                 "Service Type: Digitale abonnementsdienst",
-                "Abonnementsperioden: Maandelijks of jaarlijks",
+                "Nexus voor 1, 3 of 12 maanden",
                 "Prijs: Het bedrag dat op het moment van bestelling is opgegeven (inclusief btw)"
               ]
             }
@@ -7729,7 +8021,7 @@
           "content": [
             {
               "type": "paragraph",
-              "text": "Nexus toegangspakketten voor 1, 3 en 12 maanden worden gekocht met een eenmalige betaling en niet automatisch verlengd. Extra tijd gekocht terwijl Nexus toegang blijft toegevoegd aan het bestaande verstrijken na bevestiging van de betaling."
+              "text": "Nieuwe Nexus-webabonnementen van 1 en 12 maanden worden automatisch verlengd tot opzegging. Pakketten van 3 maanden, cadeaus en extra tijd zijn eenmalige aankopen. Extra tijd begint na bevestiging van betaling op de huidige einddatum."
             },
             {
               "type": "paragraph",
@@ -8207,6 +8499,7 @@
     }
   },
   "admin": {
+    "revoke": "Intrekken",
     "usersSearchField": "Zoekveld",
     "usersEmailSearchPlaceholder": "Voer e-mail of prefix in…",
     "usersSearchFields": {
@@ -8488,6 +8781,7 @@
       }
     },
     "contactMessages": {
+      "colMessage": "Bericht",
       "title": "Contactberichten",
       "totalCount": "{{count}} berichten",
       "loadError": "Berichten laden mislukt",
@@ -8666,14 +8960,17 @@
     },
     "comparison": {
       "title": "{{plan}} wijzigingen {{count}} kenmerken",
-      "description": "Gratis en {{plan}}, zij aan zij. Kenmerken en beperkingen komen uit de huidige plannen.",
+      "description": "Vergelijk het gratis account met {{plan}}. Sommige limieten stijgen met het brandstofniveau van de server.",
       "features": "Prijzen en kenmerken",
       "recommended": "Aanbevolen",
       "appearance": "Uiterlijk",
       "media": "Chat en media",
       "community": "Gemeenschap en voordelene maatregelen",
       "included": "Inclusief",
-      "notIncluded": "Niet inbegrepen"
+      "notIncluded": "Niet inbegrepen",
+      "video": "Stream en camera",
+      "stickers": "Stickers",
+      "characters": "Personages en Jubit"
     },
     "packages": {
       "title": "Kies uw pakket",
@@ -8729,20 +9026,31 @@
     "feature": {
       "maxDMs": "Actieve DM-kanalen",
       "maxGuilds": "Joinbare servers",
-      "customTheme": "App-thema",
+      "customTheme": "Eigen appkleuren",
       "profileTheme": "Profielthema",
-      "fuelAmount": "Maandelijkse brandstof",
-      "uploadLimit": "Bestandsuploadlimiet",
-      "profileBanner": "Aangepaste banner",
+      "fuelAmount": "Brandstofplaatsen voor servers",
+      "uploadLimit": "Totale upload per bericht",
+      "profileBanner": "Bewegende profielbanner",
       "serverProfile": "Serverprofiel bewerken",
       "animatedAvatar": "Geanimeerde avataar",
       "maxOwnedGuilds": "Eigen servers",
-      "crossGuildEmoji": "Emoji's van andere servers",
+      "crossGuildEmoji": "Emoji en reacties van andere servers",
       "maxMessageLength": "Tekenlimiet berichten",
-      "badge": "Speciale badge",
-      "emojiSlots": "Emoji-slots"
+      "badge": "Nexus-badge met niveaus",
+      "emojiSlots": "Emoji-slots",
+      "screenShareQuality": "Scherm delen",
+      "cameraQuality": "Camerakwaliteit",
+      "nameStyles": "Naamstijlen",
+      "createdStickerPacks": "Zelfgemaakte pakketten",
+      "installedStickerPacks": "Geïnstalleerde pakketten",
+      "stickersPerPack": "Stickers per pakket",
+      "personalStickers": "Persoonlijke stickers",
+      "nexusStickers": "Exclusieve Nexus-stickers",
+      "companionDiscountPercent": "Korting op personages en items",
+      "exclusiveCompanionItems": "Exclusieve items kopen"
     },
     "checkout": {
+      "paymentConfigMissing": "Betalen is niet ingesteld.",
       "title": "Afrekenen",
       "payment": "Betaling",
       "summary": "Besteloverzicht",
@@ -8824,7 +9132,25 @@
       "giftInfo": "Dit abonnement is als cadeau geactiveerd"
     },
     "giftCodePlaceholder": "GIFT-XXXX-XXXX-XXXX-XXXX-XXXX",
-    "redeem": "Inwisselen"
+    "redeem": "Inwisselen",
+    "perks": {
+      "notes": {
+        "screenShareQuality": "Kies de kwaliteit bij het delen. Afhankelijk van het serverniveau kunnen anderen tot 1080p bij 60 FPS gebruiken.",
+        "cameraQuality": "Kies de camerakwaliteit in een gesprek. Vanaf niveau 2 is 1080p voor iedereen beschikbaar. Kwaliteit hangt af van apparaat en verbinding.",
+        "uploadLimit": "Totale grootte van maximaal 10 bestanden. Gratis tot 50 MB op niveau 2 en 100 MB op niveau 3.",
+        "crossGuildEmoji": "Het doelkanaal moet externe emoji toestaan.",
+        "customTheme": "Licht, donker en systeem zijn gratis. Pas accentkleur, kleurmodus en intensiteit aan.",
+        "profileBanner": "Stilstaande afbeeldingen zijn gratis voor iedereen.",
+        "profileTheme": "Kies twee kleuren of neem ze over van je banner.",
+        "serverProfile": "Naam, voornaamwoorden, bio, avatar, banner en thema per server. Leden hebben bewerkrechten nodig. Eigenaars kunnen alles behalve het thema gratis wijzigen.",
+        "badge": "Voor hele abonnementsmaanden krijg je Bronze vanaf 3, Silver vanaf 6 en Gold vanaf 12 maanden. Pauzes tot 7 dagen behouden je reeks.",
+        "fuelAmount": "Je verdeelt de plaatsen over servers. Ze stapelen zich niet maandelijks op. Niveaus 0–3 bieden 50, 100, 150 en 250 plaatsen voor zowel stilstaande als bewegende emoji.",
+        "nexusStickers": "Open de stickers in de chat om officiële pakketten met het Nexus-label te gebruiken.",
+        "companionDiscountPercent": "Geldt voor het vrijspelen van personages en geschikte items die je met Jubit koopt.",
+        "exclusiveCompanionItems": "Koop deze items met Jubit tijdens je abonnement en houd ze daarna."
+      },
+      "uploadError": "De bestanden overschrijden samen {{limit}} per bericht. Kies minder bestanden of stuur ze apart."
+    }
   },
   "connections": {
     "connectedAccounts": "Gekoppelde accounts",
@@ -9061,6 +9387,55 @@
     "close": "sluiten"
   },
   "fuel": {
+    "management": {
+      "withdraw": "Brandstof terugnemen",
+      "withdrawLocked": "De eerste 15 dagen staat de brandstof vast. Vanaf {{date}} kun je deze terugnemen.",
+      "withdrawNotice": "Je steun aan deze server stopt meteen en automatisch verlengen wordt uitgeschakeld. Je kunt de brandstof tot {{date}} op een andere server gebruiken.",
+      "withdrawUnavailable": "Er is in deze periode geen tijd meer om over te dragen.",
+      "transferable": "Overdraagbare brandstof",
+      "transferExpires": "Je kunt deze brandstof tot {{date}} op een andere server gebruiken. De vervaldatum blijft bij overdracht hetzelfde.",
+      "chooseServer": "Kies een server",
+      "noDestination": "Geen andere server beschikbaar",
+      "transfer": "Brandstof overdragen",
+      "moveFailed": "De bewerking is mislukt. Controleer je brandstof en probeer het opnieuw.",
+      "reminders": "Servers die op brandstof wachten",
+      "expired": "Je steun is afgelopen · {{amount}} brandstof",
+      "insufficient": "Je saldo is te laag voor {{amount}} brandstof. We proberen het aan het einde van de respijtperiode opnieuw.",
+      "refill": "Brandstof toevoegen",
+      "dismiss": "Melding sluiten",
+      "attention": "Nieuwe melding in Mijn brandstof",
+      "title": "Mijn brandstof",
+      "manage": "Mijn brandstof beheren",
+      "available": "Beschikbare brandstof",
+      "reserved": "Nexus-brandstof toegewezen aan servers",
+      "inventory": "Voorraad in je inventaris",
+      "next": "Voor de komende verlengingen heb je in totaal {{amount}} brandstof uit je inventaris nodig.",
+      "none": "Er wordt geen brandstof uit je inventaris gebruikt voor automatische verlengingen.",
+      "help": "Als je verlenging uitzet, blijft je steun actief tot het einde van de periode. Je abonnement en facturering blijven hetzelfde.",
+      "servers": "Servers die je nu ondersteunt",
+      "auto": "Automatisch verlengen",
+      "on": "Automatisch verlengen aan",
+      "off": "Automatisch verlengen uit",
+      "nexusRenewal": "Loopt automatisch door met Nexus",
+      "inventoryRenewal": "Wordt automatisch verlengd met brandstof uit je inventaris",
+      "grace": "Respijtperiode",
+      "nexus": "Nexus-brandstof",
+      "renew": "Op {{date}} gebruiken we {{amount}} brandstof uit je inventaris.",
+      "retry": "Onvoldoende brandstof. Op {{date}} proberen we opnieuw {{amount}} brandstof te gebruiken.",
+      "end": "Eindigt op {{date}}. Daarna wordt er geen brandstof meer gebruikt.",
+      "last": "Laatste automatische afschrijving · {{date}} · {{name}} · −{{amount}} brandstof",
+      "assigned": "Nexus-brandstof toegewezen aan servers · {{placed}} van {{total}}",
+      "continue": "Je inventaris wordt niet aangesproken. Zet verlenging nu uit om deze Nexus-brandstof op {{date}} vrij te geven.",
+      "release": "Eindigt op {{date}}. Als Nexus actief is, kun je deze brandstof opnieuw gebruiken.",
+      "newReserved": "Reserveert {{amount}} Nexus-brandstof voor deze server zolang je abonnement actief is.",
+      "newReleased": "Reserveert 30 dagen lang {{amount}} Nexus-brandstof voor deze server.",
+      "newRecurring": "Gebruikt nu en daarna elke 30 dagen {{amount}} brandstof uit je inventaris.",
+      "newOnce": "Gebruikt eenmalig {{amount}} brandstof uit je inventaris. Je steun duurt 30 dagen.",
+      "recent": "Recente automatische afschrijvingen",
+      "loadFailed": "Je brandstof kon niet worden geladen.",
+      "saveFailed": "Je voorkeur voor verlenging kon niet worden opgeslagen. Probeer het opnieuw.",
+      "unknown": "Server #{{id}}"
+    },
     "title": "Server upgraden",
     "heroHeadline": "Upgrade",
     "heroHeadlineAccent": "Uw server",
@@ -9079,7 +9454,7 @@
     "comparison": "Niveauvergelijking",
     "boosters": "Tankvollers",
     "myFuel": "Mijn brandstof",
-    "noFuelYet": "Nog geen brandstof geplaatst",
+    "noFuelYet": "Je ondersteunt deze server momenteel niet met brandstof.",
     "noFuelDesc": "Voeg brandstof toe aan deze server om het niveau te verhogen en voordelen voor iedereen te ontgrendelen.",
     "firstFuel": "Mijn eerste brandstof plaatsen",
     "gracePeriod": "Respijtperiode",
@@ -9087,7 +9462,7 @@
     "noBoosters": "Nog niemand heeft brandstof toegevoegd",
     "noBoostersDesc": "Wees de eerste om brandstof toe te voegen!",
     "beFirstBooster": "Wees de eerste om brandstof toe te voegen!",
-    "noFuelPlaced": "Nog geen brandstof geplaatst",
+    "noFuelPlaced": "Je ondersteunt momenteel geen enkele server met brandstof.",
     "startByPlacing": "Begin door brandstof in een server te plaatsen",
     "tank": "Tank",
     "weeklyBonus": "Wekelijkse bonus",

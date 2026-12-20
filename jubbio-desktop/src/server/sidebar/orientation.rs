@@ -3,7 +3,7 @@ use crate::rest::onboarding::{
     self, OnboardingData, OnboardingTaskCompletion, RecordOnboardingActivityActivity,
     RecordOnboardingActivityActivityKind, RespondOnboardingData,
 };
-use crate::server::{CHANNEL_ICON_SIZE, CHANNEL_ROW, CHANNEL_ROW_HORIZONTAL_PADDING, CHANNEL_ROW_RADIUS, CHANNEL_TILE};
+use crate::server::{CHANNEL_ROW, CHANNEL_ROW_HORIZONTAL_PADDING, CHANNEL_ROW_RADIUS, CHANNEL_TILE};
 use crate::ui::Switch;
 
 mod channels_page;
@@ -98,7 +98,7 @@ impl HomeView {
                             .justify_center()
                             .rounded_sm()
                             .bg(alpha(Theme::surface_inset(), 0.5))
-                            .child(crate::ui::icon(icon, CHANNEL_ICON_SIZE, Theme::text_tertiary())),
+                            .child(crate::ui::icon(icon, 16.0, Theme::text_tertiary())),
                     )
                     .child(div().flex_1().min_w_0().truncate().child(tr(key)))
                     .when_some(progress, |el, text| {

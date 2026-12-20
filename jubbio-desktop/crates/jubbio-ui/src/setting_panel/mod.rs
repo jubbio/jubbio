@@ -58,6 +58,7 @@ pub enum PanelBadge {
     None,
     Lock,
     Pill(String),
+    Unread(u64),
 }
 
 /// Presentational layout, independent of the application's view and data stores.

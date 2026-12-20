@@ -18,9 +18,9 @@ if (-not (Test-Path $Exe)) { throw "Jubbio.exe not found: $Exe" }
 $match = Select-String -Path (Join-Path $root 'Cargo.toml') -Pattern '^version\s*=\s*"(\d+\.\d+\.\d+)"' | Select-Object -First 1
 if (-not $match) { throw 'no version in Cargo.toml' }
 $version = $match.Matches[0].Groups[1].Value
-# The exe carries no usable version number, so at least refuse one built before the version bump.
-if ((Get-Item $Exe).LastWriteTime -lt (Get-Item (Join-Path $root 'Cargo.toml')).LastWriteTime) {
-    throw "$Exe is older than Cargo.toml: build or download the $version exe first"
+$info = (Get-Item -LiteralPath $Exe).VersionInfo
+if ($info.FileVersion -ne $version -or $info.ProductVersion -ne $version -or $info.OriginalFilename -ne 'Jubbio.exe') {
+    throw "$Exe is not the Jubbio.exe for release $version"
 }
 
 $kits = Join-Path ${env:ProgramFiles(x86)} 'Windows Kits\10\bin'

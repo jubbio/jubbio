@@ -742,7 +742,8 @@ impl HomeView {
                             .child(name_row)
                             .on_click(cx.listener(|this, _, _, cx| this.open_profile_modal(cx))),
                     )
-                    .child(handle_row),
+                    .child(handle_row)
+                    .children(crate::profile_theme::pronouns(person.pronouns.as_deref(), palette.ink)),
             );
 
         // Bot card: an "App" badge, the bot description, and the copyable application id.

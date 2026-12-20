@@ -45,6 +45,10 @@ impl HomeView {
                     None => self.settings_subscription_plans(plans.as_deref(), current.as_ref(), gift_open, gift_code, window, cx),
                 }
             }
+            NexusView::Success { plan_id, is_gift } => {
+                div().w_full().max_w(px(512.)).mx_auto()
+                    .child(self.nexus_success_body(plan_id, *is_gift, cx)).into_any_element()
+            }
             NexusView::Manage if current.is_some() => {
                 let subscription = current.clone().expect("checked");
                 div()
@@ -128,19 +132,12 @@ impl HomeView {
 
         let content: AnyElement = match plans {
             Some(plans) if !plans.is_empty() => {
-                let grid = self.nexus_package_grid(plans, current, cx);
-                let table = self.nexus_comparison_table(plans, current);
-                div()
-                    .w_full()
-                    .flex()
-                    .flex_col()
-                    .gap(px(48.0))
-                    .child(grid)
-                    .children(table)
+                div().w_full().min_w_0().flex().flex_col().gap(px(48.0))
+                    .child(self.nexus_packages(plans, current, true, cx))
                     .child(self.settings_gift_code_row(gift_open, gift_code, cx))
                     .into_any_element()
             }
-            _ => self.nexus_skeleton(),
+            _ => self.nexus_fallback(cx),
         };
         div().w_full().flex().flex_col().child(hero).child(content).into_any_element()
     }

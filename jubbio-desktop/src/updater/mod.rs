@@ -98,14 +98,17 @@ fn enabled() -> bool {
 #[cfg(windows)]
 const BUNDLED_UPDATER: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/bundled-updater.exe"));
 
-/// Reads the feed: `Ok(None)` when there is nothing newer (or no feed, or nothing for this platform).
 /// Whether this installation downloads and applies updates itself (Windows through its updater, an app bundle on macOS,
 /// an AppImage on Linux); any other install is only told the address.
 fn self_updating() -> bool {
     #[cfg(unix)]
     { unix::can_apply() }
     #[cfg(windows)]
-    { std::env::current_exe().is_ok_and(|exe| exe.with_file_name("Jubbio-Updater.exe").is_file()) }
+    {
+        // Portable builds without a trusted helper use the existing manual download path.
+        (!BUNDLED_UPDATER.is_empty() || cfg!(debug_assertions))
+            && std::env::current_exe().is_ok_and(|exe| exe.with_file_name("Jubbio-Updater.exe").is_file())
+    }
     #[cfg(not(any(windows, unix)))]
     { false }
 }
@@ -186,37 +189,71 @@ fn update_dir() -> PathBuf {
     dir
 }
 
-/// Automatic upgrades replace the application executable. Use the helper shipped in that
-/// executable so the install window also changes on already-installed copies.
+/// Keep the verified file open without write/delete sharing until CreateProcess returns.
 #[cfg(windows)]
-fn windows_updater(app: &std::path::Path) -> Result<PathBuf, String> {
+fn open_helper(path: &std::path::Path, expected: &[u8]) -> std::io::Result<std::fs::File> {
+    use std::io::{Error, ErrorKind, Read};
+    use std::os::windows::fs::OpenOptionsExt;
+    use windows_sys::Win32::Storage::FileSystem::FILE_SHARE_READ;
+
+    let mut file = std::fs::OpenOptions::new().read(true).share_mode(FILE_SHARE_READ).open(path)?;
+    let mismatch = || Error::new(ErrorKind::InvalidData, "Updater does not match this version of Jubbio");
+    if expected.is_empty() || file.metadata()?.len() != expected.len() as u64 {
+        return Err(mismatch());
+    }
+    let mut buffer = [0u8; 16384];
+    for chunk in expected.chunks(buffer.len()) {
+        let bytes = &mut buffer[..chunk.len()];
+        file.read_exact(bytes)?;
+        if bytes != chunk {
+            return Err(mismatch());
+        }
+    }
+    Ok(file)
+}
+
+/// Reuse the installed helper when it matches. In-place upgrades can leave an older helper
+/// next to the app, so those installations still need the current version from the bundle.
+#[cfg(windows)]
+fn windows_updater(
+    app: &std::path::Path,
+    bundled: &[u8],
+    cache: impl FnOnce() -> Option<PathBuf>,
+) -> Result<(PathBuf, std::fs::File), String> {
     use std::io::Write as _;
 
-    if BUNDLED_UPDATER.is_empty() {
-        let helper = app.with_file_name("Jubbio-Updater.exe");
-        return if helper.is_file() { Ok(helper) } else { Err(format!("{} not found", helper.display())) };
+    let installed = app.with_file_name("Jubbio-Updater.exe");
+    if bundled.is_empty() {
+        if !cfg!(debug_assertions) {
+            return Err("No bundled Windows updater".into());
+        }
+        let file = std::fs::File::open(&installed).map_err(|error| error.to_string())?;
+        return Ok((installed, file));
     }
-
-    let dir = crate::platform::cache_dir().ok_or("Jubbio cache directory not found")?
+    if let Ok(file) = open_helper(&installed, bundled) {
+        return Ok((installed, file));
+    }
+    let dir = cache().ok_or("Jubbio cache directory not found")?
         .join("update").join(concat!("helper-", env!("CARGO_PKG_VERSION")));
     std::fs::create_dir_all(&dir).map_err(|error| error.to_string())?;
     let helper = dir.join("Jubbio-Updater.exe");
-    if std::fs::read(&helper).as_deref().ok() == Some(BUNDLED_UPDATER) {
-        return Ok(helper);
+    if let Ok(file) = open_helper(&helper, bundled) {
+        return Ok((helper, file));
     }
 
     let staging = helper.with_extension(format!("{:016x}.tmp", rand::random::<u64>()));
     let mut file = std::fs::OpenOptions::new().write(true).create_new(true).open(&staging)
         .map_err(|error| error.to_string())?;
-    let written = file.write_all(BUNDLED_UPDATER);
+    let written = file.write_all(bundled);
     drop(file);
     if let Err(error) = written.and_then(|_| std::fs::rename(&staging, &helper)) {
         let _ = std::fs::remove_file(&staging);
-        if std::fs::read(&helper).as_deref().ok() != Some(BUNDLED_UPDATER) {
-            return Err(error.to_string());
-        }
+        // Another instance may already have installed the expected file.
+        let file = open_helper(&helper, bundled).map_err(|_| error.to_string())?;
+        return Ok((helper, file));
     }
-    Ok(helper)
+    let file = open_helper(&helper, bundled).map_err(|error| error.to_string())?;
+    Ok((helper, file))
 }
 
 /// Downloads the installer, counting what arrived, and checks its size and SHA-512 (base64, like the feed).
@@ -544,7 +581,7 @@ impl HomeView {
     fn updater_hand_over(&self, downloaded: &std::path::Path) -> Result<(), String> {
         use std::os::windows::process::CommandExt;
         let me = std::env::current_exe().map_err(|error| error.to_string())?;
-        let updater = windows_updater(&me)?;
+        let (updater, _helper_lock) = windows_updater(&me, BUNDLED_UPDATER, crate::platform::cache_dir)?;
         let mut command = std::process::Command::new(&updater);
         command
             .arg("--pid")
@@ -598,6 +635,37 @@ impl HomeView {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_helper_is_verified_before_reuse_and_locked_until_launch() {
+        let root = std::env::temp_dir().join(format!("jubbio-helper-test-{:016x}", rand::random::<u64>()));
+        std::fs::create_dir(&root).unwrap();
+        let installed = root.join("Jubbio-Updater.exe");
+        let app = root.join("Jubbio.exe");
+        let expected = vec![7u8; 16385];
+        std::fs::write(&installed, &expected).unwrap();
+        let (path, guard) = windows_updater(&app, &expected, || panic!("unexpected cache write")).unwrap();
+        assert_eq!(path, installed);
+        assert!(std::fs::OpenOptions::new().write(true).open(&installed).is_err());
+        drop(guard);
+
+        let mut old = expected.clone();
+        *old.last_mut().unwrap() ^= 1;
+        std::fs::write(&installed, &old).unwrap();
+        assert!(open_helper(&installed, &expected).is_err());
+        let (cached, guard) = windows_updater(&app, &expected, || Some(root.clone())).unwrap();
+        assert_ne!(cached, installed);
+        assert_eq!(std::fs::read(&cached).unwrap(), expected);
+        assert_eq!(std::fs::read(&installed).unwrap(), old);
+        drop(guard);
+        std::fs::write(&cached, b"partial").unwrap();
+        let (repaired, guard) = windows_updater(&app, &expected, || Some(root.clone())).unwrap();
+        assert_eq!(repaired, cached);
+        assert_eq!(std::fs::read(&repaired).unwrap(), expected);
+        drop(guard);
+        std::fs::remove_dir_all(root).unwrap();
+    }
 
     #[test]
     fn a_download_is_checked_against_the_feeds_sum_and_size() {

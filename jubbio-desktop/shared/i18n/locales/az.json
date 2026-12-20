@@ -1,4 +1,127 @@
 {
+  "instance": {
+    "create_guild": "Server Yarat",
+    "create_guild_error": "Server yaratmaq mümkün olmadı."
+  },
+  "openInApp": {
+    "continueWeb": "Brauzerdə davam et",
+    "desc": "Masaüstü tətbiqində açmaq istəyirsən?",
+    "openApp": "Tətbiqdə aç",
+    "title": "Jubbio-da aç",
+    "trying": "Tətbiq açılır…",
+    "tryingDesc": "Jubbio masaüstü tətbiqi açılır. Heç nə baş verməsə, aşağıdakı düymələrdən istifadə et."
+  },
+  "presence": {
+    "dnd": "Narahat Etməyin",
+    "idle": "Gözləmədə",
+    "members": "Üzvlər",
+    "offline": "Oflayn",
+    "online": "Onlayn"
+  },
+  "stickers": {
+    "title": "Stikerlər",
+    "personal": "Paketlər",
+    "newPack": "Paket yarat",
+    "packName": "Paketin adı",
+    "packLinkOnly": "Paket linkini yapışdır",
+    "oversizedPack": "Yeni paket yaratmaq üçün öz paketlərinin hər birində ən çox 30 stiker olmalıdır. Başqalarından quraşdırdığın paketlər nəzərə alınmır.",
+    "renewPackPlan": "Nexus-u yenilə",
+    "packNameOrLink": "Paketin adı və ya linki",
+    "invalidPackLink": "Etibarlı Jubbio paket linki daxil et.",
+    "packNameLimit": "Paketin adı ən çox 40 simvoldan ibarət ola bilər.",
+    "previewPack": "Paketə bax",
+    "install": "Quraşdır",
+    "packCount_one": "{{count}} stiker",
+    "packCount_other": "{{count}} stiker",
+    "yourPack": "Sənin paketin",
+    "uninstall": "Quraşdırmanı ləğv et",
+    "sharePack": "Paylaşım linkini kopyala",
+    "copiedPack": "Link kopyalandı. Paylaşmaq üçün çata yapışdır.",
+    "privatePack": "Şəxsi",
+    "sharedPack": "Linklə paylaşılıb",
+    "revokePack": "Paylaşımı dayandır",
+    "confirmPack": "Link silinəcək və paket onu quraşdıran hər kəsdən silinəcək. Davam edilsin?",
+    "deletePack": "Paketi sil",
+    "selectPack": "Stikerləri seç",
+    "editItems": "Stikerləri redaktə et",
+    "toPack": "Paketə əlavə et",
+    "packFailed": "Paket əlçatan deyil və ya dəyişib. Səhifəni yenilə və təkrar cəhd et.",
+    "renewForPack": "Daha çox stiker əlavə etmək üçün Nexus-u yenilə",
+    "overLimitHint": "Stikerlərin saxlanılır. Bu paketi hələ də redaktə edə və paylaşa bilərsən. Pulsuz stiker əlavə etmək üçün paketdəki stikerlərin sayını 30-dan aşağı sal.",
+    "packFull": "Paket limitinə çatmısan. Pulsuz planda hər limit 30, Nexus-da isə 60-dır.",
+    "starPack": "Paketi sevimlilərə əlavə et",
+    "unstarPack": "Paketi sevimlilərdən çıxar",
+    "installedPacks": "Quraşdırılmış paketlər · {{used}}/{{limit}}",
+    "createPackLimit": "Yeni paket yaratmaq üçün öz paketlərindən ən azı {{remove}} dənəsini sil.",
+    "installPackLimit": "Yeni paket quraşdırmaq üçün quraşdırdığın paketlərdən ən azı {{remove}} dənəsini sil.",
+    "packPlanUpgrade": "Nexus ilə limiti 60-a qaldır",
+    "packCreationBlocked": "Paket yaratma limitinə çatmısan.",
+    "createdPacks": "Yaradılmış paketlər · {{used}}/{{limit}}",
+    "doubleCapacity": "Nexus ilə ikiqat tutum",
+    "packUpgrade": "Nexus ilə 60 paket yarat, 60 paket quraşdır və hər paketə 60 stiker əlavə et.",
+    "packPerks": "Nexus · 60 paket yarat, 60 paket quraşdır və hər paketə 60 stiker əlavə et.",
+    "packDenied": "Bu stikeri paketə əlavə etmək olmur.",
+    "packUp": "Önə çək",
+    "packDown": "Arxaya çək",
+    "packHint": "Siyahıdan stiker seç və ya öz stikerlərini yüklə.",
+    "packEmpty": "İlk paketini yarat və ya link vasitəsilə paket quraşdır.",
+    "recent": "Son istifadə edilənlər",
+    "favoriteAdd": "Sevimlilərə əlavə et",
+    "favoriteRemove": "Sevimlilərdən çıxar",
+    "favoriteFull": "Ən çox 50 stikeri sevimlilərdə saxlaya bilərsən.",
+    "favoriteError": "Sevimli stikerləri yeniləmək olmadı.",
+    "loadError": "Yükləmək olmadı. Yenidən cəhd et.",
+    "copyAnimation": "Animasiyalı stiker kopyalandı",
+    "copyImage": "Stiker şəklini kopyala",
+    "search": "Jubbio və KLIPY-də axtar",
+    "add": "Stiker əlavə et",
+    "upload": "Stiker yüklə",
+    "editTitle": "Stikeri redaktə et",
+    "manage": "İdarə et",
+    "back": "Geri",
+    "save": "Yadda saxla",
+    "remove": "Sil",
+    "edit": "Redaktə et",
+    "confirm": "Bu stiker silinsin?",
+    "cancel": "Ləğv et",
+    "image": "PNG/APNG · 320 × 320 · 512 KB  /  WebM/MP4 · 8 MB",
+    "name": "Ad (2–30 simvol)",
+    "emoji": "Uyğun emoji",
+    "description": "Ekran oxuyucuları üçün təsvir",
+    "unmute": "Səsi aç",
+    "mute": "Səsi söndür",
+    "empty": "Burada hələ stiker yoxdur",
+    "locked": "Nexus ilə əlçatandır",
+    "packCopy": "Stikerlərin şəxsi paketlərə əlavə edilməsinə icazə ver",
+    "packCopyHint": "Üzvlər bu serverdəki stikerləri şəxsi paketlərinə əlavə edə bilər.",
+    "packCopyError": "Paket ayarını yeniləmək olmadı. Yenidən cəhd et.",
+    "sendDenied": "Bu kanalda stiker göndərməyə icazən yoxdur.",
+    "unavailable": "Stiker əlçatan deyil",
+    "failed": "Stikerləri yükləmək olmadı",
+    "retry": "Yenidən cəhd et",
+    "uploadError": "Stikeri saxlamaq olmadı. Bağlantını yoxla və yenidən cəhd et.",
+    "fileUnsupported": "Fayl növü dəstəklənmir. Şəkillər üçün PNG və ya APNG, videolar üçün WebM və ya MP4 seç.",
+    "fileEmpty": "Seçilmiş fayl boşdur. Məzmunu olan fayl seç.",
+    "fileReadError": "Faylı oxumaq olmadı. Cihazında açıldığını yoxla və yenidən seç.",
+    "imageTooLarge": "Bu şəklin ölçüsü {{size}} KB-dır. Şəkli 512 KB və ya daha kiçik ölçüyə sıx.",
+    "videoTooLarge": "Video 8 MB-dan böyükdür. Videonu qısalt və ya sıx, sonra yenidən cəhd et.",
+    "imageDimensions": "Şəklin ölçüsü {{width}} × {{height}} pikseldir. Ölçünü 320 × 320 pikselə dəyiş və yenidən cəhd et.",
+    "imageError": "Şəkli emal etmək olmadı. Onu yenidən PNG və ya APNG kimi ixrac et. Animasiya ən çox 180 kadrdan ibarət ola bilər.",
+    "metadataError": "2–30 simvolluq ad, ən çox 100 simvolluq təsvir və yalnız bir emoji istifadə et.",
+    "quota": "Stiker üçün boş yer qalmayıb",
+    "taken": "Bu ad artıq istifadə olunur",
+    "multi": "Bir neçəsini seç",
+    "more": "Daha çox göstər",
+    "klipyFailed": "KLIPY nəticələrini yükləmək olmadı",
+    "send": "Göndər",
+    "choose": "Şəkil və ya video seç",
+    "suggested": "Təklif olunan stikerlər",
+    "slots": "yer",
+    "soundFailed": "Səsi səsləndirmək olmadı",
+    "videoHint": "İlk 5 saniyə istifadə olunur. Səs varsa, avtomatik əlavə olunur və əvvəlcə söndürülür.",
+    "videoError": "Videonu emal etmək olmadı. Yenidən WebM və ya MP4 kimi ixrac et və təkrar cəhd et.",
+    "encoderBusy": "Video emalı hazırda məşğuldur. Bir az sonra yenidən cəhd et."
+  },
   "tray": {
     "show": "Jubbio'yu Aç",
     "autoLaunch": "Sistemle birlikte başlat",
@@ -8,6 +131,20 @@
     "friendRequestBody": "{{name}} sənə dostluq istəyi göndərdi."
   },
   "poll": {
+    "answers": "Seçimlər",
+    "cancel": "Ləğv et",
+    "create": "Yarat",
+    "createDesc": "Kanal üzvlərinə sual ver",
+    "creating": "Yaradılır...",
+    "days": "gün",
+    "daysShort": "g",
+    "endConfirmButton": "Bitir",
+    "hours": "saat",
+    "loadingMore": "Yüklənir...",
+    "minutesFull": "dəqiqə",
+    "minutesShort": "dq",
+    "settings": "Tənzimləmələr",
+    "voters": "Səs verənlər",
     "createDescription": "Sual ver, seçimlər əlavə et və səs topla.",
     "characterUnit": "simvol",
     "reasonQuestion": "Sual yazın",
@@ -363,6 +500,14 @@
     "together_other": "Daha {{count}} nəfərlə"
   },
   "common": {
+    "apply": "Tətbiq et",
+    "clear": "Temizle",
+    "create": "Yarat",
+    "dismiss": "Bağla",
+    "previous": "Əvvəlki",
+    "soon": "Tezliklə",
+    "submit": "Göndər",
+    "you": "Sən",
     "save": "Yadda saxla",
     "cancel": "Ləğv et",
     "delete": "Sil",
@@ -440,6 +585,7 @@
     "settings": "Tənzimləmələr"
   },
   "sidebar": {
+    "searchPlaceholder": "Axtar",
     "suggestedFriends": "Təklif Olunan Dostlar",
     "noMessages": "Hələ mesaj yoxdur",
     "startChatting": "Dostlarınla söhbətə başla",
@@ -460,6 +606,7 @@
     "addFriendCta": "Dost əlavə et"
   },
   "app": {
+    "feedback": "Rəy göndər və ya xəta bildir",
     "reload": "Yenilə",
     "welcomeTitle": "Jubbio-ya Xoş Gəldin",
     "welcomeDesc": "Dostlarınla söhbətə başlamaq üçün sol tərəfdən bir söhbət seç.",
@@ -489,6 +636,9 @@
       "goHome": "Ana Səhifəyə Qayıt"
     },
     "errorBoundary": {
+      "reportError": "Xətanı bildir",
+      "reportFailed": "Xəta hesabatı göndərilə bilmədi.",
+      "reportSent": "Xəta hesabatı göndərildi. Təşəkkürlər!",
       "autoFixing": "Avtomatik Düzəltmə Sınanır...",
       "pageLoadError": "Səhifə Yükləmə Xətası",
       "unexpectedError": "Xəta Baş Verdi",
@@ -533,6 +683,9 @@
     }
   },
   "friends": {
+    "unblockConfirmDescription": "@{{username}} istifadəçisini blokdan çıxarmaq istədiyinə əminsən?",
+    "unblockConfirmTitle": "Bloku Aç",
+    "unblocking": "Blokdan çıxarılır…",
     "all": "Hamısı",
     "online": "Onlayn",
     "pending": "Gözləyən",
@@ -621,6 +774,13 @@
     "unblockConfirm": "@{{username}} istifadəçisinin blokunu açmaq istədiyinə əminsən? Bu istifadəçi yenidən sənə mesaj göndərə və dostluq sorğusu ata bilər."
   },
   "chat": {
+    "addFile": "Fayl əlavə et",
+    "noChannelsFound": "Kanal tapılmadı",
+    "noEmojisFound": "Emoji tapılmadı",
+    "noResultsFound": "Nəticə tapılmadı",
+    "removeFromFavorites": "Favorilərdən Çıxar",
+    "searching": "Axtarılır...",
+    "suggestions": "Təkliflər",
     "users": "İstifadəçilər",
     "roles": "Rollar",
     "specialMentions": "Xüsusi qeydlər",
@@ -727,6 +887,15 @@
     "pinMessageCtx": "Mesajı Sabitlə",
     "copyMessageText": "Mətni Kopyala",
     "deleteMessageCtx": "Mesajı Sil",
+    "selectMessage": "Seç",
+    "messagesSelected": "{{count}}/{{limit}} mesaj seçildi",
+    "deleteSelected": "Seçilənləri sil",
+    "bulkDeleteTitle": "Mesajları toplu sil",
+    "bulkDeleteConfirm": "Seçilən {{count}} mesaj hər kəs üçün silinsin?",
+    "bulkDeleting": "Mesajlar toplu silinir",
+    "bulkDeleted": "Mesajlar silindi",
+    "bulkDeleteFailed": "Bəzi mesajlar silinmədi",
+    "bulkDeleteProgress": "{{deleted}}/{{total}} silindi",
     "memberModeration": "Üzv Moderasiyası",
     "adminModeration": "Admin Moderasiyası",
     "reportMessage": "Mesajı Bildir",
@@ -762,6 +931,7 @@
     "typingOne": "yazır",
     "typingAndMore": "və {{count}} nəfər daha yazır",
     "newMessagesLabel": "Yeni Mesajlar",
+    "clearSearch": "Axtarışı təmizlə",
     "searchGif": "Klipy-da axtar",
     "categories": "Kateqoriyalar",
     "trendingSearches": "Trend Axtarışlar",
@@ -853,6 +1023,9 @@
     "crop": "Kəs",
     "send": "Göndər",
     "message": {
+      "deleted": "Bu mesaj artıq əlçatan deyil.",
+      "deletedLabel": "Silinib",
+      "embedSuppressFailed": "Keçidin önizləməsini gizlətmək mümkün olmadı.",
       "pinned": "Bu mesaj sabitləndi",
       "ephemeralTooltip": "Bu mesaj yalnız sənə özəldir. Başqaları görə bilməz.",
       "blockedContent": "Bu şəxsi blokladığınız üçün məzmun gizlədilib",
@@ -908,6 +1081,20 @@
     }
   },
   "server": {
+    "camera": "Kamera",
+    "cameraDevice": "Kamera",
+    "copiedToClipboard": "Buferə kopyalandı.",
+    "grantPermission": "İcazə ver",
+    "loading_members": "Üzvlər yüklənir…",
+    "micPermissionDesc": "Mövcud cihazları görmək üçün mikrofona girişə icazə ver.",
+    "micPermissionNeeded": "Mikrofona giriş icazəsi tələb olunur",
+    "name": "Server Adı",
+    "name_placeholder": "Server Adı",
+    "noDevicesFound": "Cihaz tapılmadı",
+    "settings": "Server Tənzimləmələri",
+    "total": "Cəmi",
+    "unpinMessage": "Sabitləməni Ləğv Et",
+    "viewProfile": "Profili Göstər",
     "invite": "Serverə Dəvət Et",
     "leave": "Serverdən Ayrıl",
     "leaveConfirm": "{{name}} serverindən ayrılmaq istədiyinizə əminsiniz?",
@@ -1214,6 +1401,7 @@
     "noReasonSpecified": "Səbəb göstərilməyib",
     "cancel": "Ləğv et",
     "createModal": {
+      "templateServerNameRequired": "Server adı ən azı 2 simvol olmalıdır",
       "title": "Server Yarat",
       "chooseTitle": "Server Əlavə Et",
       "chooseDesc": "Öz serverini yarat və ya mövcud bir serverə qoşul.",
@@ -1501,6 +1689,8 @@
       "visibilityPrivate": "Gizli (dəvətlə qatılım)"
     },
     "members": {
+      "minChars": "Ən azı 3 simvol daxil edin",
+      "typeToSearch": "Axtarmaq üçün yazın...",
       "title": "Üzv İdarəetməsi",
       "description": "Server üzvlərini görüntülə və idarə et",
       "searchPlaceholder": "Üzv axtar...",
@@ -1815,6 +2005,7 @@
       "boostChannelDefault": "Sistem kanalını istifadə et (defolt)"
     },
     "onboarding": {
+      "loadMore": "Daha çox göstər",
       "joinMethod": "Qoşulma Üsulu",
       "joinMethodDesc": "Yeni üzvlərin serverinizə necə qoşulacağını müəyyən edin.",
       "direct": "Hamıya Açıq",
@@ -1892,6 +2083,7 @@
       "syncFailed": "İcazələr sinxronlaşdırılarkən xəta baş verdi"
     },
     "channelSettings": {
+      "streamChannel": "Yayım Otağı",
       "generalTab": "Ümumi Məlumatlar",
       "permissionsTab": "İcazələr",
       "generalGroup": "Ümumi",
@@ -2073,6 +2265,7 @@
       "grantAccess": "Giriş Ver ({{count}})"
     },
     "imageCrop": {
+      "zoom": "Miqyas",
       "title": "Şəkli Kəs",
       "description": "Şəkli yaxınlaşdır və döndər",
       "cancelBtn": "İmtina",
@@ -2139,6 +2332,28 @@
     "noAccess": "Rolunuz bu səhifəni əhatə etmir."
   },
   "adminAudit": {
+    "targets": {
+      "user": "İstifadəçi",
+      "guild": "Server",
+      "channel": "Kanal",
+      "badge": "Nişan",
+      "application": "Tətbiq",
+      "device": "Cihaz",
+      "ip": "IP ünvanı",
+      "message": "Mesaj",
+      "rule": "Qayda",
+      "subscription": "Abunəlik",
+      "instance": "Server instansiyası",
+      "gift": "Hədiyyə",
+      "case": "İş",
+      "sanction": "Sanksiya",
+      "appeal": "Etiraz",
+      "contact_message": "Əlaqə mesajı",
+      "report": "Şikayət",
+      "changelog": "Dəyişiklik jurnalı",
+      "sticker_pack": "Stiker paketi",
+      "record": "Qeyd"
+    },
     "title": "Audit jurnalı",
     "subtitle": "Adminlərin etdiyi hər əməliyyat: kim etdi, nə vaxt, nəticəsi nə oldu. Qeydlər dəyişdirilə və silinə bilməz.",
     "search": "Yol, əməliyyat, hədəf axtar…",
@@ -2183,6 +2398,13 @@
     }
   },
   "moderation": {
+    "appealMinLength": "Ən azı 3 simvol daxil edin",
+    "bio": "Haqqında",
+    "dnd": "Narahat Etməyin",
+    "idle": "Gözləmədə",
+    "offline": "Oflayn",
+    "passwordMinLength": "Ən azı 8 simvol",
+    "showDetails": "Ətraflı Bax",
     "panel": {
       "change": "Dəyiş",
       "stepOf": "Addım {{step}} / {{total}}",
@@ -2723,6 +2945,8 @@
     "hideDetails": "Detalları gizlət"
   },
   "notifications": {
+    "enable": "Aktivləşdir",
+    "enableBanner": "Bildirişləri aktiv et və heç nəyi qaçırma",
     "settings": "Bildiriş Tənzimləmələri",
     "inheritFromServer": "Server Ayarını İstifadə Et",
     "allMessages": "Bütün Mesajlar",
@@ -2980,6 +3204,15 @@
     "saveFailed": "Dil və vaxt tənzimləmələri saxlanıla bilmədi"
   },
   "voice": {
+    "custom": "Xüsusi",
+    "customMode": "Xüsusi",
+    "micVolume": "Mikrofonun səs səviyyəsi",
+    "muteMic": "Mikrofonu Söndür",
+    "muteStream": "Yayım Səsini Bağla",
+    "resolution": "Keyfiyyət",
+    "sharing": "Ekran paylaşımı",
+    "streamVolume": "Yayımın səs səviyyəsi",
+    "unmuteStream": "Yayım Səsini Aç",
     "nativeEncryptionEnabled": "Göndərilən media: E2EE aktivdir",
     "nativeEncryptionDisabled": "E2EE sönülüdür; ötürmə şifrələnir",
     "nativeEncryptionFailed": "Şifrələmə alınmadı. Açarı yoxla. Şifrələmə söndürülməyib.",
@@ -3115,12 +3348,16 @@
       "manualDesc": "Manuel keyfiyyət və FPS"
     },
     "streamQuality": {
+      "lockedBadge": "Nexus",
       "title": "Yayım Keyfiyyəti",
       "desc": "Ekran paylaşımı keyfiyyət parametrlərini tənzimləyin",
       "manualDesc": "Manuel keyfiyyət və FPS",
       "qualityNote": "Keyfiyyət parametrləri dərhal tətbiq edilir, yayımınız kəsilməz."
     },
     "stats": {
+      "loss": "Paket İtkisi",
+      "targetBitrate": "Hədəf",
+      "title": "Bağlantı statistikası",
       "microphoneBitrate": "Mikrofon göndərişi",
       "channelBitrate": "Kanalın səs limiti",
       "bitrateHint": "Mikrofonun anlıq sürəti hər 1,5 saniyədən bir yenilənir. Səssizlik və şəbəkə şəraitinə görə kanal limitindən aşağı ola bilər.",
@@ -3449,6 +3686,12 @@
       "codeCouldNotBeSent": "Kod göndərilə bilmədi"
     },
     "deleteAccountModal": {
+      "providerWarning": "Hesabını doğrula, sonra silinməni təsdiqlə.",
+      "googleStart": "Google ilə doğrula",
+      "appleStart": "Apple ilə doğrula",
+      "appleOpen": "Apple-ı aç və doğrulamadan sonra buraya qayıt",
+      "appleRestart": "Apple doğrulamasını yenidən başlat",
+      "failed": "Hesabın silinməsini təsdiqləmək olmadı. Yenidən cəhd et.",
       "title": "Hesabı Sil",
       "description": "Bu əməliyyat geri qaytarıla bilməz. Hesabınızı silmək üçün lazımi məlumatları daxil edin.",
       "criticalWarning": "Kritik Xəbərdarlıq",
@@ -3562,6 +3805,7 @@
     "devNotice": "Bu bölmə hələ inkişaf mərhələsindədir. Xətalar və ya natamam funksiyalarla qarşılaşa bilərsiniz."
   },
   "profile": {
+    "verification": "Doğrulama",
     "displayName": "Görünən Ad",
     "username": "İstifadəçi Adı",
     "email": "E-poçt",
@@ -3625,6 +3869,11 @@
     "displayNameLabel": "Görünən Ad",
     "displayNamePlaceholder": "Görünən adınız",
     "aboutMe": "Haqqımda",
+    "pronouns": "Əvəzliklər",
+    "pronounsPlaceholder": "she/her, he/him, they/them",
+    "pronounsHint": "Profilinizdə istifadəçi adınızın altında görünür.",
+    "serverPronouns": "Server əvəzlikləri",
+    "serverPronounsHint": "Ümumi profilinizdəki əvəzliklər üçün boş saxlayın.",
     "aboutMePlaceholder": "Özünüz haqqında qısa bir təsvir yazın...",
     "accountDetails": "Hesab Detalları",
     "accountDetailsDesc": "Hesab yaradılma tarixi və digər məlumatlar.",
@@ -3829,6 +4078,7 @@
       "invalidPassword": "Şifrə yanlışdır."
     },
     "turnstile": {
+      "errorDesc": "Yoxlama uğursuz oldu. Yenidən cəhd edin.",
       "title": "Təhlükəsizlik yoxlaması",
       "description": "Davam etmək üçün aşağıdakı yoxlamanı tamamlayın.",
       "verifying": "Yoxlanılır...",
@@ -3837,6 +4087,8 @@
     }
   },
   "auditLog": {
+    "searchAction": "Axtar",
+    "searchTarget": "Axtar",
     "tabAll": "Bütün Qeydlər",
     "tabSecurity": "Təhlükəsizlik Hadisələri",
     "filterAction": "Əməliyyat Filtri",
@@ -4270,6 +4522,13 @@
     }
   },
   "dm": {
+    "accept": "Qəbul Et",
+    "applicationIdCopied": "Tətbiq ID-si kopyalandı",
+    "blockedByUser": "Bu istifadəçi səni bloklayıb",
+    "decline": "Rədd et",
+    "groupDM": "Qrup DM",
+    "showProfile": "Profili Göstər",
+    "unblock": "Bloku Aç",
     "botAccount": "Bot hesabı",
     "botDescription": "Bu hesab avtomatik tətbiqdir. Dostluq sorğuları və şəxsi zənglər dəstəklənmir.",
     "botApplicationId": "Tətbiq ID",
@@ -4458,6 +4717,10 @@
     "brandStatement": "Cəmiyyətini qur,\nəlaqədə qal."
   },
   "donate": {
+    "paymentError": "Ödəniş uğursuz oldu. Zəhmət olmasa yenidən cəhd edin.",
+    "paymentTitle": "Ödəniş",
+    "securePayment": "Təhlükəsiz ödəniş sistemi ilə qorunur",
+    "thanks": "İanən üçün təşəkkürlər!",
     "pageTitle": "İanə Et - Jubbio",
     "pageDescription": "Jubbio-nun infrastruktur və inkişaf proseslərini dəstəkləmək üçün ianə edin.",
     "badge": "Jubbio-nu Dəstəklə",
@@ -4897,7 +5160,7 @@
       "paymentQuestion": "Hansı ödəniş üsullarını qəbul edirsiniz?",
       "paymentAnswer": "Kredit kartı və bank kartı ilə ödəniş edə bilərsiniz. Bütün ödənişlər iyzico təhlükəsiz ödəniş infrastrukturu üzərindən həyata keçirilir. Kart məlumatlarınız Jubbio tərəfindən saxlanılmır.",
       "planChangeQuestion": "Aylıq plandan illik plana keçə bilərəmmi?",
-      "planChangeAnswer": "Bəli, istədiyiniz zaman plan dəyişikliyi edə bilərsiniz. İllik plana keçdiyinizdə 20% endirimdən yararlanırsınız.",
+      "planChangeAnswer": "Veb abunəliyinə bir il əlavə edə bilərsən. Əlavə müddət cari bitmə tarixindən başlayır. Ödənişə keçəndə avtomatik yenilənmə dayanır. Qiymətlər paketlərdə göstərilir.",
       "activationQuestion": "Xüsusiyyətlər nə vaxt aktiv olur?",
       "activationAnswer": "Ödənişiniz təsdiqlənən kimi bütün Nexus xüsusiyyətləri hesabınızda aktiv olur. Fiziki çatdırılma söz mövzusu deyil."
     },
@@ -4906,6 +5169,8 @@
     "upgrade": "Yüksəlt"
   },
   "creatorPanel": {
+    "connectAccount": "{{platform}} hesabını bağla",
+    "linked": "Bağlı",
     "fetchError": "Yayımçı tənzimləmələri yüklənə bilmədi",
     "fillRequired": "Platform və kanal adı tələb olunur",
     "saved": "Yayım tənzimləmələri saxlanıldı",
@@ -5748,6 +6013,8 @@
     }
   },
   "profileModal": {
+    "accountCreation": "Hesab yaradılıb",
+    "andMoreServers": "və {{count}} server daha",
     "profile": "Profil",
     "userProfileAndNotes": "İstifadəçi profili və qeydlər",
     "removeFromFavorites": "Favorilərdən çıxar",
@@ -6025,6 +6292,7 @@
     "description": "Formu doldurun və göndərin"
   },
   "oauth2": {
+    "authorizeFailed": "Səlahiyyət uğursuz oldu",
     "addToServer": "Serverə Əlavə Et",
     "selectServer": "Server seçin...",
     "searchServer": "Server axtar...",
@@ -6219,6 +6487,7 @@
     "unknownPermissions": "Naməlum icazələr"
   },
   "discover": {
+    "allServers": "Bütün serverlər",
     "title": "İcmaları Kəşf Et",
     "heroTitle": "İcmanı Jubbio-da tap",
     "heroTitleBefore": "İcmanı tap,",
@@ -6596,6 +6865,8 @@
       "slashCommands": "Slash Əmrləri"
     },
     "deleteModal": {
+      "hidePassword": "Şifrəni gizlət",
+      "showPassword": "Şifrəni göstər",
       "title": "Tətbiqi Sil",
       "description": "Bu əməliyyat geri qaytarıla bilməz. Tətbiqi silmək üçün lazımi məlumatları daxil edin.",
       "checking": "Yoxlanılır...",
@@ -6630,6 +6901,27 @@
       "saving": "Saxlanılır..."
     },
     "generalTab": {
+      "listingCheck": {
+        "has_description": "Təsvir ən azı 50 simvol olmalıdır",
+        "has_avatar": "Tətbiq ikonu tələb olunur",
+        "has_tags": "Ən azı 1 etiket tələb olunur",
+        "has_privacy_policy": "Gizlilik siyasəti URL-i tələb olunur",
+        "has_terms_of_service": "Xidmət şərtləri URL-i tələb olunur",
+        "has_min_guilds": "Bot ən azı 5 serverdə olmalıdır",
+        "is_active": "Tətbiq aktiv olmalıdır"
+      },
+      "cancelListing": "Müraciəti geri götür",
+      "listingActive": "Aktiv",
+      "listingApprovedDesc": "Tətbiqin mağazada görünür.",
+      "listingNotListed": "Siyahıda yoxdur",
+      "listingPending": "Araşdırılır",
+      "listingPendingDesc": "Müraciətin nəzərdən keçirilir. Təsdiqləndikdən sonra tətbiqin mağazada görünəcək.",
+      "listingRejected": "Rədd edildi",
+      "rejectionReason": "Rədd səbəbi",
+      "storeListing": "Mağazada dərc üçün müraciət",
+      "storeListingDesc": "Tətbiqini mağazada dərc etmək üçün aşağıdakı tələbləri yerinə yetir və tətbiqi yoxlamaya göndər.",
+      "storeVisibilityDescNew": "Tətbiqinin mağazada görünməsi üçün təsdiq lazımdır.",
+      "submitForReview": "Yoxlamaya göndər",
       "title": "Tətbiq Məlumatları",
       "subtitle": "Tətbiqinizin ümumi məlumatlarını və ayarlarını idarə edin.",
       "identity": "Tətbiq Kimliyi",
@@ -7393,7 +7685,7 @@
           "content": [
             {
               "type": "paragraph",
-              "text": "Nexus 1, 3 və 12 aylıq müddət paketləri birdəfəlik ödənişlə alınır və avtomatik yenilənmir. Mövcud Nexus müddəti olduğu halda alınan əlavə müddət, ödəniş təsdiqləndikdən sonra mövcud bitmə tarixinə əlavə edilir."
+              "text": "Vebdə başlayan 1 və 12 aylıq Nexus abunəlikləri ləğv edilənədək avtomatik yenilənir. 3 aylıq paketlər, hədiyyələr və əlavə müddətlər birdəfəlikdir. Ödəniş təsdiqlənəndə əlavə müddət mövcud bitmə tarixinə əlavə olunur."
             },
             {
               "type": "paragraph",
@@ -7587,7 +7879,7 @@
               "type": "list",
               "items": [
                 "Xidmət Növü: Rəqəmsal abunəlik xidməti",
-                "Abunəlik Müddətləri: Aylıq və ya İllik",
+                "1, 3 və ya 12 aylıq Nexus",
                 "Qiymət: Sifariş anında göstərilən məbləğdir (ƏDV daxil)"
               ]
             }
@@ -7670,7 +7962,7 @@
           "content": [
             {
               "type": "paragraph",
-              "text": "Nexus 1, 3 və 12 aylıq müddət paketləri birdəfəlik ödənişlə alınır və avtomatik yenilənmir. Mövcud Nexus müddəti olduğu halda alınan əlavə müddət, ödəniş təsdiqləndikdən sonra mövcud bitmə tarixinə əlavə edilir."
+              "text": "Vebdə başlayan 1 və 12 aylıq Nexus abunəlikləri ləğv edilənədək avtomatik yenilənir. 3 aylıq paketlər, hədiyyələr və əlavə müddətlər birdəfəlikdir. Ödəniş təsdiqlənəndə əlavə müddət mövcud bitmə tarixinə əlavə olunur."
             },
             {
               "type": "paragraph",
@@ -8148,6 +8440,7 @@
     }
   },
   "admin": {
+    "revoke": "Ləğv et",
     "usersSearchField": "Axtarış sahəsi",
     "usersEmailSearchPlaceholder": "E-poçt və ya başlanğıcını yaz…",
     "usersSearchFields": {
@@ -8429,6 +8722,7 @@
       }
     },
     "contactMessages": {
+      "colMessage": "Mesaj",
       "title": "Əlaqə Mesajları",
       "totalCount": "{{count}} mesaj",
       "loadError": "Mesajlar yüklənə bilmədi",
@@ -8607,14 +8901,17 @@
     },
     "comparison": {
       "title": "{{plan}} ilə {{count}} xüsusiyyət dəyişir",
-      "description": "Pulsuz hesab və {{plan}} yan-yana. Xüsusiyyətlər və limitlər cari paket məlumatlarından.",
+      "description": "Pulsuz hesabı {{plan}} ilə müqayisə et. Bəzi limitlər serverin yanacaq səviyyəsi ilə artır.",
       "features": "Qiymətlər və xüsusiyyətlər",
       "recommended": "Tövsiyə olunan",
       "appearance": "Görünüş",
       "media": "Söhbət və media",
       "community": "İcma və üstünlüklər",
       "included": "Daxildir",
-      "notIncluded": "Daxil deyil"
+      "notIncluded": "Daxil deyil",
+      "video": "Yayım və kamera",
+      "stickers": "Stikerlər",
+      "characters": "Personajlar və Jubit"
     },
     "packages": {
       "title": "Paketini seç",
@@ -8670,20 +8967,31 @@
     "feature": {
       "maxDMs": "Aktiv DM Kanal Sayı",
       "maxGuilds": "Qoşula Biləcək Server Sayı",
-      "customTheme": "Tətbiq Teması",
+      "customTheme": "Xüsusi tətbiq rəngləri",
       "profileTheme": "Profil Teması",
-      "fuelAmount": "Aylıq Yanacaq",
-      "uploadLimit": "Fayl Yükləmə Limiti",
-      "profileBanner": "Xüsusi Banner",
+      "fuelAmount": "Server üçün yanacaq yerləri",
+      "uploadLimit": "Mesaj üzrə ümumi yükləmə",
+      "profileBanner": "Animasiya edilmiş profil banneri",
       "serverProfile": "Server Profili Redaktəsi",
       "animatedAvatar": "Animasiyalı Avatar",
       "maxOwnedGuilds": "Sahib Ola Biləcək Server Sayı",
-      "crossGuildEmoji": "Fərqli Server Emojisi İstifadəsi",
+      "crossGuildEmoji": "Serverlərarası emoji və reaksiyalar",
       "maxMessageLength": "Mesaj Simvol Limiti",
-      "badge": "Xüsusi Nişan",
-      "emojiSlots": "Emoji Slotları"
+      "badge": "Səviyyəli Nexus nişanı",
+      "emojiSlots": "Emoji Slotları",
+      "screenShareQuality": "Ekran paylaşımı",
+      "cameraQuality": "Kamera keyfiyyəti",
+      "nameStyles": "Xüsusi ad üslubları",
+      "createdStickerPacks": "Yaradılan paketlər",
+      "installedStickerPacks": "Quraşdırılan paketlər",
+      "stickersPerPack": "Paketdə stiker sayı",
+      "personalStickers": "Şəxsi stiker tutumu",
+      "nexusStickers": "Nexus stikerləri",
+      "companionDiscountPercent": "Personaj və əşya endirimi",
+      "exclusiveCompanionItems": "Xüsusi əşyaların alışı"
     },
     "checkout": {
+      "paymentConfigMissing": "Ödəniş parametrləri təyin edilməyib.",
       "title": "Ödəniş",
       "payment": "Ödəniş",
       "summary": "Sifariş Xülasəsi",
@@ -8765,7 +9073,25 @@
       "giftInfo": "Bu abunəlik hədiyyə kimi aktivləşdirildi"
     },
     "giftCodePlaceholder": "GIFT-XXXX-XXXX-XXXX-XXXX-XXXX",
-    "redeem": "İstifadə et"
+    "redeem": "İstifadə et",
+    "perks": {
+      "notes": {
+        "screenShareQuality": "Yayımda keyfiyyəti seç. Server səviyyəsi digər üzvlərə də 1080p və 60 FPS-ə qədər imkan verir.",
+        "cameraQuality": "Zəngdə kamera keyfiyyətini seç. 2-ci səviyyədən hamı 1080p istifadə edə bilər. Keyfiyyət cihaz və bağlantıdan asılıdır.",
+        "uploadLimit": "Bir mesajda ən çox 10 faylın cəmi. Pulsuz limit 2-ci səviyyədə 50 MB, 3-cü səviyyədə 100 MB olur.",
+        "crossGuildEmoji": "Hədəf kanalda xarici emoji icazəsi lazımdır.",
+        "customTheme": "Açıq, tünd və sistem mövzuları pulsuzdur. Vurğu rəngini, rejimi və intensivliyi seç.",
+        "profileBanner": "Sabit şəkillər hamı üçün pulsuzdur.",
+        "profileTheme": "İki rəng seç və ya bannerdən götür.",
+        "serverProfile": "Hər server üçün ad, müraciət, bio, avatar, banner və mövzu. Üzvlərə profil redaktəsi icazəsi lazımdır. Sahib mövzudan başqa sahələri pulsuz dəyişə bilər.",
+        "badge": "Abunəliyin tam aylarına görə 3 ayda Bronze, 6 ayda Silver, 12 ayda Gold. 7 günədək fasilə seriyanı pozmur.",
+        "fuelAmount": "Eyni vaxtda serverlərə ayrılan yerlər hər ay yığılmır. 0–3 səviyyələrində sabit və animasiyalı emojilərin hər birinə 50, 100, 150 və 250 yer ayrılır.",
+        "nexusStickers": "Söhbətdə stiker menyusundan Nexus işarəli rəsmi paketləri seç.",
+        "companionDiscountPercent": "Personajları açanda və uyğun əşyaları Jubit ilə alanda tətbiq edilir.",
+        "exclusiveCompanionItems": "Abunə ikən Jubit ilə al. Abunə bitəndə də əşyalar səndə qalır."
+      },
+      "uploadError": "Faylların cəmi mesaj başına {{limit}} həddini keçir. Daha az fayl seç və ya ayrı göndər."
+    }
   },
   "connections": {
     "connectedAccounts": "Bağlı Hesablar",
@@ -9002,6 +9328,55 @@
     "close": "bağla"
   },
   "fuel": {
+    "management": {
+      "withdraw": "Yanacağı geri çək",
+      "withdrawLocked": "İlk 15 gün yanacağı geri çəkə bilməzsən. {{date}} tarixindən etibarən geri çəkə bilərsən.",
+      "withdrawNotice": "Bu serverə dəstəyin dərhal bitir və avtomatik yeniləmə söndürülür. Yanacağı {{date}} tarixinədək başqa serverdə istifadə edə bilərsən.",
+      "withdrawUnavailable": "Bu dövrdə köçürülə biləcək müddət qalmayıb.",
+      "transferable": "Köçürə biləcəyin yanacaq",
+      "transferExpires": "Bu yanacağı {{date}} tarixinədək başqa serverdə istifadə edə bilərsən. Köçürmə müddəti uzatmır.",
+      "chooseServer": "Server seç",
+      "noDestination": "Başqa əlçatan server yoxdur",
+      "transfer": "Yanacağı köçür",
+      "moveFailed": "Əməliyyat baş tutmadı. Yanacağın vəziyyətini yoxla və yenidən cəhd et.",
+      "reminders": "Yanacaq gözləyən serverlər",
+      "expired": "{{amount}} vahid yanacaq dəstəyin başa çatdı.",
+      "insufficient": "Balansın {{amount}} vahid yanacaq üçün kifayət etmir. Əlavə müddət bitəndə yenidən cəhd ediləcək.",
+      "refill": "Yanacaq əlavə et",
+      "dismiss": "Bildirişi bağla",
+      "attention": "Yanacağım bölməsində yeni bildiriş var",
+      "title": "Yanacağım",
+      "manage": "Yanacağımı idarə et",
+      "available": "İstifadə edilə bilən yanacaq",
+      "reserved": "Serverlərə ayrılan Nexus yanacağı",
+      "inventory": "Anbarda qalan",
+      "next": "Növbəti yeniləmələr üçün anbarından ümumilikdə {{amount}} vahid yanacaq lazımdır.",
+      "none": "Anbarından avtomatik yanacaq istifadə edilməyəcək.",
+      "help": "Yeniləməni söndürsən, dəstəyin müddətin sonuna qədər davam edəcək. Abunəliyin və ödənişlərin dəyişməyəcək.",
+      "servers": "Hazırda dəstəklədiyin serverlər",
+      "auto": "Avtomatik yenilə",
+      "on": "Avtomatik yeniləmə aktivdir",
+      "off": "Avtomatik yeniləmə söndürülüb",
+      "nexusRenewal": "Nexus hüququnla avtomatik davam edir",
+      "inventoryRenewal": "Anbarındakı yanacaqla avtomatik yenilənir",
+      "grace": "Əlavə müddət",
+      "nexus": "Nexus yanacağı",
+      "renew": "{{date}} tarixində anbarından {{amount}} vahid yanacaq istifadə ediləcək.",
+      "retry": "Yanacaq kifayət etmədi. {{date}} tarixində {{amount}} vahid yanacaq üçün yenidən cəhd ediləcək.",
+      "end": "{{date}} tarixində başa çatır. Daha yanacaq tutulmayacaq.",
+      "last": "Son avtomatik tutulma · {{date}} · {{name}} · −{{amount}} yanacaq",
+      "assigned": "Serverlərə ayrılan Nexus yanacağı · {{placed}} / {{total}}",
+      "continue": "Anbarından yanacaq tutulmur. İndi yeniləməni söndürsən, bu Nexus yanacağı {{date}} tarixində sərbəst qalacaq.",
+      "release": "{{date}} tarixində başa çatır. Nexus aktivdirsə, yanacağı yenidən istifadə edə bilərsən.",
+      "newReserved": "Abunəliyin aktiv olduğu müddətdə bu serverə {{amount}} vahid Nexus yanacağı ayrılır.",
+      "newReleased": "Bu serverə 30 gün üçün {{amount}} vahid Nexus yanacağı ayrılır.",
+      "newRecurring": "İndi və hər 30 gündən bir anbarından {{amount}} vahid yanacaq istifadə olunur.",
+      "newOnce": "Anbarından bir dəfə {{amount}} vahid yanacaq istifadə olunur. Dəstək 30 gün davam edir.",
+      "recent": "Son avtomatik tutulmalar",
+      "loadFailed": "Yanacaq məlumatlarını yükləmək olmadı.",
+      "saveFailed": "Yeniləmə seçimini saxlamaq olmadı. Yenidən cəhd et.",
+      "unknown": "Server #{{id}}"
+    },
     "title": "Serveri Gücləndir",
     "heroHeadline": "Cəmiyyətini",
     "heroHeadlineAccent": "Gücləndır",
@@ -9020,7 +9395,7 @@
     "comparison": "Tier Müqayisəsi",
     "boosters": "Ən Çox Yanacaq Verənlər",
     "myFuel": "Mənim Yanacaqlarım",
-    "noFuelYet": "Hələ yanacaq yerləşdirilməyib",
+    "noFuelYet": "Hazırda bu serverə yanacaq dəstəyi vermirsən.",
     "noFuelDesc": "Bu serverə yanacaq qoyaraq tier-ini yüksəlt və bütün üzvlər üçün perkləri aç.",
     "firstFuel": "İlk Yanacağımı Qoy",
     "gracePeriod": "Grace Period",
@@ -9028,7 +9403,7 @@
     "noBoosters": "Hələ heç kim yanacaq qoymayıb",
     "noBoostersDesc": "İlk yanacağı qoyan sən ol!",
     "beFirstBooster": "İlk yanacağı qoyan sən ol!",
-    "noFuelPlaced": "Hələ yanacaq yerləşdirilməyib",
+    "noFuelPlaced": "Hazırda heç bir serverə yanacaq dəstəyi vermirsən.",
     "startByPlacing": "Bir serverə yanacaq yerləşdirərək başla",
     "tank": "Bak",
     "weeklyBonus": "Həftəlik bonus",

@@ -95,12 +95,154 @@ fn wrapped_message_text_can_be_selected_across_lines(cx: &mut TestAppContext) {
         modifiers: Modifiers::none(),
     });
     cx.update(|window, cx| window.draw(cx).clear());
-    view.update(cx, |view, _| {
+    cx.simulate_mouse_up(text.origin + point(px(30.0), px(32.0)), MouseButton::Left, Modifiers::none());
+    let expected = view.update(cx, |view, _| {
         let selection = &view.message_ui.selection;
         assert_eq!(selection.key, "119");
         assert!(selection.selected().starts_with("Mesaj 119"));
         assert!(selection.selected().chars().count() > 40);
+        selection.selected().to_owned()
     });
+    cx.simulate_keystrokes("secondary-c");
+    let copied = cx.update(|_, cx| cx.read_from_clipboard().and_then(|item| item.text()));
+    assert_eq!(copied.as_deref(), Some(expected.as_str()));
+}
+
+#[gpui::test]
+fn chat_input_shortcuts_route_to_the_focused_field_or_the_visible_composer(cx: &mut TestAppContext) {
+    let (view, cx) = search_fixture(cx);
+    cx.update(|_, cx| cx.write_to_clipboard(gpui::ClipboardItem::new_string("ara".into())));
+    cx.simulate_keystrokes("secondary-a secondary-v");
+    view.update(cx, |view, cx| {
+        assert_eq!(view.message_search.search_input.read(cx).text(), "ara");
+        assert!(view.composer.read(cx).text().is_empty());
+    });
+    cx.update(|window, cx| {
+        view.update(cx, |view, _| window.focus(&view.focus_handle));
+        window.draw(cx).clear();
+    });
+    cx.simulate_keystrokes("shift-a b");
+    view.update(cx, |view, cx| assert_eq!(view.composer.read(cx).text(), "Ab"));
+    cx.update(|window, cx| {
+        view.update(cx, |view, _| window.focus(&view.focus_handle));
+        cx.write_to_clipboard(gpui::ClipboardItem::new_string("ş\r\nç".into()));
+        window.draw(cx).clear();
+    });
+    cx.simulate_keystrokes("secondary-v secondary-a secondary-c");
+    let copied = cx.update(|_, cx| cx.read_from_clipboard().and_then(|item| item.text()));
+    assert_eq!(copied.as_deref(), Some("Abş\nç"));
+    cx.update(|window, cx| {
+        view.update(cx, |view, _| window.focus(&view.focus_handle));
+        cx.write_to_clipboard(gpui::ClipboardItem::new_string("before".into()));
+        window.draw(cx).clear();
+    });
+    cx.simulate_keystrokes("secondary-c");
+    let copied = cx.update(|_, cx| cx.read_from_clipboard().and_then(|item| item.text()));
+    assert_eq!(copied.as_deref(), Some("Abş\nç"));
+}
+
+#[gpui::test]
+fn chat_paste_image_without_focus_opens_preview_and_routes_caption(cx: &mut TestAppContext) {
+    let (view, cx) = search_fixture(cx);
+    let mut png = std::io::Cursor::new(Vec::new());
+    image::DynamicImage::new_rgba8(2, 2).write_to(&mut png, image::ImageFormat::Png).unwrap();
+    let image = gpui::Image::from_bytes(gpui::ImageFormat::Png, png.into_inner());
+    cx.update(|window, cx| {
+        view.update(cx, |view, _| window.focus(&view.focus_handle));
+        cx.write_to_clipboard(gpui::ClipboardItem::new_image(&image));
+        window.draw(cx).clear();
+    });
+    cx.simulate_keystrokes("secondary-v");
+    cx.run_until_parked();
+    view.update(cx, |view, cx| {
+        assert!(view.preview_open_for("qa-lobby"));
+        assert_eq!(view.composer_attachments["qa-lobby"].len(), 1);
+        assert!(view.composer.read(cx).text().is_empty());
+    });
+    cx.update(|window, cx| {
+        view.update(cx, |view, _| window.focus(&view.focus_handle));
+        window.draw(cx).clear();
+    });
+    cx.simulate_keystrokes("a");
+    cx.update(|window, cx| {
+        view.update(cx, |view, _| window.focus(&view.focus_handle));
+        cx.write_to_clipboard(gpui::ClipboardItem::new_string("çıklama".into()));
+        window.draw(cx).clear();
+    });
+    cx.simulate_keystrokes("secondary-v");
+    view.update(cx, |view, cx| assert_eq!(view.composer.read(cx).text(), "açıklama"));
+}
+
+#[gpui::test]
+fn middle_click_scrolls_the_chat_in_both_directions_until_cancelled(cx: &mut TestAppContext) {
+    let (view, cx) = search_fixture(cx);
+    let list = view.update(cx, |view, _| view.server.as_ref().unwrap().messages_list.clone());
+    list.scroll_to_bottom();
+    cx.update(|window, cx| window.draw(cx).clear());
+    let origin = list.viewport_bounds().center();
+    let above = origin - point(px(0.), px(130.));
+    let below = origin + point(px(0.), px(170.));
+    let middle_click = |cx: &mut VisualTestContext| {
+        cx.simulate_mouse_move(origin, None, Modifiers::none());
+        cx.simulate_mouse_down(origin, MouseButton::Middle, Modifiers::none());
+        cx.simulate_mouse_up(origin, MouseButton::Middle, Modifiers::none());
+    };
+    let frame = |cx: &mut VisualTestContext| {
+        std::thread::sleep(std::time::Duration::from_millis(16));
+        cx.update(|window, cx| window.draw(cx).clear());
+    };
+    middle_click(cx);
+    cx.simulate_mouse_move(origin - point(px(0.), px(4.)), None, Modifiers::none());
+    frame(cx);
+    assert!(list.is_at_bottom(px(1.)));
+    cx.simulate_mouse_move(above, None, Modifiers::none());
+    frame(cx);
+    assert!(!list.is_at_bottom(px(1.)), "moving up should leave the bottom");
+    let up = list.logical_scroll_top();
+    frame(cx);
+    let further = list.logical_scroll_top();
+    assert!(further.item_ix < up.item_ix || further.offset_in_item < up.offset_in_item);
+    cx.simulate_mouse_move(below, None, Modifiers::none());
+    frame(cx);
+    let down = list.logical_scroll_top();
+    assert!(down.item_ix > further.item_ix || down.offset_in_item > further.offset_in_item);
+    middle_click(cx);
+    cx.simulate_mouse_move(above, None, Modifiers::none());
+    frame(cx);
+    let stopped = list.logical_scroll_top();
+    assert_eq!((down.item_ix, down.offset_in_item), (stopped.item_ix, stopped.offset_in_item));
+}
+
+#[gpui::test]
+fn middle_click_scrolls_the_chat_panel_under_the_pointer_and_escape_stops_it(cx: &mut TestAppContext) {
+    use gpui::{div, prelude::*, ScrollHandle};
+    struct Panel(ScrollHandle, ScrollHandle);
+    impl Render for Panel {
+        fn render(&mut self, _: &mut gpui::Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+            div().id("outer").size_full().overflow_y_scroll().track_scroll(&self.0)
+                .child(div().id("inner").w_full().h(px(220.)).overflow_y_scroll().track_scroll(&self.1)
+                    .child(div().w_full().h(px(900.))))
+                .child(div().w_full().h(px(1000.)))
+        }
+    }
+    let outer = ScrollHandle::new();
+    let inner = ScrollHandle::new();
+    let (_, cx) = cx.add_window_view(|_, _| Panel(outer.clone(), inner.clone()));
+    cx.simulate_resize(size(px(450.), px(400.)));
+    cx.update(|window, cx| window.draw(cx).clear());
+    let origin = inner.bounds().center();
+    cx.simulate_mouse_down(origin, MouseButton::Middle, Modifiers::none());
+    cx.simulate_mouse_up(origin, MouseButton::Middle, Modifiers::none());
+    cx.simulate_mouse_move(point(origin.x, px(300.)), None, Modifiers::none());
+    std::thread::sleep(std::time::Duration::from_millis(16));
+    cx.update(|window, cx| window.draw(cx).clear());
+    let y = inner.offset().y;
+    assert!(y < px(0.));
+    assert_eq!(outer.offset().y, px(0.));
+    cx.simulate_keystrokes("escape");
+    cx.simulate_mouse_move(point(origin.x, px(330.)), None, Modifiers::none());
+    cx.update(|window, cx| window.draw(cx).clear());
+    assert_eq!(inner.offset().y, y);
 }
 
 #[gpui::test]

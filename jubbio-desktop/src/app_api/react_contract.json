@@ -1149,7 +1149,7 @@
       ],
       "url": "`/api/v1/auth/me/profile`",
       "parameters": [
-        "data: {\n    display_name?: string\n    bio?: string\n    avatar_url?: File | string // File for new upload, '' for remove, undefined for no change\n    banner_url?: File | string // File for new upload, '' for remove, preset slug, hex color, or undefined for no change\n    profile_theme?: string | null // '#rrggbb|#rrggbb' or null to clear\n  }"
+        "data: {\n    display_name?: string\n    bio?: string\n    pronouns?: string\n    avatar_url?: File | string // File for new upload, '' for remove, undefined for no change\n    banner_url?: File | string // File for new upload, '' for remove, preset slug, hex color, or undefined for no change\n    profile_theme?: string | null // '#rrggbb|#rrggbb' or null to clear\n  }"
       ],
       "body": "formData",
       "body_template": {
@@ -1181,7 +1181,7 @@
       ],
       "url": "`/api/v1/auth/me/profile`",
       "parameters": [
-        "data: { display_name?: string; bio?: string }"
+        "data: { display_name?: string; bio?: string; pronouns?: string }"
       ],
       "body": "data",
       "body_template": {
@@ -7412,6 +7412,102 @@
         ]
       },
       "returns": "Promise<FuelCheckoutResponse>"
+    },
+    {
+      "id": "fuel.setFuelAutoRenew#1",
+      "file": "src/api/fuel.ts",
+      "line": 110,
+      "client": "gateway",
+      "method": "PATCH",
+      "routes": [
+        [
+          "/api/v1/users/@me/fuel/",
+          {
+            "field": "placementId"
+          },
+          "/renewal"
+        ]
+      ],
+      "url": "`${BASE}/users/@me/fuel/${placementId}/renewal`",
+      "parameters": [
+        "placementId: string",
+        "payload: { auto_renew: boolean }"
+      ],
+      "body": "payload",
+      "body_template": {
+        "kind": "binding",
+        "field": "payload"
+      },
+      "returns": "Promise<void>"
+    },
+    {
+      "id": "fuel.dismissFuelReminder#1",
+      "file": "src/api/fuel.ts",
+      "line": 118,
+      "client": "gateway",
+      "method": "DELETE",
+      "routes": [
+        [
+          "/api/v1/users/@me/fuel/",
+          {
+            "field": "placementId"
+          },
+          "/reminder"
+        ]
+      ],
+      "url": "`${BASE}/users/@me/fuel/${placementId}/reminder`",
+      "parameters": [
+        "placementId: string"
+      ],
+      "returns": "Promise<void>"
+    },
+    {
+      "id": "fuel.withdrawFuel#1",
+      "file": "src/api/fuel.ts",
+      "line": 126,
+      "client": "gateway",
+      "method": "POST",
+      "routes": [
+        [
+          "/api/v1/users/@me/fuel/",
+          {
+            "field": "placementId"
+          },
+          "/withdraw"
+        ]
+      ],
+      "url": "`${BASE}/users/@me/fuel/${placementId}/withdraw`",
+      "parameters": [
+        "placementId: string"
+      ],
+      "returns": "Promise<void>"
+    },
+    {
+      "id": "fuel.transferFuel#1",
+      "file": "src/api/fuel.ts",
+      "line": 134,
+      "client": "gateway",
+      "method": "POST",
+      "routes": [
+        [
+          "/api/v1/users/@me/fuel/",
+          {
+            "field": "placementId"
+          },
+          "/transfer"
+        ]
+      ],
+      "url": "`${BASE}/users/@me/fuel/${placementId}/transfer`",
+      "parameters": [
+        "placementId: string",
+        "payload: { guild_id: string }"
+      ],
+      "body": "payload",
+      "body_template": {
+        "kind": "binding",
+        "field": "payload"
+      },
+      "returns": "Promise<void>"
     },
     {
       "id": "gameActivity.GameActivityAPI.getProcessCatalog#1",
@@ -14583,7 +14679,7 @@
       ],
       "url": "'/api/v1/auth/me/profile'",
       "parameters": [
-        "data: {\n  display_name?: string;\n  bio?: string;\n}"
+        "data: {\n  display_name?: string;\n  bio?: string;\n  pronouns?: string;\n}"
       ],
       "body": "data",
       "body_template": {

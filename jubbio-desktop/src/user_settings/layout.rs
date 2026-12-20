@@ -109,6 +109,9 @@ impl HomeView {
         if let Some(confirm) = logout_confirm.1 {
             panel = panel.overlay(confirm);
         }
+        if let Some(confirm) = self.fuel_withdrawal_dialog(cx) {
+            panel = panel.overlay(confirm);
+        }
         if let Some(dialog) = self.profile_dialog_layer(window, cx) {
             panel = panel.overlay(dialog);
         }
@@ -135,7 +138,11 @@ impl HomeView {
                     sub_items: tab.sub_items().iter().map(|(id, key)| (*id, crate::i18n::tr(key).to_owned())).collect(),
                     hide_title: false,
                     premium: false,
-                badge: Default::default(),
+                    badge: if *tab == Tab::Fuel && self.stores.fuel_attention {
+                        crate::ui::setting_panel::PanelBadge::Unread(1)
+                    } else {
+                        Default::default()
+                    },
                 }
             })
             .collect()
@@ -254,6 +261,8 @@ impl HomeView {
                 state.logout_confirm = false;
             }
             cx.notify();
+        } else if state.active == Tab::Fuel && self.settings_fuel_escape(cx) {
+            return true;
         } else {
             self.settings_try_close(cx);
         }

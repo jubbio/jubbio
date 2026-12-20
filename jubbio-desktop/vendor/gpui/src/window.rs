@@ -54,6 +54,7 @@ use util::{ResultExt, measure};
 use uuid::Uuid;
 
 mod prompts;
+mod middle_scroll;
 pub(crate) mod image_animation;
 
 use crate::util::atomic_incr_if_not_zero;
@@ -376,6 +377,11 @@ impl FocusHandle {
         self.id.within_focused(window, cx)
     }
 
+    /// Whether the most recently rendered frame contains an element tracking this handle.
+    pub fn is_rendered(&self, window: &Window) -> bool {
+        window.rendered_frame.dispatch_tree.focusable_node_id(self.id).is_some()
+    }
+
     /// Obtains whether this handle contains the given handle in the most recently rendered frame.
     pub fn contains(&self, other: &Self, window: &Window) -> bool {
         self.id.contains(other.id, window)
@@ -479,6 +485,13 @@ type FrameCallback = Box<dyn FnOnce(&mut Window, &mut App)>;
 
 pub(crate) type AnyMouseListener =
     Box<dyn FnMut(&dyn Any, DispatchPhase, &mut Window, &mut App) + 'static>;
+
+pub(crate) type HoverListener = Rc<dyn Fn(&bool, &mut Window, &mut App)>;
+
+pub(crate) struct ActiveHover {
+    pub hitbox: Rc<Cell<Option<HitboxId>>>,
+    pub listener: HoverListener,
+}
 
 #[derive(Clone)]
 pub(crate) struct CursorStyleRequest {
@@ -771,6 +784,10 @@ impl Frame {
         self.tab_stops.clear();
         self.focus = None;
 
+        // A recycled frame must not report debug selectors for dismissed popups.
+        #[cfg(any(test, feature = "test-support"))]
+        self.debug_bounds.clear();
+
         #[cfg(any(feature = "inspector", debug_assertions))]
         {
             self.next_inspector_instance_ids.clear();
@@ -900,11 +917,14 @@ pub struct Window {
     pub(crate) rendered_entity_stack: Vec<EntityId>,
     pub(crate) element_offset_stack: Vec<Point<Pixels>>,
     pub(crate) element_opacity: f32,
+    #[cfg(target_os = "windows")]
+    filtered_grayscale: bool,
     pub(crate) subtree_scale: crate::ScaleTransform,
     /// JUBBIO PATCH: set by `Img` just before it paints an image that overflows its element (`ObjectFit::Cover`):
     /// the part that is visible. The sprite is cropped to it, so the corner radii apply to the visible corners.
     pub(crate) image_visible: Option<Bounds<Pixels>>,
     pub(crate) press_feedback: crate::PressFeedback,
+    middle_scroll: Option<middle_scroll::MiddleScroll>,
     pub(crate) content_mask_stack: Vec<ContentMask<Pixels>>,
     pub(crate) requested_autoscroll: Option<Bounds<Pixels>>,
     pub(crate) image_cache_stack: Vec<AnyImageCache>,
@@ -924,6 +944,7 @@ pub struct Window {
     image_scroll_waking: bool,
     image_animations: image_animation::ImageAnimations,
     mouse_hit_test: HitTest,
+    pub(crate) active_hovers: Vec<ActiveHover>,
     modifiers: Modifiers,
     capslock: Capslock,
     scale_factor: f32,
@@ -1174,7 +1195,11 @@ impl Window {
                 handle
                     .update(&mut cx, |_, window, cx| {
                         window.active.set(active);
-                        if !active { window.press_feedback.release(); }
+                        if !active {
+                            window.middle_scroll = None;
+                            window.press_feedback.release();
+                            window.end_stale_hovers(true, cx);
+                        }
                         window.modifiers = window.platform_window.modifiers();
                         window.capslock = window.platform_window.capslock();
                         window
@@ -1312,9 +1337,12 @@ impl Window {
             element_offset_stack: Vec::new(),
             content_mask_stack: Vec::new(),
             element_opacity: 1.0,
+            #[cfg(target_os = "windows")]
+            filtered_grayscale: false,
             subtree_scale: crate::ScaleTransform::default(),
             image_visible: None,
             press_feedback: crate::PressFeedback::default(),
+            middle_scroll: None,
             requested_autoscroll: None,
             rendered_frame: Frame::new(DispatchTree::new(cx.keymap.clone(), cx.actions.clone())),
             next_frame: Frame::new(DispatchTree::new(cx.keymap.clone(), cx.actions.clone())),
@@ -1329,6 +1357,7 @@ impl Window {
             mouse_position,
             mouse_exited: false,
             mouse_hit_test: HitTest::default(),
+            active_hovers: Vec::new(),
             modifiers,
             capslock,
             scale_factor,
@@ -1365,9 +1394,12 @@ impl Window {
     }
 }
 
+/// The result of dispatching an input event to a window.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub(crate) struct DispatchEventResult {
+pub struct DispatchEventResult {
+    /// Whether the event can continue to other listeners.
     pub propagate: bool,
+    /// Whether an event handler prevented the platform default.
     pub default_prevented: bool,
 }
 
@@ -2094,6 +2126,7 @@ impl Window {
         self.reset_cursor_style(cx);
         self.refreshing = false;
         self.invalidator.set_phase(DrawPhase::None);
+        self.end_stale_hovers(false, cx);
         self.needs_present.set(true);
         self.advance_image_animations(Instant::now());
         self.schedule_image_animations(cx);
@@ -2221,6 +2254,7 @@ impl Window {
 
         #[cfg(any(feature = "inspector", debug_assertions))]
         self.paint_inspector_hitbox(cx);
+        self.paint_middle_scroll();
     }
 
     fn prepaint_tooltip(&mut self, cx: &mut App) -> Option<AnyElement> {
@@ -3153,6 +3187,8 @@ impl Window {
             subpixel_variant,
             scale_factor,
             is_emoji: false,
+            #[cfg(target_os = "windows")]
+            filtered_grayscale: self.filtered_grayscale,
         };
 
         let raster_bounds = self.text_system().raster_bounds(&params)?;
@@ -3171,7 +3207,10 @@ impl Window {
             let content_mask = self.content_mask().scale(scale_factor);
             self.insert_scaled_primitive(MonochromeSprite {
                 order: 0,
-                pad: 0,
+                #[cfg(target_os = "windows")]
+                filtered_grayscale: u32::from(params.filtered_grayscale),
+                #[cfg(not(target_os = "windows"))]
+                filtered_grayscale: 0,
                 bounds,
                 content_mask,
                 color: color.opacity(element_opacity),
@@ -3180,6 +3219,16 @@ impl Window {
             });
         }
         Ok(())
+    }
+
+    /// Average DirectWrite's horizontal subpixel samples into a grayscale mask
+    /// while painting small text. The normal grayscale atlas stays separate.
+    #[cfg(target_os = "windows")]
+    pub fn with_filtered_grayscale<R>(&mut self, paint: impl FnOnce(&mut Self) -> R) -> R {
+        let previous = std::mem::replace(&mut self.filtered_grayscale, true);
+        let result = paint(self);
+        self.filtered_grayscale = previous;
+        result
     }
 
     /// Paints an emoji glyph into the scene for the next frame at the current z-index.
@@ -3209,6 +3258,8 @@ impl Window {
             subpixel_variant: Default::default(),
             scale_factor,
             is_emoji: true,
+            #[cfg(target_os = "windows")]
+            filtered_grayscale: false,
         };
 
         let raster_bounds = self.text_system().raster_bounds(&params)?;
@@ -3292,7 +3343,7 @@ impl Window {
 
         self.insert_scaled_primitive(MonochromeSprite {
             order: 0,
-            pad: 0,
+            filtered_grayscale: 0,
             bounds: svg_bounds
                 .map_origin(|origin| origin.round())
                 .map_size(|size| size.ceil()),
@@ -3666,6 +3717,21 @@ impl Window {
         }
     }
 
+    /// Focus an already drawn editor during key dispatch. The platform can deliver text
+    /// (e.g. WM_CHAR) before the next paint registers the editor's normal input handler.
+    pub fn focus_for_input(
+        &mut self,
+        focus: &FocusHandle,
+        handler: impl InputHandler,
+        cx: &App,
+    ) {
+        self.focus(focus);
+        if focus.is_focused(self) {
+            let cx = self.to_async(cx);
+            self.platform_window.set_input_handler(PlatformInputHandler::new(cx, Box::new(handler)));
+        }
+    }
+
     /// Register a mouse event listener on the window for the next frame. The type of event
     /// is determined by the first parameter of the given listener. When the next frame is rendered
     /// the listener will be cleared.
@@ -3865,6 +3931,9 @@ impl Window {
         cx.propagate_event = true;
         // Handlers may set this to true by calling `prevent_default`.
         self.default_prevented = false;
+        if self.middle_scroll.is_some() && self.handle_middle_scroll_event(&event) {
+            return DispatchEventResult { propagate: false, default_prevented: true };
+        }
 
         let event = match event {
             // Track the mouse position with our own state, since accessing the platform
@@ -3957,6 +4026,13 @@ impl Window {
 
         if let Some(any_mouse_event) = event.mouse_event() {
             self.dispatch_mouse_event(any_mouse_event, cx);
+            // Explicit bindings (e.g. push-to-talk) stop propagation. Focusable
+            // ancestors also prevent default for ordinary clicks, including middle.
+            if matches!(&event, PlatformInput::MouseDown(e) if e.button == MouseButton::Middle)
+                && !cx.propagate_event
+            {
+                self.middle_scroll = None;
+            }
         } else if let Some(any_key_event) = event.keyboard_event() {
             self.dispatch_key_event(any_key_event, cx);
         }
@@ -3964,6 +4040,24 @@ impl Window {
         DispatchEventResult {
             propagate: cx.propagate_event,
             default_prevented: self.default_prevented,
+        }
+    }
+
+    // Jubbio: a virtualized row can vanish, move or be covered without receiving
+    // a final mouse event. Only revisit targets that actually received an enter.
+    // Paint updates their IDs, including when a cached frame retains its hitboxes.
+    fn end_stale_hovers(&mut self, all: bool, cx: &mut App) {
+        let mut index = 0;
+        while index < self.active_hovers.len() {
+            let target = &self.active_hovers[index];
+            if !all && target.hitbox.get().is_some_and(|id| id.is_hovered(self)) {
+                index += 1;
+                continue;
+            }
+            let target = self.active_hovers.swap_remove(index);
+            if target.hitbox.take().is_some() {
+                (target.listener)(&false, self, cx);
+            }
         }
     }
 
@@ -4009,6 +4103,8 @@ impl Window {
         }
 
         self.rendered_frame.mouse_listeners = mouse_listeners;
+        // A foreground element may have stopped propagation before a leave.
+        self.end_stale_hovers(cx.has_active_drag(), cx);
 
         if cx.has_active_drag() {
             if event.is::<MouseMoveEvent>() {

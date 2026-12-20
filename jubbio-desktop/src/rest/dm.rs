@@ -138,6 +138,8 @@ pub struct GroupDMMemberDetailsResponse {
         deserialize_with = "crate::rest::lenient::opt_string"
     )]
     pub bio: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pronouns: Option<String>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -495,6 +497,8 @@ pub struct DMParticipant {
         deserialize_with = "crate::rest::lenient::opt_string"
     )]
     pub bio: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pronouns: Option<String>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",

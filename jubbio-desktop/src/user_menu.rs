@@ -220,6 +220,7 @@ impl HomeView {
                 ("banner_url", &mut data.me.banner_url),
                 ("profile_theme", &mut data.me.profile_theme),
                 ("bio", &mut data.me.bio),
+                ("pronouns", &mut data.me.pronouns),
                 ("allow_direct_messages", &mut data.me.allow_direct_messages),
             ] {
                 if let Some(value) = patch.get(key) {

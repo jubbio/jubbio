@@ -180,9 +180,8 @@ impl HomeView {
     }
 
     pub(crate) fn message_can_delete(&self, message: &Message) -> bool {
-        self.message_own(message)
-            || self.message_channel_permission(MANAGE_MESSAGES)
-                && self.open_scope().is_some_and(|(guild, _)| guild.is_some())
+        // A system record may carry the user's ID, but only a channel moderator can remove it.
+        (self.message_own(message) && !system_message(message)) || self.can_manage_messages()
     }
 
     pub(crate) fn message_can_pin(&self) -> bool {
@@ -260,7 +259,7 @@ impl HomeView {
                 message.guild_id = guild.unwrap_or_default();
             }
         }
-        let quick = if self.message_channel_permission(ADD_REACTIONS) {
+        let quick = if !system_message(&message) && self.message_channel_permission(ADD_REACTIONS) {
             self.recent_message_reactions()
                 .iter()
                 .map(|reaction| {
@@ -293,6 +292,10 @@ impl HomeView {
         let editing = self.editing.as_deref() == Some(&message.id);
         let system = system_message(message);
         let mut entries = Vec::new();
+        if system {
+            self.add_message_delete_entries(message, &mut entries);
+            return entries;
+        }
         if !editing
             && self.message_ui.selection.involves(&message.id)
             && !self.selected_message_text().trim().is_empty()
@@ -306,7 +309,7 @@ impl HomeView {
             entries
                 .push(MenuEntry::item("reply", tr("chat.replyToMessage")).icon("icons/solar-reply-bold-duotone.svg"));
         }
-        if !system && !message.guild_id.is_empty() {
+        if !message.guild_id.is_empty() {
             entries.push(MenuEntry::item("forward", tr("chat.forwardMessage")).icon("icons/lucide-forward.svg"));
         }
         if own {
@@ -348,7 +351,7 @@ impl HomeView {
                 }),
             );
         }
-        if !editing && !system {
+        if !editing {
             entries.push(
                 MenuEntry::item("bookmark", tr("chat.saveMessage")).icon("icons/solar-bookmark-bold-duotone.svg"),
             );
@@ -370,15 +373,7 @@ impl HomeView {
         if audio {
             entries.push(MenuEntry::item("download", tr("chat.downloadFile")).icon("icons/lucide-download.svg"));
         }
-        if self.message_can_delete(message) {
-            entries.extend([
-                MenuEntry::separator(),
-                MenuEntry::item("delete", tr("chat.deleteMessageCtx"))
-                    .icon("icons/solar-trash-bin-trash-bold-duotone.svg")
-                    .destructive()
-                    .keep_open(),
-            ]);
-        }
+        self.add_message_delete_entries(message, &mut entries);
         if !own {
             entries.push(MenuEntry::separator());
             if self.message_can_moderate() {
@@ -420,6 +415,21 @@ impl HomeView {
             }
         }
         entries
+    }
+
+    fn add_message_delete_entries(&self, message: &Message, entries: &mut Vec<MenuEntry>) {
+        use crate::i18n::tr;
+        if !self.message_can_delete(message) { return; }
+        if !entries.is_empty() { entries.push(MenuEntry::separator()); }
+        if self.can_select_message(message) {
+            entries.push(MenuEntry::item("select", tr("chat.selectMessage")).icon("icons/lucide-list-checks.svg"));
+        }
+        entries.push(
+            MenuEntry::item("delete", tr("chat.deleteMessageCtx"))
+                .icon("icons/solar-trash-bin-trash-bold-duotone.svg")
+                .destructive()
+                .keep_open(),
+        );
     }
 
     pub(crate) fn show_message_delete_confirmation(
@@ -470,6 +480,7 @@ impl HomeView {
             "pin" | "unpin" if self.message_can_pin() => self.set_message_pin(&message, action == "pin", cx),
             "bookmark" => self.bookmark_message(&message, cx),
             "mark-answer" if self.message_can_mark_answer() => self.message_mark_answer(&message, cx),
+            "select" => self.toggle_message_selection(&message.id, false, cx),
             "delete" if self.message_can_delete(&message) => {
                 if menu.read(cx).picked_shift() {
                     self.delete_message(message.id.clone(), cx);

@@ -1,4 +1,23 @@
 {
+  "instance": {
+    "create_guild": "Sunucu Oluştur",
+    "create_guild_error": "Sunucu oluşturulamadı."
+  },
+  "openInApp": {
+    "continueWeb": "Tarayıcıda devam et",
+    "desc": "Masaüstü uygulamasında açmak ister misin?",
+    "openApp": "Uygulamada aç",
+    "title": "Jubbio’da aç",
+    "trying": "Uygulama açılıyor…",
+    "tryingDesc": "Jubbio masaüstü uygulaması açılıyor. Açılmazsa aşağıdaki düğmeleri kullanabilirsin."
+  },
+  "presence": {
+    "dnd": "Rahatsız Etmeyin",
+    "idle": "Boşta",
+    "members": "Üyeler",
+    "offline": "Çevrimdışı",
+    "online": "Çevrimiçi"
+  },
   "stickers": {
     "title": "Çıkartmalar",
     "personal": "Paketler",
@@ -115,6 +134,20 @@
     "saveError": "Rozet görünürlüğü kaydedilemedi. Tekrar dene."
   },
   "poll": {
+    "answers": "Seçenekler",
+    "cancel": "İptal",
+    "create": "Oluştur",
+    "createDesc": "Kanal üyelerine bir soru sor",
+    "creating": "Oluşturuluyor...",
+    "days": "gün",
+    "daysShort": "g",
+    "endConfirmButton": "Sonlandır",
+    "hours": "saat",
+    "loadingMore": "Yükleniyor...",
+    "minutesFull": "dakika",
+    "minutesShort": "dk",
+    "settings": "Ayarlar",
+    "voters": "Oy verenler",
     "createDescription": "Bir soru sor, seçenekler ekle ve oy topla.",
     "characterUnit": "karakter",
     "reasonQuestion": "Bir soru yaz",
@@ -470,6 +503,14 @@
     "together_other": "{{count}} kişiyle birlikte"
   },
   "common": {
+    "apply": "Uygula",
+    "clear": "Temizle",
+    "create": "Oluştur",
+    "dismiss": "Kapat",
+    "previous": "Önceki",
+    "soon": "Yakında",
+    "submit": "Gönder",
+    "you": "sen",
     "save": "Kaydet",
     "cancel": "İptal",
     "delete": "Sil",
@@ -577,6 +618,7 @@
     "settings": "Ayarlar"
   },
   "sidebar": {
+    "searchPlaceholder": "Ara",
     "suggestedFriends": "Önerilen Arkadaşlar",
     "noMessages": "Henüz mesaj yok",
     "startChatting": "Arkadaşlarınla sohbet etmeye başla",
@@ -597,6 +639,7 @@
     "addFriendCta": "Arkadaş ekle"
   },
   "app": {
+    "feedback": "Geri bildirim gönder veya hata bildir",
     "reload": "Yenile",
     "welcomeTitle": "Jubbio'ya Hoş Geldin",
     "welcomeDesc": "Arkadaşlarınla sohbet etmeye başlamak için sol taraftan bir sohbet seç.",
@@ -626,6 +669,9 @@
       "goHome": "Ana Sayfaya Dön"
     },
     "errorBoundary": {
+      "reportError": "Hatayı bildir",
+      "reportFailed": "Hata raporu gönderilemedi.",
+      "reportSent": "Hata raporu gönderildi. Teşekkürler!",
       "autoFixing": "Otomatik Düzeltme Deneniyor...",
       "pageLoadError": "Sayfa Yükleme Hatası",
       "unexpectedError": "Bir Hata Oluştu",
@@ -670,6 +716,9 @@
     }
   },
   "friends": {
+    "unblockConfirmDescription": "@{{username}} kullanıcısının engelini kaldırmak istediğine emin misin?",
+    "unblockConfirmTitle": "Engeli Kaldır",
+    "unblocking": "Engel kaldırılıyor…",
     "all": "Tümü",
     "online": "Çevrimiçi",
     "pending": "Bekleyen",
@@ -758,6 +807,13 @@
     "unblockConfirm": "@{{username}} kullanıcısının engelini kaldırmak istediğine emin misin? Bu kullanıcı tekrar size mesaj gönderebilir ve arkadaşlık isteği atabilir."
   },
   "chat": {
+    "addFile": "Dosya ekle",
+    "noChannelsFound": "Kanal bulunamadı",
+    "noEmojisFound": "Emoji bulunamadı",
+    "noResultsFound": "Sonuç bulunamadı",
+    "removeFromFavorites": "Favorilerden Kaldır",
+    "searching": "Aranıyor...",
+    "suggestions": "Öneriler",
     "users": "Kullanıcılar",
     "roles": "Roller",
     "specialMentions": "Özel bahsetmeler",
@@ -864,6 +920,15 @@
     "pinMessageCtx": "Mesajı Sabitle",
     "copyMessageText": "Metni Kopyala",
     "deleteMessageCtx": "Mesajı Sil",
+    "selectMessage": "Seç",
+    "messagesSelected": "{{count}}/{{limit}} mesaj seçildi",
+    "deleteSelected": "Seçilenleri sil",
+    "bulkDeleteTitle": "Toplu mesaj silme",
+    "bulkDeleteConfirm": "Seçtiğin {{count}} mesaj herkes için silinsin mi?",
+    "bulkDeleting": "Mesajlar toplu siliniyor",
+    "bulkDeleted": "Mesajlar silindi",
+    "bulkDeleteFailed": "Bazı mesajlar silinemedi",
+    "bulkDeleteProgress": "{{deleted}}/{{total}} silindi",
     "memberModeration": "Üye Moderasyonu",
     "adminModeration": "Admin Moderasyonu",
     "reportMessage": "Mesajı Bildir",
@@ -991,6 +1056,9 @@
     "crop": "Kırp",
     "send": "Gönder",
     "message": {
+      "deleted": "Bu mesaja artık erişilemiyor.",
+      "deletedLabel": "Silindi",
+      "embedSuppressFailed": "Bağlantı önizlemesi gizlenemedi.",
       "pinned": "Bu mesaj sabitlendi",
       "ephemeralTooltip": "Bu mesaj sadece sana özel. Başkaları göremez.",
       "blockedContent": "Bu kişiyi engellediğiniz için içerik gizlendi",
@@ -1046,6 +1114,20 @@
     }
   },
   "server": {
+    "camera": "Kamera",
+    "cameraDevice": "Kamera",
+    "copiedToClipboard": "Panoya kopyalandı.",
+    "grantPermission": "İzin ver",
+    "loading_members": "Üyeler yükleniyor…",
+    "micPermissionDesc": "Cihazları görebilmek için mikrofon erişimine izin ver.",
+    "micPermissionNeeded": "Mikrofon izni gerekli",
+    "name": "Sunucu Adı",
+    "name_placeholder": "Sunucu Adı",
+    "noDevicesFound": "Cihaz bulunamadı",
+    "settings": "Sunucu Ayarları",
+    "total": "Toplam",
+    "unpinMessage": "Sabitlemeyi Kaldır",
+    "viewProfile": "Profili Göster",
     "invite": "Sunucuya Davet Et",
     "leave": "Sunucudan Ayrıl",
     "leaveConfirm": "{{name}} sunucusundan ayrılmak istediğinize emin misiniz?",
@@ -1356,6 +1438,7 @@
     "noReasonSpecified": "Sebep belirtilmedi",
     "cancel": "İptal",
     "createModal": {
+      "templateServerNameRequired": "Sunucu adı en az 2 karakter olmalı",
       "title": "Sunucu Oluştur",
       "chooseTitle": "Sunucu Ekle",
       "chooseDesc": "Kendi sunucunu oluştur veya mevcut bir sunucuya katıl.",
@@ -1639,6 +1722,8 @@
       "visibilityPrivate": "Gizli (davet ile katılım)"
     },
     "members": {
+      "minChars": "En az 3 karakter girin",
+      "typeToSearch": "Aramak için yazın...",
       "title": "Üye Yönetimi",
       "description": "Sunucu üyelerini görüntüle ve yönet",
       "searchPlaceholder": "Üye ara...",
@@ -1953,6 +2038,7 @@
       "boostChannelDefault": "Sistem kanalını kullan (varsayılan)"
     },
     "onboarding": {
+      "loadMore": "Daha fazla göster",
       "joinMethod": "Katılım Yöntemi",
       "joinMethodDesc": "Yeni üyelerin sunucunuza nasıl katılacağını belirleyin.",
       "direct": "Herkese Açık",
@@ -2030,6 +2116,7 @@
       "syncFailed": "İzinler senkronize edilirken hata oluştu"
     },
     "channelSettings": {
+      "streamChannel": "Yayın Odası",
       "generalTab": "Genel Bilgiler",
       "permissionsTab": "İzinler",
       "generalGroup": "Genel",
@@ -2211,6 +2298,7 @@
       "grantAccess": "Erişim Ver ({{count}})"
     },
     "imageCrop": {
+      "zoom": "Yakınlaştırma",
       "title": "Resmi Kırp",
       "description": "Resmi yakınlaştır ve döndür",
       "cancelBtn": "İptal",
@@ -2277,6 +2365,28 @@
     "noAccess": "Rolünüz bu sayfayı içermiyor."
   },
   "adminAudit": {
+    "targets": {
+      "user": "Kullanıcı",
+      "guild": "Sunucu",
+      "channel": "Kanal",
+      "badge": "Rozet",
+      "application": "Uygulama",
+      "device": "Cihaz",
+      "ip": "IP adresi",
+      "message": "Mesaj",
+      "rule": "Kural",
+      "subscription": "Abonelik",
+      "instance": "Sunucu örneği",
+      "gift": "Hediye",
+      "case": "Vaka",
+      "sanction": "Yaptırım",
+      "appeal": "İtiraz",
+      "contact_message": "İletişim mesajı",
+      "report": "Şikâyet",
+      "changelog": "Değişiklik günlüğü",
+      "sticker_pack": "Çıkartma paketi",
+      "record": "Kayıt"
+    },
     "title": "Denetim kaydı",
     "subtitle": "Adminlerin yaptığı her işlem: kim yaptı, ne zaman, sonucu ne oldu. Kayıtlar düzenlenemez ve silinemez.",
     "search": "Yol, işlem, hedef ara…",
@@ -2321,6 +2431,13 @@
     }
   },
   "moderation": {
+    "appealMinLength": "En az 3 karakter girin",
+    "bio": "Hakkında",
+    "dnd": "Rahatsız Etmeyin",
+    "idle": "Boşta",
+    "offline": "Çevrimdışı",
+    "passwordMinLength": "En az 8 karakter",
+    "showDetails": "Detayları Görüntüle",
     "panel": {
       "change": "Değiştir",
       "stepOf": "Adım {{step}} / {{total}}",
@@ -2861,6 +2978,8 @@
     "hideDetails": "Detayları gizle"
   },
   "notifications": {
+    "enable": "Etkinleştir",
+    "enableBanner": "Bildirimleri aç ve hiçbir şeyi kaçırma",
     "settings": "Bildirim Ayarları",
     "inheritFromServer": "Sunucu Ayarını Kullan",
     "allMessages": "Tüm Mesajlar",
@@ -3118,6 +3237,15 @@
     "saveFailed": "Dil ve zaman ayarları kaydedilemedi"
   },
   "voice": {
+    "custom": "Özel",
+    "customMode": "Özel",
+    "micVolume": "Mikrofon sesi",
+    "muteMic": "Mikrofonu Kapat",
+    "muteStream": "Yayın Sesini Kapat",
+    "resolution": "Çözünürlük",
+    "sharing": "Ekran paylaşımı",
+    "streamVolume": "Yayın sesi",
+    "unmuteStream": "Yayın Sesini Aç",
     "nativeEncryptionEnabled": "Giden medya: E2EE açık",
     "nativeEncryptionDisabled": "E2EE kapalı; aktarım şifrelemesi etkin",
     "nativeEncryptionFailed": "Şifreleme başarısız. Ortak anahtarı kontrol et. Şifreleme açık tutuldu.",
@@ -3253,12 +3381,16 @@
       "manualDesc": "Manuel çözünürlük ve FPS"
     },
     "streamQuality": {
+      "lockedBadge": "Nexus",
       "title": "Yayın Kalitesi",
       "desc": "Ekran paylaşımı kalite ayarlarını düzenleyin",
       "manualDesc": "Manuel çözünürlük ve FPS",
       "qualityNote": "Kalite ayarları anında uygulanır, yayınınız kesintiye uğramaz."
     },
     "stats": {
+      "loss": "Paket Kaybı",
+      "targetBitrate": "Hedef",
+      "title": "Bağlantı istatistikleri",
       "microphoneBitrate": "Mikrofon gönderimi",
       "channelBitrate": "Kanal ses sınırı",
       "bitrateHint": "Anlık mikrofon hızı 1,5 saniyede bir güncellenir. Sessizlik ve ağ koşullarına göre kanal sınırından düşük olabilir.",
@@ -3706,6 +3838,7 @@
     "devNotice": "Bu bölüm henüz geliştirme aşamasındadır. Hatalar veya eksik özelliklerle karşılaşabilirsiniz."
   },
   "profile": {
+    "verification": "Doğrulama",
     "displayName": "Görünen Ad",
     "username": "Kullanıcı Adı",
     "email": "E-posta",
@@ -3769,6 +3902,11 @@
     "displayNameLabel": "Görünen Ad",
     "displayNamePlaceholder": "Görünen adınız",
     "aboutMe": "Hakkımda",
+    "pronouns": "Zamirler",
+    "pronounsPlaceholder": "she/her, he/him, they/them",
+    "pronounsHint": "Profilinizde kullanıcı adınızın altında görünür.",
+    "serverPronouns": "Sunucu zamirleri",
+    "serverPronounsHint": "Boş bırakırsanız genel profilinizdeki zamirler görünür.",
     "aboutMePlaceholder": "Kendiniz hakkında kısa bir açıklama yazın...",
     "accountDetails": "Hesap Detayları",
     "accountDetailsDesc": "Hesap oluşturma tarihi ve diğer bilgiler.",
@@ -3995,6 +4133,7 @@
       "invalidPassword": "Şifre hatalı."
     },
     "turnstile": {
+      "errorDesc": "Doğrulama başarısız oldu. Lütfen tekrar deneyin.",
       "title": "Güvenlik Doğrulaması",
       "description": "Devam etmek için lütfen aşağıdaki doğrulamayı tamamlayın.",
       "verifying": "Doğrulanıyor...",
@@ -4003,6 +4142,8 @@
     }
   },
   "auditLog": {
+    "searchAction": "Ara",
+    "searchTarget": "Ara",
     "tabAll": "Tüm Kayıtlar",
     "tabSecurity": "Güvenlik Olayları",
     "filterAction": "İşlem Filtresi",
@@ -4222,6 +4363,13 @@
     "removedPermissions": "Kaldırılan İzinler"
   },
   "dm": {
+    "accept": "Kabul Et",
+    "applicationIdCopied": "Uygulama kimliği kopyalandı",
+    "blockedByUser": "Bu kullanıcı seni engelledi",
+    "decline": "Reddet",
+    "groupDM": "Grup DM",
+    "showProfile": "Profili Göster",
+    "unblock": "Engeli Kaldır",
     "botAccount": "Bot hesabı",
     "botDescription": "Bu hesap otomatik bir uygulamadır. Arkadaş ekleme ve özel aramalar desteklenmez.",
     "botApplicationId": "Uygulama kimliği",
@@ -4632,6 +4780,10 @@
     "brandStatement": "Topluluğunu oluştur,\nbağlantıda kal."
   },
   "donate": {
+    "paymentError": "Ödeme işlemi başarısız oldu. Lütfen tekrar deneyin.",
+    "paymentTitle": "Ödeme",
+    "securePayment": "Güvenli ödeme altyapısıyla korunur",
+    "thanks": "Bağışın için teşekkürler!",
     "pageTitle": "Bağış Yap - Jubbio",
     "pageDescription": "Jubbio'nun altyapı ve geliştirme süreçlerini desteklemek için bağış yapın.",
     "badge": "Jubbio'yu Destekle",
@@ -5071,7 +5223,7 @@
       "paymentQuestion": "Hangi ödeme yöntemlerini kabul ediyorsunuz?",
       "paymentAnswer": "Kredi kartı ve banka kartı ile ödeme yapabilirsiniz. Tüm ödemeler iyzico güvenli ödeme altyapısı üzerinden gerçekleştirilir. Kart bilgileriniz Jubbio tarafından saklanmaz.",
       "planChangeQuestion": "Aylık plandan yıllık plana geçebilir miyim?",
-      "planChangeAnswer": "Evet, istediğiniz zaman plan değişikliği yapabilirsiniz. Yıllık plana geçtiğinizde %20 indirimden yararlanırsınız.",
+      "planChangeAnswer": "Web aboneliğine yıllık paketle süre ekleyebilirsin. Ek süre mevcut bitiş tarihinden başlar. Ödemeye devam ettiğinde otomatik yenileme kapanır. Güncel fiyatı ve tasarrufu paketlerde görebilirsin.",
       "activationQuestion": "Özellikler ne zaman aktif olur?",
       "activationAnswer": "Ödemeniz onaylandıktan hemen sonra tüm Nexus özellikleri hesabınızda aktif hale gelir. Fiziksel teslimat söz konusu değildir."
     },
@@ -5080,6 +5232,8 @@
     "upgrade": "Yükselt"
   },
   "creatorPanel": {
+    "connectAccount": "{{platform}} hesabını bağla",
+    "linked": "Bağlı",
     "fetchError": "Yayıncı ayarları yüklenemedi",
     "fillRequired": "Platform ve kanal adı zorunludur",
     "saved": "Yayın ayarları kaydedildi",
@@ -5922,6 +6076,8 @@
     }
   },
   "profileModal": {
+    "accountCreation": "Hesap oluşturma",
+    "andMoreServers": "ve {{count}} sunucu daha",
     "profile": "Profil",
     "userProfileAndNotes": "Kullanıcı profili ve notlar",
     "removeFromFavorites": "Favorilerden kaldır",
@@ -6199,6 +6355,7 @@
     "description": "Formu doldurup gönderin"
   },
   "oauth2": {
+    "authorizeFailed": "Yetkilendirme başarısız",
     "serversLoadFailed": "Sunucu listesi yüklenemedi. Lütfen tekrar deneyin.",
     "addToServer": "Sunucuya Ekle",
     "selectServer": "Sunucu seçin...",
@@ -6393,6 +6550,7 @@
     "unknownPermissions": "Tanımlanmamış izinler"
   },
   "discover": {
+    "allServers": "Tüm sunucular",
     "title": "Toplulukları Keşfet",
     "heroTitle": "Topluluğunu Jubbio'da bul",
     "heroTitleBefore": "Topluluğunu bul,",
@@ -6796,6 +6954,8 @@
       "slashCommands": "Slash Komutları"
     },
     "deleteModal": {
+      "hidePassword": "Şifreyi gizle",
+      "showPassword": "Şifreyi göster",
       "title": "Uygulamayı Sil",
       "description": "Bu işlem geri alınamaz. Uygulamayı silmek için gerekli bilgileri girin.",
       "checking": "Kontrol ediliyor...",
@@ -6830,6 +6990,27 @@
       "saving": "Kaydediliyor..."
     },
     "generalTab": {
+      "listingCheck": {
+        "has_description": "Açıklama en az 50 karakter olmalıdır",
+        "has_avatar": "Uygulama simgesi gereklidir",
+        "has_tags": "En az 1 etiket gereklidir",
+        "has_privacy_policy": "Gizlilik politikası URL'si gereklidir",
+        "has_terms_of_service": "Hizmet şartları URL'si gereklidir",
+        "has_min_guilds": "Bot en az 5 sunucuda olmalıdır",
+        "is_active": "Uygulama aktif olmalıdır"
+      },
+      "cancelListing": "Başvuruyu geri çek",
+      "listingActive": "Aktif",
+      "listingApprovedDesc": "Uygulaman mağazada görünüyor.",
+      "listingNotListed": "Listelenmemiş",
+      "listingPending": "İnceleniyor",
+      "listingPendingDesc": "Başvurun inceleniyor. Onaylandığında uygulaman mağazada görünecek.",
+      "listingRejected": "Reddedildi",
+      "rejectionReason": "Red sebebi",
+      "storeListing": "Mağaza başvurusu",
+      "storeListingDesc": "Uygulamanı mağazada listelemek için aşağıdaki koşulları karşılayıp incelemeye gönder.",
+      "storeVisibilityDescNew": "Uygulamanın mağazada görünmesi için onay alman gerekiyor.",
+      "submitForReview": "İncelemeye gönder",
       "title": "Uygulama Bilgileri",
       "subtitle": "Uygulamanızın genel bilgilerini ve ayarlarını yönetin.",
       "identity": "Uygulama Kimliği",
@@ -7567,7 +7748,7 @@
           "content": [
             {
               "type": "paragraph",
-              "text": "Nexus 1, 3 ve 12 aylık süre paketleri tek seferlik ödeme ile sunulur ve otomatik yenilenmez. Mevcut Nexus süresi varken satın alınan ek süre, ödeme onayından sonra mevcut bitiş tarihine eklenir."
+              "text": "Web üzerinden başlatılan 1 ve 12 aylık Nexus abonelikleri iptal edilene kadar otomatik yenilenir. 3 aylık paketler, hediyeler ve mevcut üyeliğe ek süre alımları tek seferliktir. Ödemesi onaylanan ek süre mevcut bitiş tarihine eklenir."
             },
             {
               "type": "paragraph",
@@ -7761,7 +7942,7 @@
               "type": "list",
               "items": [
                 "Hizmet Türü: Dijital abonelik hizmeti",
-                "Abonelik Süreleri: Aylık veya Yıllık",
+                "1, 3 veya 12 aylık Nexus",
                 "Fiyat: Sipariş anında belirtilen tutardır (KDV dahil)"
               ]
             }
@@ -7844,7 +8025,7 @@
           "content": [
             {
               "type": "paragraph",
-              "text": "Nexus 1, 3 ve 12 aylık süre paketleri tek seferlik ödeme ile sunulur ve otomatik yenilenmez. Mevcut Nexus süresi varken satın alınan ek süre, ödeme onayından sonra mevcut bitiş tarihine eklenir."
+              "text": "Web üzerinden başlatılan 1 ve 12 aylık Nexus abonelikleri iptal edilene kadar otomatik yenilenir. 3 aylık paketler, hediyeler ve mevcut üyeliğe ek süre alımları tek seferliktir. Ödemesi onaylanan ek süre mevcut bitiş tarihine eklenir."
             },
             {
               "type": "paragraph",
@@ -8322,6 +8503,7 @@
     }
   },
   "admin": {
+    "revoke": "İptal et",
     "usersSearchField": "Arama alanı",
     "usersEmailSearchPlaceholder": "E-posta veya başlangıcını yaz…",
     "usersSearchFields": {
@@ -8603,6 +8785,7 @@
       }
     },
     "contactMessages": {
+      "colMessage": "Mesaj",
       "title": "İletişim Mesajları",
       "totalCount": "{{count}} mesaj",
       "loadError": "Mesajlar yüklenemedi",
@@ -8781,14 +8964,17 @@
     },
     "comparison": {
       "title": "{{plan}} ile {{count}} özellik değişir",
-      "description": "Ücretsiz hesap ve {{plan}} yan yana. Özellikler ve limitler güncel paket verilerinden.",
+      "description": "Ücretsiz hesapla {{plan}} arasındaki farkları incele. Bazı sınırlar sunucunun yakıt seviyesine göre artabilir.",
       "features": "Fiyatlandırma ve özellikler",
       "recommended": "Önerilen",
       "appearance": "Görünüm",
       "media": "Sohbet ve medya",
       "community": "Topluluk ve ayrıcalıklar",
       "included": "Dahil",
-      "notIncluded": "Dahil değil"
+      "notIncluded": "Dahil değil",
+      "video": "Yayın ve kamera",
+      "stickers": "Çıkartmalar",
+      "characters": "Karakterler ve Jubit"
     },
     "packages": {
       "title": "Paketini seç",
@@ -8842,22 +9028,33 @@
       "freePlanCannotGift": "Ücretsiz plan hediye edilemez."
     },
     "feature": {
-      "maxDMs": "Aktif DM Kanal Sayısı",
-      "maxGuilds": "Katılabilecek Sunucu Sayısı",
-      "customTheme": "Uygulama Teması",
-      "profileTheme": "Profil Teması",
-      "fuelAmount": "Aylık Yakıt",
-      "uploadLimit": "Dosya Yükleme Limiti",
-      "profileBanner": "Özel Banner",
-      "serverProfile": "Sunucu Profili Düzenleme",
-      "animatedAvatar": "Animasyonlu Avatar",
-      "maxOwnedGuilds": "Sahip Olunabilecek Sunucu Sayısı",
-      "crossGuildEmoji": "Farklı Sunucu Emojisi Kullanma",
-      "maxMessageLength": "Mesaj Karakter Limiti",
-      "badge": "Özel Rozet",
-      "emojiSlots": "Emoji Slotları"
+      "maxDMs": "Aktif DM kanalı",
+      "maxGuilds": "Katılabileceğin sunucu sayısı",
+      "customTheme": "Özel uygulama renkleri",
+      "profileTheme": "Profil teması",
+      "fuelAmount": "Sunucu yakıt hakkı",
+      "uploadLimit": "Mesaj başına toplam yükleme",
+      "profileBanner": "Animasyonlu profil bannerı",
+      "serverProfile": "Sunucuya özel profil",
+      "animatedAvatar": "Animasyonlu avatar",
+      "maxOwnedGuilds": "Sahip olabileceğin sunucu sayısı",
+      "crossGuildEmoji": "Sunucular arası emoji ve tepki",
+      "maxMessageLength": "Sohbet mesajı başına karakter",
+      "badge": "Kademeli Nexus rozeti",
+      "emojiSlots": "Emoji Slotları",
+      "screenShareQuality": "Ekran paylaşımı",
+      "cameraQuality": "Kamera kalitesi",
+      "nameStyles": "Özel kullanıcı adı stili",
+      "createdStickerPacks": "Oluşturabileceğin paket",
+      "installedStickerPacks": "Kurabileceğin paket",
+      "stickersPerPack": "Paket başına çıkartma",
+      "personalStickers": "Kişisel çıkartma kapasitesi",
+      "nexusStickers": "Nexus’a özel çıkartmalar",
+      "companionDiscountPercent": "Karakter ve eşya indirimi",
+      "exclusiveCompanionItems": "Özel eşya satın alma"
     },
     "checkout": {
+      "paymentConfigMissing": "Ödeme ayarları eksik.",
       "title": "Ödeme",
       "payment": "Ödeme",
       "summary": "Sipariş Özeti",
@@ -8939,7 +9136,25 @@
       "giftInfo": "Bu abonelik hediye olarak etkinleştirildi"
     },
     "giftCodePlaceholder": "GIFT-XXXX-XXXX-XXXX-XXXX-XXXX",
-    "redeem": "Kullan"
+    "redeem": "Kullan",
+    "perks": {
+      "notes": {
+        "screenShareQuality": "Yayında kalite menüsünden seçebilirsin. Sunucu seviyesine bağlı olarak diğer üyeler de 1080p ve 60 FPS’e kadar çıkabilir.",
+        "cameraQuality": "Görüşmede kamera kalitesini seç. Seviye 2 ve üzeri sunucularda herkes 1080p kullanabilir. Gerçek kalite cihazına ve bağlantına bağlıdır.",
+        "uploadLimit": "Tek mesajda en fazla 10 dosyanın toplamı. Ücretsiz sınır seviye 2’de 50 MB, seviye 3’te 100 MB olur.",
+        "crossGuildEmoji": "Hedef kanalda harici emoji izni gerekir.",
+        "customTheme": "Açık, koyu ve sistem temaları ücretsiz. Vurgu rengini, renk modunu ve yoğunluğu özelleştirebilirsin.",
+        "profileBanner": "Sabit görseller herkes için ücretsiz.",
+        "profileTheme": "İki renk seç veya renkleri bannerından al.",
+        "serverProfile": "Her sunucu için ayrı ad, hitap, biyografi, avatar, banner ve tema belirle. Üyelerin profil düzenleme iznine ihtiyacı var. Sunucu sahibi tema dışındaki alanları ücretsiz değiştirebilir.",
+        "badge": "Aboneliğin kapsadığı tam aylara göre 3 ayda Bronze, 6 ayda Silver, 12 ayda Gold. En fazla 7 günlük aralar seriyi bozmaz.",
+        "fuelAmount": "Aynı anda sunuculara ayırabileceğin haklar her ay birikmez. Emoji kapasitesini sunucu seviyesi belirler. Seviye 0–3’te sabit ve hareketli emoji için ayrı ayrı 50, 100, 150 ve 250 yer vardır.",
+        "nexusStickers": "Sohbette çıkartma seçicisini aç. Nexus işaretli resmî paketleri kullanabilirsin.",
+        "companionDiscountPercent": "Karakter açarken ve uygun eşyaları Jubit ile alırken uygulanır.",
+        "exclusiveCompanionItems": "Bu eşyaları Nexus ile Jubit karşılığında satın alabilirsin. Üyeliğin bitse de sende kalırlar."
+      },
+      "uploadError": "Bir mesajdaki dosyaların toplamı {{limit}} sınırını aşıyor. Daha az dosya seç veya ayrı mesajlarda gönder."
+    }
   },
   "connections": {
     "connectedAccounts": "Bağlı Hesaplar",
@@ -9176,6 +9391,55 @@
     "close": "kapat"
   },
   "fuel": {
+    "management": {
+      "withdraw": "Yakıtı Geri Çek",
+      "withdrawLocked": "İlk 15 gün yakıtı geri çekemezsin. {{date}} itibarıyla geri çekebilirsin.",
+      "withdrawNotice": "Bu sunucuya desteğin hemen sona erer ve otomatik yenileme kapanır. Yakıtı {{date}} tarihine kadar başka bir sunucuda kullanabilirsin.",
+      "withdrawUnavailable": "Bu dönemde aktarılabilecek süre kalmadı.",
+      "transferable": "Başka bir sunucuya aktarabileceğin yakıt",
+      "transferExpires": "{{date}} tarihine kadar başka bir sunucuda kullanabilirsin. Aktarım süreyi uzatmaz.",
+      "chooseServer": "Sunucu seç",
+      "noDestination": "Aktarabileceğin başka bir sunucu yok",
+      "transfer": "Yakıtı aktar",
+      "moveFailed": "İşlem tamamlanamadı. Yakıtının güncel durumunu kontrol edip tekrar dene.",
+      "reminders": "Yakıt bekleyen sunucular",
+      "expired": "{{amount}} yakıtlık desteğin sona erdi.",
+      "insufficient": "{{amount}} yakıt için bakiyen yetersiz. Ek süre bitince tekrar denenecek.",
+      "refill": "Yakıt ekle",
+      "dismiss": "Bildirimi kapat",
+      "attention": "Yakıtlarım bölümünde yeni bildirim var",
+      "title": "Yakıtlarım",
+      "manage": "Yakıtlarımı yönet",
+      "available": "Kullanılabilir yakıt",
+      "reserved": "Sunuculara ayrılan Nexus hakkı",
+      "inventory": "Envanterde kalan",
+      "next": "Sonraki yenilemeler için envanterinden toplam {{amount}} yakıt gerekir.",
+      "none": "Envanterinden otomatik yakıt kullanılmayacak.",
+      "help": "Yenilemeyi kapatırsan mevcut destek dönem sonuna kadar sürer. Aboneliğin ve ödemelerin değişmez.",
+      "servers": "Şu anda desteklediğin sunucular",
+      "auto": "Otomatik yenile",
+      "on": "Otomatik yenileme açık",
+      "off": "Otomatik yenileme kapalı",
+      "nexusRenewal": "Nexus hakkınla otomatik devam eder",
+      "inventoryRenewal": "Envanterinden otomatik yenilenir",
+      "grace": "Ek süre",
+      "nexus": "Nexus hakkı",
+      "renew": "{{date}} tarihinde envanterinden {{amount}} yakıt kullanılır.",
+      "retry": "Bakiye yetersizdi. {{date}} tarihinde {{amount}} yakıt için tekrar denenecek.",
+      "end": "{{date}} tarihinde sona erer. Tekrar yakıt düşmez.",
+      "last": "Son otomatik kesinti · {{date}} · {{name}} · −{{amount}} yakıt",
+      "assigned": "Sunuculara ayrılan Nexus hakkı · {{placed}} / {{total}}",
+      "continue": "Envanterinden yakıt düşmez. Şimdi kapatırsan {{date}} tarihinde Nexus hakkın serbest kalır.",
+      "release": "{{date}} tarihinde sona erer. Nexus aktifse hakkı tekrar kullanabilirsin.",
+      "newReserved": "{{amount}} Nexus hakkı aboneliğin sürdükçe bu sunucuya ayrılır.",
+      "newReleased": "{{amount}} Nexus hakkı bu sunucuya 30 günlüğüne ayrılır.",
+      "newRecurring": "Şimdi ve her 30 günde bir envanterinden {{amount}} yakıt kullanılır.",
+      "newOnce": "Envanterinden bir kez {{amount}} yakıt kullanılır. Destek 30 gün sürer.",
+      "recent": "Son otomatik kesintiler",
+      "loadFailed": "Yakıt bilgileri yüklenemedi.",
+      "saveFailed": "Yenileme tercihin kaydedilemedi. Tekrar dene.",
+      "unknown": "Sunucu #{{id}}"
+    },
     "title": "Sunucuyu Güçlendir",
     "heroHeadline": "Topluluğunu",
     "heroHeadlineAccent": "Güçlendir",
@@ -9194,7 +9458,7 @@
     "comparison": "Tier Karşılaştırması",
     "boosters": "Depoyu Dolduranlar",
     "myFuel": "Benim Yakıtlarım",
-    "noFuelYet": "Henüz yakıt yerleştirmediniz",
+    "noFuelYet": "Bu sunucuda aktif yakıt desteğin yok.",
     "noFuelDesc": "Bu sunucuya yakıt koyarak tier'ını yükselt ve tüm üyeler için özellikleri aç.",
     "firstFuel": "İlk Yakıtımı Koy",
     "gracePeriod": "Grace Period",
@@ -9202,7 +9466,7 @@
     "noBoosters": "Henüz kimse yakıt koymamış",
     "noBoostersDesc": "İlk yakıtı koyan sen ol!",
     "beFirstBooster": "İlk yakıtı koyan sen ol!",
-    "noFuelPlaced": "Henüz yakıt yerleştirmedin",
+    "noFuelPlaced": "Hiçbir sunucuda aktif yakıt desteğin yok.",
     "startByPlacing": "Bir sunucuya yakıt yerleştirerek başla",
     "tank": "Depo",
     "weeklyBonus": "Haftalık bonus",
@@ -9292,8 +9556,8 @@
       "checkoutError": "Ödeme formu yüklenemedi",
       "errorTitle": "Bir Hata Oluştu"
     },
-    "refreshFailed": "Fuel yenilenemedi: {{name}}",
-    "refillWarning": "3 gün içinde envanterinizi doldurun, aksi halde fuel düşecek."
+    "refreshFailed": "{{name}} için yakıt yenilenemedi",
+    "refillWarning": "Üç gün sonra tekrar denenecek. Yenilemeyi Yakıtlarım’dan kapatabilirsin."
   },
   "template": {
     "settings": {

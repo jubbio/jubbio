@@ -180,6 +180,7 @@ impl HomeView {
         let add = |label_key: &'static str, cx: &mut Context<Self>| {
             div()
                 .id("add-dashboard-link")
+                .debug_selector(|| "add-dashboard-link".into())
                 .flex()
                 .items_center()
                 .gap(px(6.0))
@@ -543,7 +544,7 @@ impl HomeView {
             })
             .child(
                 div()
-                    .w(px(448.0))
+                    .w_full()
                     .flex()
                     .flex_col()
                     .child(
@@ -592,6 +593,7 @@ impl HomeView {
                             .child(
                                 div()
                                     .id("save-link")
+                                    .debug_selector(|| "save-link".into())
                                     .h(px(40.0))
                                     .px(px(20.0))
                                     .flex()

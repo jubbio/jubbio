@@ -159,7 +159,12 @@ impl HomeView {
             "self-settings",
             tr("userProfileMenu.userSettings"),
             tr("userProfileMenu.userSettingsDesc"),
-            icon("icons/solar-settings-bold-duotone.svg", 24.0, soft).into_any_element(),
+            div()
+                .relative()
+                .size(px(24.0))
+                .child(icon("icons/solar-settings-bold-duotone.svg", 24.0, soft))
+                .when(self.stores.fuel_attention, |el| el.child(crate::user_settings::settings_indicator()))
+                .into_any_element(),
             self.user_menu_state.keyboard && self.user_menu_state.sub.is_none() && self.user_menu_state.menu_focus == 1,
         )
         .on_hover(cx.listener(|this, over, window, cx| {

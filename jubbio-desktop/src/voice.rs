@@ -337,6 +337,7 @@ pub struct VoiceUi {
     pub reconnect: bool,
     /// Camera (`Some(false)`) / screen (`Some(true)`) quality dialog.
     pub quality: Option<bool>,
+    pub quality_preferences_only: bool,
     pub quality_draft: QualitySetting,
     pub quality_custom: bool,
     /// The selected row of the preset list (an index into `QualitySetting::SCREEN` / `CAMERA`).
@@ -1233,11 +1234,22 @@ impl HomeView {
         if self.voice.status != VoiceStatus::Joined {
             return;
         }
+        self.open_quality_picker(screen, false, cx);
+    }
+
+    /// Open from Nexus without joining a channel, starting capture or changing an ongoing call.
+    pub(crate) fn nexus_quality_preferences(&mut self, screen: bool, cx: &mut Context<Self>) {
+        self.voice.policy = None;
+        self.open_quality_picker(screen, true, cx);
+    }
+
+    fn open_quality_picker(&mut self, screen: bool, preferences_only: bool, cx: &mut Context<Self>) {
         let presets = QualitySetting::presets(screen);
+        self.voice.quality_preferences_only = preferences_only;
         self.voice.quality = Some(screen);
         let stored = quality_prefs::load(screen);
         if screen {
-            let selection = self.voice.snapshot.screen_limits.map(|l| QualitySetting {
+            let selection = self.voice.snapshot.screen_limits.filter(|_| !preferences_only).map(|l| QualitySetting {
                 width: l.width, height: l.height, fps: l.fps, bitrate: l.bitrate,
             }).unwrap_or_else(|| QualitySetting::saved_screen(stored));
             let preset = QualitySetting::screen_preset(selection.height, selection.fps, stored);
@@ -1274,6 +1286,7 @@ impl HomeView {
     /// Hides the quality dialog without changing capture.
     pub(crate) fn close_voice_quality(&mut self, cx: &mut Context<Self>) {
         self.voice.quality = None;
+        self.voice.quality_preferences_only = false;
         cx.notify();
     }
     /// `handleApply` of the quality dialogs: the policy caps what is applied, the choice is remembered, and the camera
@@ -1282,7 +1295,7 @@ impl HomeView {
         let Some(screen) = self.voice.quality else { return };
         let action = if screen { "voice.stream" } else { "voice.camera" };
         let guild = self.voice.guild_id.clone();
-        if !self.guard_voice_moderation(action, guild.as_deref(), cx) { return; }
+        if !self.voice.quality_preferences_only && !self.guard_voice_moderation(action, guild.as_deref(), cx) { return; }
         let (max_height, max_fps, max_kbps) = self.voice_policy_caps(screen);
         let presets = QualitySetting::presets(screen);
         let draft = self.voice.quality_draft;
@@ -1304,6 +1317,10 @@ impl HomeView {
         }
         settings.width = ((settings.height as f32 * 16.0 / 9.0) as u32).max(2);
         if screen { self.voice.screen_setting = settings; } else { self.voice.camera_setting = settings; }
+        if self.voice.quality_preferences_only {
+            self.close_voice_quality(cx);
+            return;
+        }
         if let Some(engine) = &self.voice.engine {
             if let Some(limits) = settings.limits() {
                 engine.send(engine::Command::Quality { screen, limits });

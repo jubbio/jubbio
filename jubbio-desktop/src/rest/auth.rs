@@ -390,6 +390,8 @@ pub struct User {
         deserialize_with = "crate::rest::lenient::opt_string"
     )]
     pub bio: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pronouns: Option<String>,
     #[serde(deserialize_with = "crate::rest::lenient::string")]
     pub created_at: String,
     #[serde(
@@ -690,6 +692,8 @@ pub struct UserMetadata {
         deserialize_with = "crate::rest::lenient::opt_string"
     )]
     pub bio: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pronouns: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub social_links: Option<UserMetadataSocialLinks>,
     #[serde(
@@ -753,6 +757,8 @@ pub struct AuthAPIUpdateProfileFormDataData {
         deserialize_with = "crate::rest::lenient::opt_string"
     )]
     pub bio: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pronouns: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub avatar_url: Option<ProfileMedia>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -792,6 +798,8 @@ pub struct AuthAPIUpdateProfileJsonData {
         deserialize_with = "crate::rest::lenient::opt_string"
     )]
     pub bio: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pronouns: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -1488,7 +1496,8 @@ pub fn update_profile_form_data(
 ) -> Result<crate::rest::user::UpdateProfileResponse, ApiError> {
     let mut form = crate::rest::Multipart::new()
         .optional_text("display_name", data.display_name.as_ref())
-        .optional_text("bio", data.bio.as_ref());
+        .optional_text("bio", data.bio.as_ref())
+        .optional_text("pronouns", data.pronouns.as_ref());
     match &data.avatar_url {
         Some(ProfileMedia::File(file)) => form = form.file("avatar_url", file.clone()),
         Some(ProfileMedia::Text(value)) if value.is_empty() => form = form.text("avatar_url", ""),

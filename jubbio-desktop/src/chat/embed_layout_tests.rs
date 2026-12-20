@@ -437,3 +437,39 @@ fn wrapped_button_rows_keep_every_line_inside_the_measured_message_row(cx: &mut 
         assert_inside_row(cx, "message-component-button-123456:component:1/3");
     }
 }
+
+#[gpui::test]
+fn video_preview_reflows_row_when_portrait_poster_arrives(cx: &mut TestAppContext) {
+    let url = "https://embed.test/portrait.webp";
+    let message = Message {
+        id: "123456".into(),
+        attachments: vec![crate::app_api::Attachment {
+            id: "42".into(),
+            content_type: "video/mp4".into(),
+            url: "https://embed.test/portrait.mp4".into(),
+            thumbnail_url: Some(url.into()),
+            width: Some(400),
+            height: Some(225),
+            ..Default::default()
+        }],
+        ..Default::default()
+    };
+    let (view, cx) = fixture(cx, message);
+    cx.update(|_, cx| crate::media::seed_test_image(url, None, cx));
+    draw(&view, cx, 550.0);
+    let before = cx.debug_bounds("chat-video-preview").unwrap();
+    assert_eq!(before.size.height, px(225.0));
+    cx.update(|_, cx| crate::media::seed_test_image(url, Some((320, 569)), cx));
+    for width in [1264.0, 550.0, 300.0, 1264.0] {
+        draw(&view, cx, width);
+        let preview = cx.debug_bounds("chat-video-preview").unwrap();
+        assert_inside_row(cx, "chat-video-preview");
+        assert!((preview.size.width / preview.size.height - 320.0 / 569.0).abs() < 0.005, "{preview:?}");
+        let after = cx.debug_bounds("after-embed").unwrap();
+        let gap = after.top() - preview.bottom();
+        assert!(gap >= px(0.0) && gap <= px(8.0), "width={width}, gap={gap:?}, preview={preview:?}");
+        if width >= 550.0 {
+            assert!((preview.size.height - px(500.0)).abs() <= px(1.0), "{preview:?}");
+        }
+    }
+}
