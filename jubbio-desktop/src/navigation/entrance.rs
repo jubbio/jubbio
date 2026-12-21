@@ -122,10 +122,10 @@ fn enter(mut element: impl Styled + IntoElement, elapsed: Duration, duration: Du
 }
 
 #[cfg(windows)]
-fn animations_enabled() -> bool {
+pub(crate) fn animations_enabled() -> bool {
     use windows_sys::Win32::UI::WindowsAndMessaging::{SystemParametersInfoW, SPI_GETCLIENTAREAANIMATION};
     let mut enabled: windows_sys::core::BOOL = 1;
-    // SAFETY: SPI_GETCLIENTAREAANIMATION writes one BOOL. Query only on navigation.
+    // SAFETY: SPI_GETCLIENTAREAANIMATION writes one BOOL.
     unsafe {
         SystemParametersInfoW(
             SPI_GETCLIENTAREAANIMATION,
@@ -138,7 +138,7 @@ fn animations_enabled() -> bool {
 }
 
 #[cfg(not(windows))]
-fn animations_enabled() -> bool {
+pub(crate) fn animations_enabled() -> bool {
     true
 }
 

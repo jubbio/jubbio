@@ -1074,6 +1074,8 @@
       "thinking": "думає",
       "onlyYouCanSee": "Тільки ви можете це бачити",
       "sending": "Надсилається…",
+      "usedCommand": "використовує {command}",
+      "commandUnavailable": "Ця команда тут недоступна.",
       "sendFailed": "Повідомлення не вдалося надіслати",
       "edited": "(змінено)",
       "fallbackReply": "Повідомлення",

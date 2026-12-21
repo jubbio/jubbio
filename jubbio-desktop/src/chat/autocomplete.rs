@@ -280,7 +280,6 @@ impl HomeView {
             let entries = commands.into_iter().map(|command| {
                 Completion {
                     text: command.name.clone(),
-                    avatar: command.icon_url.clone(),
                     command: Some(command),
                     group: Group::Commands,
                     ..Default::default()
@@ -561,8 +560,32 @@ impl HomeView {
             rows.push(body.into_any_element());
         } else {
             let mut group = None;
+            let mut previous_bot = None;
+            // Keep the header and rows as direct scroll children so scroll_to_item
+            // can reveal a single command even when its bot fills several screens.
+            let bot_surface = alpha(Theme::surface_overlay(), 0.65);
             for (index, entry) in suggestions.entries.iter().enumerate() {
-                if group != Some(entry.group) {
+                if let Some(command) = &entry.command {
+                    let bot = command.application_id.as_str();
+                    if previous_bot != Some(bot) {
+                        previous_bot = Some(bot);
+                        let label = command.bot_name.as_deref().map(str::trim).filter(|name| !name.is_empty())
+                            .map(str::to_owned).unwrap_or_else(|| format!("Bot {bot}"));
+                        let avatar = command.bot_avatar_url.as_deref().map(str::trim).filter(|url| !url.is_empty())
+                            .and_then(|url| images.get(url, 18, cx));
+                        rows.push(div().debug_selector(|| format!("composer-bot-{bot}"))
+                            .when(index > 0, |header| header.mt(px(6.0)))
+                            .flex_none().rounded_t(px(8.0)).bg(bot_surface)
+                            .flex().items_center().gap(px(6.0)).h(px(28.0)).px(px(10.0))
+                            .when_some(avatar, |header, image| header.child(
+                                crate::media::picture(image, format!("composer-bot-avatar-{bot}"))
+                                    .size(px(18.0)).flex_none().object_fit(gpui::ObjectFit::Cover).rounded_full()))
+                            .child(div().min_w_0().truncate().text_size(px(12.0)).line_height(px(16.0))
+                                .font(crate::theme::inter(FontWeight::SEMIBOLD)).text_color(Theme::text_secondary())
+                                .child(SharedString::from(label)))
+                            .into_any_element());
+                    }
+                } else if group != Some(entry.group) {
                     group = Some(entry.group);
                     rows.push(section(entry.group.label(), &query, rows.is_empty()));
                 }
@@ -574,32 +597,43 @@ impl HomeView {
                     .flex().items_center().justify_between().gap(px(10.0))
                     .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
                     .on_click(cx.listener(move |this, _, window, cx| this.choose_composer_completion(index, window, cx)));
-                let row = if let Some(command) = &entry.command {
-                    // slash command card: icon tile, `/name` + parameter pill, description
+                if let Some(command) = &entry.command {
                     let parameters = command.options.as_ref().map_or(0, Vec::len);
-                    let tile = match entry.avatar.as_deref().and_then(|url| images.get(url, 24, cx)) {
-                        Some(picture) => crate::media::picture(picture, format!("completion-command-{index}"))
-                            .size(px(24.0)).object_fit(gpui::ObjectFit::Contain).into_any_element(),
-                        None => icon("icons/solar-file-bold-duotone.svg", 20.0, Theme::text_muted()).into_any_element(),
-                    };
-                    row.rounded(px(12.0)).px(px(12.0)).py(px(10.0)).justify_start().gap(px(12.0))
-                        .border_1().border_color(if is_selected { alpha(Theme::accent_primary(), 0.3) } else { alpha(tw::black(), 0.0) })
-                        .when(is_selected, |row| row.bg(Theme::accent_subtle()))
-                        .when(!is_selected, |row| row.hover(|style| style.bg(Theme::interactive_muted())))
-                        .child(div().size(px(40.0)).flex_none().rounded(px(12.0)).bg(Theme::surface_overlay()).overflow_hidden()
-                            .flex().items_center().justify_center().child(tile))
-                        .child(div().flex_1().min_w_0().flex().flex_col().gap(px(2.0))
-                            .child(div().flex().items_center().gap(px(8.0))
-                                .child(div().text_size(px(14.0)).font(crate::theme::inter(FontWeight::SEMIBOLD)).text_color(ink)
-                                    .child(SharedString::from(format!("/{}", command.name))))
-                                .when(parameters > 0, |line| line.child(
-                                    div().px(px(6.0)).py(px(2.0)).rounded_full().bg(alpha(Theme::surface_inset(), 0.5))
-                                        .text_size(px(10.0)).line_height(px(12.0)).text_color(Theme::text_tertiary())
-                                        .child(SharedString::from(format!("{parameters} {}", tr("chat.parameters")))))))
-                            .child(div().truncate().text_size(px(12.0)).text_color(Theme::text_muted())
-                                .child(SharedString::from(command.description.clone()))))
-                        .when(is_selected, |row| row.child(icon("icons/lucide-chevron-right.svg", 16.0, Theme::accent_primary_text())))
-                } else {
+                    let picture = command.icon_url.as_deref().map(str::trim).filter(|url| !url.is_empty())
+                        .and_then(|url| images.get(url, 16, cx));
+                    let has_description = !command.description.trim().is_empty();
+                    let name = div().flex().items_center().gap(px(6.0)).flex_none().min_w_0()
+                        .max_w(gpui::relative(if has_description { 0.65 } else { 1.0 }))
+                        .when_some(picture, |line, picture| line.child(
+                            crate::media::picture(picture, format!("completion-command-{index}"))
+                                .flex_none().size(px(16.0)).rounded(px(4.0)).object_fit(gpui::ObjectFit::Contain)))
+                        .child(div().debug_selector(|| format!("composer-command-name-{index}"))
+                            .min_w_0().truncate().text_size(px(13.0)).line_height(px(16.0))
+                            .font(crate::theme::inter(FontWeight::SEMIBOLD))
+                            .text_color(if is_selected { Theme::text_primary() } else { Theme::text_secondary() })
+                            .child(SharedString::from(format!("/{}", command.name))))
+                        .when(parameters > 0, |line| line.child(
+                            div().flex_none().px(px(4.0)).py(px(1.0)).rounded(px(4.0)).bg(alpha(Theme::surface_inset(), 0.5))
+                                .text_size(px(10.0)).line_height(px(12.0)).text_color(Theme::text_tertiary())
+                                .child(SharedString::from(format!("{parameters} {}", tr("chat.parameters"))))));
+                    let row = row.debug_selector(|| format!("composer-command-{index}"))
+                        .h(px(28.0)).rounded(px(6.0)).pl(px(16.0)).pr(px(8.0)).gap(px(8.0))
+                        .when(is_selected, |row| row.bg(Theme::interactive_active()))
+                        .when(!is_selected, |row| row.hover(|style| style.bg(alpha(Theme::interactive_active(), 0.5))))
+                        .child(name)
+                        .when(has_description, |row| row.child(
+                            div().debug_selector(|| format!("composer-command-description-{index}"))
+                                .flex_1().min_w_0().truncate().text_right().text_size(px(11.0)).line_height(px(16.0))
+                                .text_color(if is_selected { Theme::text_secondary() } else { Theme::text_tertiary() })
+                                .child(SharedString::from(command.description.clone()))));
+                    let last = suggestions.entries.get(index + 1).and_then(|next| next.command.as_ref())
+                        .is_none_or(|next| next.application_id != command.application_id);
+                    rows.push(div().flex_none().px(px(4.0)).bg(bot_surface)
+                        .when(last, |group| group.pb(px(4.0)).rounded_b(px(8.0)))
+                        .child(row).into_any_element());
+                    continue;
+                }
+                let row = {
                     let left: AnyElement = match entry.group {
                         Group::Users => {
                             let face = match entry.avatar.as_deref().and_then(|url| images.get(url, 24, cx)) {
@@ -708,6 +742,10 @@ impl HomeView {
     /// label). Only the tokens present are looked up; an unknown id stays raw.
     pub(super) fn composer_mention_labels(&self, text: &str) -> std::collections::HashMap<String, String> {
         let mut labels = std::collections::HashMap::new();
+        if self.is_inline_command(text) {
+            labels.insert(text.to_owned(), text.to_owned());
+            return labels;
+        }
         if !text.contains("<@") && !text.contains("<#") { return labels; }
         let scope = self.open_scope();
         let guild = scope.as_ref().and_then(|(guild, _)| guild.as_deref());

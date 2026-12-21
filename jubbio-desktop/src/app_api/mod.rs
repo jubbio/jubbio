@@ -6,6 +6,8 @@
 
 #[cfg(test)]
 mod auth_tests;
+#[cfg(test)]
+pub(crate) use auth_tests::fixture_session;
 mod endpoints;
 pub mod expr;
 mod messaging;
@@ -128,11 +130,25 @@ impl AppApi {
     }
 
     pub(crate) fn request_json<T: DeserializeOwned>(&self, method: Method, path: &str, body: &Value) -> Result<T, ApiError> {
+        self.run(self.json_request(method, path, body))
+    }
+
+    fn json_request(&self, method: Method, path: &str, body: &Value) -> RequestBuilder {
         let mut request = self.request(method, path).json(body);
         if let Some(id) = crate::store::installation_id() {
             request = request.header("X-Installation-ID", id);
         }
-        self.run(request)
+        request
+    }
+
+    /// For background reads and forms that already handle their own error feedback.
+    pub(crate) fn silent_json<T: DeserializeOwned>(&self, method: Method, path: &str, body: Option<&Value>) -> Result<T, ApiError> {
+        let request = match body {
+            Some(body) => self.json_request(method, path, body),
+            None => self.request(method, path),
+        };
+        let text = self.exec_with_options(request, crate::api_feedback::Options { skip_toast: true, skip_rate_limit: true })?;
+        Self::decode_json(&text)
     }
 
     pub(crate) fn get<T: DeserializeOwned>(&self, path: &str, query: Vec<(&str, String)>) -> Result<T, ApiError> {
@@ -141,13 +157,17 @@ impl AppApi {
 
     /// Sends the request with `X-Client-Type` and (when set) the Bearer token, returns the body text on 2xx.
     fn exec(&self, req: RequestBuilder) -> Result<String, ApiError> {
+        self.exec_with_options(req, Default::default())
+    }
+
+    fn exec_with_options(&self, req: RequestBuilder, options: crate::api_feedback::Options) -> Result<String, ApiError> {
         let mut req = req
             .header("X-Client-Type", CLIENT_TYPE_HEADER)
             .header(reqwest::header::ACCEPT_LANGUAGE, crate::i18n::language());
         if !self.token.is_empty() {
             req = req.bearer_auth(&self.token);
         }
-        let response = self.send(req, true, Default::default())?;
+        let response = self.send(req, true, options)?;
         let text = String::from_utf8_lossy(&response.body);
         if response.status.is_success() {
             Ok(text.into_owned())
@@ -214,8 +234,11 @@ impl AppApi {
 
     /// Sends and decodes the JSON body into `T`. An empty body decodes as `null`.
     fn run<T: DeserializeOwned>(&self, req: RequestBuilder) -> Result<T, ApiError> {
-        let text = self.exec(req)?;
-        let src: &str = if text.trim().is_empty() { "null" } else { text.as_str() };
+        Self::decode_json(&self.exec(req)?)
+    }
+
+    fn decode_json<T: DeserializeOwned>(text: &str) -> Result<T, ApiError> {
+        let src = if text.trim().is_empty() { "null" } else { text };
         serde_json::from_str(src)
             .map_err(|e| ApiError::local(crate::i18n::format("auth.unexpectedError", &[("e", &(e).to_string())])))
     }

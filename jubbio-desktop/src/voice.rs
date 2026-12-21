@@ -2104,26 +2104,13 @@ impl HomeView {
         .detach();
     }
     /// `VoiceParticipantDuration`: how long a person has been in the room, `MM:SS` (`HH:MM:SS` from an hour on). Your own
-    /// time comes from the local connection (`connectedSince`), the others' from the voice state's `joined_at`.
+    /// time comes from the local connection, the others' from LiveKit or the gateway.
     pub(crate) fn voice_duration_text(&self, guild: &str, channel: &str, user: &str) -> Option<String> {
         let now = chrono::Utc::now().timestamp_millis();
         let local = (self.me_id().as_deref() == Some(user) && self.voice.is_in(channel))
             .then(|| self.voice.connected_at.map(|at| now - at.elapsed().as_millis() as i64))
             .flatten();
-        let started = local.or_else(|| {
-            let value = &self.stores.voice_states.get(guild)?.get(user)?["joined_at"];
-            // `voiceStartedAt`: seconds, milliseconds or a date text
-            let stamp = match value {
-                serde_json::Value::Number(number) => number.as_f64().map(|n| if n < 1e11 { (n * 1000.0) as i64 } else { n as i64 }),
-                serde_json::Value::String(text) => text
-                    .parse::<f64>()
-                    .ok()
-                    .map(|n| if n < 1e11 { (n * 1000.0) as i64 } else { n as i64 })
-                    .or_else(|| chrono::DateTime::parse_from_rfc3339(text).ok().map(|time| time.timestamp_millis())),
-                _ => None,
-            };
-            stamp.filter(|stamp| *stamp > 0)
-        })?;
+        let started = local.or_else(|| self.voice_joined_at_ms(guild, channel, user))?;
         let seconds = ((now - started) / 1000).max(0);
         let (hours, minutes, rest) = (seconds / 3600, seconds / 60 % 60, seconds % 60);
         Some(if hours > 0 { format!("{hours:02}:{minutes:02}:{rest:02}") } else { format!("{minutes:02}:{rest:02}") })

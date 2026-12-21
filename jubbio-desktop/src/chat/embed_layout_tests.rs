@@ -70,6 +70,78 @@ impl Render for EmbedFixture {
 }
 
 #[gpui::test]
+fn slash_header_renders_above_private_and_public_replies(cx: &mut TestAppContext) {
+    let (view, cx) = fixture(cx, Message {
+        id: "123456".into(), content: "ok".into(), ephemeral: true, flags: 64,
+        application_id: Some("42".into()),
+        interaction_id: Some("101".into()),
+        interaction_metadata: Some(json!({"type":2, "name":"play","command_id":"9007199254740993",
+            "user":{"id":"55","username":"Ada"}})),
+        ..Default::default()
+    });
+    draw(&view, cx, 375.0);
+    let header = cx.debug_bounds("slash-attribution").unwrap();
+    let card = cx.debug_bounds("private-message-card").unwrap();
+    assert!(header.bottom() <= card.top() && header.size.width > px(0.0));
+    let command_height = cx.debug_bounds("slash-command-label").unwrap().size.height;
+    assert_eq!(cx.debug_bounds("message-badge-BOT").unwrap().size.height, command_height);
+    view.update(cx, |fixture, cx| {
+        fixture.message.ephemeral = false;
+        fixture.message.flags = 0;
+        fixture.list.reset(2);
+        cx.notify();
+    });
+    draw(&view, cx, 375.0);
+    assert!(cx.debug_bounds("slash-attribution").is_some());
+    assert!(cx.debug_bounds("private-message-card").is_none());
+    assert_eq!(cx.debug_bounds("message-badge-BOT").unwrap().size.height, command_height);
+    view.update(cx, |fixture, cx| {
+        fixture.message.webhook_id = Some("43".into());
+        fixture.list.reset(2);
+        cx.notify();
+    });
+    draw(&view, cx, 375.0);
+    assert_eq!(cx.debug_bounds("message-badge-HOOK").unwrap().size.height, command_height);
+}
+
+#[gpui::test]
+fn ephemeral_help_renders_command_labels_in_wrapped_markdown(cx: &mut TestAppContext) {
+    let (view, cx) = fixture(cx, Message {
+        id: "ephemeral-101".into(),
+        ephemeral: true,
+        flags: 64,
+        interaction_id: Some("101".into()),
+        content: concat!(
+            "**Jubbio Müzik**\nBir ses kanalına katıl. </play:657745075136110592> ile şarkı ekle.\n",
+            "**Keşfet**  </search:657745075731701760> · </preview:657745076058857472> · ",
+            "</playnext:657745075438100480> · </nowplaying:657745076348264448>\n",
+            "**Konum ve ses**  </seek:657745078202146816> `1:30` · </volume:657745078491553792> `75`\n",
+            "Yardım için </help:657745074787983360> kullan.",
+        ).into(),
+        ..Default::default()
+    });
+    view.update(cx, |fixture, cx| {
+        fixture.home.update(cx, |home, _| home.message_ui.selection.key = fixture.message.id.clone());
+    });
+    draw(&view, cx, 375.0);
+    let card = cx.debug_bounds("private-message-card").unwrap();
+    for selector in [
+        "message-command-mention-/play", "message-command-mention-/search",
+        "message-command-mention-/preview", "message-command-mention-/playnext",
+        "message-command-mention-/nowplaying", "message-command-mention-/seek",
+        "message-command-mention-/volume", "message-command-mention-/help",
+    ] {
+        let label = cx.debug_bounds(selector).unwrap_or_else(|| panic!("missing {selector}"));
+        assert!(label.left() >= card.left() && label.right() <= card.right() && label.size.width > px(0.0));
+    }
+    view.read_with(cx, |fixture, cx| {
+        let text = &fixture.home.read(cx).message_ui.selection.text;
+        assert!(text.contains("/play") && text.contains("/help"));
+        assert!(!text.contains("</") && !text.contains("657745"));
+    });
+}
+
+#[gpui::test]
 fn lab_limits_text_wraps_inside_the_message_column(cx: &mut TestAppContext) {
     let message = Message {
         id: "123456".into(),
@@ -435,6 +507,34 @@ fn wrapped_button_rows_keep_every_line_inside_the_measured_message_row(cx: &mut 
     for width in [320.0, 550.0, 850.0, 320.0] {
         draw(&view, cx, width);
         assert_inside_row(cx, "message-component-button-123456:component:1/3");
+    }
+}
+
+#[gpui::test]
+fn music_card_reflows_without_dimensions_and_tracks_chat_width(cx: &mut TestAppContext) {
+    let url = "https://embed.test/music-card.png";
+    let (view, cx) = fixture(cx, Message {
+        id: "123456".into(),
+        attachments: vec![crate::app_api::Attachment {
+            id: "42".into(),
+            content_type: "image/png".into(),
+            url: url.into(),
+            ..Default::default()
+        }],
+        ..Default::default()
+    });
+    cx.update(|_, cx| crate::media::seed_test_image(url, None, cx));
+    draw(&view, cx, 550.0);
+    assert_eq!(cx.debug_bounds("chat-image-preview").unwrap().size.height, px(260.0));
+    cx.update(|_, cx| crate::media::seed_test_image(url, Some((1200, 440)), cx));
+    for width in [550.0, 300.0, 400.0, 550.0] {
+        draw(&view, cx, width);
+        assert_inside_row(cx, "chat-image-preview");
+        let frame = cx.debug_bounds("chat-image-preview").unwrap();
+        assert!((frame.size.height - frame.size.width * (440.0 / 1200.0)).abs() <= px(1.0), "{frame:?}");
+        assert!(frame.size.width <= px(400.0));
+        let gap = cx.debug_bounds("after-embed").unwrap().top() - frame.bottom();
+        assert!(gap >= px(0.0) && gap <= px(8.0), "gap={gap:?}");
     }
 }
 

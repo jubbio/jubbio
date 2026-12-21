@@ -25,6 +25,7 @@ fn room(view: &mut HomeView, cx: &mut Context<HomeView>, phase: engine::Phase, s
                 engine::RemoteMember {
                     name: "Ada".into(),
                     sid: sid.into(),
+                    joined_at_ms: 1_700_000_000_000,
                 },
             )]
             .into_iter()
@@ -33,6 +34,50 @@ fn room(view: &mut HomeView, cx: &mut Context<HomeView>, phase: engine::Phase, s
     }
     view.sync_voice_roster(&next, cx);
     view.voice.snapshot = next;
+}
+
+#[gpui::test]
+fn voice_duration_bot_join_survives_confirmation_and_track_updates(cx: &mut gpui::TestAppContext) {
+    let view = cx.new(|cx| HomeView::create(cx, false));
+    view.update(cx, |view, cx| {
+        let mut join = member("PA_bot");
+        join["user"] = json!({"is_bot":true, "display_name":"Bot"});
+        join["timestamp"] = json!("2023-11-14T22:13:20Z");
+        view.apply(vec![event("voice_user_joined", join.clone())], cx);
+        assert_eq!(view.voice_joined_at_ms("g", "a", "7"), Some(1_700_000_000_000));
+        assert!(view.voice_duration_text("g", "a", "7").is_some());
+
+        join["timestamp"] = json!("2023-11-14T22:13:22Z");
+        let mut track = member("PA_bot");
+        track["timestamp"] = json!("2023-11-14T22:14:30Z");
+        track["joined_at"] = Value::Null;
+        view.apply(vec![event("voice_user_joined", join), event("voice_track_update", track)], cx);
+        assert_eq!(view.voice_joined_at_ms("g", "a", "7"), Some(1_700_000_000_000));
+
+        let moved = json!({"guild_id":"g","channel_id":"a","target_channel_id":"b","user_id":7,"timestamp":1_700_000_100});
+        view.apply(vec![event("voice_user_moved", moved)], cx);
+        assert!(view.voice_duration_text("g", "a", "7").is_none());
+        assert_eq!(view.voice_joined_at_ms("g", "b", "7"), Some(1_700_000_100_000));
+    });
+}
+
+#[gpui::test]
+fn voice_duration_uses_livekit_only_for_the_current_room_and_session(cx: &mut gpui::TestAppContext) {
+    let view = cx.new(|cx| HomeView::create(cx, false));
+    view.update(cx, |view, cx| {
+        view.voice_prepare_join("g".into(), "a".into(), "Voice".into());
+        view.voice.status = VoiceStatus::Joined;
+        room(view, cx, engine::Phase::Connected, Some("PA_first"));
+        assert_eq!(view.voice_joined_at_ms("g", "a", "7"), Some(1_700_000_000_000));
+        assert!(view.voice_duration_text("g", "a", "7").is_some());
+        assert!(view.voice_duration_text("other", "a", "7").is_none());
+        assert!(view.voice_duration_text("g", "b", "7").is_none());
+
+        let mut next = member("PA_next");
+        next["joined_at"] = json!("1700000060000");
+        view.apply(vec![event("voice_user_joined", next)], cx);
+        assert_eq!(view.voice_joined_at_ms("g", "a", "7"), Some(1_700_000_060_000));
+    });
 }
 
 #[test]

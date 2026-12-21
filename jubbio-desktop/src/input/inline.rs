@@ -12,13 +12,15 @@ pub(super) struct Emoji {
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(super) enum Tone {
+    /// Selected slash commands use a taller pill than mentions.
+    Command,
     /// Users, roles, `@everyone` / `@here`: `bg-accent-subtle text-accent-primary-text`.
     Mention,
     /// Channels: `bg-blue-500/25 text-blue-400`.
     Channel,
 }
 
-/// A shown range drawn as React's mention pill.
+/// A styled range in the displayed text.
 #[derive(Clone, Debug)]
 pub(super) struct Styled {
     pub shown: Range<usize>,
@@ -82,6 +84,18 @@ impl Display {
         emojis_on: bool,
     ) -> Self {
         use crate::chat::emoji::{self, Segment};
+        // Reserve half an em on either side without adding spaces to the submitted command.
+        if source.starts_with('/') && labels.contains_key(&source[..]) {
+            let text: SharedString = format!("\u{2002}{source}\u{2002}").into();
+            let shown = 0..text.len();
+            return Self {
+                spans: vec![(0..source.len(), shown.clone())],
+                styled: vec![Styled { shown, tone: Tone::Command }],
+                text,
+                source,
+                ..Default::default()
+            };
+        }
         let mut text = String::new();
         let mut emojis = Vec::new();
         let mut styled = Vec::new();
@@ -234,6 +248,18 @@ mod tests {
         assert_eq!(display.to_source(display.to_shown(token.end)), token.end);
         assert_eq!(display.to_source(display.text.len()), source.len());
         assert_eq!(display.unit_around(token.start + 2), Some(&token));
+    }
+
+    #[test]
+    fn selected_slash_command_padding_preserves_editing_offsets() {
+        let labels = [("/help".to_owned(), "/help".to_owned())].into();
+        let display = Display::build("/help".into(), &Default::default(), &labels, true);
+        assert_eq!(display.text, "\u{2002}/help\u{2002}");
+        assert_eq!(display.to_source(display.text.len()), 5);
+        assert_eq!(display.to_shown(5), display.text.len());
+        assert_eq!(display.unit_around(2), Some(&(0..5)));
+        assert_eq!(display.styled[0].tone, Tone::Command);
+        assert!(Display::new("/help".into()).styled.is_empty());
     }
 
     #[test]

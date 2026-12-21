@@ -801,6 +801,11 @@ impl HomeView {
             let body = block.visible.then(|| div().w_full().min_w_0().overflow_hidden().child(self.settings_name_style_page(cx)).into_any_element());
             block.wrap_isolated(body)
         };
+        let server_tag = {
+            let block = crate::user_settings::page::cull(window, cx, "profile-server-tag");
+            let body = block.visible.then(|| self.server_tag_picker(cx));
+            block.wrap_isolated(body)
+        };
         let badges = {
             let block = crate::user_settings::page::cull(window, cx, "profile-badges");
             let body = block.visible.then(|| div().w_full().min_w_0().child(self.settings_badge_page(cx)).into_any_element());
@@ -826,6 +831,7 @@ impl HomeView {
                     .child(separator())
                     .culled(name_style)
                     .child(separator())
+                    .culled(server_tag).child(separator())
                     .culled(badges)
                     .child(separator())
                     .culled(account_info)

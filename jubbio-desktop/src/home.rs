@@ -233,6 +233,7 @@ pub struct HomeView {
     pub(crate) guild_access_sync: crate::guild_access::Sync,
     pub(crate) guild_actions: crate::guild_actions::State,
     /// The armed round of the name-style requests (`name_style/pump.rs`).
+    pub(crate) tag_refresh: Option<gpui::Task<()>>,
     pub(crate) name_style_timer: Option<gpui::Task<()>>,
     /// The self-update (`updater/`).
     pub(crate) updater: crate::updater::Updater,
@@ -335,6 +336,7 @@ pub struct HomeView {
     pub forward: Option<crate::forward_dialog::ForwardState>,
     /// The guild-preview / join-flow dialog (`guild_preview.rs`, React `GuildPreviewModal` +
     /// `ApplicationFormDialog`): `Some` while open, opened by clicking a non-member discover card.
+    pub(crate) tag_preview_request: Option<(u64, String)>,
     pub guild_preview: Option<crate::guild_preview::GuildPreviewState>,
     /// The page behind an open overlay, replayed instead of drawn again (`shell_cache.rs`).
     pub(crate) frozen_shell: Option<crate::shell_cache::FrozenShell>,
@@ -561,6 +563,7 @@ impl HomeView {
             guild_rows: HashMap::new(),
             guild_access_sync: Default::default(),
             guild_actions: Default::default(),
+            tag_refresh: None,
             name_style_timer: None,
             updater: Default::default(),
             overlay: Default::default(),
@@ -610,6 +613,7 @@ impl HomeView {
             pending_external_url: None,
             report: None,
             forward: None,
+            tag_preview_request: None,
             guild_preview: None,
             frozen_shell: None,
             bench: None,
@@ -3060,6 +3064,7 @@ impl HomeView {
                         .children(reactions)
                         .children(settings)
                         .children(server_settings)
+                        .children(guild_preview)
                         .children(channel_settings)
                         .children(category_settings)
                         .child(toasts)
@@ -3092,6 +3097,7 @@ impl HomeView {
                         .children(redeem)
                         .children(settings)
                         .children(server_settings)
+                        .children(guild_preview)
                         .child(toasts)
                         .into_any_element()
                 } else if self.feed.is_some() {
@@ -3120,6 +3126,7 @@ impl HomeView {
                         .children(forward)
                         .children(settings)
                         .children(server_settings)
+                        .children(guild_preview)
                         .child(toasts)
                         .into_any_element()
                 } else if self.discover.is_some() {
@@ -3147,9 +3154,9 @@ impl HomeView {
                         .children(link_warning)
                         .children(report)
                         .children(forward)
-                        .children(guild_preview)
                         .children(settings)
                         .children(server_settings)
+                        .children(guild_preview)
                         .child(toasts)
                         .into_any_element()
                 } else if self.store.is_some() {
@@ -3184,9 +3191,9 @@ impl HomeView {
                         .children(link_warning)
                         .children(report)
                         .children(forward)
-                        .children(guild_preview)
                         .children(settings)
                         .children(server_settings)
+                        .children(guild_preview)
                         .child(toasts)
                         .into_any_element()
                 } else if self.nexus_page_open() {
@@ -3212,9 +3219,9 @@ impl HomeView {
                         .children(link_warning)
                         .children(report)
                         .children(forward)
-                        .children(guild_preview)
                         .children(settings)
                         .children(server_settings)
+                        .children(guild_preview)
                         .child(toasts)
                         .into_any_element()
                 } else if self.dashboard_is_open() {
@@ -3243,6 +3250,7 @@ impl HomeView {
                         .children(forward)
                         .children(settings)
                         .children(server_settings)
+                        .children(guild_preview)
                         .child(toasts)
                         .into_any_element()
                 } else {
@@ -3342,6 +3350,7 @@ impl HomeView {
                         .children(reactions)
                         .children(settings)
                         .children(server_settings)
+                        .children(guild_preview)
                         .child(toasts)
                         .into_any_element()
                 }

@@ -13,8 +13,7 @@
 //! loading/empty/error states, and cursor-based infinite scroll that appends the next page as the
 //! grid nears its bottom. Clicking a card the user is already a member of opens that server.
 //!
-//! Not ported (deferred): the join flow for non-member guilds (React `joinGuild` /
-//! `ApplicationFormDialog` / `GuildPreviewModal`) — clicking a non-member card is a no-op (TODO).
+//! Non-members can preview a guild and start the join flow from either type of card.
 //! Report-guild context menu is not wired (the feature exists in `rest::discovery` but has no card
 //! entry point yet). The filter bar's category tabs that do not fit the measured region are moved
 //! into a "Daha fazla" (More) dropdown, matching React's `visibleCount`/overflow menu.
@@ -26,6 +25,8 @@ use crate::ui::{icon, ScrollMetrics};
 use gpui::{div, prelude::*, px, AnyElement, Context, Entity, FontWeight, ScrollHandle, SharedString, Window};
 
 mod layout;
+#[cfg(test)]
+mod tests;
 use layout::{GRID_GAP,MAX_CONTENT_W};
 pub(crate) use layout::content_column_width;
 /// How far from the bottom (px) the grid triggers the next page (React `threshold = 400`).
@@ -416,6 +417,7 @@ impl HomeView {
                 feat.map(|f| DiscoveryGuild {
                     id: f.id,
                     name: f.name,
+                    server_tag: f.server_tag,
                     description: f.description,
                     avatar_url: f.avatar_url.or(f.icon_url),
                     banner_url: f.banner_url,
@@ -639,6 +641,7 @@ impl HomeView {
             .gap(px(10.0))
             .flex_none()
             .min_w(px(280.0))
+            .max_w(px(360.0))
             .min_h(px(130.0))
             .children(official.map(|guild| self.discover_featured_card(guild, cx)))
             .children(developer.map(|guild| self.discover_featured_card(guild, cx)));
@@ -851,10 +854,26 @@ impl HomeView {
         }
     }
 
+    /// Joined guilds receive live edits and removals. All other designs come
+    /// directly from the discovery response, without a membership lookup.
+    fn discover_tag(id: &str, is_member: bool, listed: Option<&crate::server_tag::TagStyle>) -> Option<gpui::Div> {
+        let live;
+        let style = if is_member {
+            live = crate::server_tag::guild_style_or(id, listed);
+            live.as_ref()
+        } else {
+            listed
+        }?;
+        style.valid().then(|| {
+            crate::server_tag::badge(style).debug_selector(|| format!("discover-tag-{id}-{}", style.tag))
+        })
+    }
+
     /// One featured-guild card (React `DiscoveryHeader` `FeaturedGuildItem`).
     fn discover_featured_card(&mut self, guild: FeaturedGuild, cx: &mut Context<Self>) -> AnyElement {
         let avatar = self.avatar_shaped(guild.avatar_url.as_deref(), &guild.name, 40.0, 14.0, Some(12.0), cx);
         let guild_id = guild.id.clone();
+        let is_member = self.data().is_some_and(|d| d.guilds.iter().any(|g| g.id == guild.id));
         div()
             .id(SharedString::from(format!("discover-featured-{}", guild.id)))
             .relative()
@@ -896,6 +915,7 @@ impl HomeView {
                                     .text_color(Theme::text_primary())
                                     .child(s(&guild.name)),
                             )
+                            .children(Self::discover_tag(&guild.id, is_member, guild.server_tag.as_ref()))
                             .children(guild.is_verified.then(|| {
                                 div().flex_none().child(icon(
                                     "icons/solar-verified-check-bold.svg",
@@ -1195,6 +1215,7 @@ impl HomeView {
                     .text_color(Theme::text_primary())
                     .child(s(&guild.name)),
             )
+            .children(Self::discover_tag(&guild.id, is_member, guild.server_tag.as_ref()))
             .children(guild.is_verified.then(|| {
                 icon(
                     "icons/solar-verified-check-bold.svg",

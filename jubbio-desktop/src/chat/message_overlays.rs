@@ -53,6 +53,7 @@ pub(crate) struct State {
     pub sticker_panel: Option<super::stickers::Panel>,
     pub sticker_catalog: Option<super::stickers::Catalog>,
     pub sticker_audio: Option<super::stickers::Playing>,
+    pub(super) compact_composer_picker: bool,
     pub emoji_picker: Option<crate::chat::emoji_picker::EmojiPickerState>,
     pub moderation: Option<Moderation>,
     serial: u64,

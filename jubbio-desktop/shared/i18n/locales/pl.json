@@ -1074,6 +1074,8 @@
       "thinking": "myśli",
       "onlyYouCanSee": "Tylko Ty możesz to zobaczyć",
       "sending": "Wysyłanie…",
+      "usedCommand": "używa polecenia {command}",
+      "commandUnavailable": "To polecenie jest tutaj niedostępne.",
       "sendFailed": "Nie można wysłać wiadomości",
       "edited": "(edytowano)",
       "fallbackReply": "Wiadomość",

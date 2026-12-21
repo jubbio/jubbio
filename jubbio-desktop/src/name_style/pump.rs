@@ -28,6 +28,7 @@ impl HomeView {
         if self.data().is_none() {
             return;
         }
+        self.flush_server_tags(cx);
         let batch = super::take_batch();
         if batch.is_empty() {
             return;
@@ -59,6 +60,10 @@ impl HomeView {
     /// Forget everybody (sign-out, account switch).
     pub(crate) fn name_style_reset(&mut self) {
         super::reset();
+        crate::server_tag::reset();
+        self.tag_preview_request = None;
+        self.tag_refresh = None;
+        if self.guild_preview.as_ref().is_some_and(|p| p.tag_access.is_some()) { self.guild_preview = None; }
         self.name_style_timer = None;
     }
 }

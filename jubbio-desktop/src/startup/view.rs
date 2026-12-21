@@ -72,10 +72,11 @@ impl HomeView {
             }
             crate::name_style::want(id);
         }
-        match self.display_stores().name_style(id).flatten() {
+        let label = match self.display_stores().name_style(id).flatten() {
             Some(style) => crate::name_style::styled(style, name),
             None => name.into_any_element(),
-        }
+        };
+        if self.startup_shell() { label } else { crate::server_tag::with_tag(id, label) }
     }
 
     pub(crate) fn startup_shell(&self) -> bool {

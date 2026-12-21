@@ -92,6 +92,9 @@ class PeerConnectionFactory {
   webrtc::scoped_refptr<AdmProxy> adm_proxy_;
   std::shared_ptr<AudioDeviceController> audio_device_;
   webrtc::scoped_refptr<webrtc::PeerConnectionFactoryInterface> peer_factory_;
+  // Borrowed from peer_factory_'s connection context, shared by its allocators.
+  webrtc::NetworkManager* network_manager_ = nullptr;
+  webrtc::PacketSocketFactory* packet_socket_factory_ = nullptr;
   // Not owned: the media engine inside peer_factory_ owns it, so it lives as
   // long as peer_factory_ does.
   const VideoEncoderFactory* video_encoder_factory_ = nullptr;

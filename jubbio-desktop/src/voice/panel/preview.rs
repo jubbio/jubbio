@@ -81,7 +81,7 @@ impl HomeView {
             let list = gpui::ListState::new(items.len(), gpui::ListAlignment::Bottom, px(0.0));
             let body = self.chat_body(Some(items), meta, None, list, cx);
             let header = self.channel_chat_header("#", "Genel Sohbet".into(), None, cx);
-            super::floating_chat(header, body)
+            self.voice_chat_panel(header, body, cx)
         });
         if self.voice.panel.fullscreen {
             return self.voice_conference("preview", "preview", "Genel Sohbet", true, cx);

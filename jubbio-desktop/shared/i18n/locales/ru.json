@@ -1094,6 +1094,8 @@
       "thinking": "думает",
       "onlyYouCanSee": "Видно только вам",
       "sending": "Отправляется…",
+      "usedCommand": "использует {command}",
+      "commandUnavailable": "Эта команда здесь недоступна.",
       "sendFailed": "Не удалось отправить сообщение",
       "edited": "(edited)",
       "fallbackReply": "Сообщение",

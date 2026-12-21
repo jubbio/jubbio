@@ -44,6 +44,9 @@
 #include "livekit/video_decoder_factory.h"
 #include "livekit/video_encoder_factory.h"
 #include "livekit/webrtc.h"
+#include "p2p/base/basic_packet_socket_factory.h"
+#include "p2p/client/basic_port_allocator.h"
+#include "rtc_base/network.h"
 #include "rtc_base/thread.h"
 #include "webrtc-sys/src/peer_connection.rs.h"
 #include "webrtc-sys/src/peer_connection_factory.rs.h"
@@ -51,6 +54,33 @@
 namespace livekit_ffi {
 
 namespace {
+
+// WebRTC normally retries every unused interface every five minutes. Each
+// attempt can retain another shared UDP socket for the life of the session.
+// LiveKit handles failed transports via ICE restart or reconnect. Keep
+// continual gathering for actual network changes, including VPN transitions.
+class LiveKitPortSession final : public webrtc::BasicPortAllocatorSession {
+ public:
+  using BasicPortAllocatorSession::BasicPortAllocatorSession;
+
+  void RegatherOnFailedNetworks() override {
+    // This hook is the periodic retry only. A healthy room can also have
+    // idle allocation sessions with no selected pair, so skip it for all
+    // sessions. Initial gathering and OnNetworksChanged are independent.
+  }
+};
+
+class LiveKitPortAllocator final : public webrtc::BasicPortAllocator {
+ public:
+  using BasicPortAllocator::BasicPortAllocator;
+
+  webrtc::PortAllocatorSession* CreateSessionInternal(
+      absl::string_view content_name, int component, absl::string_view ufrag,
+      absl::string_view pwd) override {
+    // Ownership transfers to PortAllocator::CreateSession.
+    return new LiveKitPortSession(this, content_name, component, ufrag, pwd);
+  }
+};
 
 constexpr char kForcePlayoutDelayFieldTrial[] =
     "WebRTC-ForcePlayoutDelay/min_ms:0,max_ms:0/";
@@ -176,6 +206,14 @@ PeerConnectionFactory::PeerConnectionFactory(
   dependencies.worker_thread = rtc_runtime_->worker_thread();
   dependencies.signaling_thread = rtc_runtime_->signaling_thread();
   dependencies.socket_factory = rtc_runtime_->network_thread()->socketserver();
+  // Supply the same default services WebRTC would create internally, so the
+  // custom allocator can reuse them without owning a separate network monitor.
+  dependencies.network_manager = std::make_unique<webrtc::BasicNetworkManager>(
+      env_, dependencies.socket_factory);
+  dependencies.packet_socket_factory =
+      std::make_unique<webrtc::BasicPacketSocketFactory>(dependencies.socket_factory);
+  network_manager_ = dependencies.network_manager.get();
+  packet_socket_factory_ = dependencies.packet_socket_factory.get();
   dependencies.event_log_factory = std::make_unique<webrtc::RtcEventLogFactory>();
   dependencies.env = env_;
 
@@ -237,7 +275,15 @@ std::shared_ptr<PeerConnection> PeerConnectionFactory::create_peer_connection(
   std::shared_ptr<PeerConnection> pc = std::make_shared<PeerConnection>(
       rtc_runtime_, peer_factory_, std::move(observer));
 
-  if (!pc->Initialize(to_native_rtc_configuration(config))) {
+  auto native_config = to_native_rtc_configuration(config);
+  auto allocator = std::make_unique<LiveKitPortAllocator>(
+      env_, network_manager_, packet_socket_factory_, native_config.turn_customizer);
+  allocator->SetPortRange(native_config.min_port(), native_config.max_port());
+  allocator->set_flags(native_config.port_allocator_flags());
+  // LiveKit is the server. Keep outgoing ICE-TCP and TURN available without
+  // opening a passive TCP listener on every client interface.
+  allocator->set_allow_tcp_listen(false);
+  if (!pc->Initialize(std::move(native_config), std::move(allocator))) {
     throw std::runtime_error(serialize_error(to_error(webrtc::RTCError(
         webrtc::RTCErrorType::INTERNAL_ERROR, "failed to initialize pc"))));
   }

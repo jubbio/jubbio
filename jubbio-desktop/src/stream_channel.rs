@@ -271,7 +271,7 @@ impl HomeView {
             };
             let tab = |id, label: SharedString, glyph, color, tab| {
                 let selected = (tab == ChatTab::Platform) == platform_selected;
-                div().id(id).flex_1().min_w_0().flex().items_center().justify_center()
+                div().id(id).min_w_0().flex().items_center().justify_center()
                     .gap(px(8.0)).h(px(34.0)).rounded(px(6.0)).cursor_pointer()
                     .when(selected, |tab| tab.bg(Theme::surface_raised()))
                     .text_size(px(13.0)).font_weight(FontWeight::MEDIUM)
@@ -286,8 +286,9 @@ impl HomeView {
                         }
                     }))
             };
-            div().w_full().flex_none().p(px(8.0)).border_b_1().border_color(Theme::border_subtle()).child(
-                div().w_full().flex().gap(px(4.0)).p(px(4.0)).rounded(px(8.0)).bg(Theme::surface_inset())
+            div().w_full().flex_none().flex().p(px(8.0)).border_b_1().border_color(Theme::border_subtle()).child(
+                div().flex_1().min_w_0().grid().grid_cols(2)
+                    .gap(px(4.0)).p(px(4.0)).rounded(px(8.0)).bg(Theme::surface_inset())
                     .child(tab("stream-chat-guild", crate::i18n::tr("stream.guildChat").into(),
                         "icons/solar-chat-round-bold-duotone.svg", Theme::text_secondary(), ChatTab::Guild))
                     .child(tab("stream-chat-platform", label.into(), glyph, color.into(), ChatTab::Platform)),

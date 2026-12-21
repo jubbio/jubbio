@@ -1032,6 +1032,8 @@
       "thinking": "düşünür",
       "onlyYouCanSee": "Yalnız sən görə bilərsən",
       "sending": "Göndərilir…",
+      "usedCommand": "{command} əmrindən istifadə etdi",
+      "commandUnavailable": "Bu əmr burada əlçatan deyil.",
       "sendFailed": "Mesaj göndərilə bilmədi",
       "edited": "(redaktə edildi)",
       "fallbackReply": "Mesaj",

@@ -1062,6 +1062,8 @@
       "thinking": "denkt nach",
       "onlyYouCanSee": "Nur du kannst das sehen",
       "sending": "Wird gesendet…",
+      "usedCommand": "hat {command} verwendet",
+      "commandUnavailable": "Dieser Befehl ist hier nicht verfügbar.",
       "sendFailed": "Nachricht konnte nicht gesendet werden",
       "edited": "(edited)",
       "fallbackReply": "Nachricht",

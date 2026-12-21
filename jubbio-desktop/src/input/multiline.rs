@@ -60,7 +60,8 @@ impl MultilineElement {
                 let selected = selection.as_ref().is_some_and(|range| range.start <= start && end <= range.end);
                 if tone.is_none() && !selected { continue; }
                 highlights.push((start..end, gpui::HighlightStyle {
-                    color: tone.map(|tone| super::mention_ink(tone).into()),
+                    color: tone.map(|tone| super::inline_ink(tone).into()),
+                    font_weight: (tone == Some(inline::Tone::Command)).then_some(gpui::FontWeight::SEMIBOLD),
                     background_color: selected.then(|| Theme::selection().into()),
                     ..Default::default()
                 }));
@@ -193,16 +194,7 @@ impl Element for MultilineElement {
         let bounds = self.layout.bounds();
         for pill in &self.pills {
             for (left, right, top) in self.pill_segments(pill, window) {
-                window.paint_quad(
-                    fill(
-                        Bounds::from_corners(
-                            point(left, top + px(1.0)),
-                            point(right, top + self.layout.line_height() - px(1.0)),
-                        ),
-                        super::mention_fill(pill.tone),
-                    )
-                    .corner_radii(px(4.0)),
-                );
+                window.paint_quad(super::inline_pill(pill.tone, left, top, right, top + self.layout.line_height()));
             }
         }
         self.text.paint(id, inspector, bounds, state, &mut (), window, cx);

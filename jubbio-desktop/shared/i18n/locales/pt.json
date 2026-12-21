@@ -1068,6 +1068,8 @@
       "thinking": "está pensando",
       "onlyYouCanSee": "Apenas você pode ver isso",
       "sending": "Enviando…",
+      "usedCommand": "usou {command}",
+      "commandUnavailable": "Este comando não está disponível aqui.",
       "sendFailed": "Não foi possível enviar a mensagem",
       "edited": "(editado)",
       "fallbackReply": "Mensagem",

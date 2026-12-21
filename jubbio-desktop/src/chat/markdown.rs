@@ -192,7 +192,32 @@ fn link_at(rest: &str) -> Option<(Token, usize)> {
     }
 }
 
+pub(super) fn command_mention(rest: &str) -> Option<(&str, &str, usize)> {
+    let body = rest.strip_prefix("</")?;
+    let end = body.as_bytes().iter().take(414).position(|&b| b == b'>')?;
+    let (name, id) = body[..end].split_once(':')?;
+    if id.is_empty() || id.len() > 20 || !id.bytes().all(|b| b.is_ascii_digit()) || id.starts_with('0')
+        || name.split(' ').count() > 3 || name.split(' ').any(|part| part.is_empty() || part.chars().count() > 32
+            || !part.chars().all(|c| c.is_alphanumeric() || matches!(c, '_' | '-'))) { return None; }
+    Some((name, id, end + 3))
+}
+
+#[test]
+fn slash_mentions_support_paths_and_do_not_split_underscores() {
+    assert_eq!(command_mention("</müzik sıra ekle:123>").unwrap().0, "müzik sıra ekle");
+    assert!(command_mention("</bad name sub more:123>").is_none());
+    assert!(command_mention("</bad:NaN>").is_none());
+    assert!(matches!(tokenize_inline("</a__b__c:123>").as_slice(), [Token::Text(_)]));
+    assert!(matches!(tokenize_inline("`</a:123>`").as_slice(), [Token::Code(_)]));
+}
+
 fn match_at(rest: &str, previous: Option<char>) -> Option<(Token, usize)> {
+    if let Some((_, _, len)) = command_mention(rest) {
+        return Some((Token::Text(rest[..len].to_owned()), len));
+    }
+    if let Some((_, _, len)) = rest.strip_prefix('\\').and_then(command_mention) {
+        return Some((Token::Text(rest[..len + 1].to_owned()), len + 1));
+    }
     match rest.as_bytes()[0] {
         b'[' | b'h' => link_at(rest),
         b'*' => delimited(rest, "***", |_| false)

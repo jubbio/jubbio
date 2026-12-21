@@ -187,10 +187,11 @@ pub fn name(user: impl Into<Option<i64>>, text: impl Into<SharedString>) -> AnyE
     let text: SharedString = text.into();
     let Some(user) = user.into() else { return text.into_any_element() };
     want(user);
-    match style_of(user) {
+    let label = match style_of(user) {
         Some(style) => NameText::new(text, style).into_any_element(),
         None => text.into_any_element(),
-    }
+    };
+    crate::server_tag::with_tag(user, label)
 }
 
 /// The name in a given style (the settings page's samples).

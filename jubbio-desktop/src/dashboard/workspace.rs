@@ -3,12 +3,21 @@ use crate::rest::settings_model::{DashboardWidget, WidgetAnchor};
 
 type Position = gpui::Point<gpui::Pixels>;
 
+const GRID_GAP: f32 = 20.0;
+const ROW_PITCH: f32 = 30.0;
+const MAX_ANCHOR_ROW: usize = 160;
+
+enum DropTarget {
+    Widget(String),
+    Empty(Slot),
+}
+
 pub(super) struct Drag {
     id: String,
     start: Position,
     current: Position,
     keyboard: bool,
-    target: Option<String>,
+    target: Option<DropTarget>,
 }
 
 impl Drag {
@@ -16,16 +25,29 @@ impl Drag {
         let delta = self.current - self.start;
         self.keyboard || f32::from(delta.x).hypot(f32::from(delta.y)) >= 6.0
     }
-}
 
-fn target_at(items: &[DashboardWidget], position: Position) -> Option<String> {
-    items
-        .iter()
-        .find(|w| {
-            crate::ui::anchor::bounds(&format!("dashboard-widget-{}", w.id))
-                .is_some_and(|bounds| bounds.contains(&position))
-        })
-        .map(|w| w.id.clone())
+    fn target_id(&self) -> Option<&str> {
+        match &self.target {
+            Some(DropTarget::Widget(id)) => Some(id),
+            _ => None,
+        }
+    }
+
+    fn update_pointer(
+        &mut self,
+        position: Position,
+        origin: Position,
+        scroll: &ScrollHandle,
+        layout: &BoardLayout,
+        items: &[DashboardWidget],
+    ) {
+        self.current = position - scroll.offset();
+        self.target = if self.active() && scroll.bounds().contains(&position) {
+            layout.target_at(items, &self.id, position - origin, self.current - self.start)
+        } else {
+            None
+        };
+    }
 }
 
 fn move_widget(items: &mut Vec<DashboardWidget>, from: &str, to: &str) {
@@ -50,8 +72,8 @@ fn keyboard_drag(state: &mut DashboardState, id: &str, key: &str) -> bool {
     };
     if key == "space" || key == "enter" {
         if let Some(drag) = state.dragged.take() {
-            if let Some(target) = drag.target {
-                move_widget(items, &drag.id, &target);
+            if let Some(target) = drag.target_id() {
+                move_widget(items, &drag.id, target);
             }
         } else {
             state.dragged = Some(Drag {
@@ -59,7 +81,7 @@ fn keyboard_drag(state: &mut DashboardState, id: &str, key: &str) -> bool {
                 keyboard: true,
                 start: Position::default(),
                 current: Position::default(),
-                target: Some(id.into()),
+                target: Some(DropTarget::Widget(id.into())),
             });
         }
         return true;
@@ -71,7 +93,7 @@ fn keyboard_drag(state: &mut DashboardState, id: &str, key: &str) -> bool {
         return false;
     };
     let center = |id: &str| crate::ui::anchor::bounds(&format!("dashboard-widget-{id}")).map(|b| b.center());
-    let Some(origin) = center(drag.target.as_deref().unwrap_or(id)) else {
+    let Some(origin) = center(drag.target_id().unwrap_or(id)) else {
         return false;
     };
     if !matches!(key, "left" | "right" | "up" | "down") {
@@ -92,7 +114,7 @@ fn keyboard_drag(state: &mut DashboardState, id: &str, key: &str) -> bool {
         })
         .min_by(|a, b| a.0.total_cmp(&b.0));
     if let Some((_, target)) = nearest {
-        drag.target = Some(target.clone());
+        drag.target = Some(DropTarget::Widget(target.clone()));
     }
     true
 }
@@ -747,23 +769,22 @@ impl HomeView {
             12.0
         };
         let available = (container - 2.0 * padding).max(1.0);
-        let units = if container >= 896.0 {
-            12.0
+        let columns = if container >= 896.0 {
+            12
         } else if container >= 576.0 {
-            6.0
+            6
         } else {
-            1.0
+            1
         };
-        let mut board = div().relative().w_full().flex().flex_col().gap(px(20.0));
-        let mut grid = Grid::new(&widgets, units as usize);
+        let mut board = div().relative().w_full().flex().flex_col().gap(px(GRID_GAP));
+        let layout = BoardLayout::new(&widgets, columns, available);
         if widgets.is_empty() {
             board =
                 board.child(self.dashboard_empty((f32::from(window.viewport_size().height) - 145.0).max(250.0), cx));
         }
-        for widget in &widgets {
-            let (col, row, span) = grid.place(widget, units as usize);
-            let pitch = (available + 20.0) / units;
-            let width = pitch * span as f32 - 20.0;
+        for (widget, &slot) in widgets.iter().zip(&layout.slots) {
+            let bounds = slot.bounds(layout.pitch);
+            let width = f32::from(bounds.size.width);
             if let Some(state) = self.home_dash.as_mut() {
                 state.rendering_widget = Some(widget.clone());
                 state.rendering_width = width;
@@ -785,10 +806,10 @@ impl HomeView {
                 .id(SharedString::from(key.clone()))
                 .debug_selector(|| key.clone())
                 .absolute()
-                .left(px(col as f32 * pitch))
-                .top(px(row as f32 * 30.0))
-                .h(px(card_height(widget)))
-                .w(px(width))
+                .left(bounds.origin.x)
+                .top(bounds.origin.y)
+                .w(bounds.size.width)
+                .h(bounds.size.height)
                 .flex_none()
                 .min_w_0()
                 .child(crate::ui::anchor::surface_probe(key));
@@ -798,9 +819,25 @@ impl HomeView {
                 .and_then(|s| s.dragged.as_ref())
                 .filter(|d| d.active());
             let source = drag.filter(|d| d.id == id);
-            let target = drag.is_some_and(|d| d.target.as_ref() == Some(&id) && d.id != id);
+            let target = drag.is_some_and(|d| d.target_id() == Some(&id) && d.id != id);
             if let Some(d) = source.filter(|d| !d.keyboard) {
                 let delta = d.current - d.start;
+                if let Some(DropTarget::Empty(destination)) = &d.target {
+                    let preview = destination.bounds(layout.pitch);
+                    board = board.child(
+                        div()
+                            .debug_selector(|| "dashboard-drop-slot".into())
+                            .absolute()
+                            .left(preview.origin.x)
+                            .top(preview.origin.y)
+                            .w(preview.size.width)
+                            .h(preview.size.height)
+                            .rounded(px(DASHBOARD_CARD_RADIUS))
+                            .border_2()
+                            .border_color(accent(widget))
+                            .bg(alpha(accent(widget), 0.12)),
+                    );
+                }
                 card = card
                     .rounded(px(DASHBOARD_CARD_RADIUS))
                     .bg(alpha(palette(widget, TODOS).fill, 0.25))
@@ -880,10 +917,11 @@ impl HomeView {
                                     gpui::MouseButton::Left,
                                     cx.listener(move |this, event: &gpui::MouseDownEvent, _, cx| {
                                         if let Some(s) = this.home_dash.as_mut() {
+                                            let start = event.position - s.scroll.offset();
                                             s.dragged = Some(Drag {
                                                 id: grab.clone(),
-                                                start: event.position,
-                                                current: event.position,
+                                                start,
+                                                current: start,
                                                 keyboard: false,
                                                 target: None,
                                             });
@@ -1020,11 +1058,7 @@ impl HomeView {
                                         start: event.position,
                                         size: bounds.size,
                                         grid_width: available,
-                                        origin: WidgetAnchor {
-                                            columns: units as usize,
-                                            row,
-                                            end: col + span,
-                                        },
+                                        origin: slot.anchor(columns),
                                         handle: edge,
                                     });
                                     cx.notify();
@@ -1038,17 +1072,22 @@ impl HomeView {
             board = board.child(card);
         }
         if !widgets.is_empty() {
-            board = board.h(px(grid.height() as f32 * 30.0 - 20.0));
+            board = board.h(px(layout.height as f32 * ROW_PITCH - GRID_GAP));
         }
         if let Some(state) = self.home_dash.as_mut() {
             state.rendering_widget = None;
+        }
+        if !editing {
+            return board.into_any_element();
         }
         let entity = cx.entity();
         board = board.child(
             gpui::canvas(
                 |_, _, _| (),
-                move |_, _, window, _| {
+                move |bounds, _, window, _| {
                     let move_view = entity.clone();
+                    let layout = std::rc::Rc::new(layout);
+                    let move_layout = layout.clone();
                     window.on_mouse_event(move |event: &gpui::MouseMoveEvent, phase, _, cx| {
                         if phase != gpui::DispatchPhase::Capture {
                             return;
@@ -1065,8 +1104,7 @@ impl HomeView {
                                 return;
                             }
                             if let (Some(drag), Some(items)) = (&mut state.dragged, &state.draft) {
-                                drag.current = event.position;
-                                drag.target = target_at(items, event.position);
+                                drag.update_pointer(event.position, bounds.origin, &state.scroll, &move_layout, items);
                                 cx.notify();
                                 cx.stop_propagation();
                             }
@@ -1093,12 +1131,13 @@ impl HomeView {
                                 cx.stop_propagation();
                                 return;
                             }
-                            let Some(dragged) = state.dragged.take() else { return };
-                            if let Some(items) = state.draft.as_mut() {
-                                if let Some(target) =
-                                    target_at(items, event.position).filter(|_| dragged.active() && !dragged.keyboard)
-                                {
-                                    move_widget(items, &dragged.id, &target);
+                            let Some(mut drag) = state.dragged.take() else { return };
+                            if let Some(items) = state.draft.as_mut().filter(|_| !drag.keyboard) {
+                                drag.update_pointer(event.position, bounds.origin, &state.scroll, &layout, items);
+                                match drag.target {
+                                    Some(DropTarget::Widget(target)) => move_widget(items, &drag.id, &target),
+                                    Some(DropTarget::Empty(slot)) => layout.place_in_space(items, &drag.id, slot),
+                                    None => {}
                                 }
                             }
                             cx.notify();
@@ -1469,7 +1508,7 @@ struct Grid {
 }
 
 pub(super) fn card_height(widget: &DashboardWidget) -> f32 {
-    rows(widget) as f32 * 30.0 - 20.0
+    rows(widget) as f32 * ROW_PITCH - GRID_GAP
 }
 
 fn rows(widget: &DashboardWidget) -> usize {
@@ -1489,7 +1528,7 @@ fn span(width: &str, columns: usize) -> usize {
     }
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Slot {
     left: usize,
     right: usize,
@@ -1498,9 +1537,22 @@ struct Slot {
 }
 
 impl Slot {
+    fn new(left: usize, top: usize, width: usize, height: usize) -> Self {
+        Self {
+            left,
+            right: left + width,
+            top,
+            bottom: top + height,
+        }
+    }
+
     fn anchored(widget: &DashboardWidget, columns: usize) -> Option<Self> {
         let anchor = widget.anchor?;
-        if !matches!(columns, 6 | 12) || anchor.columns != columns || anchor.end > columns || anchor.row > 160 {
+        if !matches!(columns, 6 | 12)
+            || anchor.columns != columns
+            || anchor.end > columns
+            || anchor.row > MAX_ANCHOR_ROW
+        {
             return None;
         }
         Some(Self {
@@ -1513,6 +1565,20 @@ impl Slot {
 
     fn intersects(self, other: Self) -> bool {
         self.left < other.right && self.right > other.left && self.top < other.bottom && self.bottom > other.top
+    }
+
+    fn anchor(self, columns: usize) -> WidgetAnchor {
+        WidgetAnchor { columns, row: self.top, end: self.right }
+    }
+
+    fn bounds(self, pitch: f32) -> gpui::Bounds<gpui::Pixels> {
+        gpui::Bounds::new(
+            gpui::point(px(self.left as f32 * pitch), px(self.top as f32 * ROW_PITCH)),
+            gpui::size(
+                px((self.right - self.left) as f32 * pitch - GRID_GAP),
+                px((self.bottom - self.top) as f32 * ROW_PITCH - GRID_GAP),
+            ),
+        )
     }
 }
 
@@ -1550,12 +1616,7 @@ impl Grid {
                 self.col = 0;
             }
             let slots = &mut self.bottom[self.col..self.col + span];
-            let candidate = Slot {
-                left: self.col,
-                right: self.col + span,
-                top: self.row,
-                bottom: self.row + rows(widget),
-            };
+            let candidate = Slot::new(self.col, self.row, span, rows(widget));
             if slots.iter().all(|end| *end <= self.row)
                 && !self.reserved.iter().any(|(_, slot)| candidate.intersects(*slot))
             {
@@ -1565,6 +1626,99 @@ impl Grid {
                 return position;
             }
             self.col += 1;
+        }
+    }
+}
+
+/// A single resolved layout drives painting, drop previews and hit testing, including
+/// auto-placed cards that do not yet have a saved anchor.
+struct BoardLayout {
+    columns: usize,
+    pitch: f32,
+    height: usize,
+    slots: Vec<Slot>,
+}
+
+impl BoardLayout {
+    fn new(widgets: &[DashboardWidget], columns: usize, available: f32) -> Self {
+        let mut grid = Grid::new(widgets, columns);
+        let slots = widgets
+            .iter()
+            .map(|widget| {
+                let (left, top, width) = grid.place(widget, columns);
+                Slot::new(left, top, width, rows(widget))
+            })
+            .collect();
+        Self {
+            columns,
+            pitch: (available + GRID_GAP) / columns as f32,
+            height: grid.height(),
+            slots,
+        }
+    }
+
+    fn target_at(&self, items: &[DashboardWidget], id: &str, pointer: Position, delta: Position) -> Option<DropTarget> {
+        let index = items.iter().position(|w| w.id == id)?;
+        let source = *self.slots.get(index)?;
+        let (x, y) = (f32::from(pointer.x), f32::from(pointer.y));
+        if x < 0. || y < 0. || x > self.pitch * self.columns as f32 - GRID_GAP {
+            return None;
+        }
+        for (widget, slot) in items.iter().zip(&self.slots) {
+            if widget.id != id && slot.bounds(self.pitch).contains(&pointer) {
+                return Some(DropTarget::Widget(widget.id.clone()));
+            }
+        }
+        // A one-column layout only persists order. Dropping below its last card appends.
+        if self.columns == 1 {
+            return items
+                .last()
+                .filter(|last| last.id != id && y >= self.height as f32 * ROW_PITCH - GRID_GAP)
+                .map(|last| DropTarget::Widget(last.id.clone()));
+        }
+
+        // Try only rectangles under the pointer. Prefer the one closest to the dragged
+        // top-left corner so the grip offset is preserved, including in an exact-fit gap.
+        let desired = source.bounds(self.pitch).origin + delta;
+        let width = source.right - source.left;
+        let height = source.bottom - source.top;
+        let row = (y / ROW_PITCH).floor() as usize;
+        let mut best = None;
+        let mut distance = f32::INFINITY;
+        for top in row.saturating_sub(height - 1)..=row.min(MAX_ANCHOR_ROW) {
+            for left in 0..=self.columns - width {
+                let slot = Slot::new(left, top, width, height);
+                let bounds = slot.bounds(self.pitch);
+                if !bounds.contains(&pointer) || self.slots.iter().any(|&s| s != source && slot.intersects(s)) {
+                    continue;
+                }
+                let offset = bounds.origin - desired;
+                let score = f32::from(offset.x).powi(2) + f32::from(offset.y).powi(2);
+                if score < distance {
+                    best = Some(slot);
+                    distance = score;
+                }
+            }
+        }
+        best.filter(|&slot| slot != source).map(DropTarget::Empty)
+    }
+
+    fn place_in_space(&self, items: &mut [DashboardWidget], id: &str, destination: Slot) {
+        let Some(moved) = items.iter_mut().find(|w| w.id == id) else { return };
+        moved.anchor = Some(destination.anchor(self.columns));
+        // Only pin neighbours if auto-flow would otherwise move them into the vacated space.
+        let mut grid = Grid::new(items, self.columns);
+        let shifted = items.iter().zip(&self.slots).any(|(widget, slot)| {
+            let (left, top, _) = grid.place(widget, self.columns);
+            widget.id != id && (left, top) != (slot.left, slot.top)
+        });
+        if !shifted {
+            return;
+        }
+        for (widget, &slot) in items.iter_mut().zip(&self.slots) {
+            if widget.id != id && slot.top <= MAX_ANCHOR_ROW && widget.anchor.is_none_or(|a| a.columns == self.columns) {
+                widget.anchor = Some(slot.anchor(self.columns));
+            }
         }
     }
 }
@@ -1673,6 +1827,67 @@ mod tests {
         assert_eq!(Grid::new(&items, 6).place(&items[0], 6), (0, 0, 3));
         assert!(resize.apply(gpui::point(px(0.), px(90.)), &mut items));
         assert_eq!(Grid::new(&items, 12).place(&items[2], 12), (0, 0, 12));
+    }
+
+    #[test]
+    fn dashboard_empty_drop_fits_mixed_sizes_and_keeps_neighbours_after_reload() {
+        for (columns, width, density) in [
+            (12, "wide", "roomy"),
+            (12, "small", "compact"),
+            (6, "small", "comfortable"),
+            (6, "full", "compact"),
+        ] {
+            let mut items = vec![widget("note"), widget("activity"), widget("clock")];
+            items[0].width = width.into();
+            items[0].density = Some(density.into());
+            items[1].width = "full".into();
+            items[2].width = "full".into();
+            let height = rows(&items[0]);
+            let top = height + rows(&items[1]);
+            items[2].anchor = Some(WidgetAnchor { columns, row: top + height, end: columns });
+            let board = BoardLayout::new(&items, columns, 1180.);
+            let width_cells = span(width, columns);
+            let destination = Slot::new(columns - width_cells, top, width_cells, height);
+            let origin = destination.bounds(board.pitch).origin;
+            // A grip slightly above the ideal position must still find the exact-height gap.
+            let pointer = origin + gpui::point(px(34.), px(12.));
+            let delta = origin - gpui::point(px(2.), px(21.));
+            let Some(DropTarget::Empty(slot)) = board.target_at(&items, "note", pointer, delta) else {
+                panic!("missing destination for {columns} / {width}");
+            };
+            assert_eq!(slot, destination);
+            board.place_in_space(&mut items, "note", slot);
+            let saved = parse_settings(&json!({"home":{"dashboard":{"widgets":items}}}));
+            let after = BoardLayout::new(&saved.widgets, columns, 1180.);
+            assert_eq!(after.slots[0], destination);
+            assert_eq!(after.slots[1..], board.slots[1..]);
+        }
+    }
+
+    #[test]
+    fn dashboard_drop_rejects_collisions_and_out_of_bounds_targets() {
+        let mut items = vec![widget("todos"), widget("clock"), widget("note")];
+        items[0].width = "wide".into();
+        items[1].width = "wide".into();
+        items[2].width = "full".into();
+        let board = BoardLayout::new(&items, 12, 1180.);
+        let target = |x, y| {
+            let pointer = gpui::point(px(x), px(y));
+            board.target_at(&items, "todos", pointer, pointer - gpui::point(px(32.), px(34.)))
+        };
+        // Only four free columns beside the second wide card.
+        assert!(target(840., 430.).is_none());
+        assert!(target(-5., 430.).is_none());
+        assert!(target(1190., 430.).is_none());
+        assert!(target(840., 5400.).is_none());
+        assert!(matches!(target(40., 430.), Some(DropTarget::Widget(id)) if id == "clock"));
+
+        let narrow = BoardLayout::new(&items, 1, 400.);
+        let below = gpui::point(px(30.), px(narrow.height as f32 * ROW_PITCH + 10.));
+        assert!(matches!(
+            narrow.target_at(&items, "todos", below, below),
+            Some(DropTarget::Widget(id)) if id == "note"
+        ));
     }
 
     #[test]

@@ -1170,6 +1170,16 @@ pub trait StatefulInteractiveElement: InteractiveElement {
         self
     }
 
+    /// Like `on_hover`, but also report entry when layout moves this element
+    /// under a stationary pointer, for example after a list item is removed.
+    fn on_hover_with_layout(mut self, listener: impl Fn(&bool, &mut Window, &mut App) + 'static) -> Self
+    where
+        Self: Sized,
+    {
+        self.interactivity().hover_on_layout = true;
+        self.on_hover(listener)
+    }
+
     /// Use the given callback to construct a new tooltip view when the mouse hovers over this element.
     /// The fluent API equivalent to [`Interactivity::tooltip`]
     fn tooltip(mut self, build_tooltip: impl Fn(&mut Window, &mut App) -> AnyView + 'static) -> Self
@@ -1540,6 +1550,7 @@ pub struct Interactivity {
     pub(crate) click_listeners: Vec<ClickListener>,
     pub(crate) drag_listener: Option<(Arc<dyn Any>, DragListener)>,
     pub(crate) hover_listener: Option<crate::window::HoverListener>,
+    pub(crate) hover_on_layout: bool,
     pub(crate) tooltip_builder: Option<TooltipBuilder>,
     pub(crate) window_control: Option<WindowControlArea>,
     pub(crate) hitbox_behavior: HitboxBehavior,
@@ -2324,6 +2335,11 @@ impl Interactivity {
                     .get_or_insert_with(Default::default)
                     .clone();
 
+                let entered_on_layout = self.hover_on_layout
+                    && active.get().is_none()
+                    && hitbox.is_hovered(window)
+                    && has_mouse_down.borrow().is_none()
+                    && !cx.has_active_drag();
                 let update_hover = Rc::new(move |phase, window: &mut Window, cx: &mut App| {
                     if phase != DispatchPhase::Bubble {
                         return;
@@ -2342,6 +2358,12 @@ impl Interactivity {
                         hover_listener(&is_hovered, window, cx);
                     }
                 });
+                if entered_on_layout {
+                    // Paint has the new hit test. Let the frame finish and stale
+                    // targets exit before notifying the new target, rechecking its hitbox.
+                    let update = update_hover.clone();
+                    window.defer(cx, move |window, cx| update(DispatchPhase::Bubble, window, cx));
+                }
                 let update_on_move = update_hover.clone();
                 window.on_mouse_event(move |_: &MouseMoveEvent, phase, window, cx| {
                     update_on_move(phase, window, cx);

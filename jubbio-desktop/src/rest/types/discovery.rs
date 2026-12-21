@@ -77,6 +77,8 @@ pub struct DiscoveryGuild {
     pub id: String,
     #[serde(deserialize_with = "crate::rest::lenient::string")]
     pub name: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub server_tag: Option<crate::server_tag::TagStyle>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -318,6 +320,8 @@ pub struct FeaturedGuild {
     pub id: String,
     #[serde(deserialize_with = "crate::rest::lenient::string")]
     pub name: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub server_tag: Option<crate::server_tag::TagStyle>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",

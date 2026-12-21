@@ -52,9 +52,13 @@ pub enum PreviewPhase {
     ApplicationSent,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum TagAccess { Member, InviteOnly, Join }
+
 /// Open/close + transient state of the join flow for one guild.
 pub struct GuildPreviewState {
     pub(crate) direct_join: bool,
+    pub(crate) tag_access: Option<TagAccess>,
     epoch: u64,
     pub guild: DiscoveryGuild,
     pub phase: PreviewPhase,
@@ -79,7 +83,9 @@ fn format_count(count: i64) -> String {
 impl HomeView {
     /// Opens the guild-preview modal for a non-member guild (React `handleCardClick` else-branch).
     pub(crate) fn open_guild_preview(&mut self, guild: DiscoveryGuild, cx: &mut Context<Self>) {
+        self.tag_preview_request = None;
         self.guild_preview = Some(GuildPreviewState {
+            tag_access: None,
             direct_join: false,
             epoch: crate::navigation::next_request_epoch(),
             guild,
@@ -132,7 +138,9 @@ impl HomeView {
                 }
             })
             .collect();
+        self.tag_preview_request = None;
         self.guild_preview = Some(GuildPreviewState {
+            tag_access: None,
             direct_join: true,
             epoch: crate::navigation::next_request_epoch(),
             guild,
@@ -145,6 +153,7 @@ impl HomeView {
     }
 
     pub(crate) fn close_guild_preview(&mut self, cx: &mut Context<Self>) {
+        self.tag_preview_request = None;
         if self.guild_preview.is_some() {
             self.guild_preview = None;
             cx.notify();
@@ -154,6 +163,16 @@ impl HomeView {
     /// Presses the join button (React `handleJoin`): POST `joinGuild`, then branch on the answer.
     pub(crate) fn guild_preview_join(&mut self, cx: &mut Context<Self>) {
         let scope = self.guild_preview.as_ref().map(|state| state.guild.id.clone());
+        match self.guild_preview.as_ref().and_then(|state| state.tag_access) {
+            Some(TagAccess::Member) => {
+                self.close_guild_preview(cx);
+                self.close_profile_modal(cx);
+                if let Some(id) = scope { self.navigate_to_joined_guild(id, 0, cx); }
+                return;
+            }
+            Some(TagAccess::InviteOnly) => return,
+            _ => {}
+        }
         if !self.guard_moderation(crate::moderation_ui::Action::GuildJoin, scope.as_deref(), cx) { return; }
         let Some(state) = self.guild_preview.as_ref() else {
             return;
@@ -237,8 +256,9 @@ impl HomeView {
                             state.phase = PreviewPhase::Application { questions };
                             cx.notify();
                         } else {
-                            if state.direct_join {
+                            if state.direct_join || state.tag_access.is_some() {
                                 let guild = state.guild.clone();
+                                let from_tag = state.tag_access.is_some();
                                 if let Some(data) = this.data_mut() {
                                     if !data.guilds.iter().any(|row| row.id == guild.id) {
                                         data.guilds.push(crate::app_api::GuildSummary {
@@ -246,11 +266,13 @@ impl HomeView {
                                             name: guild.name,
                                             avatar_url: guild.avatar_url,
                                             banner_url: guild.banner_url,
+                                            member_count: from_tag.then(|| guild.member_count.saturating_add(1)),
                                             ..Default::default()
                                         });
                                     }
                                 }
                                 this.close_guild_preview(cx);
+                                if from_tag { this.close_profile_modal(cx); }
                                 this.navigate_to_joined_guild(guild.id, 0, cx);
                                 return;
                             }
@@ -378,6 +400,7 @@ impl HomeView {
         let state = self.guild_preview.as_ref().unwrap();
         let guild = state.guild.clone();
         let loading = state.loading;
+        let access = state.tag_access;
 
         let banner_src = guild.discovery_splash_url.as_deref().or(guild.banner_url.as_deref());
         let banner_image =
@@ -439,6 +462,7 @@ impl HomeView {
                     .text_color(Theme::text_primary())
                     .child(SharedString::from(guild.name.clone())),
             )
+            .children(guild.server_tag.as_ref().filter(|tag| tag.valid()).map(crate::server_tag::badge))
             .children(guild.is_verified.then(|| {
                 icon(
                     "icons/solar-verified-check-bold.svg",
@@ -502,7 +526,7 @@ impl HomeView {
             let this = this.clone();
             Btn::new(
                 "preview-join",
-                crate::i18n::tr("discover.joinCommunity"),
+                crate::i18n::tr(if access == Some(TagAccess::Member) { "serverTag.open" } else { "discover.joinCommunity" }),
             )
             .kind(BtnKind::Default)
             .loading(loading)
@@ -529,9 +553,11 @@ impl HomeView {
                     .child(avatar),
             )
             .child(name_row)
-            .child(stats)
+            .when(access.is_none() || guild.member_count > 0, |body| body.child(stats))
             .children(description)
-            .child(join_btn);
+            .when_else(access == Some(TagAccess::InviteOnly),
+                |body| body.child(div().text_size(px(14.0)).text_color(Theme::text_secondary()).child(crate::i18n::tr("serverTag.inviteOnly"))),
+                |body| body.child(join_btn));
 
         let dismiss = this.clone();
         Dialog::new("guild-preview")
@@ -695,10 +721,20 @@ impl HomeView {
             )
             .child(
                 div()
-                    .text_size(px(18.0))
-                    .font(crate::theme::inter(FontWeight::BOLD))
-                    .text_color(Theme::text_primary())
-                    .child(SharedString::from(guild.name.clone())),
+                    .flex()
+                    .items_center()
+                    .max_w_full()
+                    .gap(px(8.0))
+                    .child(
+                        div()
+                            .min_w_0()
+                            .truncate()
+                            .text_size(px(18.0))
+                            .font(crate::theme::inter(FontWeight::BOLD))
+                            .text_color(Theme::text_primary())
+                            .child(SharedString::from(guild.name.clone())),
+                    )
+                    .children(guild.server_tag.as_ref().filter(|tag| tag.valid()).map(crate::server_tag::badge)),
             )
             .children(guild.description.as_deref().filter(|d| !d.is_empty()).map(|desc| {
                 div()

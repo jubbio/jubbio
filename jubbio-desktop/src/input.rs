@@ -991,19 +991,21 @@ struct TextElement {
     input: Entity<TextInput>,
 }
 
-/// React's mention pill: `bg-accent-subtle text-accent-primary-text`, channels `bg-blue-500/25 text-blue-400`.
-fn mention_ink(tone: inline::Tone) -> gpui::Rgba {
+fn inline_ink(tone: inline::Tone) -> gpui::Rgba {
     match tone {
-        inline::Tone::Mention => Theme::accent_primary_text(),
+        inline::Tone::Command | inline::Tone::Mention => Theme::accent_primary_text(),
         inline::Tone::Channel => crate::theme::tw::blue_400(),
     }
 }
 
-fn mention_fill(tone: inline::Tone) -> gpui::Rgba {
-    match tone {
-        inline::Tone::Mention => Theme::accent_subtle(),
-        inline::Tone::Channel => crate::theme::alpha(crate::theme::tw::blue_500(), 0.25),
-    }
+fn inline_pill(tone: inline::Tone, left: Pixels, top: Pixels, right: Pixels, bottom: Pixels) -> PaintQuad {
+    let (background, inset, radius) = match tone {
+        inline::Tone::Command => (Theme::accent_subtle(), px(0.0), px(6.0)),
+        inline::Tone::Mention => (Theme::accent_subtle(), px(1.0), px(4.0)),
+        inline::Tone::Channel => (crate::theme::alpha(crate::theme::tw::blue_500(), 0.25), px(1.0), px(4.0)),
+    };
+    fill(Bounds::from_corners(point(left, top + inset), point(right, bottom - inset)), background)
+        .corner_radii(radius)
 }
 
 struct PrepaintState {
@@ -1112,12 +1114,14 @@ impl Element for TextElement {
         } else if styled.is_empty() {
             vec![run]
         } else {
-            // mention pills: their text takes the accent colour (the pill behind is painted below)
+            // Inline labels share the text layout. Mention backgrounds are painted separately.
             let mut runs = Vec::new();
             let mut at = 0;
             for item in &styled {
                 if item.shown.start > at { runs.push(TextRun { len: item.shown.start - at, ..run.clone() }); }
-                runs.push(TextRun { len: item.shown.len(), color: mention_ink(item.tone).into(), ..run.clone() });
+                let mut label = TextRun { len: item.shown.len(), color: inline_ink(item.tone).into(), ..run.clone() };
+                if item.tone == inline::Tone::Command { label.font.weight = gpui::FontWeight::SEMIBOLD; }
+                runs.push(label);
                 at = item.shown.end;
             }
             if at < display_text.len() { runs.push(TextRun { len: display_text.len() - at, ..run.clone() }); }
@@ -1187,14 +1191,7 @@ impl Element for TextElement {
             .iter()
             .map(|item| {
                 let (left, right) = (line.x_for_index(item.shown.start), line.x_for_index(item.shown.end));
-                fill(
-                    Bounds::from_corners(
-                        point(bounds.left() + left, bounds.top() + px(1.0)),
-                        point(bounds.left() + right, bounds.bottom() - px(1.0)),
-                    ),
-                    mention_fill(item.tone),
-                )
-                .corner_radii(px(4.0))
+                inline_pill(item.tone, bounds.left() + left, bounds.top(), bounds.left() + right, bounds.bottom())
             })
             .collect();
         self.input.update(cx, |input, _| input.horizontal_offset = horizontal_offset);
@@ -1247,6 +1244,10 @@ impl Render for TextInput {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         // Wrapping is based on measured width, never a character-count heuristic.
         let wrap = self.multiline;
+        // The selected command fills the line. Give it 4px above and below the text.
+        let command = self.inline_emojis && self.content.starts_with('/')
+            && self.display().styled.first().is_some_and(|s| s.tone == inline::Tone::Command);
+        let line_height = px(if wrap { self.multiline_height } else { 20.0 }) + px(if command { 8.0 } else { 0.0 });
         if !wrap {
             self.last_multiline_layout = None;
         }
@@ -1260,8 +1261,8 @@ impl Render for TextInput {
                 .when(!self.submit_on_enter, |d| d.h_full())
                 .overflow_hidden().overflow_y_scroll().track_scroll(&self.multiline_scroll).whitespace_normal().text_color(self.ink.unwrap_or_else(Theme::text_secondary))
                 .when(self.submit_on_enter && self.content.is_empty(), |d| d.whitespace_nowrap().text_ellipsis())
-                .line_height(px(self.multiline_height)).child(multiline::MultilineElement::new(cx.entity(), self)).into_any_element()
-        } else { div().h(px(20.0)).line_height(px(20.0)).w_full().min_w_0().overflow_hidden().child(TextElement { input: cx.entity() }).into_any_element() };
+                .line_height(line_height).child(multiline::MultilineElement::new(cx.entity(), self)).into_any_element()
+        } else { div().h(line_height).line_height(line_height).w_full().min_w_0().overflow_hidden().child(TextElement { input: cx.entity() }).into_any_element() };
         div()
             .flex()
             .flex_col()

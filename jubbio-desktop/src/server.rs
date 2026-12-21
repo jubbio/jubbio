@@ -211,7 +211,11 @@ impl HomeView {
             } else {
                 self.chat_body(items, meta, error, list_state, cx)
             };
-            crate::voice::panel::floating_chat(header, body)
+            if is_voice {
+                self.voice_chat_panel(header, body, cx)
+            } else {
+                crate::voice::panel::floating_chat(header, body).into_any_element()
+            }
         } else {
             self.chat_pane("#", open_name, placeholder, side_panel, items, meta, error, list_state, cx)
         };
@@ -1364,21 +1368,33 @@ impl HomeView {
 
     /// `ServerHeader` (Slint): the server card at the top of the channel list - banner, avatar, name
     /// with the verified / creator badges, member count. Clicking opens the server menu.
-    fn server_header_card(&mut self, index: usize, cx: &mut Context<Self>) -> AnyElement {
+    pub(crate) fn server_header_card(&mut self, index: usize, cx: &mut Context<Self>) -> AnyElement {
         use crate::theme::{alpha, tw};
         let Some(guild) = self.data().and_then(|data| data.guilds.get(index)).cloned() else {
             return div().into_any_element();
         };
         let has_banner = guild.banner_url.as_deref().is_some_and(|u| !u.is_empty());
         let banner = guild.banner_url.as_deref().filter(|u| !u.is_empty()).and_then(|url| self.images.get_cover(url, 240, 120, cx));
-        let avatar_size = if has_banner { 64.0 } else { 48.0 };
+        let vertical = self.nav_vertical();
+        let sidebar_w = self.panel_width(self.viewport_w, vertical, true) - if vertical { 72.0 } else { 0.0 };
+        let narrow = sidebar_w < 248.0;
+        let banner_h = if has_banner { 120.0 } else { 0.0 };
+        let details_h = if has_banner { 64.0 } else { 72.0 };
+        let avatar_size = match (has_banner, narrow) {
+            (true, false) => 64.0,
+            (false, true) => 36.0,
+            _ => 48.0,
+        };
+        let inset = if narrow { 8.0 } else { 12.0 };
+        let avatar_gap = if narrow { 10.0 } else { 14.0 };
+        let item_gap = if narrow { 6.0 } else { 8.0 };
+        let menu_inset = if narrow { 4.0 } else { 8.0 };
         let avatar = guild.avatar_url.as_deref().and_then(|url| self.images.get(url, 64, cx));
         let initial = guild.name.chars().next().map(|c| c.to_uppercase().to_string()).unwrap_or_default();
         let members = guild
             .member_count
             .filter(|count| *count > 0)
             .map(|count| format!("{count} {}", crate::i18n::tr("server.members")));
-        let card_h = if has_banner { 172.0 } else { 72.0 };
         let fuel_bar = self.sidebar_fuel_bar(&guild.id, has_banner, cx);
         let pending = self.sidebar_pending_applications(&guild.id);
 
@@ -1404,6 +1420,18 @@ impl HomeView {
                 .simple_tooltip(format!("server-header-{id}"), crate::i18n::tr(label))
         };
 
+        let tag = crate::server_tag::guild_style(&guild.id);
+        let has_marks = pending.is_some() || guild.is_verified == Some(true) || guild.is_creator == Some(true);
+        // Keep the title and tag together. Status icons share the count line when space is tight.
+        let add_marks = |row: gpui::Div| row
+            .when_some(pending, |row, count| row.child(crate::home::count_badge(count, Theme::surface_base())))
+            .when(guild.is_verified == Some(true), |row| {
+                row.child(badge("icons/solar-verified-check-bold.svg", Theme::accent_primary_text(), "server.verifiedServer", "verified"))
+            })
+            .when(guild.is_creator == Some(true), |row| {
+                row.child(badge("icons/solar-clapperboard-play-bold-duotone.svg", tw::red_400(), "discover.creatorServer", "creator"))
+            });
+
         div()
             .id("server-header-card")
             .flex_none()
@@ -1420,7 +1448,8 @@ impl HomeView {
                     .id("server-header-inner")
                     .relative()
                     .children(self.tour_probe(crate::app_tour::Target::ServerHeader))
-                    .h(px(card_h))
+                    .debug_selector(|| "server-header-surface".into())
+                    .h(px(banner_h + details_h))
                     .w_full()
                     .rounded(px(8.0))
                     .overflow_hidden()
@@ -1434,7 +1463,8 @@ impl HomeView {
                                 .top_0()
                                 .left_0()
                                 .w_full()
-                                .h(px(120.0))
+                                .h(px(banner_h))
+                                .debug_selector(|| "server-header-banner".into())
                                 .rounded(px(8.0))
                                 .bg(gpui::linear_gradient(
                                     135.0,
@@ -1460,12 +1490,13 @@ impl HomeView {
                                 .child(crate::ui::raised_edge(8.0)),
                         )
                     })
-                    // avatar (overlaps the banner by 20px)
+                    // The large avatar overlaps the banner. Smaller avatars center on the two text rows.
                     .child(
                         div()
                             .absolute()
-                            .left(px(12.0))
-                            .top(px(if has_banner { 100.0 } else { 12.0 }))
+                            .debug_selector(|| "server-header-avatar".into())
+                            .left(px(inset))
+                            .bottom(px(if has_banner && !narrow { 12.0 } else { (details_h - avatar_size) / 2.0 }))
                             .size(px(avatar_size))
                             .flex()
                             .items_center()
@@ -1479,60 +1510,65 @@ impl HomeView {
                     .child(
                         div()
                             .absolute()
-                            .left(px(if has_banner { 88.0 } else { 72.0 }))
-                            .right(px(if has_banner { 12.0 } else { 44.0 }))
-                            .top(px(if has_banner { 120.0 } else { 0.0 }))
-                            .h(px(if has_banner { 44.0 } else { 72.0 }))
+                            .left(px(inset + avatar_size + avatar_gap))
+                            .right(px(if has_banner { inset } else { menu_inset + 28.0 + item_gap }))
+                            .top(px(banner_h))
+                            .h(px(details_h))
                             .flex()
                             .flex_col()
                             .justify_center()
+                            .gap(px(4.0))
                             .child(
                                 div()
+                                    .debug_selector(|| "server-header-title".into())
                                     .flex()
                                     .items_center()
-                                    .gap(px(6.0))
+                                    .gap(px(item_gap))
                                     .child(
                                         div()
+                                            .debug_selector(|| "server-header-name".into())
                                             .min_w_0()
                                             .truncate()
                                             .text_size(px(15.0))
-                                            // the default line height is far taller than the text: the two lines sit close together
-                                            .line_height(px(18.0))
+                                            .line_height(px(20.0))
                                             .font(crate::theme::inter(FontWeight::SEMIBOLD))
                                             .text_color(Theme::text_primary())
                                             .child(SharedString::from(guild.name.clone())),
                                     )
-                                    .when_some(pending, |row, count| row.child(crate::home::count_badge(count, Theme::surface_base())))
-                                    .when(guild.is_verified == Some(true), |row| {
-                                        row.child(badge("icons/solar-verified-check-bold.svg", Theme::accent_primary_text(), "server.verifiedServer", "verified"))
-                                    })
-                                    .when(guild.is_creator == Some(true), |row| {
-                                        row.child(badge("icons/solar-clapperboard-play-bold-duotone.svg", tw::red_400(), "discover.creatorServer", "creator"))
-                                    }),
+                                    .children(tag.as_ref().map(|style| {
+                                        crate::server_tag::badge(style).debug_selector(|| format!("header-server-tag-{}", style.tag))
+                                    }))
+                                    .when(tag.is_none(), add_marks),
                             )
-                            .children(members.map(|members| {
-                                div()
-                                    .flex()
-                                    .items_center()
-                                    .gap(px(4.0))
-                                    .child(crate::ui::icon("icons/solar-users-group-rounded-bold-duotone.svg", 14.0, Theme::text_secondary()))
-                                    .child(
+                            .when(members.is_some() || (tag.is_some() && has_marks), |info| {
+                                info.child(div().debug_selector(|| "server-header-meta".into()).flex().items_center().gap(px(item_gap))
+                                    .when(tag.is_some(), add_marks)
+                                    .children(members.map(|members| {
                                         div()
-                                            .truncate()
-                                            .text_size(px(12.0))
-                                            .line_height(px(17.0))
-                                            .font(crate::theme::inter(FontWeight::MEDIUM))
-                                            .text_color(Theme::text_secondary())
-                                            .child(SharedString::from(members)),
-                                    )
-                            })),
+                                            .min_w_0()
+                                            .flex()
+                                            .items_center()
+                                            .gap(px(4.0))
+                                            .child(crate::ui::icon("icons/solar-users-group-rounded-bold-duotone.svg", 14.0, Theme::text_secondary()))
+                                            .child(
+                                                div()
+                                                    .min_w_0()
+                                                    .truncate()
+                                                    .text_size(px(12.0))
+                                                    .line_height(px(18.0))
+                                                    .font(crate::theme::inter(FontWeight::MEDIUM))
+                                                    .text_color(Theme::text_secondary())
+                                                    .child(SharedString::from(members)),
+                                            )
+                                    })))
+                            }),
                     )
                     .when(!has_banner, |c| {
                         c.child(
                             div()
                                 .absolute()
-                                .right(px(8.0))
-                                .top(px(22.0))
+                                .right(px(menu_inset))
+                                .top(px((details_h - 28.0) / 2.0))
                                 .size(px(28.0))
                                 .flex()
                                 .items_center()

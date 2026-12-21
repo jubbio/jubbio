@@ -14,6 +14,7 @@ use gpui::{
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 pub(super) mod layout;
+mod chat;
 mod motion;
 #[cfg(debug_assertions)]
 mod preview;
@@ -63,6 +64,8 @@ pub struct PanelState {
     pub(crate) viewport: (f32, f32),
     pub(super) mirrored_camera: Option<(Arc<RenderImage>, Arc<RenderImage>)>,
     pub chat_open: bool,
+    chat_width: Option<f32>,
+    chat_drag: Option<(f32, f32)>,
     pub fullscreen: bool,
     /// The window itself was put into fullscreen by the room's key (so leaving the room view puts it back, whatever way
     /// the room view ended: the key, Escape, leaving the call, a kick).
@@ -134,14 +137,15 @@ struct Tile {
     locally_muted: bool,
 }
 
+const DEFAULT_CHAT_WIDTH: f32 = 400.0;
+
 /// The voice chat beside the room: the channel header is a piece of its own on top, the messages and the input sit in
 /// the floating card below it. Shared by the channel page and the audio-free native regression fixture.
-pub(crate) fn floating_chat(header: AnyElement, body: AnyElement) -> AnyElement {
+pub(crate) fn floating_chat(header: AnyElement, body: AnyElement) -> gpui::Div {
     div().debug_selector(|| "floating-voice-chat".into())
-        .w(px(400.0)).max_w(gpui::relative(0.5)).flex_none().h_full().flex().flex_col()
+        .w(px(DEFAULT_CHAT_WIDTH)).max_w(gpui::relative(0.5)).flex_none().h_full().flex().flex_col()
         .child(header)
         .child(floating_room_card(body))
-        .into_any_element()
 }
 
 pub(crate) fn floating_room_card(body: AnyElement) -> gpui::Div {

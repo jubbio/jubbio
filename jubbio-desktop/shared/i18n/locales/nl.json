@@ -1062,6 +1062,8 @@
       "thinking": "denkt na",
       "onlyYouCanSee": "Alleen u kunt dit zien",
       "sending": "Bezig met verzenden…",
+      "usedCommand": "gebruikte {command}",
+      "commandUnavailable": "Deze opdracht is hier niet beschikbaar.",
       "sendFailed": "Bericht kon niet worden verzonden",
       "edited": "(edited)",
       "fallbackReply": "Bericht",

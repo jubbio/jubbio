@@ -181,17 +181,15 @@ fn nav_button(
 }
 
 impl HomeView {
-    /// (icon, title) of the page header: friends, a conversation (home) or a server.
-    fn page_header(&self) -> (&'static str, SharedString) {
+    /// Resolve the title, avatar and tag from the same active guild.
+    fn page_header(&self) -> (&'static str, SharedString, Option<&crate::app_api::GuildSummary>) {
         use crate::navigation::Route;
         let (icon, title) = match self.active_route() {
-            Route::Guild(id, _) => (
-                "icons/solar-hashtag-bold-duotone.svg",
-                self.data()
-                    .and_then(|data| data.guilds.iter().find(|guild| guild.id == id))
-                    .map(|guild| guild.name.clone())
-                    .unwrap_or_default(),
-            ),
+            Route::Guild(id, _) => {
+                let guild = self.data().and_then(|data| data.guilds.iter().find(|guild| guild.id == id));
+                let title = guild.map(|g| g.name.clone()).unwrap_or_default();
+                return ("icons/solar-hashtag-bold-duotone.svg", title.into(), guild);
+            }
             Route::GuildOrientation(_, guide) => (
                 if guide { "icons/solar-book-bookmark-bold-duotone.svg" } else { "icons/solar-compass-bold-duotone.svg" },
                 crate::i18n::tr(if guide { "orientation.guide" } else { "orientation.title" }).to_owned(),
@@ -222,13 +220,7 @@ impl HomeView {
                 crate::i18n::tr("nav.friends").to_owned(),
             ),
         };
-        (icon, title.into())
-    }
-
-    /// (picture url, name) of the server on screen: the page header shows its picture instead of an icon.
-    fn page_header_guild(&self) -> Option<(Option<String>, String)> {
-        let crate::navigation::Route::Guild(id, _) = self.active_route() else { return None };
-        self.data()?.guilds.iter().find(|guild| guild.id == id).map(|guild| (guild.avatar_url.clone(), guild.name.clone()))
+        (icon, title.into(), None)
     }
     /// Only the window buttons, in the top-right corner over everything: while a settings panel is open the rest of the
     /// title bar goes under the panel.
@@ -297,10 +289,11 @@ impl HomeView {
                 .into_any_element();
         }
 
-        let (page_icon, page_title) = self.page_header();
-        let page_face = self
-            .page_header_guild()
-            .map(|(url, name)| self.avatar_shaped(url.as_deref(), &name, 20.0, 10.0, Some(6.0), cx));
+        let (page_icon, page_title, guild) = self.page_header();
+        let tag = guild.and_then(|g| crate::server_tag::guild_style(&g.id));
+        let page_face = guild
+            .map(|g| g.avatar_url.clone())
+            .map(|url| self.avatar_shaped(url.as_deref(), &page_title, 20.0, 10.0, Some(6.0), cx));
         let interactive = !self.startup_shell();
         let (can_back, can_forward) = (interactive && self.can_go(false), interactive && self.can_go(true));
         bar.pl(px(leading))
@@ -346,12 +339,17 @@ impl HomeView {
                     })
                     .child(
                         div()
+                            .debug_selector(|| "title-bar-page-name".into())
+                            .min_w_0()
                             .truncate()
                             .text_size(px(14.0))
                             .font(crate::theme::inter(FontWeight::SEMIBOLD))
                             .text_color(Theme::text_tertiary())
                             .child(page_title),
-                    ),
+                    )
+                    .children(tag.as_ref().map(|style| {
+                        crate::server_tag::badge(style).debug_selector(|| format!("title-bar-server-tag-{}", style.tag))
+                    })),
             )
             .child(
                 div()

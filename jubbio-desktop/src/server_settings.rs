@@ -117,6 +117,7 @@ pub struct ServerSettingsState {
     pub name: Entity<TextInput>,
     pub desc: Entity<TextInput>,
     pub general: GeneralForm,
+    pub(crate) server_tag: Option<crate::server_tag::Editor>,
     pub general_crop: Option<crate::user_settings_profile_dialogs::CropState>,
     pub upload_picker: Option<UploadTarget>,
     pub tier_error: Option<String>,
@@ -218,6 +219,7 @@ impl ServerSettingsState {
             name,
             desc,
             general: GeneralForm::default(),
+            server_tag: None,
             general_crop: None,
             upload_picker: None,
             tier_error: None,
@@ -263,6 +265,7 @@ impl ServerSettingsState {
                     ("general-visuals", tr("serverSettings.generalSub.visuals")),
                     ("general-visibility", tr("serverSettings.generalSub.visibility")),
                 ]),
+            Tab { hide_title: true, ..Tab::new("server-tag", tr("serverTag.title"), "icons/solar-tag-bold-duotone.svg", g_general) },
             Tab::new("community", tr("serverSettings.tabs.community"), "icons/solar-global-bold-duotone.svg", g_general),
             Tab::new("members", tr("serverSettings.tabs.members"), "icons/solar-users-group-rounded-bold-duotone.svg", g_members),
             Tab::new("roles", tr("serverSettings.tabs.roles"), "icons/solar-shield-bold-duotone.svg", g_members),
@@ -286,6 +289,7 @@ impl ServerSettingsState {
         }
         tabs.retain(|tab| match tab.id {
             "ownership"|"template"|"partnership"|"creator-stream" => self.access.owner || self.access.owner_bypass,
+            "server-tag" => self.access.has(crate::permissions::ADMINISTRATOR),
             "roles" => self.access.has(1 << 41),
             "orientation" => self.access.has(1 << 5) && self.access.has(1 << 41),
             "bans" => self.access.has(1 << 2),
@@ -463,6 +467,7 @@ impl HomeView {
         }
         let Some(state) = self.server_settings.as_mut() else { return };
         if state.active != id {
+            state.server_tag = None;
             state.active = id;
             state.content_scroll.set_offset(gpui::point(px(0.0), px(0.0)));
             crate::video::hide_stream();
@@ -591,6 +596,7 @@ impl HomeView {
             state.access = access;
             state.is_owner = access.owner || access.owner_bypass;
             if !state.tabs().iter().any(|tab| tab.id == state.active) {
+                state.server_tag = None;
                 state.active = state.tabs().first().map_or("",|tab|tab.id);
             }
         }
@@ -692,6 +698,9 @@ impl HomeView {
             freeze_content = true;
         }
         if let Some(dialog) = self.ss_bans_dialog(cx) { panel = panel.overlay(dialog); }
+        if active == "server-tag" {
+            if let Some(dialog) = self.guild_actions_layer(cx) { panel = panel.overlay(dialog); }
+        }
         if active == "stickers" {
             if let Some(dialog) = self.sticker_dialog(true, cx) { panel = panel.overlay(dialog); }
         }
@@ -763,6 +772,7 @@ impl HomeView {
         if self.server_settings.is_none() {
             return false;
         }
+        if self.server_settings.as_ref().is_some_and(|s| s.active == "server-tag") && self.escape_tag_editor(cx) { return true; }
         if self.ss_sensitive_close(cx) { return true; }
         if self.ss_ownership_close_picker(cx) { return true; }
         if self.ss_bans_close_overlay(cx) { return true; }

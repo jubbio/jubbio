@@ -98,6 +98,7 @@ fn comparison() -> Vec<(&'static str, [Cell; 4])> {
         ("server_avatar", [Tick(true), Tick(true), Tick(true), Tick(true)]),
         ("custom_banner", [Tick(true), Tick(true), Tick(true), Tick(true)]),
         ("animated_icon", [Tick(false), Tick(true), Tick(true), Tick(true)]),
+        ("server_tag", [Tick(false), Tick(false), Tick(true), Tick(true)]),
         ("animated_banner", [Tick(false), Tick(false), Tick(false), Tick(true)]),
         ("vanity_url", [Tick(false), Tick(false), Tick(false), Tick(true)]),
         ("custom_theme", [Tick(false), Tick(false), Tick(false), Tick(true)]),
@@ -972,12 +973,15 @@ impl HomeView {
             );
 
         let table = self.fuel_comparison(tier, &colors);
+        let tag = self.fuel_state().map(|state| state.guild.clone())
+            .map(|guild| self.server_tag_fuel_link(guild, cx));
         let content = div()
             .w(px(viewport_w.min(1024.0)))
             .flex_none()
             .mx_auto()
             .px(px(48.0))
             .py(px(40.0))
+            .children(tag)
             .child(
                 div()
                     .flex()

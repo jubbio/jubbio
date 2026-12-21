@@ -611,6 +611,7 @@ impl HomeView {
                 if self.fuel_inventory_event(&kind, data, cx) { changed = true; }
                 if self.forum_unread_event(&kind, data) { changed = true; }
                 if self.forum_live_event(&kind, data, cx) { changed = true; }
+                if self.server_tag_event(&kind, data, cx) { changed = true; }
                 if self.guild_fuel_event(&kind, data, cx) { changed = true; }
                 if self.updater_client_version_event(&kind, cx) { changed = true; }
                 if kind == "friend_request_sent" && self.status != 2 {
@@ -1380,6 +1381,9 @@ impl HomeView {
         self.merge_dm_pins();
         self.merge_dm_notifications(cx);
         self.realtime.snapshot_ready = true;
+        if self.data().is_some_and(|data| !data.guilds.is_empty()) {
+            self.load_guild_tags(true, cx);
+        }
         self.moderation_refresh(cx);
         self.ensure_open_profile_sections(cx);
         self.sync_gateway_subscriptions();

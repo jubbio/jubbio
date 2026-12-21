@@ -216,6 +216,7 @@ pub struct SettingsState {
     /// Own badges shared by the visibility controls and both profile previews.
     pub badges: Option<crate::home::Fetch<Vec<crate::rest::badge::ManagedBadge>>>,
     /// Keep badge requests alive across tab and guild changes, until this panel closes.
+    pub(crate) tag_picker: crate::server_tag::Picker,
     badge_task: Option<gpui::Task<()>>,
     /// Badge id currently being toggled (shows a spinner), React `saving`.
     pub badge_saving: Option<i64>,
@@ -325,6 +326,7 @@ impl SettingsState {
             developer: DeveloperDraft::default(),
             language_time: LanguageTimeDraft::default(),
             badges: None,
+            tag_picker: Default::default(),
             badge_task: None,
             badge_saving: None,
             connections: None,

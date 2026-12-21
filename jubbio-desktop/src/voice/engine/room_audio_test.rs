@@ -135,6 +135,33 @@ async fn connect(variable: &str) -> (Room, mpsc::UnboundedReceiver<RoomEvent>) {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[ignore = "requires tools/gpu-share/loopback.ps1 -Media ptt"]
 async fn room_ptt_duplex() {
+    run_duplex(false).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "requires tools/gpu-share/loopback.ps1 -Media ptt -IceCheck"]
+async fn room_ice_ports() {
+    // Exercise a rejected join, then a resume, close and fresh join without
+    // exiting the process. The parent observes sockets at each checkpoint.
+    let mut options = RoomOptions::default();
+    options.join_retries = 0;
+    assert!(Room::connect(URL, "invalid", options).await.is_err());
+    ice_checkpoint("rejected");
+    run_duplex(true).await;
+    ice_checkpoint("closed");
+    run_duplex(false).await;
+    ice_checkpoint("rejoined-closed");
+}
+
+fn ice_checkpoint(stage: &str) {
+    println!("ICE checkpoint {stage}");
+    std::io::Write::flush(&mut std::io::stdout()).unwrap();
+    let mut line = String::new();
+    std::io::stdin().read_line(&mut line).unwrap();
+    assert_eq!(line.trim(), "continue", "missing loopback monitor");
+}
+
+async fn run_duplex(check_ice: bool) {
     async fn subscribe(events: &mut mpsc::UnboundedReceiver<RoomEvent>) -> RtcAudioTrack {
         loop {
             if let RoomEvent::TrackSubscribed {
@@ -148,6 +175,16 @@ async fn room_ptt_duplex() {
     }
     let (local, mut local_events) = connect("JUBBIO_TEST_PUBLISH_TOKEN").await;
     let (peer, mut peer_events) = connect("JUBBIO_TEST_SUBSCRIBE_TOKEN").await;
+    if check_ice {
+        local.simulate_scenario(livekit::SimulateScenario::SignalReconnect).await.unwrap();
+        tokio::time::timeout(Duration::from_secs(25), async {
+            while let Some(event) = local_events.recv().await {
+                if matches!(event, RoomEvent::Reconnected) { return; }
+            }
+            panic!("room closed while reconnecting");
+        }).await.expect("signal reconnect timed out");
+        ice_checkpoint("resumed");
+    }
     let source = || NativeAudioSource::new(AudioSourceOptions::default(), 48000, 1, 0);
     let (talk, continuous) = (source(), source());
     let mic = LocalAudioTrack::create_audio_track("ptt", RtcAudioSource::Native(talk.clone()));
@@ -187,6 +224,28 @@ async fn room_ptt_duplex() {
     .expect("peer did not start speaking");
     println!("PTT peer audible");
     std::io::Write::flush(&mut std::io::stdout()).unwrap();
+    if check_ice && std::env::var_os("JUBBIO_TEST_ICE_SOAK").is_some() {
+        // Cross WebRTC's real five-minute retry boundary with media flowing.
+        // Drain both streams, checking incoming audio every second throughout.
+        let end = tokio::time::Instant::now() + Duration::from_secs(315);
+        let mut frames = 0;
+        while tokio::time::Instant::now() < end {
+            tokio::time::timeout(Duration::from_secs(1), async {
+                loop {
+                    tokio::select! {
+                        frame = heard.next() => {
+                            if frame.unwrap().data.iter().any(|s| s.unsigned_abs() > 500) { break; }
+                        }
+                        frame = sent.next() => { frame.unwrap(); }
+                    }
+                }
+            }).await.expect("incoming audio stopped");
+            frames += 1;
+        }
+        assert!(frames >= 315 * 95, "only {frames} audible frames");
+        println!("ICE steady audio frames={frames}");
+        ice_checkpoint("steady");
+    }
     // Drain both receivers through each toggle. Allow the outbound jitter
     // buffer to drain, but count incoming gaps even at the exact key edge.
     let mut gap = 0;

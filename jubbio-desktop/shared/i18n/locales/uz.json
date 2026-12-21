@@ -1032,6 +1032,8 @@
       "thinking": "o'ylayapti",
       "onlyYouCanSee": "Faqat siz ko'ra olasiz",
       "sending": "Yuborilmoqda…",
+      "usedCommand": "{command} buyrug‘ini ishlatdi",
+      "commandUnavailable": "Bu buyruq bu yerda mavjud emas.",
       "sendFailed": "Xabar yuborib bo'lmadi",
       "edited": "(tahrirlangan)",
       "fallbackReply": "Xabar",

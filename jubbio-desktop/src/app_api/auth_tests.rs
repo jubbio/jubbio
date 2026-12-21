@@ -106,6 +106,12 @@ fn fixture(replies: Vec<(u16, Value)>) -> (AppApi, Arc<Login>, std::thread::Join
     (api, session, server)
 }
 
+/// Drive a GPUI view against the same loopback transport as the API tests.
+pub(crate) fn fixture_session(replies: Vec<Value>) -> (crate::C, impl FnOnce() -> Vec<String>) {
+    let (_, session, server) = fixture(replies.into_iter().map(|body| (200, body)).collect());
+    (session, move || server.join().unwrap().into_iter().map(|r| r.line).collect())
+}
+
 #[test]
 fn gateway_redirects_stay_on_the_original_origin() {
     use std::net::TcpListener;

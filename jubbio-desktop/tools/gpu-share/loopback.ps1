@@ -8,6 +8,8 @@ param(
     [switch] $MediaHistory,
     [switch] $ContinuousTalk,
     [switch] $OutputRecovery,
+    [switch] $IceCheck,
+    [switch] $TcpOnly,
     [switch] $PlayAll,
     [switch] $LowPower,
     [ipaddress] $MediaIP = '127.0.0.1',
@@ -30,6 +32,10 @@ param(
     [switch] $VideoBaseline
 )
 $ErrorActionPreference = 'Stop'
+if ($IceCheck -and ($Media -ne 'ptt' -or $RoomUi -or $OutputRecovery -or !$IsWindows)) {
+    throw 'Use -IceCheck with -Media ptt on Windows, without UI or device probes'
+}
+if ($TcpOnly -and !$IceCheck) { throw 'Use -TcpOnly with -IceCheck' }
 if ($RoomUi -and $Media -ne 'ptt') { throw 'Use -RoomUi with -Media ptt' }
 if ($OutputRecovery -and ($Media -ne 'ptt' -or $RoomUi)) {
     throw 'Use -OutputRecovery with -Media ptt and without -RoomUi'
@@ -66,6 +72,7 @@ function New-LoopbackToken([string]$Identity) {
         exp=[DateTimeOffset]::UtcNow.ToUnixTimeSeconds()+180
         video=@{ roomJoin=$true; room='gpu-check'; canPublish=$true; canSubscribe=$true }
     }
+    if ($IceCheck) { $claims.exp += 300 }
     # The normal gateway supplies a participant name. Without it the UI
     # correctly shows the animated loading skeleton for the whole test.
     if ($RoomUi) { $claims.name = "Test $Identity" }
@@ -93,6 +100,77 @@ function New-TestProcess([string]$Path) {
     $info.UseShellExecute = $false
     $info.CreateNoWindow = $true
     return $info
+}
+function Get-IceLocalAddresses {
+    foreach ($nic in [Net.NetworkInformation.NetworkInterface]::GetAllNetworkInterfaces()) {
+        if ($nic.OperationalStatus -ne 'Up') { continue }
+        foreach ($ip in $nic.GetIPProperties().UnicastAddresses) {
+            ($ip.Address.IPAddressToString -split '%')[0]
+        }
+    }
+}
+function Test-IceSockets([Diagnostics.Process]$Client) {
+    $changes = @{}
+    $unexpected = @()
+    $stages = @('rejected','resumed')
+    if (!$TcpOnly) { $stages += 'steady' }
+    $stages += 'closed','rejoined-closed'
+    foreach ($stage in $stages) {
+        do {
+            $line = $Client.StandardOutput.ReadLineAsync()
+            $timeout = [DateTime]::UtcNow.AddSeconds(360)
+            while (!$line.Wait(2000)) {
+                if ([DateTime]::UtcNow -gt $timeout) { throw "Timed out at ICE checkpoint $stage" }
+                if ($stage -ne 'steady') { continue }
+                # Real network changes should still trigger gathering.
+                $current = @(Get-IceLocalAddresses)
+                foreach ($address in $current) {
+                    if ($address -notin $previous) {
+                        $changes[$address] += @((Get-Date))
+                        Write-Output "ICE address came online at +$([int]((Get-Date) - $Client.StartTime).TotalSeconds)s"
+                    }
+                }
+                $previous = $current
+            }
+            if ($null -eq $line.Result) { throw "Missing ICE checkpoint $stage" }
+            Write-Output $line.Result
+        } until ($line.Result -like '*ICE checkpoint *')
+        if (!$line.Result.EndsWith("ICE checkpoint $stage")) { throw "Expected ICE checkpoint $stage" }
+        $active = $stage -in 'resumed','steady'
+        $deadline = [DateTime]::UtcNow.AddSeconds(12)
+        do {
+            $tcp = @(Get-NetTCPConnection | Where-Object OwningProcess -eq $Client.Id)
+            $listeners = @($tcp | Where-Object State -eq Listen)
+            $media = @($tcp | Where-Object { $_.State -eq 'Established' -and $_.RemotePort -eq 17881 })
+            $udp = @(Get-NetUDPEndpoint | Where-Object OwningProcess -eq $Client.Id)
+            if ($active -or (!$listeners.Count -and !$media.Count -and !$udp.Count)) { break }
+            Start-Sleep -Milliseconds 250
+        } while ([DateTime]::UtcNow -lt $deadline)
+        Write-Output "ICE $stage TCP listeners=$($listeners.Count) outgoing media TCP=$($media.Count) UDP=$($udp.Count)"
+        if ($listeners.Count) { throw 'Unexpected passive TCP listener' }
+        if (!$active -and ($media.Count -or $udp.Count)) { throw "Media sockets survived $stage" }
+        if ($active -and $TcpOnly -and $media.Count -lt 2) { throw 'Missing outgoing ICE-TCP connections' }
+        if ($stage -eq 'resumed') {
+            if (!$TcpOnly -and !$udp.Count) { throw 'Missing ICE UDP sockets' }
+            $initial = @($udp.LocalPort)
+            $previous = @(Get-IceLocalAddresses)
+        }
+        if ($stage -eq 'steady') {
+            if (!$udp.Count -or $media.Count) { throw 'Expected UDP media at the end of the soak' }
+            $added = @($udp | Where-Object LocalPort -NotIn $initial)
+            $unexpected = @($added | Where-Object {
+                $times = $changes[($_.LocalAddress -split '%')[0]]
+                $created = $_.CreationTime
+                !$times -or !($times | Where-Object { [math]::Abs(($created - $_).TotalSeconds) -le 5 })
+            })
+            Write-Output "ICE UDP added on stable addresses=$($unexpected.Count), on newly active addresses=$($added.Count - $unexpected.Count)"
+            foreach ($group in ($unexpected | Group-Object { [int]($_.CreationTime - $Client.StartTime).TotalSeconds })) {
+                Write-Output "ICE added $($group.Count) UDP sockets at +$($group.Name)s"
+            }
+        }
+        $Client.StandardInput.WriteLine('continue')
+    }
+    if ($unexpected.Count) { throw 'New UDP ports appeared across the ICE retry interval' }
 }
 $info = New-TestProcess $LiveKitServer
 if ($Network) {
@@ -127,6 +205,9 @@ rtc:
 keys:
   localtest: $secret
 "@
+if ($TcpOnly) {
+    $info.Environment['LIVEKIT_CONFIG'] = $info.Environment['LIVEKIT_CONFIG'].Replace('udp_port: 17882', 'force_tcp: true')
+}
 if ($Network) {
     $info.Environment['LIVEKIT_CONFIG'] = $info.Environment['LIVEKIT_CONFIG'].Replace('tcp_port: 17881', "tcp_port: 0`n  use_ice_lite: true")
 }
@@ -176,6 +257,12 @@ try {
         $testInfo.Arguments = 'screen_client_lifecycle --ignored --nocapture'
     } elseif ($Media -eq 'ptt') {
         $testInfo.Arguments = 'room_ptt_duplex --ignored --nocapture'
+        if ($IceCheck) {
+            $testInfo.Arguments = 'room_ice_ports --ignored --nocapture'
+            $testInfo.RedirectStandardInput = $true
+            [void] $testInfo.Environment.Remove('JUBBIO_TEST_ICE_SOAK')
+            if (!$TcpOnly) { $testInfo.Environment['JUBBIO_TEST_ICE_SOAK'] = '1' }
+        }
         $testInfo.Environment['JUBBIO_TEST_PTT_CYCLES'] = if ($OutputRecovery) { '15' } elseif ($ContinuousTalk) { "$RoomSeconds" } else { '6' }
     } elseif ($Media) {
         if (!$testInfo.Environment.ContainsKey('JUBBIO_LOW_LATENCY_VIDEO')) {
@@ -213,6 +300,7 @@ try {
     }
     $test = [Diagnostics.Process]::Start($testInfo)
     try {
+        if ($IceCheck) { Test-IceSockets $test }
         if ($OutputRecovery) {
             # Exercise a late join into an occupied room, even on slow machines.
             do {

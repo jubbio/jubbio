@@ -8,7 +8,7 @@ use gpui::Context;
 mod entrance;
 mod history;
 mod message;
-pub(crate) use entrance::RouteMotion;
+pub(crate) use entrance::{animations_enabled, RouteMotion};
 pub(crate) use history::next_request_epoch;
 pub use history::{History, Route};
 

@@ -1,6 +1,7 @@
 //! Shared member row and virtual scrollport for the two sidebar surfaces.
 pub(crate) mod edit;
 use crate::{
+    activity::Activity,
     home::{Fetch, HomeView},
     server::{Line, Member},
     theme::{alpha, tw, Theme},
@@ -12,6 +13,30 @@ use gpui::{div, prelude::*, px, AnyElement, Context, FontWeight, ListAlignment, 
 pub(crate) enum MemberSurface {
     Server,
     GroupDm,
+}
+
+fn row_presence(surface: MemberSurface, member: &Member, live: Option<&serde_json::Value>) -> (i32, bool, Option<Activity>) {
+    // The guild list and the account-wide presence cache can update at different times.
+    // Only use live details that agree with the group the member is displayed in.
+    let live = match surface {
+        MemberSurface::Server if member.offline => return (0, false, None),
+        MemberSurface::Server => live.filter(|row| row["status"].as_str().is_some_and(crate::members_presence::is_online)),
+        MemberSurface::GroupDm => live,
+    };
+    let status = live.and_then(|row| row["status"].as_str()).unwrap_or(&member.status);
+    let badge = match status {
+        "online" | "streaming" | "mobile" => 1,
+        "idle" => 2,
+        "dnd" => 3,
+        _ if surface == MemberSurface::Server => 1,
+        _ => return (0, false, None),
+    };
+    let mobile = live.and_then(|row| row["mobile_online"].as_bool()).or(member.mobile_online).unwrap_or(false);
+    let activity = match live {
+        Some(row) => Activity::from_presence(row),
+        None => Activity::from_presence(&serde_json::json!({ "status": status, "activities": member.activities })),
+    };
+    (badge, mobile, activity)
 }
 
 pub(crate) fn list_state() -> ListState {
@@ -383,19 +408,7 @@ impl HomeView {
         let user_key = id.to_string();
         let live_user = self.stores.users.get(&user_key);
         let live_presence = self.stores.presence.get(&user_key);
-        let status = live_presence
-            .and_then(|row| row["status"].as_str())
-            .unwrap_or(&member.status);
-        let mobile = live_presence
-            .and_then(|row| row["mobile_online"].as_bool())
-            .or(member.mobile_online)
-            .unwrap_or(false);
-        let presence = match status {
-            "online" | "streaming" | "mobile" => 1,
-            "idle" => 2,
-            "dnd" => 3,
-            _ => 0,
-        };
+        let (presence, mobile, activity) = row_presence(surface, &member, live_presence);
         let name = live_user
             .and_then(|row| row["display_name"].as_str())
             .filter(|name| !name.is_empty())
@@ -417,13 +430,6 @@ impl HomeView {
                     .map(|text| (text.to_owned(), custom["emoji"].as_str().map(str::to_owned)))
             })
             .unwrap_or_else(|| member.custom.clone().map(|text| (text, member.custom_emoji.clone())));
-        let activity = if let Some(live) = live_presence {
-            crate::activity::Activity::from_presence(live)
-        } else {
-            crate::activity::Activity::from_presence(
-                &serde_json::json!({ "status": status, "activities": member.activities }),
-            )
-        };
         let active = self.user_popover.as_ref().is_some_and(|state| state.user_id == id);
         let row_id = format!(
             "member-{}-{id}",
@@ -623,6 +629,47 @@ fn member_skeleton() -> AnyElement {
         }
     }
     rows.into_any_element()
+}
+
+#[test]
+fn server_row_presence_follows_group_moves_despite_stale_cache() {
+    use crate::members_presence::{apply, PresenceChange};
+    use serde_json::json;
+
+    let member = crate::server::member_of(&json!({"user_id": 1}), "offline", 0);
+    let mut rows = vec![Line::Header("Offline — 1".into(), "offline:flat".into()), Line::Member(member)];
+    let online = json!({
+        "userId": "1", "state": "online", "mobile_online": true,
+        "activities": [{"type": 0, "name": "Game"}]
+    });
+    assert_eq!(apply(&mut rows, &online, false), PresenceChange::Applied);
+    let Line::Member(member) = &rows[1] else { panic!("missing online member") };
+    let stale = json!({"status": "offline", "mobile_online": false, "activities": []});
+    let (badge, mobile, activity) = row_presence(MemberSurface::Server, member, Some(&stale));
+    assert_eq!(badge, 1);
+    assert!(mobile);
+    assert_eq!(activity.unwrap().name, "Game");
+
+    let stale = json!({"status": "online", "mobile_online": true, "activities": online["activities"]});
+    assert_eq!(apply(&mut rows, &json!({"userId": "1", "state": "offline"}), false), PresenceChange::Applied);
+    let Line::Member(member) = &rows[1] else { panic!("missing offline member") };
+    let (badge, mobile, activity) = row_presence(MemberSurface::Server, member, Some(&stale));
+    assert_eq!(badge, 0);
+    assert!(!mobile);
+    assert!(activity.is_none());
+}
+
+#[test]
+fn row_presence_keeps_live_details_for_online_members_and_group_dms() {
+    use serde_json::json;
+
+    let live = json!({"status": "dnd", "mobile_online": true});
+    for (surface, group) in [(MemberSurface::Server, "online"), (MemberSurface::GroupDm, "offline")] {
+        let member = crate::server::member_of(&json!({"user_id": 1}), group, 0);
+        let (badge, mobile, _) = row_presence(surface, &member, Some(&live));
+        assert_eq!(badge, 3);
+        assert!(mobile);
+    }
 }
 
 #[cfg(test)]

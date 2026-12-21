@@ -339,6 +339,55 @@ fn dashboard_library_centers_on_window_and_adds_to_draft(cx: &mut TestAppContext
 }
 
 #[gpui::test]
+fn dashboard_drops_into_a_scrolled_empty_slot_and_saves_it(cx: &mut TestAppContext) {
+    let server = MockServer::with_response(|path| match path {
+        "/api/v1/auth/me" => ("200 OK", json!({"id":7,"username":"test","settings":{"home":{"dashboard":{
+            "widgets":[
+                {"id":"note","width":"full"},
+                {"id":"todos","width":"wide"},
+                {"id":"scheduled","width":"small","anchor":{"columns":12,"row":26,"end":12}}
+            ]
+        }}}})),
+        _ => ("200 OK", json!({"success":true,"items":[]})),
+    });
+    let (view, cx) = dm_sidebar_fixture(cx, &server);
+    cx.simulate_resize(size(px(1440.), px(820.)));
+    view.update(cx, |view, cx| view.open_home_by_user(cx));
+    cx.run_until_parked();
+    cx.update(|window, cx| window.draw(cx).clear());
+    let customize = cx.debug_bounds("dashboard-customize").unwrap();
+    cx.simulate_click(customize.center(), Modifiers::none());
+    let scroll = view.update(cx, |view, _| view.home_dash.as_ref().unwrap().scroll.clone());
+    scroll.set_offset(gpui::point(px(0.), px(-320.)));
+    cx.update(|window, cx| window.draw(cx).clear());
+    assert_eq!(scroll.offset().y, px(-320.));
+    let todos = cx.debug_bounds("dashboard-widget-todos").unwrap();
+    let source = cx.debug_bounds("dashboard-widget-scheduled").unwrap();
+    let start = cx.debug_bounds("dashboard-grip-scheduled").unwrap().center();
+    let end = start + gpui::point(px(-9.), todos.top() - source.top() + px(5.));
+    cx.simulate_mouse_down(start, gpui::MouseButton::Left, Modifiers::none());
+    cx.simulate_mouse_move(end, Some(gpui::MouseButton::Left), Modifiers::none());
+    cx.update(|window, cx| window.draw(cx).clear());
+    let preview = cx.debug_bounds("dashboard-drop-slot").expect("empty slot preview");
+    assert_eq!(preview.origin, gpui::point(source.left(), todos.top()));
+    assert_eq!(preview.size, source.size);
+    cx.simulate_mouse_up(end, gpui::MouseButton::Left, Modifiers::none());
+    cx.update(|window, cx| window.draw(cx).clear());
+    let moved = cx.debug_bounds("dashboard-widget-scheduled").unwrap();
+    assert_eq!(moved.top(), cx.debug_bounds("dashboard-widget-todos").unwrap().top());
+    assert_eq!(moved.left(), source.left());
+    assert_eq!(moved.size, source.size);
+    let save = cx.debug_bounds("dashboard-save").unwrap();
+    cx.simulate_click(save.center(), Modifiers::none());
+    cx.run_until_parked();
+    view.update(cx, |view, _| {
+        let Fetch::Ready(data) = &view.home_dash.as_ref().unwrap().settings else { panic!() };
+        let slot = data.widgets.iter().find(|w| w.id == "scheduled").unwrap().anchor.unwrap();
+        assert_eq!((slot.columns, slot.row, slot.end), (12, 13, 12));
+    });
+}
+
+#[gpui::test]
 fn dashboard_resize_handles_match_web_and_drag_independently(cx: &mut TestAppContext) {
     let server = MockServer::new();
     let (view, cx) = dm_sidebar_fixture(cx, &server);

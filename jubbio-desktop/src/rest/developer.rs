@@ -520,6 +520,10 @@ pub struct SlashCommand {
     pub id: String,
     #[serde(deserialize_with = "crate::rest::lenient::string")]
     pub application_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "crate::rest::lenient::opt_string")]
+    pub bot_name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "crate::rest::lenient::opt_string")]
+    pub bot_avatar_url: Option<String>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",

@@ -96,6 +96,7 @@ mod report_dialog;
 mod rest;
 mod rules;
 mod server;
+mod server_tag;
 mod server_settings;
 mod server_settings_community;
 mod server_settings_hooks;

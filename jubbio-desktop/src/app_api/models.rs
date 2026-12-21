@@ -369,6 +369,7 @@ pub struct Message {
     pub deferred: bool,
     #[serde(deserialize_with = "de_opt_id")]
     pub interaction_id: Option<String>,
+    pub interaction_metadata: Option<Value>,
     /// Components v2 text blocks are part of the copyable message text too.
     pub components: Option<Vec<Value>>,
     #[serde(deserialize_with = "null_default")]

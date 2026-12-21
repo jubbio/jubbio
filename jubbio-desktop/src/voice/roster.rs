@@ -1,12 +1,31 @@
 //! Gateway membership and LiveKit room events can arrive in either order.
 use super::{engine, HomeView};
-use crate::gw_stores::voice::{channel_id, is_leave, participant_sid};
+use crate::gw_stores::voice::{channel_id, is_leave, participant_sid, timestamp_ms};
 use crate::wire::id;
 use gpui::Context;
 use serde_json::Value;
 use std::sync::Arc;
 
 impl HomeView {
+    /// The room can already show a remote participant before the gateway join arrives.
+    pub(super) fn voice_joined_at_ms(&self, guild: &str, channel: &str, user: &str) -> Option<i64> {
+        let row = self.stores.voice_states.get(guild).and_then(|rows| rows.get(user));
+        if row.is_some_and(|row| channel_id(row).as_deref() != Some(channel)) {
+            return None;
+        }
+        if self.voice.guild_id.as_deref() == Some(guild) && self.voice.is_in(channel) {
+            if let Some(peer) = self.voice.connected_members.get(user) {
+                if peer.joined_at_ms > 0
+                    && row.and_then(participant_sid).is_none_or(|sid| sid == peer.sid)
+                    && !self.stores.voice_session_ended(&peer.sid)
+                {
+                    return Some(peer.joined_at_ms);
+                }
+            }
+        }
+        timestamp_ms(&row?["joined_at"])
+    }
+
     /// Only compare complete, connected rosters. An unpublished track, an empty
     /// reconnect snapshot or a gateway-only member is not evidence of a leave.
     pub(super) fn sync_voice_roster(&mut self, next: &engine::Snapshot, cx: &mut Context<Self>) {
@@ -29,7 +48,7 @@ impl HomeView {
                 if new.sid != old.sid {
                     // A watch receiver can see a rejoin without an empty intermediate snapshot.
                     self.stores
-                        .replace_voice_session(guild, user, channel, &old.sid, &new.sid);
+                        .replace_voice_session(guild, user, channel, &old.sid, &new.sid, new.joined_at_ms);
                 }
                 continue;
             }

@@ -17,7 +17,7 @@ pub(crate) enum PresenceChange {
 
 const ONLINE_STATES: [&str; 5] = ["online", "idle", "dnd", "streaming", "mobile"];
 
-fn is_online(state: &str) -> bool {
+pub(crate) fn is_online(state: &str) -> bool {
     ONLINE_STATES.contains(&state)
 }
 

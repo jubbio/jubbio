@@ -181,6 +181,7 @@ pub struct SoundEvent {
 pub(super) struct RemoteMember {
     pub name: String,
     pub sid: String,
+    pub joined_at_ms: i64,
 }
 
 pub(super) type RemoteMembers = Arc<BTreeMap<String, RemoteMember>>;
@@ -760,7 +761,11 @@ fn sync_remote_members(room: &Room, snapshot: &mut Snapshot) {
             continue;
         }
         let open = participant.track_publications().values().any(|publication| publication.source() == TrackSource::Microphone && !publication.is_muted());
-        members.insert(id.clone(), RemoteMember { name: participant.name(), sid: participant.sid().to_string() });
+        members.insert(id.clone(), RemoteMember {
+            name: participant.name(),
+            sid: participant.sid().to_string(),
+            joined_at_ms: participant.joined_at(),
+        });
         mics.insert(id, open);
     }
     // A restart can begin while we are reading the room.

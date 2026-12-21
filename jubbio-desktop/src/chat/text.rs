@@ -674,6 +674,33 @@ impl Flow<'_, '_> {
                 break;
             };
             let tail = &rest[open..];
+            if let Some((path, id, len)) = markdown::command_mention(tail) {
+                if rest[..open].ends_with('\\') {
+                    self.emoji_text(&rest[..open - 1], style);
+                    self.words(&tail[..len], style);
+                } else {
+                    self.emoji_text(&rest[..open], style);
+                    let label = format!("/{path}");
+                    if self.search_preview {
+                        self.chip(&label, accent, accent_bg, style);
+                    } else {
+                        let key = format!("command-mention-{}-{}", self.key, self.counter);
+                        self.counter += 1;
+                        self.selection_text.push_str(&label);
+                        let (id, path) = (id.to_owned(), path.to_owned());
+                        let element = self.styled(&label, Style { color: accent, chip: Some(accent_bg), weight: 500, ..style })
+                            .debug_selector(move || format!("message-command-mention-{label}"))
+                            .id(SharedString::from(key)).cursor_pointer().hover(|style| style.underline())
+                            .on_click(self.cx.listener(move |this, _, window, cx| {
+                                cx.stop_propagation();
+                                this.open_command_mention(id.clone(), path.clone(), window, cx);
+                            }));
+                        self.out.push(element.into_any_element());
+                    }
+                }
+                rest = &tail[len..];
+                continue;
+            }
             if tail.starts_with("@here") {
                 self.emoji_text(&rest[..open], style);
                 if self.mentions.here {

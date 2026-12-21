@@ -266,7 +266,9 @@ impl HomeView {
 
     /// The menu as a child of the window root.
     pub fn menu_element(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let actions = self.guild_actions_layer(cx);
+        let actions = if self.server_settings.as_ref().is_some_and(|s| s.active == "server-tag") {
+            None // The fuel dialog belongs above the tag editor.
+        } else { self.guild_actions_layer(cx) };
         let transfer = self.group_transfer_dialog(cx);
         let member_edit = self.member_edit_dialog(cx);
         let sidebar_dialog = if self.server_settings.is_none() { self.channel_sidebar_dialog(cx) } else { None };

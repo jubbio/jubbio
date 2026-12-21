@@ -460,21 +460,32 @@ fn embed_accent(color: Option<i64>) -> gpui::Rgba {
 
 const VIDEO_MAX_HEIGHT: f32 = 500.0;
 
-fn video_preview_size(width: f32, height: f32, poster: Option<(f32, f32)>) -> (f32, f32) {
-    // The decoded poster reflects display orientation. Attachment metadata can
-    // describe a landscape placeholder or the unrotated video stream.
+fn visual_preview_size(kind: MediaKind, width: f32, height: f32, decoded: Option<(f32, f32)>) -> (f32, f32) {
+    // The first message event may lack dimensions. Prefer the decoded image
+    // when the metadata disagrees, but keep original sizes across rounding.
     let metadata = (width > 0.0 && height > 0.0).then_some((width, height));
-    let (w, h) = match (metadata, poster.filter(|&(w, h)| w > 0.0 && h > 0.0)) {
+    let (mut w, mut h) = match (metadata, decoded.filter(|&(w, h)| w > 0.0 && h > 0.0)) {
         (Some((w, h)), Some((pw, ph))) if (w * ph - h * pw).abs() <= w.max(h) => (w, h),
         (_, Some(size)) | (Some(size), None) => size,
-        (None, None) => (400.0, 225.0),
+        (None, None) => match kind {
+            MediaKind::Video => (400.0, 225.0),
+            MediaKind::Gif => (300.0, 200.0),
+            _ => (400.0, 260.0),
+        },
     };
-    let scale = (400.0 / w).min(VIDEO_MAX_HEIGHT / h).min(1.0);
+    if kind == MediaKind::Gif && w < 200.0 && h < 150.0 {
+        let scale = (200.0 / w).min(150.0 / h);
+        w *= scale;
+        h *= scale;
+    }
+    let max_height = if kind == MediaKind::Video { VIDEO_MAX_HEIGHT } else { 350.0 };
+    let scale = (400.0 / w).min(max_height / h).min(1.0);
     (w * scale, h * scale)
 }
 
 #[test]
 fn video_preview_preserves_aspect_ratio() {
+    let video_preview_size = |w, h, poster| visual_preview_size(MediaKind::Video, w, h, poster);
     let (w, h) = video_preview_size(1080.0, 1920.0, None);
     assert!((w - 281.25).abs() < 0.001 && (h - 500.0).abs() < 0.001);
     assert_eq!(video_preview_size(1600.0, 400.0, None), (400.0, 100.0));
@@ -1059,7 +1070,7 @@ impl HomeView {
             .bg(gpui::Rgba { a: 1.0, ..Theme::surface_overlay() }).shadow_lg()
             .block_mouse_except_scroll()
             .child(crate::ui::anchor::surface_probe(format!("message-toolbar-bounds-{}", message.id)))
-            .on_hover(cx.listener(move |this, over, window, cx| {
+            .on_hover_with_layout(cx.listener(move |this, over, window, cx| {
                 this.message_hover_changed(&hover_id, *over, window, cx);
             }))
             .on_mouse_down(gpui::MouseButton::Left, |_,_,cx|cx.stop_propagation())
@@ -1089,6 +1100,7 @@ impl HomeView {
         for (action, label, path) in actions {
             let message = message.clone();
             bar = bar.child(div().id(SharedString::from(format!("action-{action}"))).size(px(28.0))
+                .debug_selector(|| format!("message-action-{action}-{}", message.id))
                 .flex().items_center().justify_center().rounded(px(2.0)).cursor_pointer()
                 .hover(move |s| s.bg(if action == "delete" { alpha(tw::red_400(), 0.3) } else { Theme::interactive_active() }))
                 .when(action == "react", |d| d.relative().child(crate::ui::anchor::surface_probe("message-react")))
@@ -1370,13 +1382,10 @@ impl HomeView {
     /// One visual attachment (React `MediaSingle` / `MediaGridItem`). Grid frames fill their cell,
     /// while single frames use the requested dimensions. The frame opens the gallery on click, shows the
     /// GIF badge, the play badge of a video, and the download button on hover.
-    #[allow(clippy::too_many_arguments)]
     fn media_frame(
         &mut self,
         att: &crate::app_api::Attachment,
-        w: f32,
-        h: f32,
-        grid_cell: bool,
+        cell: Option<(f32, f32)>,
         items: &std::rc::Rc<Vec<crate::app_api::Attachment>>,
         index: usize,
         cx: &mut Context<Self>,
@@ -1389,8 +1398,9 @@ impl HomeView {
         } else {
             &att.url
         };
-        let single_video = is_video && !grid_cell;
-        let side = if single_video { VIDEO_MAX_HEIGHT } else { w.max(h) } as u32;
+        let grid_cell = cell.is_some();
+        let (w, h) = cell.unwrap_or((att.width.unwrap_or(0) as f32, att.height.unwrap_or(0) as f32));
+        let side = if grid_cell { w.max(h) } else if is_video { VIDEO_MAX_HEIGHT } else { 400.0 } as u32;
         let picture = if grid_cell && !is_video {
             // Crop before painting: GPUI rounds the image's painted bounds, not
             // the rectangular overflow clip around an oversized Cover image.
@@ -1400,12 +1410,12 @@ impl HomeView {
         } else {
             self.images.get_fit_playing(still_url, side, !is_video, cx)
         };
-        let (w, h) = if single_video {
-            let poster = picture.as_ref().map(|image| {
+        let (w, h) = if !grid_cell {
+            let decoded = picture.as_ref().map(|image| {
                 let size = image.size(0);
                 (size.width.0 as f32, size.height.0 as f32)
             });
-            video_preview_size(w, h, poster)
+            visual_preview_size(kind, w, h, decoded)
         } else {
             (w, h)
         };
@@ -1420,13 +1430,9 @@ impl HomeView {
             .when(grid_cell, |frame| frame.absolute().inset_0())
             .when(!grid_cell, |frame| {
                 let mut frame = frame.relative();
-                if single_video {
-                    frame.style().aspect_ratio = Some(w / h);
-                    frame.w_full().flex_none()
-                        .debug_selector(|| "chat-video-preview".into())
-                } else {
-                    frame.flex_none().w(px(w)).max_w_full().h(px(h))
-                }
+                frame.style().aspect_ratio = Some(w / h);
+                frame.w_full().flex_none()
+                    .debug_selector(move || if is_video { "chat-video-preview".into() } else { "chat-image-preview".into() })
             })
             .rounded(px(8.0))
             .overflow_hidden()
@@ -1438,7 +1444,7 @@ impl HomeView {
         frame = match picture {
             Some(picture) => frame.child(
                 crate::media::picture(picture, format!("attachment-{}-{index}", att.url))
-                    .when(is_video, |image| image.absolute().inset_0())
+                    .when(!grid_cell || is_video, |image| image.absolute().inset_0())
                     .size_full()
                     .rounded(px(7.0))
                     .object_fit(ObjectFit::Contain),
@@ -1518,58 +1524,15 @@ impl HomeView {
         // a video or a GIF plays in the gallery, never in the list
         let frame = frame
             .on_click(cx.listener(move |this, _, window, cx| this.open_gallery(open_items.clone(), index, window, cx)));
-        if single_video {
+        if !grid_cell {
             // Constrain width before GPUI measures the aspect ratio. Otherwise
-            // the row can reserve the height of a full-column portrait video.
+            // a narrow room chat can reserve the height of a full-width image.
             div().flex_none().flex().items_start().w_full()
                 .child(div().w(px(w)).min_w_0().flex_shrink().child(frame))
                 .into_any_element()
         } else {
             frame.into_any_element()
         }
-    }
-
-    /// One visual attachment on its own (React `MediaSingle`, `calcDimensions`).
-    fn visual_attachment(
-        &mut self,
-        att: &crate::app_api::Attachment,
-        items: &std::rc::Rc<Vec<crate::app_api::Attachment>>,
-        index: usize,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let kind = media_kind(&att.content_type);
-        let (raw_w, raw_h) = (att.width.unwrap_or(0) as f32, att.height.unwrap_or(0) as f32);
-        if kind == MediaKind::Video {
-            return self.media_frame(att, raw_w, raw_h, false, items, index, cx);
-        }
-        let (mut w, mut h) = if raw_w > 0.0 && raw_h > 0.0 {
-            (raw_w, raw_h)
-        } else {
-            match kind {
-                MediaKind::Gif => (300.0, 200.0),
-                _ => (400.0, 260.0),
-            }
-        };
-        // Match React's small-media scaling. A wide, short GIF keeps its aspect ratio.
-        let minimum = match kind {
-            MediaKind::Gif => Some((200.0, 150.0)),
-            _ => None,
-        };
-        if let Some((min_w, min_h)) = minimum.filter(|&(min_w, min_h)| w < min_w && h < min_h) {
-            let scale = (min_w / w).min(min_h / h);
-            w = (w * scale).round();
-            h = (h * scale).round();
-        }
-        let max_h = 350.0;
-        if w > 400.0 {
-            h = (h * (400.0 / w)).round();
-            w = 400.0;
-        }
-        if h > max_h {
-            w = (w * (max_h / h)).round();
-            h = max_h;
-        }
-        self.media_frame(att, w.max(1.0), h.max(1.0), false, items, index, cx)
     }
 
     /// The audio pill (React `AudioPlayer`): round accent play button, 32 waveform bars and the time. It only looks like the player: a
@@ -1805,7 +1768,7 @@ impl HomeView {
             0 => {}
             1 => {
                 let (index, att) = visuals[0];
-                block = block.child(self.visual_attachment(att, &items, index, cx));
+                block = block.child(self.media_frame(att, None, &items, index, cx));
             }
             2 => {
                 let cell = (grid_w - 4.0) / 2.0;
@@ -1828,7 +1791,7 @@ impl HomeView {
                         .h(px(cell))
                         .rounded(px(8.0))
                         .overflow_hidden();
-                    row = row.child(tile.child(self.media_frame(att, cell, cell, true, &items, *index, cx)));
+                    row = row.child(tile.child(self.media_frame(att, Some((cell, cell)), &items, *index, cx)));
                 }
                 block = block.child(row);
             }
@@ -1840,11 +1803,11 @@ impl HomeView {
                 let remaining = total.saturating_sub(3);
                 let mut big = div().relative().flex_1().min_w_0();
                 big.style().flex_grow = Some(3.0);
-                let big = big.child(self.media_frame(visuals[0].1, left_w, grid_h, true, &items, visuals[0].0, cx));
+                let big = big.child(self.media_frame(visuals[0].1, Some((left_w, grid_h)), &items, visuals[0].0, cx));
                 let mut col = div().flex().flex_col().gap(px(4.0)).flex_1().min_w_0();
                 col.style().flex_grow = Some(2.0);
                 for (position, (index, att)) in visuals.iter().enumerate().take(3).skip(1) {
-                    let frame = self.media_frame(att, right_w, cell_h, true, &items, *index, cx);
+                    let frame = self.media_frame(att, Some((right_w, cell_h)), &items, *index, cx);
                     let cell = div().relative().flex_1().min_h_0().child(frame)
                         .when(position == 2 && remaining > 0, |cell| cell.child(
                             div()
@@ -2470,6 +2433,9 @@ impl HomeView {
             .rounded(px(3.0))
             .bg(bg)
             .text_size(px(10.0))
+            .when(matches!(label, "BOT" | "HOOK"), |badge| {
+                badge.line_height(px(19.0)).debug_selector(|| format!("message-badge-{label}"))
+            })
             .font(crate::theme::inter(FontWeight::BOLD))
             .text_color(fg)
             .child(label)
@@ -2555,7 +2521,7 @@ impl HomeView {
                     ..Default::default()
                 };
                 let items = std::rc::Rc::new(vec![attachment.clone()]);
-                body = body.child(self.visual_attachment(&attachment, &items, 0, cx));
+                body = body.child(self.media_frame(&attachment, None, &items, 0, cx));
             } else if let Some(picture) = self.images.get_fit_playing(source, 300, true, cx) {
                 body = body.child(
                     div()
@@ -2725,6 +2691,39 @@ impl HomeView {
     }
 
     // ==================== MESSAGE ROW (with hover actions) ====================
+    fn command_header(&mut self, message: &Message, compact: bool, cx: &mut Context<Self>) -> Option<AnyElement> {
+        message.interaction_metadata.as_ref().and_then(|meta| {
+            if crate::wire::uint(&meta["type"]) != Some(2) { return None; }
+            let user = &meta["user"];
+            let name = user["display_name"].as_str().filter(|s| !s.is_empty()).or_else(|| user["username"].as_str())?;
+            let id = crate::wire::id(&meta["command_id"])?;
+            let command = meta["name"].as_str()?.to_owned();
+            let (before, after) = crate::i18n::tr("chat.message.usedCommand").split_once("{command}")?;
+            let avatar = user["avatar_url"].as_str().filter(|url| !url.is_empty())
+                .and_then(|url| self.images.get(url, 16, cx))
+                .map(|picture| crate::media::picture(picture, format!("command-avatar-{}", message.id))
+                    .size(px(16.0)).flex_none().rounded_full().object_fit(ObjectFit::Cover));
+            Some(div().debug_selector(|| "slash-attribution".into()).w_full().flex().items_center().gap(px(4.0)).overflow_hidden()
+                .text_size(px(12.0)).text_color(Theme::text_muted())
+                .child(div().ml(px(if compact {12.0} else {21.0})).mt(px(8.0))
+                    .w(px(if compact {12.0} else {33.0})).h(px(13.0)).flex_none()
+                    .border_l_2().border_t_2().rounded_tl(px(8.0)).border_color(Theme::border_default()))
+                .children(avatar)
+                .child(div().min_w_0().truncate().font_weight(FontWeight::MEDIUM).child(name.to_owned()))
+                .when(!before.is_empty(), |el| el.child(before.trim()))
+                .child(div().id(SharedString::from(format!("command-{}", message.id)))
+                    .debug_selector(|| "slash-command-label".into())
+                    .min_w_0().truncate().rounded(px(3.0)).px(px(3.0)).bg(Theme::surface_inset())
+                    .text_color(Theme::accent_primary_text()).cursor_pointer().hover(|s| s.underline())
+                    .child(format!("/{command}"))
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        cx.stop_propagation();
+                        this.open_command_mention(id.clone(), command.clone(), window, cx);
+                    })))
+                .when(!after.is_empty(), |el| el.child(after.trim())).into_any_element())
+        })
+    }
+
     fn interaction_card(&mut self, message: &Message, display: &str, cx: &mut Context<Self>) -> AnyElement {
         let thinking = message.deferred;
         let accent = if thinking { Theme::accent_primary() } else { tw::emerald_500() };
@@ -2820,6 +2819,7 @@ impl HomeView {
             }).into_any_element()
         } else { frame.opacity(0.6).into_any_element() };
         div().w_full().px(px(15.0)).py(px(7.0))
+            .children(self.command_header(message, false, cx))
             .child(div().id(SharedString::from(format!("interaction-card-{}", message.id)))
                 .debug_selector(move || if thinking { "thinking-card".into() } else { "private-message-card".into() })
                 .group("interaction-card").relative().w_full().min_w_0().rounded(radius + px(1.0)).p(px(1.0))
@@ -2892,7 +2892,7 @@ impl HomeView {
         let compact_name: Option<AnyElement> = if compact {
         let mention_name = display.clone();
         let name = div().id(SharedString::from(format!("compact-name-{}", message.id)))
-            .flex().items_start().gap(px(4.0))
+            .flex().items_center().gap(px(4.0))
             .text_size(px(15.0)).line_height(px(MESSAGE_LINE_HEIGHT)).font(crate::theme::inter(FontWeight::MEDIUM))
             .text_color(author_color(author.color).map(Into::into).unwrap_or(Theme::text_primary()))
             .when(author_clickable, |name| name.cursor_pointer().hover(|style| style.underline()))
@@ -2949,6 +2949,7 @@ impl HomeView {
                 .child(crate::i18n::tr("moderation.reportUI.deleted")));
         }
 
+        let command_row = self.command_header(message, compact, cx);
         // Full-width reply row above the message (React's `ReplyPreview` with its L connector).
         let reply_row = message.reply_to.as_ref().and_then(|reply| {
             let id = crate::wire::id(&reply["id"])?;
@@ -2988,6 +2989,7 @@ impl HomeView {
             // Keep the time, name and text on the same line even when the message wraps.
             div().id(ElementId::Name(msg_key.clone().into())).group("").relative().w_full().px(px(16.0))
                 .flex().flex_col()
+                .children(command_row)
                 .children(reply_row)
                 .child(div().w_full().flex().items_start().gap(px(8.0))
                     .child(div().w(px(40.0)).flex_none().text_right().text_size(px(12.0)).line_height(px(MESSAGE_LINE_HEIGHT)).text_color(Theme::text_muted())
@@ -3124,6 +3126,7 @@ impl HomeView {
                 .flex()
                 .flex_col()
                 .px(px(16.0))
+                .children(command_row)
                 .children(reply_row)
                 .child(
                     div()
@@ -3175,7 +3178,7 @@ impl HomeView {
         let hover_id = message.id.clone();
         let row = row
             .child(crate::ui::anchor::surface_probe(format!("message-row-bounds-{}", message.id)))
-            .on_hover(cx.listener(move |this, over, window, cx| {
+            .on_hover_with_layout(cx.listener(move |this, over, window, cx| {
                 this.message_hover_changed(&hover_id, *over, window, cx);
             }))
             .when(hovered, |row| row.bg(if mention_highlight { alpha(Theme::accent_subtle(), 0.8) } else { Theme::interactive_hover() }))
@@ -3321,7 +3324,7 @@ impl HomeView {
             let author = Self::author_key(message);
             let group_gap = previous.as_ref().is_none_or(|(id, webhook, _, prev_expires)| {
                 *id != author || *webhook != message.webhook_id || expires || *prev_expires
-            }) || message.reply_to.is_some();
+            }) || message.reply_to.is_some() || message.interaction_metadata.is_some();
             let grouped = previous.as_ref().is_some_and(|(id, webhook, at, prev_expires)| {
                 *id == author
                     && *webhook == message.webhook_id
@@ -3331,7 +3334,7 @@ impl HomeView {
                     && !expires
                     && !*prev_expires
             }) && message.message_type != "system"
-                && message.reply_to.is_none();
+                && message.reply_to.is_none() && message.interaction_metadata.is_none();
             previous = Some((author, message.webhook_id.clone(), when, expires));
 
             items.push(match source {
@@ -4210,6 +4213,7 @@ impl HomeView {
     /// surface-inset hover; `accent` is the send button's accent-subtle hover).
     fn composer_button(id: &'static str, svg: &'static str, size: f32, accent: bool) -> gpui::Stateful<gpui::Div> {
         crate::ui::Button::frame(id)
+            .debug_selector(move || id.into())
             .p(px(6.0))
             .flex()
             .flex_none()
@@ -4261,10 +4265,14 @@ impl HomeView {
         let send = Self::composer_button("composer-send", "icons/solar-plain-bold-duotone.svg", 20.0, true)
             .when(send_disabled, |button| button.opacity(0.5))
             .when(!send_disabled, |button| button.on_click(cx.listener(|this, _, _, cx| this.send(cx))));
-        let picker_mode = self.message_ui.emoji_picker.as_ref().filter(|p| matches!(p.source, crate::chat::emoji_picker::Source::Compose)).map(|p| p.mode);
-        let emoji_open = picker_mode == Some(crate::chat::emoji_picker::Mode::Emoji);
-        let sticker_open = picker_mode == Some(crate::chat::emoji_picker::Mode::Stickers);
-        let gif_open = picker_mode == Some(crate::chat::emoji_picker::Mode::Gif);
+        use crate::chat::emoji_picker::{Mode, Source};
+        let compact_picker = self.message_ui.compact_composer_picker;
+        let picker_mode = self.message_ui.emoji_picker.as_ref().filter(|p| matches!(p.source, Source::Compose)).map(|p| p.mode);
+        // The single trigger toggles the whole picker, including an open GIF or sticker tab.
+        let trigger_mode = if compact_picker { picker_mode.unwrap_or(Mode::Emoji) } else { Mode::Emoji };
+        let emoji_open = picker_mode == Some(trigger_mode);
+        let sticker_open = picker_mode == Some(Mode::Stickers);
+        let gif_open = picker_mode == Some(Mode::Gif);
         let (expiry_active, expiry_label) = self.composer_expiry_label();
         let expiry_ink = if expiry_active { Theme::accent_primary_text() } else { Theme::text_tertiary() };
         let expiry = div().id("composer-expiry").relative().h(px(32.0)).px(px(6.0)).rounded(px(6.0))
@@ -4303,6 +4311,21 @@ impl HomeView {
                 .children(jump_button.take().map(|button| div().flex().justify_center().child(button)))
                 .child(dropdown)
         });
+        // Voice chat can resize independently of the window. Match MessageInput's 480px
+        // breakpoint, including the two 1px borders, and redraw only when crossing it.
+        let home = cx.entity();
+        let measure = gpui::canvas(
+            move |bounds, _, cx| {
+                let compact = bounds.size.width + px(2.0) < px(480.0);
+                if compact != compact_picker {
+                    home.update(cx, |this, cx| {
+                        this.message_ui.compact_composer_picker = compact;
+                        cx.notify();
+                    });
+                }
+            },
+            |_, _, _, _| {},
+        ).absolute().inset_0();
         let composer = div()
             .id("composer-box")
             .debug_selector(|| "composer-box".into())
@@ -4311,6 +4334,7 @@ impl HomeView {
             .track_focus(&focus)
             .capture_action(cx.listener(|this, _: &crate::input::Paste, window, cx| this.paste_composer_attachment(window, cx)))
             .relative()
+            .child(measure)
             .children(self.tour_probe(crate::app_tour::Target::Messages))
             .flex()
             .flex_col()
@@ -4347,25 +4371,25 @@ impl HomeView {
                             .when(emoji_open, |b| b.bg(Theme::accent_subtle()))
                             .relative()
                             .child(crate::ui::anchor::surface_probe("composer-emoji"))
-                            .on_click(cx.listener(|this, _, _, cx| {
+                            .on_click(cx.listener(move |this, _, _, cx| {
                                 cx.stop_propagation();
-                                this.toggle_composer_picker(crate::chat::emoji_picker::Mode::Emoji, cx);
+                                this.toggle_composer_picker(trigger_mode, cx);
                             })),
                     )
-                    .child(
+                    .when(!compact_picker, |row| row.child(
                         Self::composer_button("composer-gif", "icons/icon-gif.svg", 24.0, gif_open)
                             .when(gif_open, |b| b.bg(Theme::accent_subtle()))
                             .on_click(cx.listener(|this, _, _, cx| {
                                 cx.stop_propagation();
-                                this.toggle_composer_picker(crate::chat::emoji_picker::Mode::Gif, cx);
+                                this.toggle_composer_picker(Mode::Gif, cx);
                             })),
-                    )
-                    .when(self.editing.is_none() && !sending && self.message_channel_permission(crate::permissions::SEND_STICKERS), |row| row.child(
+                    ))
+                    .when(!compact_picker && self.editing.is_none() && !sending && self.message_channel_permission(crate::permissions::SEND_STICKERS), |row| row.child(
                         Self::composer_button("composer-stickers", "icons/sticker.svg", 22.0, sticker_open)
                             .when(sticker_open, |b| b.bg(Theme::accent_subtle()))
                             .on_click(cx.listener(|this, _, _, cx| {
                                 cx.stop_propagation();
-                                this.toggle_composer_picker(crate::chat::emoji_picker::Mode::Stickers, cx);
+                                this.toggle_composer_picker(Mode::Stickers, cx);
                             })),
                     ))
                     .when(self.editing.is_none() && !sending, |row| row.child(expiry.flex_none()))
@@ -4414,7 +4438,7 @@ impl HomeView {
             let mut compact = header_copy;
             compact.compact = true;
             let head = self.dm_header(compact, cx);
-            self.voice.panel.fullscreen_chat = Some(crate::voice::panel::floating_chat(head, chat_body));
+            self.voice.panel.fullscreen_chat = Some(self.voice_chat_panel(head, chat_body, cx));
         }
 
         let chat_card = div()
@@ -4824,6 +4848,113 @@ mod pagination_tests {
 
     fn meta(has_more: bool, loading_older: bool) -> ChatMeta {
         ChatMeta { has_more, loading_older, ..Default::default() }
+    }
+
+    #[gpui::test]
+    fn deleting_message_restores_toolbar_under_stationary_pointer(cx: &mut gpui::TestAppContext) {
+        use gpui::{px, size, Modifiers};
+        cx.update(|cx| {
+            jubbio_ui::init(cx);
+            crate::input::bind_keys(cx);
+        });
+        let (view, cx) = cx.add_window_view(|_, cx| {
+            let mut home = HomeView::create(cx, false);
+            home.bench_start("chat-history".into(), cx);
+            home.bench = None;
+            let me = home.data().unwrap().me.id;
+            for row in home.open_rows_mut().unwrap().iter_mut().rev().take(16) {
+                row.author_id = me.to_string();
+                row.author.as_mut().unwrap().id = me;
+                row.content = "Same line".into();
+            }
+            home
+        });
+        cx.simulate_resize(size(px(1280.0), px(960.0)));
+        view.read_with(cx, |home, _| home.server.as_ref().unwrap().messages_list.scroll_to_bottom());
+        cx.update(|window, cx| window.draw(cx).clear());
+        let body = cx.debug_bounds("message-body-495").unwrap();
+        cx.simulate_mouse_move(body.center(), None, Modifiers::shift());
+        let mut pointer = cx.debug_bounds("message-action-delete-495").unwrap().center();
+        pointer.y += px(6.0);
+        cx.simulate_mouse_move(pointer, None, Modifiers::shift());
+        // Deliver the deletion locally. No further mouse event should be needed.
+        view.update(cx, |home, cx| {
+            let channel_id = home.open_scope().unwrap().1;
+            home.apply(vec![crate::gateway::GatewayEvent::MessageDeleted(crate::gateway::MessageDeleted {
+                channel_id, message_id: "495".into(),
+            })], cx);
+        });
+        cx.run_until_parked();
+        cx.update(|window, cx| window.draw(cx).clear());
+        assert!(cx.debug_bounds("message-action-delete-495").is_none());
+        let hovered = view.read_with(cx, |home, _| home.message_ui.hovered_message.clone()).unwrap();
+        let button = match hovered.as_str() {
+            "494" => cx.debug_bounds("message-action-delete-494"),
+            "496" => cx.debug_bounds("message-action-delete-496"),
+            _ => panic!("unexpected row {hovered}"),
+        }.unwrap();
+        assert!(button.contains(&pointer));
+        cx.simulate_mouse_move(gpui::point(px(2.0), px(2.0)), None, Modifiers::none());
+        view.read_with(cx, |home, _| assert!(home.message_ui.hovered_message.is_none()));
+    }
+
+    #[gpui::test]
+    fn composer_picker_follows_panel_width(cx: &mut gpui::TestAppContext) {
+        use crate::chat::emoji_picker::Mode;
+        use gpui::{div, prelude::*, px, size, AppContext, Modifiers};
+
+        struct Panel(gpui::Entity<HomeView>, f32);
+        impl Render for Panel {
+            fn render(&mut self, _: &mut gpui::Window, cx: &mut gpui::Context<Self>) -> impl IntoElement {
+                let composer = self.0.update(cx, |home, cx| home.composer_box(None, None, cx).0);
+                div().w(px(self.1)).child(composer)
+            }
+        }
+
+        cx.update(|cx| {
+            jubbio_ui::init(cx);
+            crate::input::bind_keys(cx);
+        });
+        let (panel, cx) = cx.add_window_view(|_, cx| {
+            Panel(cx.new(|cx| {
+                let mut home = HomeView::create(cx, false);
+                home.bench_start("chat-history".into(), cx);
+                home.bench = None;
+                home.stores.guild_emojis.entry("qa-guild".into()).or_default();
+                home
+            }), 640.0)
+        });
+        let home = panel.read_with(cx, |panel, _| panel.0.clone());
+        cx.simulate_resize(size(px(1280.0), px(800.0)));
+        for width in [640.0, 360.0, 479.0, 480.0] {
+            panel.update(cx, |panel, cx| {
+                panel.1 = width;
+                cx.notify();
+            });
+            // Measure the panel, then paint the controls for its new width.
+            cx.update(|window, cx| window.draw(cx).clear());
+            cx.update(|window, cx| window.draw(cx).clear());
+            assert_eq!(cx.debug_bounds("composer-box").unwrap().size.width, px(width));
+            for id in ["composer-attach", "composer-emoji", "composer-mic"] {
+                assert!(cx.debug_bounds(id).is_some(), "{id} at {width}px");
+            }
+            for id in ["composer-gif", "composer-stickers"] {
+                assert_eq!(cx.debug_bounds(id).is_some(), width >= 480.0, "{id} at {width}px");
+            }
+            if width == 360.0 {
+                let trigger = cx.debug_bounds("composer-emoji").unwrap().center();
+                cx.simulate_click(trigger, Modifiers::none());
+                home.update(cx, |home, _| {
+                    let picker = home.message_ui.emoji_picker.as_mut().unwrap();
+                    assert!(picker.mode == Mode::Emoji);
+                    // Simulate switching tabs without requesting GIFs over the network.
+                    picker.mode = Mode::Gif;
+                });
+                cx.update(|window, cx| window.draw(cx).clear());
+                cx.simulate_click(trigger, Modifiers::none());
+                home.read_with(cx, |home, _| assert!(home.message_ui.emoji_picker.is_none()));
+            }
+        }
     }
 
     #[gpui::test]

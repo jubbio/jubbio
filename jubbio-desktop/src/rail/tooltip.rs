@@ -17,6 +17,7 @@ struct Person {
     image: Option<Arc<gpui::RenderImage>>,
 }
 struct Label {
+    guild_id: String,
     name: String,
     verified: bool,
     creator: bool,
@@ -104,7 +105,7 @@ impl HomeView {
         });
         users
     }
-    pub(super) fn server_tooltip(
+    pub(crate) fn server_tooltip(
         &mut self,
         index: usize,
         slot: usize,
@@ -149,6 +150,7 @@ impl HomeView {
             people.push(Person { id, name, image });
         }
         let label = Label {
+            guild_id: guild.id.clone(),
             name: guild.name.clone(),
             verified: guild.is_verified == Some(true),
             creator: guild.is_creator == Some(true),
@@ -170,7 +172,14 @@ impl Label {
         let extra = (self.verified as u8 + self.creator as u8) as f32 * (glyph + 6.0)
             + if self.live { 43.0 } else { 0.0 }
             + if self.stream { 43.0 } else { 0.0 };
-        let title_width = text_width(window, &self.name, 13.0, FontWeight::MEDIUM) + extra;
+        // The hover callback can outlive the rail tile. Read the latest design on
+        // each draw so an open tooltip updates without another mouse movement.
+        let tag = crate::server_tag::guild_style(&self.guild_id);
+        let tag_width = tag.as_ref().map_or(0.0, |style| {
+            // Two 5px insets, a 13px glyph, 3px inside and 6px before the pill.
+            32.0 + text_width(window, &style.tag, 11.0, FontWeight::BOLD).ceil()
+        });
+        let title_width = text_width(window, &self.name, 13.0, FontWeight::MEDIUM) + extra + tag_width;
         let avatars_width = self.people.len() as f32 * 18.0
             + 6.0
             + if self.total > 4 { 42.0 } else { 0.0 }
@@ -213,6 +222,10 @@ impl Label {
             .gap(px(6.0))
             .min_w_0()
             .child(div().min_w_0().truncate().child(SharedString::from(self.name.clone())));
+        if let Some(style) = tag {
+            title = title.child(crate::server_tag::badge(&style)
+                .debug_selector(|| format!("rail-server-tag-{}", style.tag)));
+        }
         if self.verified {
             title = title.child(icon(
                 "icons/solar-verified-check-bold.svg",

@@ -24,7 +24,9 @@ enum Modal {
 impl HomeView {
     pub(crate) fn close_guild_action(&mut self, cx: &mut Context<Self>) {
         self.guild_actions.serial = self.guild_actions.serial.wrapping_add(1);
+        let fuel = matches!(self.guild_actions.modal, Some(Modal::Fuel(_)));
         self.guild_actions.modal = None;
+        if fuel { self.reload_server_tag(cx); }
         self.guild_actions.pack = None;
         self.close_guild_invite_options();
         cx.notify();

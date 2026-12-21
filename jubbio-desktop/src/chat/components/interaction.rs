@@ -175,6 +175,7 @@ impl HomeView {
             author: serde_json::from_value(author).ok(),
             application_id: application,
             interaction_id: Some(interaction),
+            interaction_metadata: data.get("interaction_metadata").cloned(),
             message_type: if deferred {
                 "deferred_response"
             } else {

@@ -65,6 +65,7 @@ impl HomeView {
             "bans" => self.ss_bans(cx),
             "audit-log" => self.ss_audit(cx),
             "invites" => self.ss_invites(window, cx),
+            "server-tag" => self.ss_server_tag(cx),
             "community" => self.ss_community(window, cx),
             "stickers" => {
                 let guild = self.server_settings.as_ref().map(|s| (s.guild_id.clone(), s.instance));

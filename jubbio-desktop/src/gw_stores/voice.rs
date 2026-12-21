@@ -64,6 +64,16 @@ pub(crate) fn channel_id(data: &Value) -> Option<String> {
     id(&data["channel_id"]).filter(|channel| channel != "0")
 }
 
+/// Voice snapshots use Unix seconds, while live events may carry milliseconds or RFC 3339.
+pub(crate) fn timestamp_ms(value: &Value) -> Option<i64> {
+    let ms = if let Some(n) = value.as_f64().or_else(|| value.as_str()?.parse::<f64>().ok()) {
+        if n < 1e11 { (n * 1000.0) as i64 } else { n as i64 }
+    } else {
+        chrono::DateTime::parse_from_rfc3339(value.as_str()?).ok()?.timestamp_millis()
+    };
+    (ms > 0).then_some(ms)
+}
+
 pub(crate) fn is_leave(kind: &str, data: &Value) -> bool {
     kind == "voice_user_left"
         || (matches!(kind, "voice_state_update" | "VOICE_STATE_UPDATE")
@@ -108,7 +118,7 @@ impl GatewayStores {
         self.voice_history.ended.push_back(sid.to_owned());
     }
 
-    pub(crate) fn replace_voice_session(&mut self, guild: &str, user: &str, channel: &str, old: &str, new: &str) {
+    pub(crate) fn replace_voice_session(&mut self, guild: &str, user: &str, channel: &str, old: &str, new: &str, joined_at_ms: i64) {
         self.end_voice_session(old);
         let Some(row) = self.voice_states.get_mut(guild).and_then(|rows| rows.get_mut(user)) else {
             return;
@@ -116,6 +126,7 @@ impl GatewayStores {
         if channel_id(row).as_deref() != Some(channel) || participant_sid(row) != Some(old) {
             return;
         }
+        row["joined_at"] = json!(if joined_at_ms > 0 { joined_at_ms / 1000 } else { chrono::Utc::now().timestamp() });
         if row["metadata"]["participant_sid"].is_string() {
             row["metadata"]["participant_sid"] = Value::String(new.into());
         } else {
@@ -264,8 +275,20 @@ impl GatewayStores {
                 row["participant_sid"] = Value::String(old);
             }
         }
+        // The token and the participant webhook can report the same join. Capture the
+        // first event time once, before later track/mute updates overwrite timestamp.
+        let joined_at = data.get("joined_at").filter(|at| timestamp_ms(at).is_some())
+            .or_else(|| row.get("joined_at").filter(|at| !new_session && timestamp_ms(at).is_some()))
+            .cloned()
+            .or_else(|| joining.then(|| {
+                let seconds = timestamp_ms(&data["timestamp"]).map(|ms| ms / 1000).unwrap_or_else(|| chrono::Utc::now().timestamp());
+                json!(seconds)
+            }));
         merge(row, &data["user"]);
         merge(row, data);
+        if let Some(joined_at) = joined_at {
+            row["joined_at"] = joined_at;
+        }
         row["channel_id"] = json!(channel);
         row["user_id"] = json!(user);
     }
