@@ -11,6 +11,9 @@ fn definitions(kind: &str) -> Vec<Group> {
             app_management,
         ];
     }
+    if kind == "url" {
+        return vec![("access", "Access", &["VIEW_CHANNEL"])];
+    }
     let mut groups: Vec<Group> = vec![];
     let voice = matches!(kind, "voice" | "stage" | "category");
     if voice {
@@ -110,4 +113,9 @@ pub(super) fn groups(kind: &str) -> Vec<PermissionGroup> {
                 .collect(),
         })
         .collect()
+}
+
+#[test]
+fn url_channel_permissions_only_cover_visibility() {
+    assert_eq!(definitions("url"), vec![("access", "Access", &["VIEW_CHANNEL"][..])]);
 }

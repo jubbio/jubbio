@@ -130,6 +130,7 @@ mod ui;
 mod forum_prefs;
 mod forum_unread;
 mod unread;
+mod url_channel;
 mod user_menu;
 mod user_popover;
 mod user_settings;

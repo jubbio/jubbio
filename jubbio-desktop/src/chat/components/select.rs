@@ -653,6 +653,7 @@ fn load_options(
                     "rules" => 20,
                     "stream" => 21,
                     "app" => 22,
+                    "url" => 23,
                     _ => -1,
                 };
                 if allows(kind)

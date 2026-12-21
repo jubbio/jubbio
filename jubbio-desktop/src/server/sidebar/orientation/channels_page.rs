@@ -7,6 +7,7 @@ use crate::ui::SwitchSize;
 fn type_icon(kind: &str) -> &'static str {
     match kind {
         "announcement" | "voice" => "icons/solar-volume-loud-bold-duotone.svg",
+        "url" => crate::url_channel::ICON,
         "stage" => "icons/solar-radio-bold-duotone.svg",
         "forum" => "icons/solar-chat-round-dots-bold-duotone.svg",
         "rules" => "icons/solar-checklist-minimalistic-bold-duotone.svg",

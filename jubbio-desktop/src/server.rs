@@ -152,6 +152,12 @@ impl HomeView {
             return (sidebar, content);
         }
 
+        if self.server.as_ref().is_some_and(|state| state.channel.is_none()
+            && matches!(&state.channels, Fetch::Ready(rows) if crate::url_channel::links_only(rows)))
+        {
+            return (sidebar, div().size_full().into_any_element());
+        }
+
         // ---- the chat ----
         // Build the flattened chat items (incl. welcome / top skeletons), size the list with
         // scroll anchoring (`sync_chat_list`), and note whether we should fetch an older page.
@@ -982,6 +988,7 @@ pub(crate) fn channel_icon(channel: &Channel) -> &'static str {
         "rules" => "icons/solar-shield-bold-duotone.svg",
         "stream" => "icons/solar-clapperboard-play-bold-duotone.svg",
         "app" => "icons/solar-widget-bold-duotone.svg",
+        "url" => crate::url_channel::ICON,
         _ => "icons/lucide-hash.svg",
     }
 }
@@ -1019,7 +1026,7 @@ impl HomeView {
         let menu_id = channel.id.clone();
         let menu_name = channel.name.clone();
         let menu_type = channel.channel_type.clone();
-        // React routes every other channel type (rules included) to the chat view.
+        let is_url = channel.channel_type == "url";
         let is_forum = channel.channel_type == "forum";
         let is_voice = channel.channel_type == "voice";
         let has_limit = is_voice || channel.channel_type == "stage";
@@ -1048,8 +1055,8 @@ impl HomeView {
             Vec::new()
         };
         let in_this_voice = self.voice.is_in(&channel.id);
-        let mentions = self.sidebar_mentions(&channel.id);
-        let unread = self.sidebar_channel_unread(&id);
+        let mentions = if is_url { 0 } else { self.sidebar_mentions(&channel.id) };
+        let unread = !is_url && self.sidebar_channel_unread(&id);
         let strong = selected || unread || live;
         let avatar_url = channel.avatar_url.as_deref().filter(|url| !url.is_empty());
         let tile = match avatar_url.and_then(|url| self.images.get(url, 56, cx)) {
@@ -1178,7 +1185,9 @@ impl HomeView {
             })
             .children(actions)
             .on_click(cx.listener(move |this, _, _, cx| {
-                if is_forum {
+                if is_url {
+                    this.request_channel_url(id.clone(), cx);
+                } else if is_forum {
                     this.open_forum_channel_by_user(id.clone(), cx);
                 } else if is_voice {
                     // Join the voice channel (web `ChannelButton` handleClick -> joinVoiceChannel).

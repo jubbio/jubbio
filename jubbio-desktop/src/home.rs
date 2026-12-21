@@ -136,6 +136,7 @@ pub struct ServerState {
     pub(crate) collapsed_categories: std::collections::HashSet<String>,
     pub(crate) channel_sidebar_dialog: Option<crate::server::sidebar::SidebarDialog>,
     pub(crate) channel_topic_open_for: Option<String>,
+    pub(crate) url_channel: Option<crate::url_channel::Prompt>,
     pub(crate) sidebar_show_all_channels: bool,
     pub(crate) orientation: Option<crate::server::sidebar::OrientationPanel>,
     pub members_list: ListState,
@@ -155,6 +156,9 @@ pub struct ServerState {
 
 impl ServerState {
     pub(crate) fn set_channels(&mut self, channels: Fetch<Vec<ChannelCategory>>) {
+        if self.url_channel.as_ref().is_some_and(|p| !crate::url_channel::contains(&channels, &p.channel)) {
+            self.url_channel = None;
+        }
         self.channels = channels;
         self.sidebar_layout = None;
     }
@@ -868,6 +872,7 @@ impl HomeView {
                 ),
                 channel_sidebar_dialog: None,
                 channel_topic_open_for: None,
+                url_channel: None,
                 sidebar_show_all_channels: false,
                 orientation: None,
                 members_list: crate::members_sidebar::list_state(),
@@ -1440,8 +1445,12 @@ impl HomeView {
     }
 
     pub fn open_channel(&mut self, channel: String, cx: &mut Context<Self>) {
+        if self.is_url_channel(&channel) {
+            return;
+        }
         self.remember_server_channel(&channel);
         let Some(state) = self.server.as_mut() else { return };
+        state.url_channel = None;
         state.orientation = None;
         // A plain chat channel: drop any forum state left from a previous forum channel. (A forum
         // post detail keeps its own `forum` state and calls `load_channel_messages` directly, so it

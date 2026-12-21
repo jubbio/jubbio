@@ -641,6 +641,11 @@ impl HomeView {
                 if matches!(kind.as_str(), "channel_delete" | "channel_deleted") || data["has_access"] == false {
                     if let Some(channel) = crate::wire::id(&data["channel_id"]).or_else(|| crate::wire::id(&data["id"])) {
                         self.inbox_remove_scope(None, Some(&channel));
+                        if let Some(server) = &mut self.server {
+                            if server.url_channel.as_ref().is_some_and(|p| p.channel == channel) {
+                                server.url_channel = None;
+                            }
+                        }
                         changed = true;
                     }
                 }

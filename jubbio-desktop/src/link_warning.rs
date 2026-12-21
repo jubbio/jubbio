@@ -41,6 +41,9 @@ impl HomeView {
 
     /// The leave-site warning overlay: `None` when no URL is pending.
     pub(crate) fn link_warning_layer(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if self.pending_external_url.is_none() {
+            return self.url_channel_layer(cx);
+        }
         let url = self.pending_external_url.clone()?;
         let dismiss = cx.entity();
         let url_for_open = url.clone();

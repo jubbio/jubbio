@@ -127,7 +127,7 @@ pub struct Channel {
     pub effective_permissions: Option<i64>,
 }
 
-/// One of: "text", "voice", "announcement", "rules", "stage", "forum", "thread", "stream", "app".
+/// One of: "text", "voice", "announcement", "rules", "stage", "forum", "thread", "stream", "app", "url".
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub enum ItemChannelType {
     #[serde(rename = "text")]
@@ -148,6 +148,8 @@ pub enum ItemChannelType {
     Stream,
     #[serde(rename = "app")]
     App,
+    #[serde(rename = "url")]
+    Url,
     /// A value this client does not know.
     #[default]
     #[serde(other)]
@@ -352,6 +354,8 @@ pub struct ChannelDetailsResponse {
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct CreateChannelPayload {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub url: Option<String>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -402,6 +406,8 @@ pub type UpdateChannelPayload = ChannelSettingsPayload;
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ChannelSettingsPayload {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub url: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub app_installation_id: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -933,6 +939,18 @@ pub fn get_guild_channels(
         None,
     )?;
     response.json()
+}
+
+/// Destinations are returned only by this permission-checked endpoint.
+#[derive(Deserialize, Serialize)]
+pub struct ChannelUrl {
+    pub url: String,
+}
+
+pub fn get_channel_url(api: &AppApi, guild_id: &str, channel_id: &str) -> Result<String, ApiError> {
+    let args = serde_json::json!({"guildId": guild_id, "channelId": channel_id});
+    let response = api.execute_args_body("channels.getChannelUrl#1", &args, Target::Gateway, None)?;
+    Ok(response.json::<ChannelUrl>()?.url)
 }
 
 /// `GET /api/v1/channels/{guildId}/{channelId}/settings`

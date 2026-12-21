@@ -10,6 +10,7 @@ fn type_icon(kind: &str) -> &'static str {
         "announcement" | "voice" => "icons/solar-volume-loud-bold-duotone.svg",
         "stage" => "icons/solar-radio-bold-duotone.svg",
         "forum" => "icons/solar-chat-round-dots-bold-duotone.svg",
+        "url" => crate::url_channel::ICON,
         "rules" => "icons/solar-checklist-minimalistic-bold-duotone.svg",
         _ => "icons/solar-hashtag-linear.svg",
     }

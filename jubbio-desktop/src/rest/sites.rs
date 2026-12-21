@@ -69,6 +69,7 @@ pub const SITES: &[&str] = &[
     "changelog.fetchChangelogEntry#1",
     "channels.getGuildChannels#1",
     "channels.getGuildChannels#2",
+    "channels.getChannelUrl#1",
     "channels.getChannelDetails#1",
     "channels.createChannel#1",
     "channels.updateChannel#1",

@@ -99,7 +99,7 @@ impl HomeView {
                     .map(|topic| topic.forum.as_str()).unwrap_or(channel);
                 categories
                     .iter()
-                    .any(|category| category.channels.iter().any(|row| row.id == parent))
+                    .any(|category| category.channels.iter().any(|row| row.id == parent && row.channel_type != "url"))
             })
         });
         let user = self.data().map(|data| data.me.id);
@@ -107,13 +107,18 @@ impl HomeView {
         let open = state.forum.as_ref().map(|forum| forum.channel.clone()).or_else(|| state.channel.clone()).filter(|open| {
             categories
                 .iter()
-                .any(|category| category.channels.iter().any(|channel| &channel.id == open))
+                .any(|category| category.channels.iter().any(|channel| &channel.id == open && channel.channel_type != "url"))
         });
         let first = pending.or_else(|| {
             open.is_none()
                 .then(|| guild.as_deref().and_then(|guild| crate::server::entry_channel(user, guild, &categories)))
                 .flatten()
         });
+        // Removing the last chat must not leave its messages under a link-only list.
+        if open.is_none() && first.is_none() && crate::url_channel::links_only(&categories) {
+            state.channel = None;
+            state.forum = None;
+        }
         state.set_channels(Fetch::Ready(categories));
         if state.orientation.is_some() {
             cx.notify();

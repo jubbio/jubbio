@@ -733,7 +733,7 @@ impl HomeView {
             .find(|category| category.category_id == id)
             .into_iter()
             .flat_map(|category| &category.channels)
-            .filter(|channel| self.sidebar_channel_unread(&channel.id))
+            .filter(|channel| channel.channel_type != "url" && self.sidebar_channel_unread(&channel.id))
             .flat_map(|channel| self.sidebar_read_ids(&channel.id))
             .collect()
     }
@@ -766,32 +766,34 @@ impl HomeView {
     }
 
     pub(super) fn channel_sidebar_menu_entries(&self, channel: &str, kind: &str) -> Vec<MenuEntry> {
-        let mut notification = self.channel_notification_entries(channel);
-        let mute = notification.pop();
-        notification.pop();
         let mut entries = Vec::new();
-        if matches!(kind, "voice" | "app") {
-            let action = if kind == "app" { "open-app-chat" } else { "open-voice-chat" };
-            entries.push(MenuEntry::item(action, tr("server.openChat"))
-                .icon("icons/solar-chat-round-dots-bold-duotone.svg"));
-            entries.push(MenuEntry::separator());
+        if kind != "url" {
+            let mut notification = self.channel_notification_entries(channel);
+            let mute = notification.pop();
+            notification.pop();
+            if matches!(kind, "voice" | "app") {
+                let action = if kind == "app" { "open-app-chat" } else { "open-voice-chat" };
+                entries.push(MenuEntry::item(action, tr("server.openChat"))
+                    .icon("icons/solar-chat-round-dots-bold-duotone.svg"));
+                entries.push(MenuEntry::separator());
+            }
+            entries.extend([
+                MenuEntry::item("mark-read", tr("server.markAsRead"))
+                    .icon(CHECK)
+                    .disabled(!self.sidebar_channel_unread(channel)),
+                MenuEntry::separator(),
+                MenuEntry::item("notification-settings", tr("notifications.settings"))
+                    .icon("icons/solar-bell-bold-duotone.svg")
+                    .submenu(notification)
+                    .submenu_width(232.0),
+            ]);
+            entries.extend(mute);
         }
-        entries.extend([
-            MenuEntry::item("mark-read", tr("server.markAsRead"))
-                .icon(CHECK)
-                .disabled(!self.sidebar_channel_unread(channel)),
-            MenuEntry::separator(),
-            MenuEntry::item("notification-settings", tr("notifications.settings"))
-                .icon("icons/solar-bell-bold-duotone.svg")
-                .submenu(notification)
-                .submenu_width(232.0),
-        ]);
-        entries.extend(mute);
         let manage = self
             .channel_sidebar_guild()
             .is_some_and(|guild| self.resolved_guild_access(&guild).has(MANAGE_CHANNELS));
         let developer = self.message_developer_mode();
-        if manage || developer {
+        if !entries.is_empty() && (manage || developer) {
             entries.push(MenuEntry::separator());
         }
         if manage {
@@ -825,6 +827,9 @@ impl HomeView {
         cx: &mut Context<Self>,
     ) {
         let entries = self.channel_sidebar_menu_entries(&id, &kind);
+        if entries.is_empty() {
+            return;
+        }
         self.show_menu(
             crate::menus::Owner::Channel(id, name, kind),
             entries,
@@ -895,6 +900,9 @@ impl HomeView {
             return;
         };
         let manage = self.resolved_guild_access(&guild).has(MANAGE_CHANNELS);
+        if kind == "url" && !matches!(action, "channel-settings" | "clone-channel" | "copy-id" | "delete-channel") {
+            return;
+        }
         match action {
             "open-voice-chat" if kind == "voice" => self.open_sidebar_room_chat(id, false, cx),
             "open-app-chat" if kind == "app" => self.open_sidebar_room_chat(id, true, cx),

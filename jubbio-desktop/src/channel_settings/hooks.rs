@@ -50,6 +50,9 @@ impl HomeView {
                 state.user_limit_input.update(cx, |i, cx| i.set_text(&limit, cx));
                 state.name.update(cx, |i, cx| i.set_text(&n, cx));
                 state.topic.update(cx, |i, cx| i.set_text(&t, cx));
+                if let Some(input) = &state.url {
+                    input.update(cx, |i, cx| i.set_text(&state.general.base_url, cx));
+                }
             }
             "permissions" => {
                 state.perms.is_private = state.perms.base_is_private;

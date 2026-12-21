@@ -236,6 +236,12 @@ pub struct GuildSummary {
 
 // ---- Channels ----
 
+/// A numeric channel kind can also appear in a cached channel list.
+fn de_channel_type<'de, D: Deserializer<'de>>(d: D) -> Result<String, D::Error> {
+    let kind = de_id(d)?;
+    Ok(if kind == "23" { "url".to_owned() } else { kind })
+}
+
 /// Channel item inside `ChannelCategory`. JSON key `type` is exposed as `channel_type`.
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(default)]
@@ -244,7 +250,7 @@ pub struct Channel {
     pub id: String,
     #[serde(deserialize_with = "null_default")]
     pub name: String,
-    #[serde(rename = "type", deserialize_with = "de_id")]
+    #[serde(rename = "type", deserialize_with = "de_channel_type")]
     pub channel_type: String,
     #[serde(deserialize_with = "de_opt_id")]
     pub app_installation_id: Option<String>,
@@ -914,6 +920,8 @@ pub struct AppInstallation {
 /// Body of `POST /api/v1/guilds/{id}/channels` (`CreateChannelPayload` plus the voice `user_limit`).
 #[derive(Debug, Clone, Default, serde::Serialize)]
 pub struct CreateChannelBody {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub url: Option<String>,
     pub name: String,
     #[serde(rename = "type")]
     pub channel_type: String,

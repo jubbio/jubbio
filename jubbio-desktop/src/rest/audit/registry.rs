@@ -64,6 +64,9 @@ pub const AUDIT: &[(&str, fn(&serde_json::Value) -> Vec<String>)] = &[
     ("changelog.fetchChangelogEntry#1", |value| {
         crate::rest::audit::check::<crate::rest::changelog::FetchChangelogEntryResponse>(value)
     }),
+    ("channels.getChannelUrl#1", |value| {
+        crate::rest::audit::check::<crate::rest::channels::ChannelUrl>(value)
+    }),
     ("channels.getChannelDetails#1", |value| {
         crate::rest::audit::check::<crate::rest::channels::ChannelDetailsResponse>(value)
     }),

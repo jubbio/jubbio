@@ -678,6 +678,7 @@ impl HomeView {
         });
         let Some(row) = row else { return };
         match row.channel_type.as_str() {
+            "url" => self.request_channel_url(row.id, cx),
             "forum" => self.open_forum_channel_by_user(row.id, cx),
             "voice" => {
                 if let Some(guild) = self.channel_sidebar_guild() {

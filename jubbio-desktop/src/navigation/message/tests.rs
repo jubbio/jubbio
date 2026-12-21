@@ -850,6 +850,68 @@ fn moderation_startup_reads_restrictions_before_connecting(cx: &mut TestAppConte
 }
 
 #[gpui::test]
+fn url_channel_click_requires_confirmation_and_never_selects_chat(cx: &mut TestAppContext) {
+    const DESTINATION: &str = "https://jubbio.com/invite/example?a=1&b=2#info";
+    let server = MockServer::with_response(|path| match path {
+        "/api/v1/channels/qa-guild/link/url" => ("200 OK", json!({"url":DESTINATION})),
+        "/api/v1/channels/qa-guild/denied/url" => ("403 Forbidden", json!({})),
+        "/api/v1/channels/qa-guild/bad/url" => ("200 OK", json!({"url":"javascript:alert(1)"})),
+        _ => response(path),
+    });
+    let (view, cx) = fixture(cx, &server);
+    let chat = view.update(cx, |view, cx| {
+        let mut rows = categories();
+        for id in ["bad", "denied", "link"] {
+            rows[0].channels.insert(0, Channel {
+                id: id.into(), name: id.into(), channel_type: "url".into(),
+                effective_permissions: Some(u64::MAX), ..Default::default()
+            });
+        }
+        view.server.as_mut().unwrap().set_channels(Fetch::Ready(rows));
+        let initial = view.open_scope();
+        view.open_channel("link".into(), cx);
+        view.open_channel_by_user("link".into(), cx);
+        assert_eq!(view.open_scope(), initial);
+        cx.notify();
+        initial
+    });
+    let draw = |cx: &mut VisualTestContext| {
+        cx.run_until_parked();
+        cx.update(|window, cx| {
+            window.refresh();
+            window.draw(cx).clear()
+        });
+    };
+    draw(cx);
+    assert!(!server.saw("/api/v1/channels/qa-guild/link/url"));
+    for row in ["sidebar-channel-denied", "sidebar-channel-bad", "sidebar-channel-link"] {
+        let bounds = cx.debug_bounds(row).expect(row);
+        cx.simulate_click(bounds.center(), Modifiers::none());
+        draw(cx);
+        assert_eq!(cx.debug_bounds("channel-url-address").is_some(), row == "sidebar-channel-link");
+        assert!(cx.opened_url().is_none());
+        assert_eq!(view.read_with(cx, |view, _| view.open_scope()), chat);
+    }
+    assert!(server.saw("/api/v1/channels/qa-guild/denied/url"));
+    assert!(server.saw("/api/v1/channels/qa-guild/bad/url"));
+    cx.simulate_click(gpui::point(px(8.), px(100.)), Modifiers::none());
+    draw(cx);
+    assert!(cx.opened_url().is_none() && cx.debug_bounds("channel-url-address").is_none());
+    let row = cx.debug_bounds("sidebar-channel-link").unwrap();
+    cx.simulate_click(row.center(), Modifiers::none());
+    draw(cx);
+    let open = cx.debug_bounds("channel-url-warning-confirm").unwrap();
+    cx.simulate_click(open.center(), Modifiers::none());
+    draw(cx);
+    assert_eq!(cx.opened_url().as_deref(), Some(DESTINATION));
+    assert!(cx.debug_bounds("channel-url-address").is_none());
+    assert_eq!(view.read_with(cx, |view, _| view.open_scope()), chat);
+    let requests = server.requests.lock().unwrap();
+    assert_eq!(requests.iter().filter(|path| path.ends_with("/link/url")).count(), 2);
+    assert!(!requests.iter().any(|path| path.contains("/link/messages")));
+}
+
+#[gpui::test]
 fn voice_sidebar_hover_and_context_menu_open_the_channel_chat(cx: &mut TestAppContext) {
     let server = MockServer::new();
     let (view, cx) = fixture(cx, &server);

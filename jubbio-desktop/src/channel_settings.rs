@@ -83,6 +83,7 @@ pub struct ChannelGeneralForm {
     // baselines
     pub base_name: String,
     pub base_topic: String,
+    base_url: String,
     pub base_nsfw: bool,
     pub base_slowmode: i64,
 }
@@ -139,6 +140,7 @@ pub struct ChannelSettingsState {
     pub motion: jubbio_ui::setting_panel::PanelMotion,
     pub name: Entity<TextInput>,
     pub topic: Entity<TextInput>,
+    url: Option<Entity<TextInput>>,
     pub user_limit_input: Entity<TextInput>,
     pub avatar_crop: Option<crate::user_settings_profile_dialogs::CropState>,
     pub general: ChannelGeneralForm,
@@ -183,6 +185,7 @@ impl ChannelSettingsState {
             if let (Some(state), Some(value)) = (this.channel_settings.as_mut(), value) { state.general.user_limit = value; }
             cx.notify();
         }).detach();
+        let url = (channel_type == "url").then(|| crate::url_channel::input(cx));
         Self {
             guild_id,
             channel_id,
@@ -196,6 +199,7 @@ impl ChannelSettingsState {
             motion: Default::default(),
             name,
             topic,
+            url,
             user_limit_input,
             avatar_crop: None,
             general: ChannelGeneralForm::default(),
@@ -221,6 +225,9 @@ impl ChannelSettingsState {
             tabs.push(Tab::new("forum", tr("forum.settingsTab"), "icons/solar-chat-round-dots-bold-duotone.svg", &g_general));
         }
         tabs.push(Tab::new("permissions", tr("serverSettings.channelSettings.permissionsTab"), "icons/solar-shield-bold-duotone.svg", &g_access));
+        if self.channel_type == "url" {
+            return tabs;
+        }
         tabs.push(Tab::new(
             "webhooks",
             crate::i18n::tr("serverSettings.channelSettings.webhooks.tab"),
@@ -239,6 +246,7 @@ impl ChannelSettingsState {
             "rules" => "icons/solar-shield-bold-duotone.svg",
             "stream" => "icons/solar-clapperboard-play-bold-duotone.svg",
             "app" => "icons/solar-widget-bold-duotone.svg",
+            "url" => crate::url_channel::ICON,
             _ => "icons/lucide-hash.svg",
         }
     }
@@ -249,6 +257,7 @@ impl ChannelSettingsState {
         }
         let g = &self.general;
         self.name.read(cx).text() != g.base_name
+            || self.url.as_ref().is_some_and(|input| input.read(cx).text() != g.base_url)
             || self.topic.read(cx).text() != g.base_topic
             || g.nsfw != g.base_nsfw
             || g.slowmode != g.base_slowmode
@@ -361,7 +370,7 @@ impl HomeView {
             return;
         }
         let Some(state) = self.channel_settings.as_mut() else { return };
-        if state.active == id {
+        if state.active == id || (state.channel_type == "url" && !matches!(id, "general" | "permissions")) {
             return;
         }
         state.active = id;
@@ -380,18 +389,36 @@ impl HomeView {
     /// Loads channel details into the General form (React `getChannelDetails`).
     fn load_channel_settings_details(&mut self, guild_id: String, channel_id: String, cx: &mut Context<Self>) {
         let Some(session) = self.data().map(|data| data.session.clone()) else { return };
-        let Some(instance) = self.channel_settings.as_ref().map(|s| s.name.entity_id()) else { return };
+        let Some(state) = self.channel_settings.as_ref() else { return };
+        let instance = state.name.entity_id();
+        let is_url = state.channel_type == "url";
         let task = cx.background_spawn(async move {
             let api = crate::app_api::AppApi::for_session(session, 0)?;
-            crate::rest::channels::get_channel_details(&api, &guild_id, &channel_id)
+            let details = crate::rest::channels::get_channel_details(&api, &guild_id, &channel_id)?;
+            let destination = if is_url || details.r#type == ItemChannelType::Url {
+                Some(crate::url_channel::fetch(&api, &guild_id, &channel_id)?.to_string())
+            } else {
+                None
+            };
+            Ok::<_, crate::api::ApiError>((details, destination))
         });
         cx.spawn(async move |this, cx| {
             let result = task.await;
             this.update(cx, |this, cx| {
                 let Some(state) = this.channel_settings.as_mut().filter(|s| s.name.entity_id() == instance) else { return };
-                if let Ok(data) = result {
+                if let Ok((data, destination)) = result {
                     apply_general(state, &data, cx);
+                    if let Some(destination) = destination {
+                        state.channel_type = "url".into();
+                        state.general.channel_type = "url".into();
+                        state.url.get_or_insert_with(|| crate::url_channel::input(cx))
+                            .update(cx, |input, cx| input.set_text(&destination, cx));
+                        state.general.base_url = destination;
+                    }
                     cx.notify();
+                } else if is_url {
+                    this.close_channel_settings(cx);
+                    this.toast(crate::auth::ToastKind::Error, crate::i18n::tr("serverSettings.channelSettings.loadError"), "", cx);
                 }
             })
             .ok();
@@ -490,6 +517,12 @@ impl HomeView {
         if name != g.base_name {
             payload.name = Some(name.clone());
         }
+        let submitted_url = state.url.as_ref().map(|input| input.read(cx).text().to_owned());
+        if let Some(raw) = submitted_url.as_deref().filter(|raw| *raw != g.base_url) {
+            let Some(url) = crate::url_channel::parse(raw) else { return };
+            payload.url = Some(url.to_string());
+        }
+        let saved_url = payload.url.clone();
         if topic != g.base_topic {
             payload.topic = Some(topic.clone());
         }
@@ -524,6 +557,12 @@ impl HomeView {
                 if let Ok(updated) = &result {
                     state.general.base_name = name.clone();
                     state.general.base_topic = topic;
+                    if let (Some(input), Some(saved_url)) = (&state.url, saved_url) {
+                        if Some(input.read(cx).text()) == submitted_url.as_deref() {
+                            input.update(cx, |input, cx| input.set_text(&saved_url, cx));
+                        }
+                        state.general.base_url = saved_url;
+                    }
                     state.general.base_nsfw = saved.nsfw;
                     state.general.base_slowmode = saved.slowmode;
                     state.general.base_bitrate = saved.bitrate;
@@ -716,6 +755,7 @@ fn channel_type_str(t: &ItemChannelType) -> String {
         ItemChannelType::Thread => "thread",
         ItemChannelType::Stream => "stream",
         ItemChannelType::App => "app",
+        ItemChannelType::Url => "url",
         ItemChannelType::Other => "text",
     }
     .to_owned()
@@ -1081,4 +1121,53 @@ pub(crate) fn cs_confirm(
         .on_confirm(on_confirm)
         .on_cancel(on_cancel)
         .into_any_element()
+}
+
+#[cfg(test)]
+#[gpui::test]
+fn url_channel_settings_load_validate_reset_and_save(cx: &mut gpui::TestAppContext) {
+    use serde_json::json;
+    cx.update(jubbio_ui::init);
+    let (session, requests) = crate::app_api::fixture_session(vec![
+        json!({"id":"20","type":"url","name":"docs"}),
+        json!({"url":"https://example.org/original"}),
+        json!({"channel_id":"20","updated":{"url_changed":true}}),
+    ]);
+    let home = cx.new(|cx| {
+        let mut home = HomeView::create(cx, false);
+        home.bench_start("chat-search".into(), cx);
+        home.data_mut().unwrap().session = session;
+        home
+    });
+    home.update(cx, |home, cx| {
+        home.open_channel_settings("qa-guild".into(), "20".into(), "docs".into(), "url".into(), cx);
+    });
+    cx.run_until_parked();
+    home.update(cx, |home, cx| {
+        let state = home.channel_settings.as_ref().unwrap();
+        assert_eq!(state.tabs().iter().map(|t| t.id).collect::<Vec<_>>(), ["general", "permissions"]);
+        assert_eq!(state.general.channel_type, "url");
+        let url = state.url.clone().unwrap();
+        assert_eq!(url.read(cx).text(), "https://example.org/original");
+        url.update(cx, |input, cx| input.set_text("http:///missing", cx));
+        assert!(state.general_dirty(cx) && state.general_invalid(cx));
+        home.cs_save_general(cx);
+        assert!(!home.channel_settings.as_ref().unwrap().saving);
+        home.cs_reset(cx);
+        assert_eq!(url.read(cx).text(), "https://example.org/original");
+        url.update(cx, |input, cx| input.set_text("HTTPS://EXAMPLE.ORG", cx));
+        home.cs_save_general(cx);
+    });
+    cx.run_until_parked();
+    home.update(cx, |home, cx| {
+        let state = home.channel_settings.as_ref().unwrap();
+        assert_eq!(state.url.as_ref().unwrap().read(cx).text(), "https://example.org/");
+        assert!(!state.general_dirty(cx));
+    });
+    let calls = requests();
+    assert_eq!(calls.iter().map(|line| line.trim_end()).collect::<Vec<_>>(), [
+        "GET /api/v1/channels/qa-guild/20/settings HTTP/1.1",
+        "GET /api/v1/channels/qa-guild/20/url HTTP/1.1",
+        "PATCH /api/v1/channels/qa-guild/20 HTTP/1.1",
+    ]);
 }

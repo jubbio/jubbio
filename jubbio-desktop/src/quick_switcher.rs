@@ -97,7 +97,7 @@ impl HomeView {
                 type_key: "shortcuts.typeServer",
             });
             for category in self.known_channels(&guild.id).unwrap_or_default() {
-                for channel in category.channels {
+                for channel in category.channels.into_iter().filter(|c| c.channel_type != "url") {
                     items.push(Item {
                         target: Target::Channel { guild: index, channel: channel.id.clone() },
                         name: channel.name.clone(),

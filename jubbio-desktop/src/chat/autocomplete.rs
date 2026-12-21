@@ -112,6 +112,7 @@ fn channel_icon(channel_type: &str) -> &'static str {
         "voice" | "announcement" => "icons/solar-volume-loud-bold-duotone.svg",
         "stage" => "icons/solar-radio-bold-duotone.svg",
         "forum" => "icons/solar-chat-round-bold-duotone.svg",
+        "url" => crate::url_channel::ICON,
         "rules" => "icons/solar-shield-bold-duotone.svg",
         _ => "icons/solar-hashtag-bold-duotone.svg",
     }

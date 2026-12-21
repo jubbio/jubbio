@@ -9,6 +9,7 @@ use gpui::{AnyElement, App, FontWeight};
 /// (kind, label key, literal label, icon, selected pill background, selected pill text)
 fn pill_style(kind: &str) -> (gpui::Rgba, gpui::Rgba) {
     match kind {
+        "url" => (alpha(tw::sky_500(), 0.2), tw::sky_400()),
         "app" => (alpha(tw::indigo_500(), 0.2), tw::indigo_400()),
         "voice" => (alpha(tw::purple_500(), 0.2), tw::purple_400()),
         "forum" => (alpha(tw::orange_500(), 0.2), tw::orange_400()),
@@ -20,6 +21,7 @@ fn pill_style(kind: &str) -> (gpui::Rgba, gpui::Rgba) {
 
 fn type_label(kind: &str) -> SharedString {
     SharedString::from(match kind {
+        "url" => "URL".to_owned(),
         "app" => "Uygulama".to_owned(),
         "stream" => crate::i18n::tr("server.createChannel.types.stream").to_owned(),
         other => crate::i18n::lookup(&format!("server.createChannel.types.{other}")).unwrap_or_default().to_owned(),
@@ -30,6 +32,7 @@ fn type_label(kind: &str) -> SharedString {
 fn type_icon(kind: &str) -> &'static str {
     match kind {
         "app" => "icons/solar-widget-bold-duotone.svg",
+        "url" => crate::url_channel::ICON,
         "voice" => "icons/solar-volume-loud-bold-duotone.svg",
         "forum" => "icons/solar-chat-round-bold-duotone.svg",
         "rules" => "icons/solar-shield-bold-duotone.svg",
@@ -41,6 +44,7 @@ fn type_icon(kind: &str) -> &'static str {
 /// `DuplicateChannelDialog` icons: lucide Hash / Volume2 / Megaphone / Radio, solar forum and rules.
 fn clone_icon(kind: &str) -> &'static str {
     match kind {
+        "url" => crate::url_channel::ICON,
         "voice" => "icons/lucide-volume-2.svg",
         "announcement" => "icons/lucide-megaphone.svg",
         "stage" => "icons/lucide-radio.svg",
@@ -177,6 +181,8 @@ impl HomeView {
         !name.is_empty()
             && crate::rules::validate_general_name(&name, label).is_none()
             && !dialog.busy
+            && (dialog.channel_type != "url"
+                || dialog.url.as_ref().is_some_and(|input| crate::url_channel::parse(input.read(cx).text()).is_some()))
             && (!matches!(dialog.operation, Operation::CreateChannel(_))
                 || dialog.channel_type != "app"
                 || dialog.installation.is_some())
@@ -189,6 +195,7 @@ impl HomeView {
         let busy = dialog.busy;
         let input = dialog.input.clone();
         let selected = dialog.channel_type;
+        let url = dialog.url.clone();
         let private = dialog.private;
         let Some(guild_id) = self.channel_dialog_guild() else { return None };
         let Some(guild) = self.data().and_then(|d| d.guilds.iter().find(|g| g.id == guild_id)) else { return None };
@@ -258,7 +265,7 @@ impl HomeView {
         let create_channel = matches!(operation, Operation::CreateChannel(_));
         if create_channel {
             let mut pills = div().flex().flex_wrap().gap(px(6.0));
-            for kind in ["app", "text", "voice", "forum", "rules", "stream"] {
+            for kind in ["app", "text", "voice", "forum", "rules", "url", "stream"] {
                 if kind == "stream" && !creator {
                     continue;
                 }
@@ -267,6 +274,7 @@ impl HomeView {
                 pills = pills.child(
                     div()
                         .id(kind)
+                        .debug_selector(|| format!("create-channel-type-{kind}"))
                         .flex()
                         .items_center()
                         .gap(px(8.0))
@@ -349,6 +357,9 @@ impl HomeView {
                 ),
         );
 
+        if selected == "url" {
+            body = body.child(crate::url_channel::field(&url?, cx));
+        }
         if create_channel && selected != "stage" {
             let visibility_weak = weak.clone();
             body = body.child(

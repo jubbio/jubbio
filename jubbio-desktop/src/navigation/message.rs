@@ -69,6 +69,9 @@ enum Destination {
 fn resolve_destination(api: &AppApi, guild: &str, channel: &str) -> Result<Option<Destination>, ApiError> {
     let categories = api.list_channels(guild)?;
     let known = channel_in(&categories, channel);
+    if known.is_some_and(|row| row.channel_type == "url") {
+        return Ok(None);
+    }
     if let Some(row) = known.filter(|row| row.channel_type != "thread") {
         return Ok(Some(Destination::Channel {
             forum: row.channel_type == "forum",
@@ -226,6 +229,9 @@ impl HomeView {
         let row = active_categories
             .or(cached_categories.as_deref())
             .and_then(|rows| channel_in(rows, &channel));
+        if row.is_some_and(|row| row.channel_type == "url") {
+            return;
+        }
         if let Some(row) = row.filter(|row| row.channel_type != "thread") {
             let forum = row.channel_type == "forum";
             self.select_by_user(Some(index), cx);

@@ -6,6 +6,10 @@ use jubbio_ui::Select;
 
 impl ChannelSettingsState {
     pub(super) fn general_invalid(&self, cx: &Context<HomeView>) -> bool {
+        if let Some(url) = &self.url {
+            return name_error(self.name.read(cx).text(), false).is_some()
+                || crate::url_channel::parse(url.read(cx).text()).is_none();
+        }
         name_error(self.name.read(cx).text(), false).is_some()
             || (self.general.custom_user_limit
                 && !self
@@ -25,6 +29,7 @@ impl HomeView {
             return crate::settings_permissions::permission_skeleton();
         }
         let (name, topic, limit) = (state.name.clone(), state.topic.clone(), state.user_limit_input.clone());
+        let url = state.url.clone();
         let error = name_error(name.read(cx).text(), false);
         let (name_len, topic_len) = (
             name.read(cx).text().encode_utf16().count(),
@@ -155,7 +160,7 @@ impl HomeView {
             .flex_col()
             .gap(px(32.0))
             .children(app_trigger)
-            .child(
+            .when(url.is_none(), |content| content.child(
                 div()
                     .child(crate::ui::SectionHeader::new(tr("serverSettings.channelSettings.channelAvatar")).icon("icons/solar-gallery-bold-duotone.svg").description(tr("serverSettings.channelSettings.channelAvatarDesc")).mb(8.0).element())
                     .child(
@@ -167,7 +172,7 @@ impl HomeView {
                             .child(avatar_actions),
                     ),
             )
-            .child(separator())
+            .child(separator()))
             .child(
                 div()
                     .w_full()
@@ -181,6 +186,7 @@ impl HomeView {
                                 "stage" => "icons/solar-radio-bold-duotone.svg",
                                 "forum" => "icons/solar-chat-round-bold-duotone.svg",
                                 "rules" => "icons/solar-shield-bold-duotone.svg",
+                                "url" => crate::url_channel::ICON,
                                 _ => "icons/solar-hashtag-bold-duotone.svg",
                             })
                             .right(emoji)
@@ -188,8 +194,11 @@ impl HomeView {
                     )
                     .child(crate::server_settings::counter(name_len, NAME_MAX)),
             )
-            .child(separator())
-            .child(
+            .child(separator());
+        if let Some(url) = url {
+            return content.child(crate::url_channel::field(&url, cx)).into_any_element();
+        }
+        content = content.child(
                 div()
                     .child(crate::ui::SectionHeader::new(tr("serverSettings.channelSettings.channelTopic")).icon("icons/solar-chat-square-bold-duotone.svg").description(&crate::i18n::format("serverSettings.channelSettings.channelTopicDesc", &[("max", "256")])).mb(8.0).element())
                     .child(

@@ -1910,6 +1910,35 @@
       "returns": "Promise<GetGuildChannelsResponse>"
     },
     {
+      "id": "channels.getChannelUrl#1",
+      "file": "src/api/channels.ts",
+      "line": 193,
+      "client": "gateway",
+      "method": "GET",
+      "routes": [
+        [
+          "/api/v1/channels/",
+          {
+            "field": "guildId"
+          },
+          "/",
+          {
+            "field": "channelId"
+          },
+          "/url"
+        ]
+      ],
+      "url": "`/api/v1/channels/${guildId}/${channelId}/url`",
+      "parameters": [
+        "guildId: string",
+        "channelId: string",
+        "client = axios"
+      ],
+      "response_type": "{ url: string }",
+      "returns": "Promise<string>",
+      "request_source": "client.get<{ url: string }>(`/api/v1/channels/${guildId}/${channelId}/url`)"
+    },
+    {
       "id": "channels.getChannelDetails#1",
       "file": "src/api/channels.ts",
       "line": 193,

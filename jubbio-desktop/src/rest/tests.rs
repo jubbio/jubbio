@@ -661,6 +661,33 @@ fn server_general_json_keeps_partial_response_fields() {
 }
 
 #[test]
+fn url_channel_create_and_update_only_send_the_destination_in_writes() {
+    use super::channels::{update_channel_settings, ChannelSettingsPayload};
+    use crate::app_api::CreateChannelBody;
+    let (api, server) = mock_response(json!({"id":"20","name":"docs","type":"url"}), |request, _, body| {
+        assert!(request.starts_with("POST /api/v1/guilds/10/channels "));
+        assert_eq!(serde_json::from_slice::<Value>(&body).unwrap(), json!({
+            "type":"url","name":"docs","is_private":true,"category_id":"42","url":"https://example.org/docs"
+        }));
+    });
+    let channel = api.create_channel("10", &CreateChannelBody {
+        channel_type: "url".into(), name: "docs".into(), is_private: true, category_id: Some("42".into()),
+        url: Some("https://example.org/docs".into()), ..Default::default()
+    }).unwrap();
+    assert_eq!(channel.channel_type, "url");
+    server.join().unwrap();
+    let (api, server) = mock_response(json!({"channel_id":"20","updated":{"url_changed":true}}), |request, _, body| {
+        assert!(request.starts_with("PATCH /api/v1/channels/10/20 "));
+        assert_eq!(serde_json::from_slice::<Value>(&body).unwrap(), json!({"url":"https://example.org/new"}));
+    });
+    let updated = update_channel_settings(&api, "10", "20", &ChannelSettingsPayload {
+        url: Some("https://example.org/new".into()), ..Default::default()
+    }).unwrap();
+    assert_eq!(updated.updated["url_changed"], true);
+    server.join().unwrap();
+}
+
+#[test]
 fn channel_and_category_settings_send_explicit_clears_and_false_values() {
     use super::channels::{update_category, update_channel_settings, ChannelSettingsPayload, UpdateCategoryData};
 

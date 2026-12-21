@@ -305,6 +305,9 @@ impl HomeView {
 
     /// A click on a channel of the open server.
     pub fn open_channel_by_user(&mut self, channel: String, cx: &mut Context<Self>) {
+        if self.is_url_channel(&channel) {
+            return;
+        }
         self.nav.message_request = None;
         let guild = self
             .server

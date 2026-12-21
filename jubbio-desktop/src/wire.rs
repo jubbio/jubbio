@@ -47,6 +47,7 @@ pub(crate) fn channels_with_permissions(guild: &Value, user: &str, (base,owner):
             Some(15) => "forum",
             Some(16) => "stream",
             Some(22) => "app",
+            Some(23) => "url",
             _ => row["type"]
                 .as_str()
                 .filter(|kind| kind.parse::<u64>().is_err())
