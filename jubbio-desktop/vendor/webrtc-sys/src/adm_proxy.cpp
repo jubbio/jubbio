@@ -915,7 +915,19 @@ int32_t AdmProxy::MicrophoneMuteIsAvailable(bool* available) {
   });
 }
 
+bool AdmProxy::IsStopOnMuteModeEnabled() const {
+  // WebRTC would otherwise close the device on every push-to-talk release and
+  // open it again on every press, which blocks playout while it opens. The
+  // application stops recording itself when the user really mutes.
+  if (native_microphone_enabled()) return false;
+  return webrtc::AudioDeviceModule::IsStopOnMuteModeEnabled();
+}
+
 int32_t AdmProxy::SetMicrophoneMute(bool enable) {
+  // Called instead of StopRecording when stop-on-mute is off. It would mute the
+  // system microphone for other applications too; the muted track already sends
+  // silence.
+  if (native_microphone_enabled()) return 0;
   return WithPlatformAdm<int32_t>(-1, [enable](webrtc::AudioDeviceModule& adm) {
     return adm.SetMicrophoneMute(enable);
   });
