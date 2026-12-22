@@ -24,6 +24,7 @@ pub fn install(inner: Arc<Inner>) {
                 Err(error) => error.to_string(),
             };
             eprintln!("voice: the GlobalShortcuts portal is not available ({failure}); listening on X11 instead");
+            super::LIMITED.store(true, Ordering::Relaxed);
             super::rdev_hook::install(inner);
         }
     });

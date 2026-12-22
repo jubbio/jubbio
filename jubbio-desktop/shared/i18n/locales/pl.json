@@ -3248,6 +3248,7 @@
     "saveFailed": "Nie udało się zapisać ustawień języka i czasu"
   },
   "voice": {
+    "shortcutsLimited": "Ten pulpit nie udostępnia aplikacjom globalnych skrótów. Skróty mogą nie działać, gdy aktywne jest inne okno.",
     "custom": "Niestandardowy",
     "customMode": "Niestandardowy",
     "micVolume": "Głośność mikrofonu",

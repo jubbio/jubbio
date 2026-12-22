@@ -3242,6 +3242,7 @@
     "saveFailed": "Falha ao salvar as configurações de idioma e hora"
   },
   "voice": {
+    "shortcutsLimited": "Este ambiente não oferece atalhos globais aos aplicativos. Os atalhos podem não funcionar enquanto outra janela estiver em foco.",
     "custom": "Personalizado",
     "customMode": "Personalizado",
     "micVolume": "Volume do microfone",

@@ -3206,6 +3206,7 @@
     "saveFailed": "Dil və vaxt tənzimləmələri saxlanıla bilmədi"
   },
   "voice": {
+    "shortcutsLimited": "Bu masaüstü tətbiqlərə qlobal qısayollar təklif etmir. Qısayollar başqa bir pəncərə fokusda olanda işləməyə bilər.",
     "custom": "Xüsusi",
     "customMode": "Xüsusi",
     "micVolume": "Mikrofonun səs səviyyəsi",

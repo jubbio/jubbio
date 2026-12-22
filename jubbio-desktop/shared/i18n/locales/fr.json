@@ -3242,6 +3242,7 @@
     "saveFailed": "Échec de l'enregistrement des paramètres de langue et d'heure"
   },
   "voice": {
+    "shortcutsLimited": "Ce bureau ne propose pas de raccourcis globaux aux applications. Les raccourcis peuvent ne pas fonctionner lorsqu’une autre fenêtre est active.",
     "custom": "Personnalisé",
     "customMode": "Personnalisé",
     "micVolume": "Volume du micro",

@@ -3236,6 +3236,7 @@
     "saveFailed": "Taal- en tijdinstellingen opslaan mislukt"
   },
   "voice": {
+    "shortcutsLimited": "Deze desktop biedt apps geen algemene sneltoetsen. Sneltoetsen werken mogelijk niet terwijl een ander venster de focus heeft.",
     "custom": "Aangepast",
     "customMode": "Aangepast",
     "micVolume": "Microfoonvolume",

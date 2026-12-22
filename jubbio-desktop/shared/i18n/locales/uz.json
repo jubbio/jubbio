@@ -3206,6 +3206,7 @@
     "saveFailed": "Til va vaqt sozlamalari saqlanmadi"
   },
   "voice": {
+    "shortcutsLimited": "Bu ish stoli ilovalarga global tezkor tugmalarni taklif qilmaydi. Boshqa oyna faol bo‘lganda tugmalar ishlamasligi mumkin.",
     "custom": "Maxsus",
     "customMode": "Maxsus",
     "micVolume": "Mikrofon ovozi",

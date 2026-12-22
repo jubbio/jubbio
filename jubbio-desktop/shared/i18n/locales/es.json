@@ -3242,6 +3242,7 @@
     "saveFailed": "Error al guardar la configuración de idioma y hora"
   },
   "voice": {
+    "shortcutsLimited": "Este escritorio no ofrece atajos globales a las aplicaciones. Puede que los atajos no funcionen mientras otra ventana tenga el foco.",
     "custom": "Personalizado",
     "customMode": "Personalizado",
     "micVolume": "Volumen del micrófono",

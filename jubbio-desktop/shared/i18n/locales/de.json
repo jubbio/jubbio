@@ -3236,6 +3236,7 @@
     "saveFailed": "Sprach- und Zeiteinstellungen konnten nicht gespeichert werden"
   },
   "voice": {
+    "shortcutsLimited": "Dieser Desktop bietet Apps keine globalen Tastenkürzel. Sie funktionieren möglicherweise nicht, während ein anderes Fenster den Fokus hat.",
     "custom": "Benutzerdefiniert",
     "customMode": "Benutzerdefiniert",
     "micVolume": "Mikrofonlautstärke",

@@ -3290,6 +3290,7 @@
     "saveFailed": "Dil ve zaman ayarları kaydedilemedi"
   },
   "voice": {
+    "shortcutsLimited": "Bu masaüstü, uygulamalara genel kısayol sunmuyor. Başka bir pencere odaktayken kısayollar çalışmayabilir.",
     "custom": "Özel",
     "customMode": "Özel",
     "micVolume": "Mikrofon sesi",

@@ -1618,7 +1618,8 @@ impl HomeView {
                 .flex_col()
                 .child(crate::ui::SectionHeader::new(trs("voice.inputMode")).icon("icons/solar-radio-bold-duotone.svg").description(trs("voice.inputModeDesc")).mb(16.0).element())
                 .child(mode_card)
-                .when(ptt_warning, |d| d.child(div().mt(px(12.0)).child(warning(trs("voice.pttKeyNotAssigned"))))),
+                .when(ptt_warning, |d| d.child(div().mt(px(12.0)).child(warning(trs("voice.pttKeyNotAssigned")))))
+                .when(crate::os::global_hook::limited(), |d| d.child(div().mt(px(12.0)).child(warning(trs("voice.shortcutsLimited"))))),
         );
         if let Some(sensitivity) = sensitivity {
             sections = sections.child(

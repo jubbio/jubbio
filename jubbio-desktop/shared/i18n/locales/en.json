@@ -3290,6 +3290,7 @@
     "saveFailed": "Failed to save language and time settings"
   },
   "voice": {
+    "shortcutsLimited": "This desktop does not offer global shortcuts to apps. Shortcuts may not work while another window has the focus.",
     "custom": "Custom",
     "customMode": "Custom",
     "micVolume": "Microphone volume",

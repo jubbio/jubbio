@@ -663,17 +663,29 @@ mod platform;
 #[cfg(target_os = "macos")]
 pub(crate) use platform::{keyboard_ready, mac_key_code, request_keyboard_access};
 
-#[cfg(all(target_os = "linux", feature = "flatpak"))]
+#[cfg(target_os = "linux")]
 mod portal;
+
+/// A Wayland session whose desktop has no GlobalShortcuts portal: the shortcuts reach only this app and X11 windows.
+#[cfg(target_os = "linux")]
+static LIMITED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Whether the voice settings have to say that shortcuts do not work while another window has the focus.
+pub(crate) fn limited() -> bool {
+    #[cfg(target_os = "linux")]
+    { LIMITED.load(std::sync::atomic::Ordering::Relaxed) }
+    #[cfg(not(target_os = "linux"))]
+    { false }
+}
 
 #[cfg(all(not(windows), not(target_os = "macos")))]
 mod platform {
     use super::*;
     pub fn install(inner: Arc<Inner>) {
-        // Wayland (and so a Flatpak on most desktops) never lets an app read keys meant for other windows; the portal
-        // is the sanctioned way. On an X11 session the plain listener keeps working inside the sandbox too.
-        #[cfg(all(target_os = "linux", feature = "flatpak"))]
-        if crate::platform::flatpak() && std::env::var_os("WAYLAND_DISPLAY").is_some_and(|value| !value.is_empty()) {
+        // Wayland never lets an app read keys meant for other windows; the portal is the sanctioned way. On an X11
+        // session the plain listener works, inside a Flatpak too.
+        #[cfg(target_os = "linux")]
+        if std::env::var_os("WAYLAND_DISPLAY").is_some_and(|value| !value.is_empty()) {
             return super::portal::install(inner);
         }
         super::rdev_hook::install(inner);
