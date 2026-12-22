@@ -302,7 +302,7 @@ impl HomeView {
                                     .items_center()
                                     .gap(px(8.0))
                                     .child(icon("icons/solar-pulse-bold-duotone.svg", 16.0, color))
-                                    .child(div().text_size(px(14.0)).font(crate::theme::inter(FontWeight::MEDIUM)).text_color(Theme::text_secondary()).child("Kalite")),
+                                    .child(div().text_size(px(14.0)).font(crate::theme::inter(FontWeight::MEDIUM)).text_color(Theme::text_secondary()).child(crate::i18n::tr("voice.screenShare.quality"))),
                             )
                             .child(div().text_size(px(14.0)).font(crate::theme::inter(FontWeight::BOLD)).text_color(color).child(label)),
                     )

@@ -1322,7 +1322,7 @@ impl HomeView {
             // React `parseReplyMarkdown`: shortcodes, markdown, mentions and server emoji (16px pictures) of the
             // quoted text on one clipped line.
             let quoted_text = if content.is_empty() {
-                "Mesaj".to_owned()
+                crate::i18n::tr("chat.message.fallbackReply").to_owned()
             } else {
                 truncate_reply_text(content, 80)
                     .split('\n')

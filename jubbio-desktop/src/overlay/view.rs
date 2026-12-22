@@ -538,7 +538,7 @@ impl OverlayView {
                     .font(crate::theme::inter(FontWeight::BOLD))
                     .text_color(tw::white())
                     .child(div().size(px(5.0)).rounded_full().bg(tw::white()))
-                    .child("CANLI"),
+                    .child(crate::i18n::tr("server.live")),
             );
         }
         div()

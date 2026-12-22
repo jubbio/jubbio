@@ -1913,7 +1913,7 @@ impl HomeView {
             entries.push(MenuEntry::separator());
             entries.push(MenuEntry::slider(
                 "voice-volume",
-                if screen { crate::i18n::tr("voice.streamAudio").to_string() } else { "Mikrofon Sesi".to_owned() },
+                if screen { crate::i18n::tr("voice.streamAudio").to_string() } else { crate::i18n::tr("voice.micVolume").to_string() },
                 crate::ui::MenuSlider {
                     glyph: if screen { "icons/solar-screencast-bold-duotone.svg" } else { "icons/solar-microphone-bold-duotone.svg" },
                     glyph_color: if screen { crate::theme::Theme::accent_primary_text() } else { crate::theme::Theme::text_tertiary() },
@@ -1932,7 +1932,7 @@ impl HomeView {
                     } else if screen {
                         crate::i18n::tr("voice.muteStreamAudio").to_string()
                     } else {
-                        "Mikrofonu Kapat".to_owned()
+                        crate::i18n::tr("voice.muteMic").to_string()
                     },
                 )
                 .icon(if silent { "icons/solar-volume-loud-bold-duotone.svg" } else { "icons/solar-volume-cross-bold-duotone.svg" }),

@@ -8,11 +8,28 @@ use gpui::{div, point, prelude::*, px, AnyElement, BoxShadow, Context, FontWeigh
 use jubbio_ui::{Dialog, DialogButton, SegmentedProgress};
 use std::sync::atomic::Ordering;
 
-/// "98/214 MB (%45,6)"
+/// "98/214 MB (45.6%)", in Turkish "98/214 MB (%45,6)".
 fn progress_text(done: u64, total: u64) -> String {
+    progress_text_in(crate::i18n::language(), done, total)
+}
+
+fn progress_text_in(language: &str, done: u64, total: u64) -> String {
     let mb = |bytes: u64| (bytes as f64 / 1_048_576.0).round() as u64;
-    let percent = format!("{:.1}", done as f64 / total.max(1) as f64 * 100.0).replace('.', ",");
-    format!("{}/{} MB (%{percent})", mb(done), mb(total))
+    let percent = format!("{:.1}", done as f64 / total.max(1) as f64 * 100.0);
+    let percent = match language {
+        "en" => format!("{percent}%"),
+        "tr" => format!("%{}", percent.replace('.', ",")),
+        _ => format!("{}%", percent.replace('.', ",")),
+    };
+    format!("{}/{} MB ({percent})", mb(done), mb(total))
+}
+
+#[test]
+fn the_progress_follows_the_language() {
+    let mb = 1_048_576;
+    assert_eq!(progress_text_in("en", 98 * mb, 214 * mb), "98/214 MB (45.8%)");
+    assert_eq!(progress_text_in("tr", 98 * mb, 214 * mb), "98/214 MB (%45,8)");
+    assert_eq!(progress_text_in("de", 98 * mb, 214 * mb), "98/214 MB (45,8%)");
 }
 
 impl HomeView {
@@ -241,11 +258,11 @@ impl HomeView {
                         .mt(px(20.0))
                         .flex()
                         .gap(px(8.0))
-                        .child(key("updater-retry", "Tekrar Dene", true).on_click(cx.listener(|this, _, _, cx| {
+                        .child(key("updater-retry", crate::i18n::tr("common.retry"), true).on_click(cx.listener(|this, _, _, cx| {
                             this.updater.status = Status::Idle;
                             this.updater_check(cx);
                         })))
-                        .child(key("updater-skip", "Atla", false).on_click(cx.listener(|this, _, _, cx| this.updater_skip(cx)))),
+                        .child(key("updater-skip", crate::i18n::tr("changelog.skip"), false).on_click(cx.listener(|this, _, _, cx| this.updater_skip(cx)))),
                 );
         }
         Some(

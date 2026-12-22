@@ -489,7 +489,7 @@ impl HomeView {
             .data()
             .and_then(|data| data.guilds.iter().find(|g| g.id == guild))
             .map(|g| (g.name.clone(), g.avatar_url.clone()))
-            .unwrap_or_else(|| ("Sunucu".to_owned(), None));
+            .unwrap_or_else(|| (crate::i18n::tr("app.server").to_owned(), None));
         // React `channelInfo.avatar_url || guildInfo?.avatar_url`: the channel's own picture wins
         let channel_avatar = self.server.as_ref().and_then(|server| {
             if let crate::home::Fetch::Ready(categories) = &server.channels {
@@ -1455,7 +1455,7 @@ impl HomeView {
                             .text_size(px(12.0))
                             .font(crate::theme::inter(FontWeight::BOLD))
                             .text_color(tw::white())
-                            .child(SharedString::from("CANLI")),
+                            .child(SharedString::from(crate::i18n::tr("server.live"))),
                     )
             }));
         // while we stream, the viewers of our own stream sit beside the live badge (`StreamViewersBadge className="h-10"`)

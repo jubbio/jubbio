@@ -22,7 +22,7 @@ fn pill_style(kind: &str) -> (gpui::Rgba, gpui::Rgba) {
 fn type_label(kind: &str) -> SharedString {
     SharedString::from(match kind {
         "url" => "URL".to_owned(),
-        "app" => "Uygulama".to_owned(),
+        "app" => crate::i18n::tr("server.application").to_owned(),
         "stream" => crate::i18n::tr("server.createChannel.types.stream").to_owned(),
         other => crate::i18n::lookup(&format!("server.createChannel.types.{other}")).unwrap_or_default().to_owned(),
     })
