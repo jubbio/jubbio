@@ -150,13 +150,29 @@ pub fn reg(args: &[&str]) -> std::io::Result<std::process::Output> {
         .output()
 }
 
+/// Explorer does not parse its command line the usual way: only the path may be quoted. `Command::arg` would quote the
+/// whole `/select,<path>` as soon as the path contains a space, and Explorer then opens a default folder.
+/// A Windows path cannot contain a quote, so nothing needs escaping.
+#[cfg(any(windows, test))]
+fn select_argument(path: &Path) -> std::ffi::OsString {
+    let mut argument = std::ffi::OsString::from("/select,\"");
+    argument.push(path);
+    argument.push("\"");
+    argument
+}
+
+#[test]
+fn explorer_gets_only_the_path_quoted() {
+    let argument = select_argument(Path::new(r"C:\Users\John Smith\Downloads\file.zip"));
+    assert_eq!(argument, r#"/select,"C:\Users\John Smith\Downloads\file.zip""#);
+}
+
 /// Opens the folder containing `path`, with the file selected where the file manager supports it.
 pub fn reveal(path: &Path) {
     #[cfg(windows)]
     {
-        let _ = std::process::Command::new(system_program("explorer.exe"))
-            .arg(format!("/select,{}", path.display()))
-            .spawn();
+        use std::os::windows::process::CommandExt;
+        let _ = std::process::Command::new(system_program("explorer.exe")).raw_arg(select_argument(path)).spawn();
     }
     #[cfg(target_os = "macos")]
     {
