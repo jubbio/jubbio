@@ -27,6 +27,7 @@
 #include "livekit/audio_track.h"
 #include "rtc_base/checks.h"
 #include "rtc_base/logging.h"
+#include "rtc_base/synchronization/mutex.h"
 
 #if defined(WEBRTC_WIN)
 #include "jubbio/audio_device_core_win.h"
@@ -67,8 +68,11 @@ class MicrophoneTransport final : public webrtc::AudioTransport {
 
   void SetDelegate(webrtc::AudioTransport* delegate) { delegate_.store(delegate); }
 
-  // Called on the ADM worker after StopRecording has joined the capture callback.
+  // Called on the ADM worker after StopRecording. PulseAudio delivers audio
+  // without holding its lock and StopRecording does not wait for that thread, so
+  // the capture callback may still be running here.
   void Reset() {
+    webrtc::MutexLock lock(&dsp_mutex_);
     denoiser_ = new_microphone_denoiser();
     resampler_.emplace();
     denoiser_used_ = false;
@@ -98,7 +102,6 @@ class MicrophoneTransport final : public webrtc::AudioTransport {
     const auto config = microphone_config.load(std::memory_order_relaxed);
     const bool denoise = (config & kDenoise) != 0;
     const int32_t gain = config & kGainMask;
-    if (!denoise && denoiser_used_) denoiser_needs_reset_ = true;
     if (!(config & kNativeMicrophone) ||
         !data || channels == 0 || channels > 8 ||
         bytes_per_frame != channels * sizeof(int16_t) || rate < 8000 ||
@@ -116,18 +119,22 @@ class MicrophoneTransport final : public webrtc::AudioTransport {
       }
       mono_[frame] = static_cast<int16_t>(sum / static_cast<int32_t>(channels));
     }
-    resampler_->Resample(webrtc::MonoView<const int16_t>(mono_.data(), frames),
-                         webrtc::MonoView<int16_t>(processed_.data(), processed_.size()));
-    if (denoise) {
-      if (denoiser_needs_reset_) {
-        denoiser_ = new_microphone_denoiser();
-        denoiser_needs_reset_ = false;
+    {
+      webrtc::MutexLock lock(&dsp_mutex_);
+      resampler_->Resample(webrtc::MonoView<const int16_t>(mono_.data(), frames),
+                           webrtc::MonoView<int16_t>(processed_.data(), processed_.size()));
+      if (!denoise && denoiser_used_) denoiser_needs_reset_ = true;
+      if (denoise) {
+        if (denoiser_needs_reset_) {
+          denoiser_ = new_microphone_denoiser();
+          denoiser_needs_reset_ = false;
+        }
+        denoiser_->process_microphone_frame(rust::Slice<int16_t>(processed_.data(), processed_.size()));
+        denoiser_used_ = true;
       }
-      denoiser_->process_microphone_frame(rust::Slice<int16_t>(processed_.data(), processed_.size()));
-      denoiser_used_ = true;
+      denoiser_->process_microphone_activity(
+          rust::Slice<int16_t>(processed_.data(), processed_.size()), gain);
     }
-    denoiser_->process_microphone_activity(
-        rust::Slice<int16_t>(processed_.data(), processed_.size()), gain);
     return delegate->RecordedDataIsAvailable(processed_.data(), processed_.size(),
         sizeof(int16_t), 1, 48000, delay, drift, level, key_pressed, new_level, capture_time_ns);
   }
@@ -152,6 +159,9 @@ class MicrophoneTransport final : public webrtc::AudioTransport {
 
  private:
   std::atomic<webrtc::AudioTransport*> delegate_;
+  // Guards the DSP state below; mono_ and processed_ belong to the capture thread.
+  // Not held while the delegate runs.
+  webrtc::Mutex dsp_mutex_;
   rust::Box<MicrophoneDenoiser> denoiser_;
   std::optional<webrtc::PushResampler<int16_t>> resampler_{std::in_place};
   std::array<int16_t, 960> mono_{};
