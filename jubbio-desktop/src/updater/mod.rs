@@ -482,6 +482,9 @@ impl HomeView {
                 let package = format!("Jubbio-Windows-{}.zip", release.version);
                 feed::file_url(&feed::release_base(&base, &release.version).unwrap_or(base), &package)
             } else { url };
+            // The feed of Linux names only the AppImage, which is the wrong package for a deb or rpm installation.
+            #[cfg(target_os = "linux")]
+            let url = feed::release_page(&base, &release.version).unwrap_or(url);
             crate::platform::open_url(&url);
             return;
         }

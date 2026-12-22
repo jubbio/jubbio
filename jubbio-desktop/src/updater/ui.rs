@@ -105,6 +105,8 @@ impl HomeView {
         let action = match &status {
             Status::Downloaded => Some(tr("app.restart")),
             Status::Error(_) => Some(tr("common.retry")),
+            // This installation cannot replace itself: the key opens the address of the new version.
+            Status::Available if matches!(self.updater.dialog, Some(Asked::Live)) && !super::self_updating() => Some(tr("download.title")),
             _ => None,
         };
         let dismiss = close.clone();

@@ -129,6 +129,14 @@ pub fn release_url(base: &str, release: &Release) -> Option<String> {
     release_base(base, &release.version).map(|base| file_url(&base, &release.file))
 }
 
+/// The page of the release, where the person picks the package (deb, rpm, AppImage) themselves.
+pub fn release_page(base: &str, version: &str) -> Option<String> {
+    if base.trim_end_matches('/') != DEFAULT_BASE {
+        return None;
+    }
+    release_base(base, version).map(|address| address.replacen("/releases/download/", "/releases/tag/", 1))
+}
+
 /// The address of a file named by the feed.
 pub fn file_url(base: &str, file: &str) -> String {
     if file.starts_with("https://") || file.starts_with("http://") {
@@ -241,6 +249,9 @@ mod tests {
         assert_eq!(release_url(DEFAULT_BASE, &release).unwrap(),
             "https://github.com/jubbio/jubbio/releases/download/v3.10.0/Jubbio-Setup-3.10.0.exe");
         assert_eq!(release_base(DEFAULT_BASE, "1.2/../3"), None);
+        assert_eq!(release_page(DEFAULT_BASE, "3.10.0").as_deref(), Some("https://github.com/jubbio/jubbio/releases/tag/v3.10.0"));
+        assert_eq!(release_page(DEFAULT_BASE, "1.2/../3"), None);
+        assert_eq!(release_page("http://localhost:8080", "3.10.0"), None);
         assert_eq!(release_base("http://localhost:8080", &release.version).as_deref(), Some("http://localhost:8080"));
     }
 
