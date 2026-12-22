@@ -179,7 +179,10 @@ impl WindowsWindowState {
                 self.border_offset,
                 self.scale_factor,
             ),
-            placement.showCmd == SW_SHOWMAXIMIZED.0 as u32,
+            placement.showCmd == SW_SHOWMAXIMIZED.0 as u32
+                // Jubbio: minimised, but it comes back maximised.
+                || (placement.showCmd == SW_SHOWMINIMIZED.0 as u32
+                    && placement.flags.contains(WPF_RESTORETOMAXIMIZED)),
         )
     }
 
