@@ -17,9 +17,8 @@ install -Dm755 target/release/Jubbio "$payload/usr/bin/Jubbio"
 install -Dm644 packaging/linux/jubbio.desktop "$payload/usr/share/applications/jubbio.desktop"
 install -Dm644 packaging/linux/jubbio.png "$payload/usr/share/icons/hicolor/256x256/apps/jubbio.png"
 install -Dm644 THIRD_PARTY_NOTICES.md "$payload/usr/share/doc/jubbio/THIRD_PARTY_NOTICES.md"
-if [[ -f LICENSE ]]; then
-  install -Dm644 LICENSE "$payload/usr/share/doc/jubbio/LICENSE"
-fi
+# The licence is in the root of the repository. The build must stop when it is missing.
+install -Dm644 ../LICENSE "$payload/usr/share/doc/jubbio/LICENSE"
 
 mkdir -p "$work/debian"
 cat > "$work/debian/control" <<EOF
