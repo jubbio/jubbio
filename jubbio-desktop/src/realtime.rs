@@ -356,6 +356,34 @@ impl HomeView {
         self.realtime.dm = dm;
     }
 
+    /// The history state of the open channel or conversation, when it is `channel`.
+    fn open_pagination(&self, channel: &str) -> Option<&crate::home::Pagination> {
+        if !self.is_open(channel) {
+            return None;
+        }
+        self.server.as_ref().map(|state| &state.pagination).or_else(|| self.dm.as_ref().map(|state| &state.pagination))
+    }
+
+    /// The open conversation shows an older part of its history, after a jump to a message.
+    pub(crate) fn behind_newest(&self, channel: &str) -> bool {
+        self.open_pagination(channel).is_some_and(|pagination| pagination.around_history)
+    }
+
+    fn note_newest(&mut self, channel: &str, message: &str) {
+        if !self.is_open(channel) {
+            return;
+        }
+        let pagination = match (&mut self.server, &mut self.dm) {
+            (Some(state), _) => &mut state.pagination,
+            (None, Some(state)) => &mut state.pagination,
+            (None, None) => return,
+        };
+        let id = |id: &str| id.parse::<u64>().ok();
+        if id(message) > pagination.newest_id.as_deref().and_then(id) {
+            pagination.newest_id = Some(message.to_owned());
+        }
+    }
+
     /// The open channel's or conversation's messages, when it is `channel`.
     fn open_messages(&mut self, channel: &str) -> Option<&mut crate::chat::messages::ChatHistory> {
         let server_channel = self.server.as_ref().and_then(|state| state.channel.clone());
@@ -450,7 +478,8 @@ impl HomeView {
             };
 
         let (add_unread, add_mention, notify) = self.realtime.message_receipts.observe(
-            channel, &message.id, mention, viewing, !replaying_history && allowed,
+            // no banner for the conversation on screen, but it stays unread while an older part of it is shown
+            channel, &message.id, mention, viewing && !self.behind_newest(channel), !replaying_history && allowed && !viewing,
         );
         let decision = if notify { "show" }
             else if viewing { "viewing_channel" }
@@ -759,7 +788,11 @@ impl HomeView {
                             self.remove_pending_message(&channel, nonce);
                         }
                     }
-                    if self.viewing_message_channel(&channel) {
+                    // Below an older part of the history the message would look like the answer to it, and the messages
+                    // in between would count as read without having been shown.
+                    let behind = self.behind_newest(&channel);
+                    self.note_newest(&channel, &message.id);
+                    if !behind && self.viewing_message_channel(&channel) {
                         self.acknowledge(
                             created.guild_id.clone().filter(|guild| !guild.is_empty() && guild != "0"),
                             channel.clone(), created.message_id.clone(), cx,
@@ -767,7 +800,7 @@ impl HomeView {
                     }
                     self.receive_message_notice(&message, &created.raw, false, replaying_history, cx);
                     let mut appended = false;
-                    if let Some(rows) = self.open_messages(&channel) {
+                    if let Some(rows) = self.open_messages(&channel).filter(|_| !behind) {
                         // The reload after a send may already have brought it in.
                         if !rows.iter().any(|row| row.id == message.id) {
                             fill_reply_from_rows(&mut message, rows);
@@ -1908,6 +1941,44 @@ fn patch_dm_message_preview(preview: &mut crate::app_api::DMLastMessage, raw: &s
 #[cfg(test)]
 mod realtime_message_tests {
     use super::parse_realtime_message;
+
+    /// After a jump to an old message the rows end before the newest message.
+    #[gpui::test]
+    fn a_live_message_does_not_follow_an_older_part_of_the_history(cx: &mut gpui::TestAppContext) {
+        cx.update(|cx| {
+            jubbio_ui::init(cx);
+            crate::input::bind_keys(cx);
+        });
+        let (view, cx) = cx.add_window_view(|_, cx| {
+            let mut home = crate::home::HomeView::create(cx, false);
+            home.bench_start("chat-history".into(), cx);
+            home.bench = None;
+            home
+        });
+        view.update(cx, |home, cx| {
+            home.auth.window_active = true;
+            let channel = home.open_scope().expect("an open channel").1;
+            let send = |home: &mut crate::home::HomeView, id: &str, cx: &mut gpui::Context<crate::home::HomeView>| {
+                home.apply(vec![crate::gateway::parse_event("message_created", serde_json::json!({
+                    "id": id, "channel_id": channel, "guild_id": "1", "content": "new", "type": "default",
+                    "author": {"id": "987654", "username": "tester"}, "user_id": "987654",
+                }))], cx);
+            };
+            let last = |home: &mut crate::home::HomeView| home.open_rows_mut().unwrap().last().unwrap().id.clone();
+
+            home.server.as_mut().unwrap().pagination.around_history = true;
+            let (before, unread) = (last(home), home.unread.channel(&channel).unread);
+            send(home, "900000000000000001", cx);
+            assert_eq!(last(home), before);
+            assert_eq!(home.unread.channel(&channel).unread, unread + 1);
+            assert_eq!(home.server.as_ref().unwrap().pagination.newest_id.as_deref(), Some("900000000000000001"));
+
+            home.server.as_mut().unwrap().pagination.around_history = false;
+            send(home, "900000000000000002", cx);
+            assert_eq!(last(home), "900000000000000002");
+            assert_eq!(home.unread.channel(&channel).unread, 0);
+        });
+    }
 
     #[test]
     fn duplicate_dm_preview_updates_do_not_need_a_redraw() {

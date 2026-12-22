@@ -107,7 +107,10 @@ pub struct Pagination {
     /// The last first-page load marked an unread divider the list should open at (consumed once).
     pub reveal_marker: bool,
     pub jump: Option<String>,
+    /// The rows are a window of the older history: newer messages exist that are not in them.
     pub around_history: bool,
+    /// The newest message this conversation is known to have, in the rows or not.
+    pub newest_id: Option<String>,
     pub highlight: Option<(String, Instant)>,
 }
 
@@ -1168,6 +1171,13 @@ impl HomeView {
                     }).detach();
                 }
                 cx.notify();
+                // An own message is always shown, so leave the older part of the history.
+                if confirmed && this.open_scope().as_ref() == Some(&(sent_guild.clone(), sent_channel.clone()))
+                    && this.behind_newest(&sent_channel)
+                {
+                    this.reload_newest(&(sent_guild, sent_channel), cx);
+                    return;
+                }
                 if confirmed || this.realtime.status == crate::gateway::ConnectionStatus::Connected {
                     return;
                 }
@@ -1282,6 +1292,7 @@ impl HomeView {
                         let mut rows = page.messages;
                         rows.sort_by_cached_key(crate::chat::message_policy::message_order_key);
                         state.pagination.reveal_marker = false;
+                        state.pagination.newest_id = latest_ack_id(&rows);
                         if let Some(marker) = first_unread_in_page(&rows, unread_after) {
                             state.pagination.reveal_marker = true;
                             this.stores.mark_new_messages(&target_channel, marker);
@@ -1555,6 +1566,7 @@ impl HomeView {
                         // oldest first, like the chat shows them
                         rows.sort_by_cached_key(crate::chat::message_policy::message_order_key);
                         state.pagination.reveal_marker = false;
+                        state.pagination.newest_id = latest_ack_id(&rows);
                         if let Some(marker) = first_unread_in_page(&rows, unread_after) {
                             state.pagination.reveal_marker = true;
                             this.stores.mark_new_messages(&channel, marker);

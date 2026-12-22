@@ -607,6 +607,20 @@ fn poll_time_remaining(expires_at: &str) -> Option<(bool, String)> {
     Some((total_secs < 300, text))
 }
 
+#[test]
+fn a_page_around_a_recent_message_can_reach_the_newest_one() {
+    let rows: Vec<Message> = ["7", "9", "10"].map(|id| Message { id: id.into(), ..Message::default() }).into();
+    assert!(reaches_newest(&rows, Some("10")));
+    assert!(!reaches_newest(&rows, Some("11")));
+    assert!(!reaches_newest(&rows, None), "without a known newest message there may be a gap");
+}
+
+/// Whether a page around a message runs up to the newest known message, so that live messages can follow it.
+fn reaches_newest(rows: &[Message], newest: Option<&str>) -> bool {
+    let id = |id: &str| id.parse::<u64>().ok();
+    newest.and_then(id).is_some_and(|newest| rows.iter().filter_map(|row| id(&row.id)).max() >= Some(newest))
+}
+
 impl HomeView {
     // ==================== DATE SEPARATOR ====================
     /// Renders a date separator line (React: DateSeparator.tsx)
@@ -3440,7 +3454,7 @@ impl HomeView {
     }
 
     /// Fall back to the newest page (used when a jump that replaced the first-page load fails).
-    fn reload_newest(&mut self, scope: &(Option<String>, String), cx: &mut Context<Self>) {
+    pub(crate) fn reload_newest(&mut self, scope: &(Option<String>, String), cx: &mut Context<Self>) {
         if scope.0.is_some() {
             self.load_channel_messages(scope.1.clone(), cx);
         } else if let Some(index) = self.data().and_then(|data| data.dms.iter().position(|dm| dm.channel_id == scope.1)) {
@@ -3529,7 +3543,7 @@ impl HomeView {
                 pagination.has_more = page.page_info.has_next;
                 pagination.oldest_cursor = (!page.page_info.next_cursor.is_empty()).then_some(page.page_info.next_cursor);
                 pagination.loading_older = false;
-                pagination.around_history = true;
+                pagination.around_history = !reaches_newest(&page.messages, pagination.newest_id.as_deref());
                 pagination.reveal_marker = false;
                 pagination.epoch = pagination.epoch.wrapping_add(1);
                 *messages = crate::home::Fetch::Ready(page.messages.into());
