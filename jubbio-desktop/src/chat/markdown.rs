@@ -185,11 +185,50 @@ fn link_at(rest: &str) -> Option<(Token, usize)> {
             let end = rest
                 .find(|c: char| c.is_whitespace() || c == '<' || c == '>')
                 .unwrap_or(rest.len());
+            let end = without_trailing_punctuation(&rest[..end]);
             let scheme = rest.find("://").map_or(0, |at| at + 3);
             (end > scheme).then(|| (Token::Url(rest[..end].to_owned()), end))
         }
         _ => None,
     }
+}
+
+/// The length of a plain link without the punctuation of the sentence around it. A closing bracket belongs to the link
+/// only when the link opened it (`…/Rust_(language)`).
+fn without_trailing_punctuation(link: &str) -> usize {
+    let mut link = link;
+    while let Some(last) = link.chars().next_back() {
+        let extra = match last {
+            '.' | ',' | ';' | ':' | '!' | '?' | '\'' | '"' => true,
+            ')' => link.matches(')').count() > link.matches('(').count(),
+            ']' => link.matches(']').count() > link.matches('[').count(),
+            '}' => link.matches('}').count() > link.matches('{').count(),
+            _ => false,
+        };
+        if !extra {
+            break;
+        }
+        link = &link[..link.len() - last.len_utf8()];
+    }
+    link.len()
+}
+
+#[test]
+fn a_plain_link_ends_before_the_punctuation_of_the_sentence() {
+    let link = |text: &str| tokenize_inline(text).into_iter().find_map(|token| match token { Token::Url(url) => Some(url), _ => None });
+    for (text, url) in [
+        ("see https://example.com/a, ok", "https://example.com/a"),
+        ("(https://example.com/a)", "https://example.com/a"),
+        ("https://example.com/a.", "https://example.com/a"),
+        ("\"https://example.com/a?\"!", "https://example.com/a"),
+        ("(see https://en.wikipedia.org/wiki/Rust_(language)).", "https://en.wikipedia.org/wiki/Rust_(language)"),
+        ("https://example.com/a?b=1,2&c=d.e/", "https://example.com/a?b=1,2&c=d.e/"),
+    ] {
+        assert_eq!(link(text).as_deref(), Some(url), "{text}");
+    }
+    assert_eq!(link("https://..."), None);
+    // nothing of the text is lost
+    assert!(matches!(tokenize_inline("https://example.com/a, ok").as_slice(), [Token::Url(_), Token::Text(rest)] if rest == ", ok"));
 }
 
 pub(super) fn command_mention(rest: &str) -> Option<(&str, &str, usize)> {
