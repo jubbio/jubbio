@@ -186,7 +186,7 @@ pub fn days_in_month(y: i32, m: u32) -> u32 {
     }
 }
 
-/// Today's date (local time, from the OS clock).
+/// Today's date in the time zone of the computer.
 pub fn today() -> Ymd {
     ymd(&chrono::Local::now())
 }
@@ -284,6 +284,48 @@ pub fn time(date: &chrono::DateTime<chrono::Local>) -> String {
 /// The localized date followed by "HH:MM".
 pub fn date_time(value: &chrono::DateTime<chrono::Local>, style: DateStyle) -> String {
     format!("{} {}", date(value, style), time(value))
+}
+
+/// A `<t:seconds:style>` timestamp of a message. Without a style it is the short date with the time.
+pub fn styled_timestamp(value: &chrono::DateTime<chrono::Local>, style: Option<char>) -> String {
+    match style {
+        Some('t') => time(value),
+        Some('T') => value.format("%H:%M:%S").to_string(),
+        Some('d') => date(value, DateStyle::Short),
+        Some('D') => date(value, DateStyle::Long),
+        Some('f') => date_time(value, DateStyle::Long),
+        Some('F') => date_time(value, DateStyle::LongWithWeekday),
+        Some('R') => time_from_now(value.timestamp() - chrono::Utc::now().timestamp()),
+        _ => date_time(value, DateStyle::Short),
+    }
+}
+
+/// "2 h ago" or "in 2 h". The units are abbreviated, so no language needs plural forms.
+fn time_from_now(seconds: i64) -> String {
+    let distance = seconds.abs();
+    let (past, future, count) = match distance {
+        0..=59 if seconds <= 0 => return crate::i18n::tr("time.justNow").to_owned(),
+        0..=3599 => ("time.relative.minutesAgo", "time.relative.inMinutes", (distance / 60).max(1)),
+        3600..=86_399 => ("time.relative.hoursAgo", "time.relative.inHours", distance / 3600),
+        86_400..=2_591_999 => ("time.relative.daysAgo", "time.relative.inDays", distance / 86_400),
+        2_592_000..=31_535_999 => ("time.relative.monthsAgo", "time.relative.inMonths", distance / 2_592_000),
+        _ => ("time.relative.yearsAgo", "time.relative.inYears", distance / 31_536_000),
+    };
+    crate::i18n::format(if seconds < 0 { past } else { future }, &[("count", &count.to_string())])
+}
+
+#[test]
+fn every_timestamp_style_has_its_own_format() {
+    let value = chrono::Local::now() - chrono::Duration::hours(2);
+    let shown: Vec<String> = "tTdDfF".chars().map(|style| styled_timestamp(&value, Some(style))).collect();
+    let different: std::collections::HashSet<&String> = shown.iter().collect();
+    assert_eq!(different.len(), shown.len(), "{shown:?}");
+    assert_eq!(styled_timestamp(&value, None), date_time(&value, DateStyle::Short));
+    let text = |key: &str, count: &str| crate::i18n::format(key, &[("count", count)]);
+    assert_eq!(styled_timestamp(&value, Some('R')), text("time.relative.hoursAgo", "2"));
+    assert_eq!(time_from_now(30), text("time.relative.inMinutes", "1"));
+    assert_eq!(time_from_now(3 * 86_400), text("time.relative.inDays", "3"));
+    assert_eq!(time_from_now(-400 * 86_400), text("time.relative.yearsAgo", "1"));
 }
 
 /// The localized short date followed by "HH:MM:SS".

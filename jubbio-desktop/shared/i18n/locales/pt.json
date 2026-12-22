@@ -4753,6 +4753,18 @@
     }
   },
   "time": {
+    "relative": {
+      "minutesAgo": "há {{count}} min",
+      "inMinutes": "em {{count}} min",
+      "hoursAgo": "há {{count}} h",
+      "inHours": "em {{count}} h",
+      "daysAgo": "há {{count}} d",
+      "inDays": "em {{count}} d",
+      "monthsAgo": "há {{count}} mês(es)",
+      "inMonths": "em {{count}} mês(es)",
+      "yearsAgo": "há {{count}} a.",
+      "inYears": "em {{count}} a."
+    },
     "justNow": "Agora mesmo",
     "minutesAgo": "{{count}} minutos atrás",
     "hoursAgo": "{{count}} horas atrás",

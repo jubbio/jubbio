@@ -801,7 +801,7 @@ impl Flow<'_, '_> {
                 _ => {
                     let value = id.parse::<i64>().unwrap_or(0);
                     let label = chrono::DateTime::from_timestamp(value, 0)
-                        .map(|time| crate::dates::date_time(&time.with_timezone(&chrono::Local), crate::dates::DateStyle::Short))
+                        .map(|time| crate::dates::styled_timestamp(&time.with_timezone(&chrono::Local), body[digits..close].chars().nth(1)))
                         .unwrap_or_default();
                     self.chip(&label, Theme::text_secondary(), Theme::surface_raised(), style);
                 }

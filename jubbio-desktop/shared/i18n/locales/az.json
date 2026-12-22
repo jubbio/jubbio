@@ -4695,6 +4695,18 @@
     "collapseCall": "Zəngi kiçilt"
   },
   "time": {
+    "relative": {
+      "minutesAgo": "{{count}} dəq əvvəl",
+      "inMinutes": "{{count}} dəq sonra",
+      "hoursAgo": "{{count}} saat əvvəl",
+      "inHours": "{{count}} saat sonra",
+      "daysAgo": "{{count}} gün əvvəl",
+      "inDays": "{{count}} gün sonra",
+      "monthsAgo": "{{count}} ay əvvəl",
+      "inMonths": "{{count}} ay sonra",
+      "yearsAgo": "{{count}} il əvvəl",
+      "inYears": "{{count}} il sonra"
+    },
     "justNow": "İndicə",
     "minutesAgo": "{{count}} dəqiqə əvvəl",
     "hoursAgo": "{{count}} saat əvvəl",

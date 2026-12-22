@@ -4750,6 +4750,18 @@
     }
   },
   "time": {
+    "relative": {
+      "minutesAgo": "{{count}} dk önce",
+      "inMinutes": "{{count}} dk sonra",
+      "hoursAgo": "{{count}} sa önce",
+      "inHours": "{{count}} sa sonra",
+      "daysAgo": "{{count}} gün önce",
+      "inDays": "{{count}} gün sonra",
+      "monthsAgo": "{{count}} ay önce",
+      "inMonths": "{{count}} ay sonra",
+      "yearsAgo": "{{count}} yıl önce",
+      "inYears": "{{count}} yıl sonra"
+    },
     "justNow": "Az önce",
     "minutesAgo": "{{count}} dakika önce",
     "hoursAgo": "{{count}} saat önce",

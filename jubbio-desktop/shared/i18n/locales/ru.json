@@ -4779,6 +4779,18 @@
     }
   },
   "time": {
+    "relative": {
+      "minutesAgo": "{{count}} мин назад",
+      "inMinutes": "через {{count}} мин",
+      "hoursAgo": "{{count}} ч назад",
+      "inHours": "через {{count}} ч",
+      "daysAgo": "{{count}} дн. назад",
+      "inDays": "через {{count}} дн.",
+      "monthsAgo": "{{count}} мес. назад",
+      "inMonths": "через {{count}} мес.",
+      "yearsAgo": "{{count}} г. назад",
+      "inYears": "через {{count}} г."
+    },
     "justNow": "Только что",
     "minutesAgo": "{{count}} минут назад",
     "hoursAgo": "{{count}} часов назад",

@@ -4747,6 +4747,18 @@
     }
   },
   "time": {
+    "relative": {
+      "minutesAgo": "vor {{count}} Min.",
+      "inMinutes": "in {{count}} Min.",
+      "hoursAgo": "vor {{count}} Std.",
+      "inHours": "in {{count}} Std.",
+      "daysAgo": "vor {{count}} Tg.",
+      "inDays": "in {{count}} Tg.",
+      "monthsAgo": "vor {{count}} Mon.",
+      "inMonths": "in {{count}} Mon.",
+      "yearsAgo": "vor {{count}} J.",
+      "inYears": "in {{count}} J."
+    },
     "justNow": "Gerade eben",
     "minutesAgo": "Vor {{count}} Minuten",
     "hoursAgo": "Vor {{count}} Stunden",

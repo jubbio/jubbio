@@ -4759,6 +4759,18 @@
     }
   },
   "time": {
+    "relative": {
+      "minutesAgo": "{{count}} хв тому",
+      "inMinutes": "через {{count}} хв",
+      "hoursAgo": "{{count}} год тому",
+      "inHours": "через {{count}} год",
+      "daysAgo": "{{count}} дн. тому",
+      "inDays": "через {{count}} дн.",
+      "monthsAgo": "{{count}} міс. тому",
+      "inMonths": "через {{count}} міс.",
+      "yearsAgo": "{{count}} р. тому",
+      "inYears": "через {{count}} р."
+    },
     "justNow": "Щойно",
     "minutesAgo": "{{count}} хвилин тому",
     "hoursAgo": "{{count}} годин тому",

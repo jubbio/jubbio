@@ -4747,6 +4747,18 @@
     }
   },
   "time": {
+    "relative": {
+      "minutesAgo": "{{count}} min. geleden",
+      "inMinutes": "over {{count}} min.",
+      "hoursAgo": "{{count}} u. geleden",
+      "inHours": "over {{count}} u.",
+      "daysAgo": "{{count}} d. geleden",
+      "inDays": "over {{count}} d.",
+      "monthsAgo": "{{count}} mnd. geleden",
+      "inMonths": "over {{count}} mnd.",
+      "yearsAgo": "{{count}} jr. geleden",
+      "inYears": "over {{count}} jr."
+    },
     "justNow": "Zojuist",
     "minutesAgo": "{{count}} minuten geleden",
     "hoursAgo": "{{count}} uur geleden",

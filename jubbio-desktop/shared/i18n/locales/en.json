@@ -4750,6 +4750,18 @@
     }
   },
   "time": {
+    "relative": {
+      "minutesAgo": "{{count}} min ago",
+      "inMinutes": "in {{count}} min",
+      "hoursAgo": "{{count}} h ago",
+      "inHours": "in {{count}} h",
+      "daysAgo": "{{count}} d ago",
+      "inDays": "in {{count}} d",
+      "monthsAgo": "{{count}} mo ago",
+      "inMonths": "in {{count}} mo",
+      "yearsAgo": "{{count}} y ago",
+      "inYears": "in {{count}} y"
+    },
     "justNow": "Just now",
     "minutesAgo": "{{count}} minutes ago",
     "hoursAgo": "{{count}} hours ago",

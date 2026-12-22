@@ -4695,6 +4695,18 @@
     }
   },
   "time": {
+    "relative": {
+      "minutesAgo": "{{count}} daqiqa oldin",
+      "inMinutes": "{{count}} daqiqadan keyin",
+      "hoursAgo": "{{count}} soat oldin",
+      "inHours": "{{count}} soatdan keyin",
+      "daysAgo": "{{count}} kun oldin",
+      "inDays": "{{count}} kundan keyin",
+      "monthsAgo": "{{count}} oy oldin",
+      "inMonths": "{{count}} oydan keyin",
+      "yearsAgo": "{{count}} yil oldin",
+      "inYears": "{{count}} yildan keyin"
+    },
     "justNow": "Hozirgina",
     "minutesAgo": "{{count}} daqiqa oldin",
     "hoursAgo": "{{count}} soat oldin",

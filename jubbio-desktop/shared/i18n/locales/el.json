@@ -4747,6 +4747,18 @@
     }
   },
   "time": {
+    "relative": {
+      "minutesAgo": "πριν από {{count}} λ.",
+      "inMinutes": "σε {{count}} λ.",
+      "hoursAgo": "πριν από {{count}} ώ.",
+      "inHours": "σε {{count}} ώ.",
+      "daysAgo": "πριν από {{count}} ημ.",
+      "inDays": "σε {{count}} ημ.",
+      "monthsAgo": "πριν από {{count}} μήν.",
+      "inMonths": "σε {{count}} μήν.",
+      "yearsAgo": "πριν από {{count}} έτ.",
+      "inYears": "σε {{count}} έτ."
+    },
     "justNow": "Μόλις τώρα",
     "minutesAgo": "Πριν {{count}} λεπτά",
     "hoursAgo": "πριν από {{count}} ώρες",
