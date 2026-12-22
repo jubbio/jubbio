@@ -2,6 +2,11 @@
 #[cfg(windows)]
 const RUN_KEY: &str = "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run";
 
+/// This process was started by the login entry (`--autostart`), so the window stays in the background.
+pub fn started_at_login() -> bool {
+    std::env::args_os().skip(1).any(|arg| arg == "--autostart")
+}
+
 pub fn enabled() -> bool {
     // A file in the sandbox's private `~/.config/autostart` is never read by the host session; the Background portal
     // owns the entry and cannot be asked, so the last choice made through it is remembered in a marker file.

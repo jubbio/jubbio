@@ -214,6 +214,7 @@ fn main() {
         // launch already went through the singleton and don't depend on it.
         let _ = std::thread::Builder::new().name("protocol-registration".into()).spawn(os::protocol::register);
     }
+    let background = !benchmark && os::autostart::started_at_login();
     let restore = (!benchmark && std::env::var_os("JUBBIO_FORCE_LOGIN").is_none())
         .then(|| startup::restore(started));
     // Select the desktop microphone front end before any WebRTC factory exists.
@@ -261,7 +262,7 @@ fn main() {
                 WindowOptions {
                     window_bounds: Some(bounds),
                     display_id,
-                    focus: display_id.is_none(),
+                    focus: display_id.is_none() && !background,
                     window_min_size: Some(gpui::size(gpui::px(os::window_state::MIN_WIDTH), gpui::px(os::window_state::MIN_HEIGHT))),
                     titlebar: Some(gpui::TitlebarOptions {
                         title: Some(if rail_bench { "Jubbio Rail Bench" } else { "Jubbio" }.into()),
@@ -301,6 +302,10 @@ fn main() {
             os::deep_link::drain_and_apply(home, cx);
         });
         install_shell(&window, cx);
+        if background {
+            // Minimised rather than hidden: the window stays reachable where no tray icon could be installed.
+            let _ = window.update(cx, |_, window, _| window.minimize_window());
+        }
 
         let poll = cx.spawn(async move |cx| loop {
             Timer::after(Duration::from_millis(300)).await;
@@ -345,7 +350,9 @@ fn main() {
             }
         });
         poll.detach();
-        cx.activate(true);
+        if !background {
+            cx.activate(true);
+        }
     });
 }
 
