@@ -12,7 +12,7 @@ pub fn acquire() -> bool {
     #[cfg(windows)]
     let primary = acquire_windows(&args);
     #[cfg(unix)]
-    let primary = acquire_unix(&args);
+    let primary = acquire_unix(&args, crate::os::autostart::started_at_login());
     #[cfg(not(any(windows, unix)))]
     let primary = {
         let _ = &args;
@@ -49,6 +49,9 @@ fn acquire_windows(args: &[String]) -> bool {
     }
     let class: Vec<u16> = "Zed::Window\0".encode_utf16().collect();
     let title: Vec<u16> = "Jubbio\0".encode_utf16().collect();
+    if crate::os::autostart::started_at_login() {
+        return false;
+    }
     unsafe {
         let hwnd = FindWindowW(class.as_ptr(), title.as_ptr());
         if !hwnd.is_null() {
@@ -59,29 +62,37 @@ fn acquire_windows(args: &[String]) -> bool {
     false
 }
 
-/// Every `flatpak run` of an app that is already running gets a sandbox of its own with its own process-number space, so
-/// the pid in the lock file (checked with `kill -0`) means nothing there. The data folder is shared by all of them, so
-/// an advisory lock on a file in it tells whether another instance lives; the lock goes away with the process.
+/// An advisory lock on a file in the data folder tells whether another instance lives. The system releases it when the
+/// process ends, however it ends, so nothing stale can keep the next start from working (a process number in a file can
+/// belong to an unrelated program after a reboot). It also works between Flatpak sandboxes, which share the data folder
+/// but not the process numbers.
 #[cfg(unix)]
-fn acquire_flatpak(args: &[String]) -> bool {
+fn acquire_unix(args: &[String], autostart: bool) -> bool {
     use std::fs::TryLockError;
     static HELD: std::sync::OnceLock<std::fs::File> = std::sync::OnceLock::new();
 
-    let Some(path) = crate::platform::prefs_dir().map(|dir| dir.join("single.flock")) else { return true };
-    if let Some(parent) = path.parent() {
-        let _ = std::fs::create_dir_all(parent);
-    }
-    let Ok(file) = std::fs::OpenOptions::new().read(true).write(true).create(true).truncate(false).open(&path) else {
-        return true;
-    };
-    match file.try_lock() {
-        Ok(()) => {
+    let Some(dir) = crate::platform::prefs_dir() else { return true };
+    let _ = std::fs::create_dir_all(&dir);
+    match lock(&dir) {
+        Ok(file) => {
             let _ = HELD.set(file);
+            // the process number file of 4.3.2 and older
+            let _ = std::fs::remove_file(dir.join("single.lock"));
             true
         }
         Err(TryLockError::WouldBlock) => {
             for url in args {
                 deep_link::queue_for_running_instance(url);
+            }
+            if args.is_empty() && !autostart {
+                // Without a link nothing would tell the person that the app is already running.
+                deep_link::queue_for_running_instance("jubbio://focus");
+            }
+            #[cfg(target_os = "macos")]
+            if !autostart {
+                let _ = std::process::Command::new("osascript")
+                    .args(["-e", "tell application \"Jubbio\" to activate"])
+                    .output();
             }
             false
         }
@@ -90,50 +101,27 @@ fn acquire_flatpak(args: &[String]) -> bool {
 }
 
 #[cfg(unix)]
-fn acquire_unix(args: &[String]) -> bool {
-    use std::io::Write;
+fn lock(dir: &std::path::Path) -> Result<std::fs::File, std::fs::TryLockError> {
+    let file = std::fs::OpenOptions::new().read(true).write(true).create(true).truncate(false)
+        .open(dir.join("single.flock")).map_err(std::fs::TryLockError::Error)?;
+    file.try_lock()?;
+    Ok(file)
+}
 
-    if crate::platform::flatpak() {
-        return acquire_flatpak(args);
-    }
-    // the user's own folder, not the shared /tmp: another account could plant a link there (the file is
-    // truncated and written below) or a pid that keeps this program from starting
-    let Some(path) = crate::platform::prefs_dir().map(|dir| dir.join("single.lock")) else { return true };
-    if let Some(parent) = path.parent() {
-        let _ = std::fs::create_dir_all(parent);
-    }
-    let alive = |pid: &str| {
-        // only a plain process number is passed on (never an option such as "-9")
-        pid.len() <= 10
-            && pid.bytes().all(|byte| byte.is_ascii_digit())
-            && pid.parse::<u32>().is_ok_and(|pid| pid > 1)
-            && std::process::Command::new("kill")
-                .args(["-0", pid])
-                .output()
-                .is_ok_and(|status| status.status.success())
-    };
-    if let Ok(pid) = std::fs::read_to_string(&path) {
-        if alive(pid.trim()) {
-            for url in args {
-                deep_link::queue_for_running_instance(url);
-            }
-            #[cfg(target_os = "macos")]
-            let _ = std::process::Command::new("osascript")
-                .args(["-e", "tell application \"Jubbio\" to activate"])
-                .output();
-            #[cfg(all(unix, not(target_os = "macos")))]
-            let _ = std::process::Command::new("wmctrl").args(["-a", "Jubbio"]).output();
-            return false;
-        }
-        let _ = std::fs::remove_file(&path);
-    }
-    // never through a link: a symbolic link at the path is removed, not followed
-    let _ = std::fs::remove_file(&path);
-    match std::fs::OpenOptions::new().write(true).create_new(true).open(&path) {
-        Ok(mut file) => {
-            let _ = writeln!(file, "{}", std::process::id());
-            true
-        }
-        Err(_) => true,
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_a_living_instance_keeps_the_lock() {
+        let dir = std::env::temp_dir().join(format!("jubbio-singleton-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        // what a start of 4.3.2 leaves behind: a process number that is in use again
+        std::fs::write(dir.join("single.lock"), std::process::id().to_string()).unwrap();
+        let first = lock(&dir).expect("a leftover process number does not count");
+        assert!(matches!(lock(&dir), Err(std::fs::TryLockError::WouldBlock)));
+        drop(first);
+        assert!(lock(&dir).is_ok(), "the file stays, the lock does not");
+        let _ = std::fs::remove_dir_all(dir);
     }
 }
