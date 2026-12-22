@@ -1,6 +1,6 @@
 //! React voice/PTT effects. Each group has one bounded worker; newer effects
 //! cancel older playback instead of spawning overlapping output streams.
-use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
+use cpal::traits::{DeviceTrait, StreamTrait};
 use cpal::{FromSample, SampleFormat, SizedSample};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, OnceLock, Mutex, Condvar};
@@ -85,7 +85,7 @@ fn play_blocking(bytes: &'static [u8], gain: f32, current: &AtomicUsize, generat
     // Read samples in place rather than caching a second copy in f32.
     let (samples, rate, source_channels) = wav(bytes).ok_or(())?;
     let host = cpal::default_host();
-    let Some(device) = host.default_output_device() else { return Err(()) };
+    let Some(device) = super::devices::output_device(&host) else { return Err(()) };
     let config = device.default_output_config().map_err(|_| ())?;
     let out_rate = config.sample_rate().0;
     let channels = config.channels() as usize;

@@ -2,8 +2,8 @@
 //!
 //! The soundboard is not a LiveKit track: every client plays the same catalog file locally and the
 //! sender only broadcasts the sound id on the room data channel (see `engine.rs`). WebAudio decodes
-//! the file; here Symphonia decodes it and cpal plays it on the default output device.
-use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
+//! the file; here Symphonia decodes it and cpal plays it on the selected output device.
+use cpal::traits::{DeviceTrait, StreamTrait};
 use cpal::{FromSample, SampleFormat, SizedSample};
 use std::sync::{
     atomic::{AtomicUsize, Ordering},
@@ -112,10 +112,10 @@ pub(super) fn duration_ms(bytes: &[u8]) -> Option<i64> {
     (rate > 0 && channels > 0).then(|| ((samples.len() as u64 * 1000) / (u64::from(rate) * channels as u64)) as i64)
 }
 
-/// Plays the buffer on the default output device and blocks until it has been consumed.
+/// Plays the buffer on the selected output device and blocks until it has been consumed.
 fn output(samples: &[f32], rate: u32, channels: usize, gain: f32, stopped: impl Fn() -> bool) -> Result<(), String> {
     let host = cpal::default_host();
-    let device = host.default_output_device().ok_or("no output device")?;
+    let device = super::devices::output_device(&host).ok_or("no output device")?;
     let supported = device.default_output_config().map_err(|error| error.to_string())?;
     let out_rate = supported.sample_rate().0;
     let out_channels = supported.channels() as usize;

@@ -751,6 +751,7 @@ impl HomeView {
                     self.voice.prefs.output_device = id;
                 }
             }
+            crate::voice::devices::select(&self.voice.prefs.input_device, &self.voice.prefs.output_device);
             self.moderation_start(cx);
         }
         if matches!(self.load, Load::Ready(_)) {

@@ -112,7 +112,7 @@ impl Drop for Test {
     }
 }
 
-fn pick(devices: Option<impl Iterator<Item = cpal::Device>>, name: Option<&str>) -> Option<cpal::Device> {
+pub(crate) fn pick(devices: Option<impl Iterator<Item = cpal::Device>>, name: Option<&str>) -> Option<cpal::Device> {
     let name = name?;
     let devices: Vec<cpal::Device> = devices?.collect();
     let mut devices = devices;

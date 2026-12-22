@@ -1463,6 +1463,7 @@ impl HomeView {
             self.voice.prefs.input_device.clone(),
             self.voice.prefs.output_device.clone(),
         );
+        devices::select(&devices.0, &devices.1);
         let devices_changed = devices != self.voice.applied_devices;
         if let Some(engine) = &self.voice.engine {
             engine.send(engine::Command::InputMode {

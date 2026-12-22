@@ -1,6 +1,6 @@
-//! Microphone recording for voice messages (React `VoiceRecorder`): captures the default input
+//! Microphone recording for voice messages (React `VoiceRecorder`): captures the selected input
 //! device to mono 16-bit PCM and encodes it as a WAV file when stopped.
-use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
+use cpal::traits::{DeviceTrait, StreamTrait};
 use cpal::{FromSample, Sample, SampleFormat, SizedSample};
 use std::sync::{
     atomic::{AtomicBool, Ordering},
@@ -27,7 +27,7 @@ pub struct Recorder {
 
 impl Recorder {
     pub fn start() -> Result<Self, String> {
-        let device = cpal::default_host().default_input_device().ok_or("no input device")?;
+        let device = crate::voice::devices::input_device(&cpal::default_host()).ok_or("no input device")?;
         let config = device.default_input_config().map_err(|error| error.to_string())?;
         let device_rate = config.sample_rate().0;
         let channels = config.channels() as usize;
@@ -43,6 +43,8 @@ impl Recorder {
             other => Err(format!("unsupported sample format {other:?}")),
         }?;
         stream.play().map_err(|error| error.to_string())?;
+        #[cfg(target_os = "linux")]
+        crate::voice::devices::route_recording();
         Ok(Self { stream, shared, paused, rate })
     }
 
