@@ -248,24 +248,25 @@ mod tests {
 
     #[test]
     fn the_batch_asks_for_a_person_once_and_remembers_the_answer() {
-        reset();
+        // Other tests draw names at the same time and share the book, so look only at this person.
+        let pending = || with_book(|book| book.pending.contains(&41));
         want(41);
         want(41);
         want(-1);
-        assert!(has_pending());
+        assert!(pending());
         let batch = take_batch();
-        assert_eq!(batch, vec![41]);
+        assert_eq!(batch.iter().filter(|id| **id == 41).count(), 1);
+        assert!(!batch.contains(&-1));
         want(41); // in flight
-        assert!(!has_pending());
+        assert!(!pending());
         let mut answer = HashMap::new();
         answer.insert("41".to_owned(), "gothic".to_owned());
-        finish(&batch, Some(&answer));
+        finish(&[41], Some(&answer));
         assert_eq!(style_of(41).map(|style| style.id), Some("gothic"));
         want(41); // fresh
-        assert!(!has_pending());
+        assert!(!pending());
         set(41, None);
         assert!(style_of(41).is_none());
-        reset();
     }
 }
 

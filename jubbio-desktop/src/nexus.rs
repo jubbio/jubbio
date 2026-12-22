@@ -2898,7 +2898,7 @@ mod tests {
         assert_eq!(group_thousands_with(1_234_567, '.'), "1.234.567");
         assert_eq!(group_thousands_with(1_234_567, ','), "1,234,567");
         assert_eq!(group_thousands_with(999, '.'), "999");
-        assert_eq!(locale_number(-2_000), "-2.000");
+        assert_eq!(locale_number(-2_000), format!("-2{}000", seps_for(crate::i18n::language()).0));
         assert_eq!(seps_for("en"), (',', '.'));
         assert_eq!(seps_for("tr"), ('.', ','));
         assert_eq!(seps_for("fr"), ('\u{202f}', ','));

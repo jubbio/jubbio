@@ -1,0 +1,62 @@
+name: Tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  linux:
+    # The same image and packages as release-linux.yml.
+    runs-on: ubuntu-22.04
+    defaults:
+      run:
+        working-directory: jubbio-desktop
+    env:
+      CC: clang-21
+      CXX: clang++-21
+      # Backtraces are not worth the disk space of the runner here.
+      CARGO_PROFILE_DEV_DEBUG: 0
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@v2
+        with:
+          key: linux-tests
+          workspaces: jubbio-desktop
+
+      - name: Install the build libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential pkg-config cmake clang libclang-dev \
+            libssl-dev libdbus-1-dev libudev-dev \
+            libx11-dev libxcb1-dev libxcb-xkb-dev libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev \
+            libxext-dev libxrandr-dev libxdamage-dev libxfixes-dev libxcomposite-dev libxtst-dev libxt-dev libxdo-dev \
+            libgbm-dev libdrm-dev libvulkan-dev libfontconfig-dev libfreetype-dev \
+            libasound2-dev libpulse-dev libv4l-dev libva-dev \
+            libglib2.0-dev libgtk-3-dev libwebkit2gtk-4.1-dev
+
+      - name: Install clang 21 from apt.llvm.org
+        run: |
+          sudo install -d -m 0755 /etc/apt/keyrings
+          curl -fsSL https://apt.llvm.org/llvm-snapshot.gpg.key | sudo gpg --dearmor -o /etc/apt/keyrings/apt.llvm.org.gpg
+          echo "deb [signed-by=/etc/apt/keyrings/apt.llvm.org.gpg] https://apt.llvm.org/jammy/ llvm-toolchain-jammy-21 main" | sudo tee /etc/apt/sources.list.d/llvm-21.list
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends clang-21
+
+      # The skipped test compares the REST layer with the source of the web app, which is not in this repository.
+      - name: Run the tests
+        run: cargo test --locked -- --skip central_contract_matches_current_react_source
