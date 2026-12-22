@@ -188,25 +188,20 @@ pub fn days_in_month(y: i32, m: u32) -> u32 {
 
 /// Today's date (local time, from the OS clock).
 pub fn today() -> Ymd {
-    let secs = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_secs() as i64)
-        .unwrap_or(0);
-    // civil-from-days (Howard Hinnant), UTC is accurate enough for an age gate
-    let z = secs.div_euclid(86_400) + 719_468;
-    let era = z.div_euclid(146_097);
-    let doe = z - era * 146_097;
-    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
-    let y = yoe + era * 400;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let d = doy - (153 * mp + 2) / 5 + 1;
-    let m = if mp < 10 { mp + 3 } else { mp - 9 };
-    Ymd {
-        y: (if m <= 2 { y + 1 } else { y }) as i32,
-        m: m as u32,
-        d: d as u32,
-    }
+    ymd(&chrono::Local::now())
+}
+
+fn ymd<Tz: chrono::TimeZone>(value: &chrono::DateTime<Tz>) -> Ymd {
+    use chrono::Datelike;
+    Ymd { y: value.year(), m: value.month(), d: value.day() }
+}
+
+#[test]
+fn today_is_the_date_of_the_time_zone_not_of_utc() {
+    let instant = chrono::DateTime::from_timestamp(1_766_437_200, 0).unwrap(); // 2025-12-22 21:00 UTC
+    let istanbul = chrono::FixedOffset::east_opt(3 * 3600).unwrap();
+    assert_eq!(ymd(&instant.with_timezone(&istanbul)), Ymd { y: 2025, m: 12, d: 23 });
+    assert_eq!(ymd(&instant), Ymd { y: 2025, m: 12, d: 22 });
 }
 
 /// Latest selectable birth date: today minus 13 years (`thirteenYearsAgo`).
