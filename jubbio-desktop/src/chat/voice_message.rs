@@ -21,7 +21,7 @@ impl HomeView {
             return;
         }
         let Some((guild, channel)) = self.open_scope() else { return };
-        let (recorder, error) = match Recorder::start() {
+        let (recorder, error) = match Recorder::start(&self.voice.prefs.input_device) {
             Ok(recorder) => (Some(recorder), None),
             Err(message) => {
                 eprintln!("voice recording failed: {message}");

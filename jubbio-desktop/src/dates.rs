@@ -188,25 +188,7 @@ pub fn days_in_month(y: i32, m: u32) -> u32 {
 
 /// Today's date (local time, from the OS clock).
 pub fn today() -> Ymd {
-    let secs = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_secs() as i64)
-        .unwrap_or(0);
-    // civil-from-days (Howard Hinnant), UTC is accurate enough for an age gate
-    let z = secs.div_euclid(86_400) + 719_468;
-    let era = z.div_euclid(146_097);
-    let doe = z - era * 146_097;
-    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
-    let y = yoe + era * 400;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let d = doy - (153 * mp + 2) / 5 + 1;
-    let m = if mp < 10 { mp + 3 } else { mp - 9 };
-    Ymd {
-        y: (if m <= 2 { y + 1 } else { y }) as i32,
-        m: m as u32,
-        d: d as u32,
-    }
+    ymd_of(&chrono::Local::now())
 }
 
 /// Latest selectable birth date: today minus 13 years (`thirteenYearsAgo`).
@@ -352,4 +334,38 @@ pub fn meridiem(pm: bool) -> String {
         .single()
         .map(|time| time.format_localized("%p", locale_for(crate::i18n::language())).to_string())
         .unwrap_or_default()
+}
+
+/// Chat timestamp markup uses the same seven styles as the web renderer.
+pub(crate) fn chat_timestamp(value: &chrono::DateTime<chrono::Local>, style: &str) -> String {
+    match style {
+        "t" => time(value),
+        "T" => value.format("%H:%M:%S").to_string(),
+        "d" => date(value, DateStyle::Short),
+        "D" => date(value, DateStyle::Long),
+        "F" => date_time(value, DateStyle::LongWithWeekday),
+        "R" => relative_timestamp(value.timestamp() - chrono::Utc::now().timestamp()),
+        _ => date_time(value, DateStyle::Long),
+    }
+}
+
+fn relative_timestamp(delta: i64) -> String {
+    let seconds = delta.unsigned_abs().max(1);
+    let (unit, divisor) = [("year", 31536000), ("month", 2592000), ("day", 86400),
+        ("hour", 3600), ("minute", 60)].into_iter().find(|(_, n)| seconds >= *n).unwrap_or(("second", 1));
+    let direction = if delta > 0 { "future" } else { "past" };
+    crate::i18n::format(&format!("chatTimestamp.{direction}.{unit}"), &[("count", &(seconds / divisor).to_string())])
+}
+
+#[test]
+fn chat_timestamp_styles_and_relative_directions() {
+    let date = chrono::DateTime::from_timestamp(1700000000, 0).unwrap().with_timezone(&chrono::Local);
+    let labels: std::collections::HashSet<_> = ["t", "T", "d", "D", "f", "F", "R"]
+        .map(|style| chat_timestamp(&date, style)).into_iter().collect();
+    assert_eq!(labels.len(), 7);
+    assert_eq!(chat_timestamp(&date, "t"), time(&date));
+    assert_eq!(chat_timestamp(&date, "D"), self::date(&date, DateStyle::Long));
+    assert_ne!(relative_timestamp(7200), relative_timestamp(-7200));
+    assert!(relative_timestamp(7200).contains('2'));
+    assert!(!relative_timestamp(7200).contains("chatTimestamp"));
 }

@@ -8,8 +8,20 @@
 use super::*;
 use ashpd::desktop::global_shortcuts::{GlobalShortcuts, NewShortcut};
 use futures_util::StreamExt as _;
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
+
+static UNAVAILABLE: AtomicBool = AtomicBool::new(false);
+
+pub(crate) fn shortcuts_unavailable() -> bool {
+    UNAVAILABLE.load(Ordering::Relaxed)
+}
+
+fn set_unavailable(inner: &Inner, unavailable: bool) {
+    if UNAVAILABLE.swap(unavailable, Ordering::Relaxed) != unavailable {
+        inner.send(Event::PortalStatusChanged);
+    }
+}
 
 pub fn install(inner: Arc<Inner>) {
     let spawned = std::thread::Builder::new().name("jubbio-global-shortcuts".into()).spawn({
@@ -24,23 +36,26 @@ pub fn install(inner: Arc<Inner>) {
                 Err(error) => error.to_string(),
             };
             eprintln!("voice: the GlobalShortcuts portal is not available ({failure}); listening on X11 instead");
+            dispatch(&inner, "ptt", false);
+            set_unavailable(&inner, true);
             super::rdev_hook::install(inner);
         }
     });
     if spawned.is_err() {
         eprintln!("voice: the global shortcut thread could not start");
+        set_unavailable(&inner, true);
+        super::rdev_hook::install(inner);
     }
 }
 
 /// What the portal is asked to bind, one entry per configured shortcut.
 fn wanted(filters: &Filters) -> Vec<(&'static str, &'static str, Option<String>)> {
-    let turkish = crate::i18n::language() == "tr";
-    let pick = |english, turkish_text| if turkish { turkish_text } else { english };
+    let tr = crate::i18n::tr;
     [
-        ("ptt", pick("Push to talk", "Bas ve konuş"), filters.ptt.as_deref()),
-        ("mute", pick("Mute microphone", "Mikrofonu kapat/aç"), filters.mute.as_deref()),
-        ("deafen", pick("Deafen", "Sağırlaştır"), filters.deafen.as_deref()),
-        ("overlay", pick("Show overlay", "Yer paylaşımını göster"), filters.overlay.as_deref()),
+        ("ptt", tr("voice.pttLabel"), filters.ptt.as_deref()),
+        ("mute", tr("voice.muteLabel"), filters.mute.as_deref()),
+        ("deafen", tr("voice.deafenLabel"), filters.deafen.as_deref()),
+        ("overlay", tr("overlay.shortcutTitle"), filters.overlay.as_deref()),
     ]
     .into_iter()
     .filter(|(_, _, combo)| combo.is_some())
@@ -66,6 +81,8 @@ async fn run(inner: &Arc<Inner>) -> ashpd::Result<()> {
                 bound = Some(key);
                 if let Some(old) = session.take() {
                     let old: ashpd::desktop::Session<'_, GlobalShortcuts<'_>> = old;
+                    // Closing a session can lose the corresponding key-up.
+                    dispatch(inner, "ptt", false);
                     let _ = old.close().await;
                 }
                 if wanted.is_empty() {
@@ -77,9 +94,18 @@ async fn run(inner: &Arc<Inner>) -> ashpd::Result<()> {
                     .collect();
                 let created = portal.create_session().await?;
                 // The answer comes after the desktop's own confirmation; a refusal leaves the shortcuts unbound.
-                if let Err(error) = portal.bind_shortcuts(&created, &shortcuts, None).await {
-                    eprintln!("voice: the global shortcuts were not bound: {error}");
-                }
+                let result = portal.bind_shortcuts(&created, &shortcuts, None).await
+                    .and_then(|request| request.response());
+                let missing = match result {
+                    Ok(bindings) => wanted.iter().any(|(id, _, _)| {
+                        !bindings.shortcuts().iter().any(|key| key.id() == *id && !key.trigger_description().is_empty())
+                    }),
+                    Err(error) => {
+                        eprintln!("voice: the global shortcuts were not bound: {error}");
+                        true
+                    }
+                };
+                set_unavailable(inner, missing);
                 session = Some(created);
             }
             Some(event) = activated.next() => dispatch(inner, event.shortcut_id(), true),

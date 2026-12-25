@@ -1,4 +1,34 @@
 {
+  "chatTimestamp": {
+    "past": {
+      "second_one": "{{count}} saniye önce",
+      "second_other": "{{count}} saniye önce",
+      "minute_one": "{{count}} dakika önce",
+      "minute_other": "{{count}} dakika önce",
+      "hour_one": "{{count}} saat önce",
+      "hour_other": "{{count}} saat önce",
+      "day_one": "{{count}} gün önce",
+      "day_other": "{{count}} gün önce",
+      "month_one": "{{count}} ay önce",
+      "month_other": "{{count}} ay önce",
+      "year_one": "{{count}} yıl önce",
+      "year_other": "{{count}} yıl önce"
+    },
+    "future": {
+      "second_one": "{{count}} saniye sonra",
+      "second_other": "{{count}} saniye sonra",
+      "minute_one": "{{count}} dakika sonra",
+      "minute_other": "{{count}} dakika sonra",
+      "hour_one": "{{count}} saat sonra",
+      "hour_other": "{{count}} saat sonra",
+      "day_one": "{{count}} gün sonra",
+      "day_other": "{{count}} gün sonra",
+      "month_one": "{{count}} ay sonra",
+      "month_other": "{{count}} ay sonra",
+      "year_one": "{{count}} yıl sonra",
+      "year_other": "{{count}} yıl sonra"
+    }
+  },
   "botProfile": {
     "serverOnly": "Sunucuya özel",
     "draft": "Komut seçmeden önce mevcut taslağı gönder veya temizle.",
@@ -3381,6 +3411,7 @@
     "shortcuts": "Kısayol Tuşları",
     "shortcutsDesc": "Ses kontrolü için klavye kısayollarını ayarlayın.",
     "pttLabel": "Bas-Konuş",
+    "waylandShortcutsUnavailable": "Bazı kısayollar diğer pencerelerde çalışmayabilir. Wayland masaüstü ayarlarında genel kısayol izinlerini kontrol et.",
     "pttDescription": "Tuşa basılı tutarak konuş",
     "muteLabel": "Mikrofonu Kapat",
     "muteDescription": "Mikrofonu aç/kapat",

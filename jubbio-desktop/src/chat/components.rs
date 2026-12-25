@@ -16,7 +16,7 @@ use std::{collections::{HashMap, HashSet}, rc::Rc};
 #[derive(Default)]
 pub(crate) struct State {
     pub pending: HashSet<String>,
-    last_seek: Option<std::time::Instant>,
+    last_seek: HashMap<String, std::time::Instant>,
     choices: HashMap<String, Choices>,
     pub popup: Option<select::Popup>,
     serial: u64,

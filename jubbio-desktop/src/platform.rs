@@ -150,12 +150,33 @@ pub fn reg(args: &[&str]) -> std::io::Result<std::process::Output> {
         .output()
 }
 
+#[cfg(windows)]
+fn explorer_selection(path: &Path) -> Option<std::ffi::OsString> {
+    use std::os::windows::ffi::OsStrExt;
+    // Explorer parses /select, itself. Quote just the path, preserving UTF-16.
+    if path.as_os_str().encode_wide().any(|c| c == b'"' as u16) { return None; }
+    let mut arg = std::ffi::OsString::from("/select,\"");
+    arg.push(path);
+    arg.push("\"");
+    Some(arg)
+}
+
+#[cfg(all(test, windows))]
+#[test]
+fn explorer_quotes_only_the_file_path() {
+    let file = Path::new(r"C:\Users\John Smith\Downloads\a, b.zip");
+    assert_eq!(explorer_selection(file).unwrap(), r#"/select,"C:\Users\John Smith\Downloads\a, b.zip""#);
+    assert!(explorer_selection(Path::new("bad\"name")).is_none());
+}
+
 /// Opens the folder containing `path`, with the file selected where the file manager supports it.
 pub fn reveal(path: &Path) {
     #[cfg(windows)]
     {
+        use std::os::windows::process::CommandExt;
+        let Some(selection) = explorer_selection(path) else { return };
         let _ = std::process::Command::new(system_program("explorer.exe"))
-            .arg(format!("/select,{}", path.display()))
+            .raw_arg(selection)
             .spawn();
     }
     #[cfg(target_os = "macos")]

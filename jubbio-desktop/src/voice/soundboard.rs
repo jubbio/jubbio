@@ -1,5 +1,5 @@
 //! Bounded soundboard decoder and local output. Only a validated sound reference crosses LiveKit.
-use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
+use cpal::traits::{DeviceTrait, StreamTrait};
 use cpal::{FromSample, SampleFormat, SizedSample};
 use std::sync::{
     atomic::{AtomicBool, AtomicU32, Ordering},
@@ -97,7 +97,6 @@ pub(super) fn play(
     sound: GuildSound,
     raw: Option<Vec<u8>>,
     control: Arc<Control>,
-    device: String,
     after: Option<Instant>,
 ) {
     let flag = control.clone();
@@ -114,7 +113,7 @@ pub(super) fn play(
                 }
                 let stopped = || flag.stopped.load(Ordering::Acquire);
                 if !stopped() {
-                    let _ = output_on(&clip.0, clip.1, clip.2, 1., stopped, Some(flag.clone()), &device);
+                    let _ = output_on(&clip.0, clip.1, clip.2, 1., stopped, Some(flag.clone()));
                 }
             }
             flag.finished.store(true, Ordering::Release);
@@ -244,9 +243,9 @@ pub(super) fn duration_ms(bytes: &[u8]) -> Option<i64> {
     Source::decode(bytes).map(|s| s.ms)
 }
 
-/// Plays the buffer on the default output device and blocks until it has been consumed.
+/// Plays the buffer on the selected output device and blocks until it has been consumed.
 fn output(samples: &[f32], rate: u32, channels: usize, gain: f32, stopped: impl Fn() -> bool) -> Result<(), String> {
-    output_on(samples, rate, channels, gain, stopped, None, "")
+    output_on(samples, rate, channels, gain, stopped, None)
 }
 
 fn output_on(
@@ -256,18 +255,8 @@ fn output_on(
     gain: f32,
     stopped: impl Fn() -> bool,
     control: Option<Arc<Control>>,
-    preferred: &str,
 ) -> Result<(), String> {
-    let host = cpal::default_host();
-    let device = if preferred.is_empty() || preferred == "default" {
-        None
-    } else {
-        host.output_devices()
-            .ok()
-            .and_then(|mut devices| devices.find(|d| d.name().ok().as_deref() == Some(preferred)))
-    }
-    .or_else(|| host.default_output_device())
-    .ok_or("no output device")?;
+    let device = super::devices::playback_output().ok_or("no output device")?;
     let supported = device.default_output_config().map_err(|error| error.to_string())?;
     let out_rate = supported.sample_rate().0;
     let out_channels = supported.channels() as usize;

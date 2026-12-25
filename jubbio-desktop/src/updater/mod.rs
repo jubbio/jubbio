@@ -477,6 +477,8 @@ impl HomeView {
             return;
         };
         if !self_updating() {
+            #[cfg(target_os = "linux")]
+            let url = feed::release_page(&release.version).unwrap_or(url);
             #[cfg(windows)]
             let url = if base == feed::DEFAULT_BASE {
                 let package = format!("Jubbio-Windows-{}.zip", release.version);

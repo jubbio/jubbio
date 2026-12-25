@@ -608,6 +608,9 @@ fn message_notifications_are_suppressed_only_for_the_visible_focused_dm(cx: &mut
         assert!(!view.viewing_message_channel("42"));
         view.open_dm_by_user(0, cx);
         assert!(view.viewing_message_channel("42"));
+        view.dm.as_mut().unwrap().pagination.around_history = true;
+        assert!(!view.viewing_message_channel("42"));
+        view.dm.as_mut().unwrap().pagination.around_history = false;
         assert!(!view.viewing_message_channel("other-dm"));
         view.set_toasts_active(false, cx);
         assert!(!view.viewing_message_channel("42"));
@@ -667,6 +670,30 @@ fn late_mention_upgrades_an_unread_message_without_counting_it_twice(cx: &mut Te
         }))], cx);
         let read = view.unread.channel("42");
         assert_eq!((read.unread, read.mentions), (1, 1));
+    });
+}
+
+#[gpui::test]
+fn live_dm_does_not_jump_across_a_history_gap_or_ack_unseen_rows(cx: &mut TestAppContext) {
+    let server = MockServer::new();
+    let (view, cx) = dm_sidebar_fixture(cx, &server);
+    view.update(cx, |view, cx| {
+        view.data_mut().unwrap().me.id = 145;
+        view.open_dm_by_user(0, cx);
+        let dm = view.dm.as_mut().unwrap();
+        dm.messages = Fetch::Ready(vec![crate::app_api::Message {
+            id: "10".into(), channel_id: "42".into(), ..Default::default()
+        }].into());
+        dm.pagination.around_history = true;
+        view.set_toasts_active(true, cx);
+        view.apply(vec![crate::gateway::parse_event("message_created", json!({
+            "id":"902", "channel_id":"42", "message_id":"902", "content":"hello", "user_id":"9"
+        }))], cx);
+        view.acknowledge_open_channel(cx);
+        let dm = view.dm.as_ref().unwrap();
+        assert!(dm.pagination.newer_arrived);
+        assert!(matches!(&dm.messages, Fetch::Ready(rows) if rows.len() == 1 && rows[0].id == "10"));
+        assert_eq!(view.unread.channel("42").unread, 1);
     });
 }
 

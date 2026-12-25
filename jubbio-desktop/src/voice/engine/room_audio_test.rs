@@ -72,6 +72,8 @@ fn room_output_recovery() {
 async fn room_ptt_keeps_other_voices_playing() {
     use std::time::Instant;
     const PRESSES: usize = 10;
+    // Same native ADM policy as main, before creating any peer connections.
+    webrtc_sys::audio_track::ffi::configure_native_microphone(100, true);
 
     // Never monitor the test microphone through the speakers: it could mask
     // a gap in the peer's signal. Mute events arrive even without subscribing.
@@ -159,7 +161,7 @@ async fn room_ptt_keeps_other_voices_playing() {
             }
             worst_frame = worst_frame.max(last_frame.elapsed());
             assert_eq!(mic.enabled(), held, "local track on cycle {press}, held={held}");
-            assert_eq!(audio.is_recording_initialized(), held, "capture device on cycle {press}, held={held}");
+            assert!(audio.is_recording_initialized(), "capture stopped on cycle {press}, held={held}");
             let mut observed = Vec::new();
             while let Ok(event) = peer_events.try_recv() {
                 match event {

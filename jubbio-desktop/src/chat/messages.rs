@@ -1317,7 +1317,7 @@ impl HomeView {
             // React `parseReplyMarkdown`: shortcodes, markdown, mentions and server emoji (16px pictures) of the
             // quoted text on one clipped line.
             let quoted_text = if content.is_empty() {
-                "Mesaj".to_owned()
+                crate::i18n::tr("chat.message.fallbackReply").to_owned()
             } else {
                 truncate_reply_text(content, 80)
                     .split('\n')
@@ -3563,6 +3563,9 @@ impl HomeView {
                 pagination.oldest_cursor = (!page.page_info.next_cursor.is_empty()).then_some(page.page_info.next_cursor);
                 pagination.loading_older = false;
                 pagination.around_history = true;
+                pagination.loading_newer = false;
+                pagination.newer_retry = None;
+                pagination.preserve_tail = false;
                 pagination.reveal_marker = false;
                 pagination.epoch = pagination.epoch.wrapping_add(1);
                 *messages = crate::home::Fetch::Ready(page.messages.into());
@@ -4572,6 +4575,7 @@ impl HomeView {
             Self::apply_list_changes(rows, own_id, pagination, list_state, &new_keys);
         }
 
+        pagination.preserve_tail = false;
         pagination.last_keys = new_keys;
         if pagination.last_first_id.as_deref() != first_id {
             pagination.last_first_id = first_id.map(str::to_owned);
@@ -4622,10 +4626,13 @@ impl HomeView {
                 items.iter().rposition(|item| rows.message_id(item) == Some(id))
             })
         });
-        let own_append = previous_tail.is_some_and(|tail| own_id.is_some_and(|me| {
+        let own_append = !pagination.preserve_tail && previous_tail.is_some_and(|tail| own_id.is_some_and(|me| {
             items[tail + 1..].iter().any(|item| rows.is_by(item, me))
         }));
-        let at_bottom = list_state.is_at_bottom(px(4.0));
+        let at_bottom = !pagination.preserve_tail && list_state.is_at_bottom(px(4.0));
+        if pagination.preserve_tail {
+            list_state.scroll_to(list_state.logical_scroll_top());
+        }
 
         let prefix = old_keys.iter().zip(new_keys).take_while(|(a, b)| a == b).count();
         let suffix = old_keys[prefix..].iter().rev().zip(new_keys[prefix..].iter().rev()).take_while(|(a, b)| a == b).count();
@@ -4703,6 +4710,27 @@ impl HomeView {
         let can_read_history = self.can_read_chat_history();
         if can_read_history { self.update_expiry_clock(cx); }
         let typing = if can_read_history { self.active_typing_users() } else { Vec::new() };
+        if can_read_history && items.is_some() {
+            if let Some(scope) = self.open_scope().filter(|(_, channel)| around_history || self.unread.channel(channel).unread > 0) {
+                // A splice adds unmeasured rows whose height is initially zero.
+                // Check the actual tail after layout before paging or clearing unread.
+                let view = cx.weak_entity();
+                let list = list_state.clone();
+                cx.defer(move |cx| {
+                    let Some(last) = list.item_count().checked_sub(1).and_then(|ix| list.bounds_for_item(ix)) else { return };
+                    let tolerance = px(if around_history { 150.0 } else { 4.0 });
+                    if last.bottom() > list.viewport_bounds().bottom() + tolerance || !list.is_at_bottom(tolerance) { return; }
+                    let _ = view.update(cx, |view, cx| {
+                        if view.open_scope().as_ref() != Some(&scope) { return; }
+                        if around_history {
+                            view.load_newer_messages(cx);
+                        } else {
+                            view.acknowledge_open_channel(cx);
+                        }
+                    });
+                });
+            }
+        }
         let show_jump = can_read_history && items.is_some() && (around_history || !list_state.is_at_bottom(px(4.0)));
         let jump_state = list_state.clone();
         let jump_button = show_jump.then(|| {
@@ -5333,6 +5361,22 @@ mod pagination_tests {
         let anchor = list.logical_scroll_top();
         assert_eq!(rows.message_id(&rows.items[anchor.item_ix]), Some("4"));
         assert_eq!(anchor.offset_in_item, gpui::px(2.0));
+    }
+
+    #[test]
+    fn newer_history_including_my_messages_does_not_follow_the_new_tail() {
+        let mut history = ChatHistory::from(numbered(1..=10));
+        let mut pagination = crate::home::Pagination::default();
+        let list = gpui::ListState::new(0, gpui::ListAlignment::Bottom, gpui::px(0.0));
+        sized(&history, &mut pagination, &list);
+        list.scroll_to(gpui::ListOffset { item_ix: 4, offset_in_item: gpui::px(3.0) });
+        history.edit().extend(numbered(11..=20));
+        pagination.preserve_tail = true;
+        let rows = sized(&history, &mut pagination, &list);
+        let anchor = list.logical_scroll_top();
+        assert_eq!(rows.message_id(&rows.items[anchor.item_ix]), Some("5"));
+        assert_eq!(anchor.offset_in_item, gpui::px(3.0));
+        assert!(!pagination.preserve_tail);
     }
 
     #[test]

@@ -1475,8 +1475,7 @@ async fn session(
                                 apply_audio(audio.as_ref(), mic.as_ref(), mic_published, config, state, immediate_audio).await;
                             }
                         } else if let Some(mic) = &mic {
-                            // Only gate the local track here. WebRTC may reopen
-                            // microphone capture when the track is enabled.
+                            // Only gate the local track. AdmProxy keeps capture ready.
                             immediate_audio.lock().unwrap_or_else(|p| p.into_inner())
                                 .apply_ptt(mic, active && allowed && mic_published);
                         }
@@ -1930,7 +1929,7 @@ fn configure_audio_processing(audio: &PlatformAudio, config: &Config) {
 
 /// Apply optional RNNoise and manual gain at the microphone device, before WebRTC.
 fn apply_capture_processing(config: &Config) {
-    webrtc_sys::audio_track::configure_microphone_activity(!config.push_to_talk, config.input_sensitivity);
+    webrtc_sys::audio_track::configure_microphone_activity(!config.push_to_talk, config.input_sensitivity, config.auto_gain);
     let gain_percent = config.input_volume.clamp(0.0, 200.0).round() as u32;
     webrtc_sys::audio_track::ffi::configure_native_microphone(gain_percent, config.noise_suppression);
     crate::diagnostics::record(&format!(
@@ -2178,8 +2177,8 @@ async fn apply_audio(
         return;
     };
     configure_audio_processing(audio, config);
-    // Prepare the microphone on entry to PTT mode. After a release WebRTC
-    // can stop capture until the next press, independently of playout.
+    // AdmProxy leaves capture running between PTT presses. Stop it explicitly
+    // on mute, loss of speaking permission, unpublish or disconnect.
     let allowed = config.speak && !config.deaf && !state.borrow().server_muted;
     let capture_wanted = published && allowed && (config.push_to_talk || !config.muted);
     let mut capture_failed = false;

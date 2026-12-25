@@ -246,9 +246,8 @@ PeerConnectionFactory::PeerConnectionFactory(
       std::move(std::make_unique<livekit_ffi::VideoDecoderFactory>());
   dependencies.audio_encoder_factory = webrtc::CreateBuiltinAudioEncoderFactory();
   dependencies.audio_decoder_factory = webrtc::CreateBuiltinAudioDecoderFactory();
-  if (!native_microphone_enabled()) {
-    dependencies.audio_processing_builder = std::make_unique<webrtc::BuiltinAudioProcessingBuilder>();
-  }
+  // Native capture still needs WebRTC's render reference and software AEC.
+  dependencies.audio_processing_builder = std::make_unique<webrtc::BuiltinAudioProcessingBuilder>();
 
   webrtc::EnableMedia(dependencies);
   peer_factory_ =
@@ -312,7 +311,7 @@ std::shared_ptr<AudioTrack> PeerConnectionFactory::create_device_audio_track(
   // Create an audio source that uses the ADM for capture
   webrtc::AudioOptions audio_options;
   const bool use_apm_effects = !native_microphone_enabled();
-  audio_options.echo_cancellation = false;
+  audio_options.echo_cancellation = true;
   audio_options.auto_gain_control = use_apm_effects;
   audio_options.noise_suppression = use_apm_effects;
 

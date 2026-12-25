@@ -108,6 +108,10 @@ pub struct Pagination {
     pub reveal_marker: bool,
     pub jump: Option<String>,
     pub around_history: bool,
+    pub loading_newer: bool,
+    pub newer_arrived: bool,
+    pub preserve_tail: bool,
+    pub newer_retry: Option<Instant>,
     pub highlight: Option<(String, Instant)>,
 }
 
@@ -750,6 +754,11 @@ impl HomeView {
                 if let Some(id) = output {
                     self.voice.prefs.output_device = id;
                 }
+            }
+            crate::voice::devices::set_output(&self.voice.prefs.output_device);
+            if self.voice.prefs.input_device != crate::voice::prefs::DEFAULT
+                || self.voice.prefs.output_device != crate::voice::prefs::DEFAULT {
+                self.refresh_voice_devices(cx);
             }
             self.moderation_start(cx);
         }
@@ -1493,6 +1502,8 @@ impl HomeView {
         state.pagination.jump = None;
         state.pagination.highlight = None;
         state.pagination.around_history = false;
+        state.pagination.loading_newer = false;
+        state.pagination.preserve_tail = false;
         state.messages = Fetch::Loading;
         state.members = Fetch::Loading;
         state.members_list.reset(0);
@@ -1618,6 +1629,73 @@ impl HomeView {
         } else if self.dm.is_some() {
             self.load_older_dm_messages(cx);
         }
+    }
+
+    /// Fetch only the next contiguous page. Live events must not bridge a gap
+    /// between the search result and the current tail of the conversation.
+    pub(crate) fn load_newer_messages(&mut self, cx: &mut Context<Self>) {
+        let Some(scope) = self.open_scope() else { return };
+        let history = self.realtime.history_epoch;
+        let (messages, pagination) = if let Some(state) = self.server.as_mut() {
+            (&state.messages, &mut state.pagination)
+        } else if let Some(state) = self.dm.as_mut() {
+            (&state.messages, &mut state.pagination)
+        } else { return };
+        if !pagination.around_history || pagination.loading_newer || pagination.jump.is_some()
+            || pagination.newer_retry.is_some_and(|until| Instant::now() < until) { return; }
+        let Fetch::Ready(rows) = messages else { return };
+        let Some(after) = rows.last().map(|row| row.id.clone()) else { return };
+        let epoch = pagination.epoch;
+        pagination.loading_newer = true;
+        pagination.newer_arrived = false;
+        let (guild, channel) = scope.clone();
+        self.run_in_background(
+            move |api| {
+                let query = MessageQuery { after: Some(after), ..MessageQuery::history_page() };
+                match guild {
+                    Some(guild) => api.list_messages(&guild, &channel, &query),
+                    None => api.list_dm_messages(&channel, &query),
+                }
+            },
+            move |this, result, cx| {
+                if this.realtime.history_epoch != history || this.open_scope().as_ref() != Some(&scope) { return; }
+                let (messages, pagination) = if let Some(state) = this.server.as_mut() {
+                    (&mut state.messages, &mut state.pagination)
+                } else if let Some(state) = this.dm.as_mut() {
+                    (&mut state.messages, &mut state.pagination)
+                } else { return };
+                if pagination.epoch != epoch || !pagination.around_history { return; }
+                pagination.loading_newer = false;
+                let Fetch::Ready(rows) = messages else { return };
+                if let Ok(mut page) = result {
+                    page.messages.retain(|row| row.channel_id.is_empty() || row.channel_id == scope.1);
+                    Self::append_newer_page(rows, pagination, page);
+                } else {
+                    pagination.newer_retry = Some(Instant::now() + std::time::Duration::from_secs(3));
+                }
+                cx.notify();
+            }, cx,
+        );
+    }
+
+    fn append_newer_page(rows: &mut ChatHistory, pagination: &mut Pagination, page: crate::app_api::MessagesPage) {
+        use crate::chat::message_policy::message_order_key;
+        let mut seen: HashSet<String> = rows.iter().map(|row| row.id.clone()).collect();
+        let mut newer: Vec<_> = page.messages.into_iter().filter(|row| seen.insert(row.id.clone())).collect();
+        // A create event may race the final HTTP response. Probe once more
+        // before resuming real-time appends so that event cannot be lost.
+        pagination.around_history = page.page_info.has_prev || pagination.newer_arrived;
+        pagination.newer_retry = None;
+        if newer.is_empty() {
+            if page.page_info.has_prev {
+                pagination.newer_retry = Some(Instant::now() + std::time::Duration::from_secs(3));
+            }
+            return;
+        }
+        newer.sort_by_cached_key(message_order_key);
+        let current = rows.edit();
+        current.append(&mut newer);
+        pagination.preserve_tail = true;
     }
 
     fn load_older_channel_messages(&mut self, cx: &mut Context<Self>) {
@@ -3389,4 +3467,30 @@ impl HomeView {
             }
         }
     }
+}
+
+#[test]
+fn newer_history_keeps_older_cursor_and_rechecks_concurrent_arrivals() {
+    use crate::app_api::{MessagesPage, PageInfo};
+    let msg = |id: &str| Message { id: id.to_string(), ..Default::default() };
+    let mut rows: ChatHistory = vec![msg("10")].into();
+    let mut page = Pagination {
+        around_history: true, has_more: true, oldest_cursor: Some("10".into()), ..Default::default()
+    };
+    HomeView::append_newer_page(&mut rows, &mut page, MessagesPage {
+        messages: vec![msg("12"), msg("11"), msg("10"), msg("12")],
+        page_info: PageInfo { has_prev: true, ..Default::default() },
+    });
+    assert_eq!(rows.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(), ["10", "11", "12"]);
+    assert!(page.around_history && page.has_more && page.preserve_tail);
+    assert_eq!(page.oldest_cursor.as_deref(), Some("10"));
+    page.newer_arrived = true;
+    HomeView::append_newer_page(&mut rows, &mut page, MessagesPage::default());
+    assert!(page.around_history);
+    page.newer_arrived = false;
+    HomeView::append_newer_page(&mut rows, &mut page, MessagesPage {
+        messages: vec![msg("13")], ..Default::default()
+    });
+    assert!(!page.around_history);
+    assert_eq!(rows.last().unwrap().id, "13");
 }

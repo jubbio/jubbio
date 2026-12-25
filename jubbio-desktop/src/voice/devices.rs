@@ -25,7 +25,7 @@ pub use windows_default_audio::system_default;
 pub fn enumerate() -> Result<Devices, ()> {
     use livekit::prelude::PlatformAudio;
     let audio = PlatformAudio::new().map_err(|_| ())?;
-    Ok(Devices {
+    let devices = Devices {
         inputs: audio
             .recording_devices()
             .map(|device| (device.id.as_str().to_owned(), device.name))
@@ -34,7 +34,45 @@ pub fn enumerate() -> Result<Devices, ()> {
             .playout_devices()
             .map(|device| (device.id.as_str().to_owned(), device.name))
             .collect(),
-    })
+    };
+    *CACHE.lock().unwrap_or_else(|e| e.into_inner()) = Some(devices.clone());
+    Ok(devices)
+}
+
+// PlatformAudio uses opaque ids, CPAL 0.15 exposes only device names. Keep
+// the latest mapping from either settings panel, also for the SFX workers.
+static CACHE: std::sync::Mutex<Option<Devices>> = std::sync::Mutex::new(None);
+static OUTPUT_ID: std::sync::Mutex<String> = std::sync::Mutex::new(String::new());
+
+pub fn set_output(id: &str) {
+    *OUTPUT_ID.lock().unwrap_or_else(|e| e.into_inner()) = id.to_owned();
+}
+
+fn preferred_name(input: bool, id: &str) -> Option<String> {
+    if id.is_empty() || id == super::prefs::DEFAULT { return None; }
+    let cached = CACHE.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(devices) = cached.as_ref() {
+        return devices.name(input, id).map(str::to_owned);
+    }
+    drop(cached);
+    enumerate().ok()?.name(input, id).map(str::to_owned)
+}
+
+pub fn recording_input(id: &str) -> Option<cpal::Device> {
+    use cpal::traits::HostTrait;
+    let host = cpal::default_host();
+    preferred_name(true, id)
+        .and_then(|name| super::mic_test::pick(host.input_devices().ok(), Some(&name)))
+        .or_else(|| host.default_input_device())
+}
+
+pub fn playback_output() -> Option<cpal::Device> {
+    use cpal::traits::HostTrait;
+    let host = cpal::default_host();
+    let id = OUTPUT_ID.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    preferred_name(false, &id)
+        .and_then(|name| super::mic_test::pick(host.output_devices().ok(), Some(&name)))
+        .or_else(|| host.default_output_device())
 }
 
 #[cfg(test)]

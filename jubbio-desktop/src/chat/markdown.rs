@@ -178,6 +178,32 @@ fn underscore_italic(rest: &str, previous: Option<char>) -> Option<(Token, usize
     Some((Token::Italic(body[..close].to_owned()), close + 2))
 }
 
+/// Keep matched delimiters in wiki paths, IPv6 hosts and query values.
+/// Return a byte boundary so punctuation remains part of the plain text.
+fn bare_url_end(candidate: &str) -> usize {
+    let mut balance = [0i32; 3];
+    for c in candidate.bytes() {
+        match c {
+            b'(' => balance[0] += 1, b')' => balance[0] -= 1,
+            b'[' => balance[1] += 1, b']' => balance[1] -= 1,
+            b'{' => balance[2] += 1, b'}' => balance[2] -= 1,
+            _ => {}
+        }
+    }
+    let mut end = candidate.len();
+    for (index, c) in candidate.char_indices().rev() {
+        match c {
+            '.' | ',' | ';' | ':' | '!' | '?' | '\'' | '"' | '’' | '”' | '»' | '…' => {}
+            ')' if balance[0] < 0 => balance[0] += 1,
+            ']' if balance[1] < 0 => balance[1] += 1,
+            '}' if balance[2] < 0 => balance[2] += 1,
+            _ => break,
+        }
+        end = index;
+    }
+    end
+}
+
 fn link_at(rest: &str) -> Option<(Token, usize)> {
     match rest.as_bytes()[0] {
         b'[' => md_link(rest),
@@ -185,6 +211,7 @@ fn link_at(rest: &str) -> Option<(Token, usize)> {
             let end = rest
                 .find(|c: char| c.is_whitespace() || c == '<' || c == '>')
                 .unwrap_or(rest.len());
+            let end = bare_url_end(&rest[..end]);
             let scheme = rest.find("://").map_or(0, |at| at + 3);
             (end > scheme).then(|| (Token::Url(rest[..end].to_owned()), end))
         }
@@ -325,6 +352,15 @@ mod tests {
                     v
                 })
         );
+    }
+
+    #[test]
+    fn plain_urls_preserve_punctuation_and_balanced_parentheses() {
+        for url in ["https://example.org/a", "https://example.org/a_(b)", "http://[::1]", "https://a.b/?q=x,y"] {
+            for suffix in [",", ".", ").", "]!", "”", "…"] {
+                assert_eq!(tokenize_inline(&format!("{url}{suffix}")), [Url(url.into()), Text(suffix.into())]);
+            }
+        }
     }
 
     #[test]

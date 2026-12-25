@@ -52,6 +52,14 @@ mod imp {
         MAIN.store(hwnd, Ordering::SeqCst);
     }
 
+    pub fn show_minimized_if_hidden() {
+        use windows_sys::Win32::UI::WindowsAndMessaging::{IsWindowVisible, SW_SHOWMINNOACTIVE};
+        let hwnd = main_window();
+        if !hwnd.is_null() && unsafe { IsWindowVisible(hwnd) == 0 } {
+            unsafe { ShowWindow(hwnd, SW_SHOWMINNOACTIVE) };
+        }
+    }
+
     pub fn hide_main_window() {
         let hwnd = main_window();
         if !hwnd.is_null() {
@@ -530,6 +538,9 @@ pub fn install() {
 }
 
 /// Hides the main window into the tray. Only Windows can hide a window; elsewhere the caller minimises it.
+#[cfg(windows)]
+pub use imp::show_minimized_if_hidden;
+
 #[cfg(windows)]
 pub fn hide_main_window() {
     imp::hide_main_window();

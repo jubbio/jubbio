@@ -207,6 +207,7 @@ class AdmProxy : public webrtc::AudioDeviceModule {
   int32_t SpeakerMute(bool* enabled) const override;
 
   int32_t MicrophoneMuteIsAvailable(bool* available) override;
+  bool IsStopOnMuteModeEnabled() const override;
   int32_t SetMicrophoneMute(bool enable) override;
   int32_t MicrophoneMute(bool* enabled) const override;
 

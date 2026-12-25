@@ -1637,6 +1637,10 @@ impl HomeView {
                 .child(crate::ui::SectionHeader::new(trs("voice.shortcuts")).icon("icons/solar-keyboard-bold-duotone.svg").description(trs("voice.shortcutsDesc")).mb(16.0).element())
                 .child(shortcuts_card),
         );
+        #[cfg(target_os = "linux")]
+        if crate::os::global_hook::shortcuts_unavailable() {
+            sections = sections.child(warning(trs("voice.waylandShortcutsUnavailable")));
+        }
         sections = sections.child(signal_card);
         sections = sections.child(
             div()

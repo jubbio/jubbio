@@ -11,8 +11,14 @@ use std::sync::atomic::Ordering;
 /// "98/214 MB (%45,6)"
 fn progress_text(done: u64, total: u64) -> String {
     let mb = |bytes: u64| (bytes as f64 / 1_048_576.0).round() as u64;
-    let percent = format!("{:.1}", done as f64 / total.max(1) as f64 * 100.0).replace('.', ",");
-    format!("{}/{} MB (%{percent})", mb(done), mb(total))
+    let percent = format!("{:.1}", done as f64 / total.max(1) as f64 * 100.0);
+    let percent = match crate::i18n::language() {
+        "en" => format!("{percent}%"),
+        "tr" => format!("%{}", percent.replace('.', ",")),
+        "de" | "es" | "fr" | "ru" | "uk" => format!("{}\u{a0}%", percent.replace('.', ",")),
+        _ => format!("{}%", percent.replace('.', ",")),
+    };
+    format!("{}/{} MB ({percent})", mb(done), mb(total))
 }
 
 impl HomeView {
@@ -103,6 +109,9 @@ impl HomeView {
             })
         };
         let action = match &status {
+            #[cfg(target_os = "linux")]
+            Status::Available if !crate::platform::flatpak() && !super::self_updating() && version.as_deref().and_then(super::feed::release_page).is_some() =>
+                Some(tr("header.download")),
             Status::Downloaded => Some(tr("app.restart")),
             Status::Error(_) => Some(tr("common.retry")),
             _ => None,
@@ -113,9 +122,17 @@ impl HomeView {
         );
         if let Some(label) = action {
             let home = cx.entity();
+            #[cfg(target_os = "linux")]
+            let manual_page = matches!(status, Status::Available)
+                .then(|| version.as_deref().and_then(super::feed::release_page)).flatten();
             let failed = matches!(status, Status::Error(_));
             buttons = buttons.child(DialogButton::new("update-dialog-action", label).primary().on_click(move |_, _, cx| {
                 home.update(cx, |this, cx| {
+                    #[cfg(target_os = "linux")]
+                    if let Some(url) = &manual_page {
+                        crate::platform::open_url(url);
+                        return;
+                    }
                     if failed {
                         this.updater_check_by_user(cx);
                     } else {
@@ -239,11 +256,11 @@ impl HomeView {
                         .mt(px(20.0))
                         .flex()
                         .gap(px(8.0))
-                        .child(key("updater-retry", "Tekrar Dene", true).on_click(cx.listener(|this, _, _, cx| {
+                        .child(key("updater-retry", crate::i18n::tr("common.retry"), true).on_click(cx.listener(|this, _, _, cx| {
                             this.updater.status = Status::Idle;
                             this.updater_check(cx);
                         })))
-                        .child(key("updater-skip", "Atla", false).on_click(cx.listener(|this, _, _, cx| this.updater_skip(cx)))),
+                        .child(key("updater-skip", crate::i18n::tr("changelog.skip"), false).on_click(cx.listener(|this, _, _, cx| this.updater_skip(cx)))),
                 );
         }
         Some(

@@ -148,14 +148,15 @@ fn new_microphone_denoiser() -> Box<MicrophoneDenoiser> {
 
 // One coherent settings snapshot for the capture thread; no locks or per-frame allocations.
 static MICROPHONE_ACTIVITY: AtomicU64 = AtomicU64::new(0);
-pub fn configure_microphone_activity(enabled: bool, threshold: f32) {
-    MICROPHONE_ACTIVITY.store(u64::from(threshold.to_bits()) | ((enabled as u64) << 32), Relaxed);
+pub fn configure_microphone_activity(enabled: bool, threshold: f32, auto_gain: bool) {
+    MICROPHONE_ACTIVITY.store(u64::from(threshold.to_bits()) | ((enabled as u64) << 32) | ((auto_gain as u64) << 33), Relaxed);
 }
 impl MicrophoneDenoiser {
     fn process_microphone_activity(&mut self, pcm: &mut [i16], gain: u32) {
         let config = MICROPHONE_ACTIVITY.load(Relaxed);
         self.gate.apply_input_gain(pcm, gain);
-        self.gate.process(pcm, config >> 32 != 0, f32::from_bits(config as u32));
+        self.gate.process(pcm, config & (1 << 32) != 0, f32::from_bits(config as u32));
+        self.gate.auto_level(pcm, config & (1 << 33) != 0);
     }
     fn process_microphone_frame(&mut self, pcm: &mut [i16]) {
         let Ok(pcm) = <&mut [i16; nnnoiseless::DenoiseState::FRAME_SIZE]>::try_from(pcm) else {

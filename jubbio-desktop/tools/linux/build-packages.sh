@@ -17,9 +17,11 @@ install -Dm755 target/release/Jubbio "$payload/usr/bin/Jubbio"
 install -Dm644 packaging/linux/jubbio.desktop "$payload/usr/share/applications/jubbio.desktop"
 install -Dm644 packaging/linux/jubbio.png "$payload/usr/share/icons/hicolor/256x256/apps/jubbio.png"
 install -Dm644 THIRD_PARTY_NOTICES.md "$payload/usr/share/doc/jubbio/THIRD_PARTY_NOTICES.md"
-if [[ -f LICENSE ]]; then
-  install -Dm644 LICENSE "$payload/usr/share/doc/jubbio/LICENSE"
-fi
+# The public repository keeps the license above the desktop crate.
+license=../LICENSE
+[[ -s "$license" ]] || license=LICENSE
+[[ -s "$license" ]] || { echo "Missing Jubbio LICENSE" >&2; exit 1; }
+install -Dm644 "$license" "$payload/usr/share/doc/jubbio/LICENSE"
 
 mkdir -p "$work/debian"
 cat > "$work/debian/control" <<EOF
@@ -57,3 +59,7 @@ test "$(dpkg-deb -f "$out/Jubbio.deb" Package)" = jubbio
 test "$(dpkg-deb -f "$out/Jubbio.deb" Version)" = "$version"
 test "$(dpkg-deb -f "$out/Jubbio.deb" Architecture)" = amd64
 test "$(rpm -qp --qf '%{NAME} %{VERSION} %{ARCH}' "$out/Jubbio.rpm")" = "jubbio $version x86_64"
+
+# Both formats must ship the license alongside the third-party notices.
+dpkg-deb --fsys-tarfile "$out/Jubbio.deb" | tar -xOf - ./usr/share/doc/jubbio/LICENSE | cmp - "$license"
+rpm -qpl "$out/Jubbio.rpm" | grep -Fx /usr/share/doc/jubbio/LICENSE

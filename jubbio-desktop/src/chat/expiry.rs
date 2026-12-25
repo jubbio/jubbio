@@ -42,7 +42,9 @@ pub(super) fn message_expired(message: &crate::app_api::Message) -> bool {
 
 fn has_running_timer(message: &crate::app_api::Message, now: chrono::DateTime<Utc>) -> bool {
     let future = |at: &str| chrono::DateTime::parse_from_rfc3339(at).is_ok_and(|at| at > now);
-    message.expires_at.as_deref().is_some_and(future) || message.poll.as_ref().is_some_and(|poll| {
+    // Relative timestamp chips need a repaint even in an idle conversation.
+    (message.content.contains("<t:") && message.content.contains(":R>"))
+        || message.expires_at.as_deref().is_some_and(future) || message.poll.as_ref().is_some_and(|poll| {
         poll["is_finalized"] != true && poll["expires_at"].as_str().is_some_and(future)
     })
 }

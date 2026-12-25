@@ -6,6 +6,10 @@ fn links(args: impl IntoIterator<Item = String>) -> Vec<String> {
     args.into_iter().filter(|arg| !arg.starts_with('-')).collect()
 }
 
+pub fn autostart() -> bool {
+    std::env::args_os().skip(1).any(|arg| arg == "--autostart")
+}
+
 /// Returns false when another instance owns the lock (the caller should exit).
 pub fn acquire() -> bool {
     let args = links(std::env::args().skip(1));
@@ -47,6 +51,7 @@ fn acquire_windows(args: &[String]) -> bool {
     for url in args {
         deep_link::queue_for_running_instance(url);
     }
+    if args.is_empty() && autostart() { return false; }
     let class: Vec<u16> = "Zed::Window\0".encode_utf16().collect();
     let title: Vec<u16> = "Jubbio\0".encode_utf16().collect();
     unsafe {
@@ -59,11 +64,10 @@ fn acquire_windows(args: &[String]) -> bool {
     false
 }
 
-/// Every `flatpak run` of an app that is already running gets a sandbox of its own with its own process-number space, so
-/// the pid in the lock file (checked with `kill -0`) means nothing there. The data folder is shared by all of them, so
-/// an advisory lock on a file in it tells whether another instance lives; the lock goes away with the process.
+/// The OS releases the lock when the process exits. The preferences
+/// directory is also shared between Flatpak PID namespaces.
 #[cfg(unix)]
-fn acquire_flatpak(args: &[String]) -> bool {
+fn acquire_unix(args: &[String]) -> bool {
     use std::fs::TryLockError;
     static HELD: std::sync::OnceLock<std::fs::File> = std::sync::OnceLock::new();
 
@@ -80,60 +84,14 @@ fn acquire_flatpak(args: &[String]) -> bool {
             true
         }
         Err(TryLockError::WouldBlock) => {
+            if args.is_empty() && !autostart() {
+                deep_link::queue_for_running_instance("jubbio://focus");
+            }
             for url in args {
                 deep_link::queue_for_running_instance(url);
             }
             false
         }
         Err(TryLockError::Error(_)) => true,
-    }
-}
-
-#[cfg(unix)]
-fn acquire_unix(args: &[String]) -> bool {
-    use std::io::Write;
-
-    if crate::platform::flatpak() {
-        return acquire_flatpak(args);
-    }
-    // the user's own folder, not the shared /tmp: another account could plant a link there (the file is
-    // truncated and written below) or a pid that keeps this program from starting
-    let Some(path) = crate::platform::prefs_dir().map(|dir| dir.join("single.lock")) else { return true };
-    if let Some(parent) = path.parent() {
-        let _ = std::fs::create_dir_all(parent);
-    }
-    let alive = |pid: &str| {
-        // only a plain process number is passed on (never an option such as "-9")
-        pid.len() <= 10
-            && pid.bytes().all(|byte| byte.is_ascii_digit())
-            && pid.parse::<u32>().is_ok_and(|pid| pid > 1)
-            && std::process::Command::new("kill")
-                .args(["-0", pid])
-                .output()
-                .is_ok_and(|status| status.status.success())
-    };
-    if let Ok(pid) = std::fs::read_to_string(&path) {
-        if alive(pid.trim()) {
-            for url in args {
-                deep_link::queue_for_running_instance(url);
-            }
-            #[cfg(target_os = "macos")]
-            let _ = std::process::Command::new("osascript")
-                .args(["-e", "tell application \"Jubbio\" to activate"])
-                .output();
-            #[cfg(all(unix, not(target_os = "macos")))]
-            let _ = std::process::Command::new("wmctrl").args(["-a", "Jubbio"]).output();
-            return false;
-        }
-        let _ = std::fs::remove_file(&path);
-    }
-    // never through a link: a symbolic link at the path is removed, not followed
-    let _ = std::fs::remove_file(&path);
-    match std::fs::OpenOptions::new().write(true).create_new(true).open(&path) {
-        Ok(mut file) => {
-            let _ = writeln!(file, "{}", std::process::id());
-            true
-        }
-        Err(_) => true,
     }
 }

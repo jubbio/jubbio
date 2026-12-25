@@ -112,8 +112,8 @@ impl Drop for Test {
     }
 }
 
-fn pick(devices: Option<impl Iterator<Item = cpal::Device>>, name: Option<&str>) -> Option<cpal::Device> {
-    let name = name?;
+pub(super) fn pick(devices: Option<impl Iterator<Item = cpal::Device>>, name: Option<&str>) -> Option<cpal::Device> {
+    let name = name.filter(|name| !name.is_empty())?;
     let devices: Vec<cpal::Device> = devices?.collect();
     let mut devices = devices;
     devices
@@ -123,7 +123,7 @@ fn pick(devices: Option<impl Iterator<Item = cpal::Device>>, name: Option<&str>)
             // ADM and cpal can differ in the " (device)" suffix; prefer a prefix match.
             devices
                 .iter()
-                .position(|device| device.name().is_ok_and(|n| n.starts_with(name) || name.starts_with(&n)))
+                .position(|device| device.name().is_ok_and(|n| !n.is_empty() && (n.starts_with(name) || name.starts_with(&n))))
         })
         .map(|index| devices.swap_remove(index))
 }

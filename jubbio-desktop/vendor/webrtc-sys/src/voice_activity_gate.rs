@@ -3,11 +3,12 @@ pub(crate) struct VoiceActivityGate {
     hold: usize,
     gain: f32,
     headroom: f32,
+    automatic_gain: f32,
 }
 
 impl VoiceActivityGate {
     pub(crate) fn new() -> Self {
-        Self { hold: 0, gain: 1.0, headroom: 1.0 }
+        Self { hold: 0, gain: 1.0, headroom: 1.0, automatic_gain: 1.0 }
     }
 
     /// Use the already captured 10 ms block for peak detection. No additional
@@ -44,6 +45,28 @@ impl VoiceActivityGate {
         }
     }
 
+    // Native ADM disables hardware AGC. Level only audible blocks after the
+    // gate, without changing the user's device volume or the gate threshold.
+    pub(crate) fn auto_level(&mut self, samples: &mut [i16], enabled: bool) {
+        if !enabled {
+            self.automatic_gain = 1.0;
+            return;
+        }
+        let peak = samples.iter().map(|s| s.unsigned_abs()).max().unwrap_or(0) as f32;
+        if peak < 256.0 {
+            return;
+        }
+        // Aim for -6 dBFS peak. Recover slowly between syllables and limit
+        // sudden peaks immediately. Bound compensation to +/- 6 dB.
+        let target = (16384.0 / peak).clamp(0.5, 2.0);
+        let rate = if target < self.automatic_gain { 0.2 } else { 0.01 };
+        self.automatic_gain += rate * (target - self.automatic_gain);
+        self.automatic_gain = self.automatic_gain.min(31000.0 / peak);
+        for sample in samples {
+            *sample = (f32::from(*sample) * self.automatic_gain).round() as i16;
+        }
+    }
+
     pub(crate) fn process(&mut self, samples: &mut [i16], enabled: bool, threshold: f32) {
         // Chromium runs this per 128-sample render quantum, not per RNNoise frame.
         for block in samples.chunks_mut(128) {
@@ -73,6 +96,24 @@ impl VoiceActivityGate {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn automatic_level_respects_silence_limits_peaks_and_can_be_disabled() {
+        let mut gate = VoiceActivityGate::new();
+        for _ in 0..100 { gate.auto_level(&mut [4000; 480], true); }
+        let mut quiet = [4000; 480];
+        gate.auto_level(&mut quiet, true);
+        assert!(quiet[0] > 6000);
+        let mut silence = [0; 480];
+        gate.auto_level(&mut silence, true);
+        assert_eq!(silence, [0; 480]);
+        let mut loud = [i16::MIN; 480];
+        gate.auto_level(&mut loud, true);
+        assert!(loud[0] >= -31000);
+        let mut manual = [4000; 480];
+        gate.auto_level(&mut manual, false);
+        assert_eq!(manual, [4000; 480]);
+    }
+
     #[test]
     fn hold_hysteresis_and_smooth_closure() {
         let mut gate = VoiceActivityGate::new();

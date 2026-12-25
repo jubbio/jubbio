@@ -661,13 +661,6 @@ impl HomeView {
             }
             return;
         }
-        let device = match &self.voice.devices {
-            Some(crate::home::Fetch::Ready(devices)) => devices
-                .name(false, &self.voice.prefs.output_device)
-                .unwrap_or_default()
-                .to_owned(),
-            _ => String::new(),
-        };
         let control = Arc::new(soundboard::Control::default());
         control.set_gain(gain);
         let playing = &mut self.voice.board.playing;
@@ -681,7 +674,7 @@ impl HomeView {
             nonce,
             volume: sound.volume as f32,
         });
-        soundboard::play(sound.clone(), raw, control.clone(), device, after);
+        soundboard::play(sound.clone(), raw, control.clone(), after);
         cx.spawn(async move |this, cx| {
             let mut shown = false;
             loop {

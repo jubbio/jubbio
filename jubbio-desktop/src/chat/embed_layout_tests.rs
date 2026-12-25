@@ -365,6 +365,73 @@ fn assert_inside_row(cx: &mut VisualTestContext, selector: &'static str) {
 }
 
 #[gpui::test]
+fn jubeat_progress_survives_gateway_numbers_resizing_hover_and_edits(cx: &mut TestAppContext) {
+    let packet = json!({
+        "id": "123456", "channel_id": "42", "application_id": "3", "flags": 32768,
+        "components": [{"type": 17.0, "accent_color": 16751214.0, "components": [
+            {"type": 12.0, "items": [{"media": {"url": "attachment://player.png", "width": 1200, "height": 440}}]},
+            {"type": 100.0, "duration": 211.0, "position": 123.0, "updated_at": 1700000000000.0,
+             "playing": false, "seekable": true, "custom_id": "song:42:seek"},
+            {"type": 10.0, "content": "**Çalıyor** · YouTube"},
+            {"type": 10.0, "content": "Ses %75 · Sıra boş"},
+            {"type": 1.0, "components": [{"type": 2.0, "label": "Duraklat", "style": 1, "custom_id": "pause"}]}
+        ]}]
+    });
+    let raw = rmp_serde::from_slice(&rmp_serde::to_vec(&packet).unwrap()).unwrap();
+    let message = crate::realtime::parse_realtime_message(&raw).unwrap();
+    let (view, cx) = fixture(cx, message);
+    let selector = "message-progress-123456:component:0/1";
+    let track_id = "progress-track-123456:component:0/1";
+    let fill_id = "progress-fill-123456:component:0/1";
+    for width in [320.0, 550.0, 850.0] {
+        draw(&view, cx, width);
+        assert_inside_row(cx, selector);
+        let image = cx.debug_bounds("component-media-123456:component:0/0/media/0/0").unwrap();
+        let status = cx.debug_bounds("message-component-123456:component:0/2").unwrap();
+        let bar = cx.debug_bounds(selector).unwrap();
+        let track = cx.debug_bounds(track_id).unwrap();
+        let fill = cx.debug_bounds(fill_id).unwrap();
+        assert_eq!(bar.size.height, px(24.0));
+        assert!((bar.left() - image.left()).abs() <= px(1.) && (bar.right() - image.right()).abs() <= px(1.));
+        assert!((bar.top() - image.bottom() - px(8.0)).abs() <= px(1.0));
+        assert!((status.top() - bar.bottom() - px(8.0)).abs() <= px(1.0));
+        assert!(track.size.width > px(80.0) && track.left() > bar.left() && track.right() < bar.right());
+        assert_eq!(fill.size.height, px(6.0));
+        assert!((fill.size.width - track.size.width * (123.0 / 211.0)).abs() <= px(1.0));
+    }
+    let track = cx.debug_bounds(track_id).unwrap();
+    cx.simulate_mouse_move(track.center(), None, gpui::Modifiers::none());
+    draw(&view, cx, 850.0);
+    let marker = cx.debug_bounds("progress-preview-1:45").expect("hover time");
+    assert!(marker.size.width > px(16.) && marker.bottom() <= track.top() + px(1.0));
+    cx.simulate_mouse_move(gpui::point(px(0.), px(0.)), None, gpui::Modifiers::none());
+    view.update(cx, |fixture, cx| {
+        let sample = &mut fixture.message.components.as_mut().unwrap()[0]["components"][1];
+        sample["position"] = json!(52.75);
+        sample["updated_at"] = json!(1700000001000u64);
+        cx.notify();
+    });
+    draw(&view, cx, 850.0);
+    assert!(cx.debug_bounds("progress-preview-1:45").is_none());
+    assert!((cx.debug_bounds(fill_id).unwrap().size.width - track.size.width * 0.25).abs() <= px(1.0));
+    // A click on the elapsed label focuses the slider without seeking.
+    let bar = cx.debug_bounds(selector).unwrap();
+    cx.simulate_click(gpui::point(bar.left() + px(5.), bar.center().y), gpui::Modifiers::none());
+    let seeking = |cx: &mut VisualTestContext| view.read_with(cx, |fixture, cx| {
+        fixture.home.read(cx).message_ui.components.pending.contains("123456:component:0/1")
+    });
+    assert!(!seeking(cx));
+    cx.simulate_keystrokes("right");
+    assert!(seeking(cx), "the focused slider must handle the arrow key");
+    view.update(cx, |fixture, cx| {
+        fixture.message.components.as_mut().unwrap()[0]["components"][1]["duration"] = json!(0);
+        cx.notify();
+    });
+    draw(&view, cx, 850.0);
+    assert!(cx.debug_bounds(selector).is_none());
+}
+
+#[gpui::test]
 fn component_embed_footer_stays_inside_the_measured_message_row(cx: &mut TestAppContext) {
     let message = Message {
         id: "123456".into(),

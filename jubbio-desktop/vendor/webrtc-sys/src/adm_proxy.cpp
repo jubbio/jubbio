@@ -19,6 +19,7 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <mutex>
 
 #include "api/audio/audio_device.h"
 #include "api/audio/create_audio_device_module.h"
@@ -67,8 +68,9 @@ class MicrophoneTransport final : public webrtc::AudioTransport {
 
   void SetDelegate(webrtc::AudioTransport* delegate) { delegate_.store(delegate); }
 
-  // Called on the ADM worker after StopRecording has joined the capture callback.
+  // PulseAudio can still be delivering a block after StopRecording returns.
   void Reset() {
+    std::lock_guard<std::mutex> guard(capture_mutex_);
     denoiser_ = new_microphone_denoiser();
     resampler_.emplace();
     denoiser_used_ = false;
@@ -98,7 +100,6 @@ class MicrophoneTransport final : public webrtc::AudioTransport {
     const auto config = microphone_config.load(std::memory_order_relaxed);
     const bool denoise = (config & kDenoise) != 0;
     const int32_t gain = config & kGainMask;
-    if (!denoise && denoiser_used_) denoiser_needs_reset_ = true;
     if (!(config & kNativeMicrophone) ||
         !data || channels == 0 || channels > 8 ||
         bytes_per_frame != channels * sizeof(int16_t) || rate < 8000 ||
@@ -108,6 +109,9 @@ class MicrophoneTransport final : public webrtc::AudioTransport {
           channels, rate, delay, drift, level, key_pressed, new_level, capture_time_ns);
     }
 
+    std::array<int16_t, 480> processed;
+    std::unique_lock<std::mutex> guard(capture_mutex_);
+    if (!denoise && denoiser_used_) denoiser_needs_reset_ = true;
     const auto* input = static_cast<const int16_t*>(data);
     for (size_t frame = 0; frame < frames; ++frame) {
       int32_t sum = 0;
@@ -117,18 +121,20 @@ class MicrophoneTransport final : public webrtc::AudioTransport {
       mono_[frame] = static_cast<int16_t>(sum / static_cast<int32_t>(channels));
     }
     resampler_->Resample(webrtc::MonoView<const int16_t>(mono_.data(), frames),
-                         webrtc::MonoView<int16_t>(processed_.data(), processed_.size()));
+                         webrtc::MonoView<int16_t>(processed.data(), processed.size()));
     if (denoise) {
       if (denoiser_needs_reset_) {
         denoiser_ = new_microphone_denoiser();
         denoiser_needs_reset_ = false;
       }
-      denoiser_->process_microphone_frame(rust::Slice<int16_t>(processed_.data(), processed_.size()));
+      denoiser_->process_microphone_frame(rust::Slice<int16_t>(processed.data(), processed.size()));
       denoiser_used_ = true;
     }
     denoiser_->process_microphone_activity(
-        rust::Slice<int16_t>(processed_.data(), processed_.size()), gain);
-    return delegate->RecordedDataIsAvailable(processed_.data(), processed_.size(),
+        rust::Slice<int16_t>(processed.data(), processed.size()), gain);
+    // Never hold the DSP lock while calling back into the audio engine.
+    guard.unlock();
+    return delegate->RecordedDataIsAvailable(processed.data(), processed.size(),
         sizeof(int16_t), 1, 48000, delay, drift, level, key_pressed, new_level, capture_time_ns);
   }
 
@@ -152,10 +158,10 @@ class MicrophoneTransport final : public webrtc::AudioTransport {
 
  private:
   std::atomic<webrtc::AudioTransport*> delegate_;
+  std::mutex capture_mutex_;
   rust::Box<MicrophoneDenoiser> denoiser_;
   std::optional<webrtc::PushResampler<int16_t>> resampler_{std::in_place};
   std::array<int16_t, 960> mono_{};
-  std::array<int16_t, 480> processed_{};
   bool denoiser_used_ = false;
   bool denoiser_needs_reset_ = false;
 };
@@ -905,7 +911,14 @@ int32_t AdmProxy::MicrophoneMuteIsAvailable(bool* available) {
   });
 }
 
+bool AdmProxy::IsStopOnMuteModeEnabled() const {
+  // Jubbio owns the recording lifetime. PTT gates the track only.
+  return !native_microphone_enabled();
+}
+
 int32_t AdmProxy::SetMicrophoneMute(bool enable) {
+  // WebRTC's alternative to stopping capture would mute the entire OS device.
+  if (native_microphone_enabled()) return 0;
   return WithPlatformAdm<int32_t>(-1, [enable](webrtc::AudioDeviceModule& adm) {
     return adm.SetMicrophoneMute(enable);
   });

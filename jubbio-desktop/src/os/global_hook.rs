@@ -33,6 +33,8 @@ pub enum Event {
     Deafen,
     /// The overlay shortcut (`settings.overlay.shortcut`).
     Overlay,
+    #[cfg(target_os = "linux")]
+    PortalStatusChanged,
 }
 
 #[derive(Clone, Default, PartialEq, Eq)]
@@ -675,8 +677,10 @@ mod platform;
 #[cfg(target_os = "macos")]
 pub(crate) use platform::{keyboard_ready, mac_key_code, request_keyboard_access};
 
-#[cfg(all(target_os = "linux", feature = "flatpak"))]
+#[cfg(target_os = "linux")]
 mod portal;
+#[cfg(target_os = "linux")]
+pub(crate) use portal::shortcuts_unavailable;
 
 #[cfg(all(not(windows), not(target_os = "macos")))]
 mod platform {
@@ -684,8 +688,8 @@ mod platform {
     pub fn install(inner: Arc<Inner>) {
         // Wayland (and so a Flatpak on most desktops) never lets an app read keys meant for other windows; the portal
         // is the sanctioned way. On an X11 session the plain listener keeps working inside the sandbox too.
-        #[cfg(all(target_os = "linux", feature = "flatpak"))]
-        if crate::platform::flatpak() && std::env::var_os("WAYLAND_DISPLAY").is_some_and(|value| !value.is_empty()) {
+        #[cfg(target_os = "linux")]
+        if std::env::var_os("WAYLAND_DISPLAY").is_some_and(|value| !value.is_empty()) {
             return super::portal::install(inner);
         }
         super::rdev_hook::install(inner);

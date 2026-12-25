@@ -230,7 +230,7 @@ impl HomeView {
                     }),
                 ));
             }
-            menu.child(item("app-channel-inbox", "icons/lucide-bell.svg", "Uygulama bildirimleri").on_click(
+            menu.child(item("app-channel-inbox", "icons/lucide-bell.svg", crate::i18n::tr("store.gui.capabilities.notifications")).on_click(
                 cx.listener(|this, _, _, cx| {
                     if let Some(app) = this.app_channel.as_mut() {
                         app.menu_open = false;
@@ -436,7 +436,7 @@ impl HomeView {
                             .child(link(format!("app-inbox-open-{}", row.id), crate::i18n::tr("linkDialog.open")).on_click(cx.listener(move |this, _, _, cx| {
                                 this.app_inbox_read(open_row.clone(), true, cx)
                             })))
-                            .child(link(format!("app-inbox-read-{}", row.id), "Okundu").on_click(cx.listener(
+                            .child(link(format!("app-inbox-read-{}", row.id), crate::i18n::tr("server.markAsRead")).on_click(cx.listener(
                                 move |this, _, _, cx| this.app_inbox_read(read_row.clone(), false, cx),
                             ))),
                     ),
@@ -464,7 +464,7 @@ impl HomeView {
                                 .flex()
                                 .flex_col()
                                 .gap(px(4.0))
-                                .child(dialog_title("Uygulama bildirimleri", 18.0))
+                                .child(dialog_title(crate::i18n::tr("store.gui.capabilities.notifications"), 18.0))
                                 .child(dialog_description(crate::i18n::tr("appChannel.unreadAlerts"), 14.0)),
                         )
                         .children((!inbox.error.is_empty()).then(|| {

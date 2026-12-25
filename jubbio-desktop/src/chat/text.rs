@@ -813,10 +813,11 @@ impl Flow<'_, '_> {
                 },
                 'c' => self.channel_mention(id, style, dim_bg),
                 _ => {
-                    let value = id.parse::<i64>().unwrap_or(0);
-                    let label = chrono::DateTime::from_timestamp(value, 0)
-                        .map(|time| crate::dates::date_time(&time.with_timezone(&chrono::Local), crate::dates::DateStyle::Short))
-                        .unwrap_or_default();
+                    let format = body[digits..close].strip_prefix(':').unwrap_or("f");
+                    let label = id.parse::<i64>().ok()
+                        .and_then(|value| chrono::DateTime::from_timestamp(value, 0))
+                        .map(|time| crate::dates::chat_timestamp(&time.with_timezone(&chrono::Local), format))
+                        .unwrap_or_else(|| tail[..close + 4].to_owned());
                     self.chip(&label, Theme::text_secondary(), Theme::surface_raised(), style);
                 }
             }

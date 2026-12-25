@@ -1,4 +1,34 @@
 {
+  "chatTimestamp": {
+    "past": {
+      "second_one": "{{count}} second ago",
+      "second_other": "{{count}} seconds ago",
+      "minute_one": "{{count}} minute ago",
+      "minute_other": "{{count}} minutes ago",
+      "hour_one": "{{count}} hour ago",
+      "hour_other": "{{count}} hours ago",
+      "day_one": "{{count}} day ago",
+      "day_other": "{{count}} days ago",
+      "month_one": "{{count}} month ago",
+      "month_other": "{{count}} months ago",
+      "year_one": "{{count}} year ago",
+      "year_other": "{{count}} years ago"
+    },
+    "future": {
+      "second_one": "in {{count}} second",
+      "second_other": "in {{count}} seconds",
+      "minute_one": "in {{count}} minute",
+      "minute_other": "in {{count}} minutes",
+      "hour_one": "in {{count}} hour",
+      "hour_other": "in {{count}} hours",
+      "day_one": "in {{count}} day",
+      "day_other": "in {{count}} days",
+      "month_one": "in {{count}} month",
+      "month_other": "in {{count}} months",
+      "year_one": "in {{count}} year",
+      "year_other": "in {{count}} years"
+    }
+  },
   "botProfile": {
     "serverOnly": "Server only",
     "draft": "Send or clear your draft before selecting a command.",
@@ -3381,6 +3411,7 @@
     "shortcuts": "Keyboard Shortcuts",
     "shortcutsDesc": "Set keyboard shortcuts for voice controls.",
     "pttLabel": "Push to Talk",
+    "waylandShortcutsUnavailable": "Some shortcuts may not work in other windows. Check global shortcut permissions in your Wayland desktop settings.",
     "pttDescription": "Hold the key to talk",
     "muteLabel": "Mute Microphone",
     "muteDescription": "Toggle microphone on/off",

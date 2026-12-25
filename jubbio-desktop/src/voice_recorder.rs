@@ -1,6 +1,6 @@
-//! Microphone recording for voice messages (React `VoiceRecorder`): captures the default input
+//! Microphone recording for voice messages (React `VoiceRecorder`): captures the selected input
 //! device to mono 16-bit PCM and encodes it as a WAV file when stopped.
-use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
+use cpal::traits::{DeviceTrait, StreamTrait};
 use cpal::{FromSample, Sample, SampleFormat, SizedSample};
 use std::sync::{
     atomic::{AtomicBool, Ordering},
@@ -26,8 +26,8 @@ pub struct Recorder {
 }
 
 impl Recorder {
-    pub fn start() -> Result<Self, String> {
-        let device = cpal::default_host().default_input_device().ok_or("no input device")?;
+    pub fn start(input: &str) -> Result<Self, String> {
+        let device = crate::voice::devices::recording_input(input).ok_or("no input device")?;
         let config = device.default_input_config().map_err(|error| error.to_string())?;
         let device_rate = config.sample_rate().0;
         let channels = config.channels() as usize;

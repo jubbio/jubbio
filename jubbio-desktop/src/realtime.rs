@@ -400,6 +400,10 @@ impl HomeView {
         if !self.auth.window_active || !self.is_open(channel) {
             return false;
         }
+        if self.server.as_ref().is_some_and(|s| s.pagination.around_history || !s.messages_list.is_at_bottom(gpui::px(4.0)))
+            || self.dm.as_ref().is_some_and(|s| s.pagination.around_history || !s.messages_list.is_at_bottom(gpui::px(4.0))) {
+            return false;
+        }
         if self.open_voice_scope().is_some() {
             return self.voice.panel.chat_open;
         }
@@ -830,6 +834,15 @@ impl HomeView {
                         );
                     }
                     self.receive_message_notice(&message, &created.raw, false, replaying_history, cx);
+                    if self.is_open(&channel) {
+                        let pagination = self.server.as_mut().map(|s| &mut s.pagination)
+                            .or_else(|| self.dm.as_mut().map(|s| &mut s.pagination));
+                        if let Some(page) = pagination.filter(|p| p.around_history) {
+                            page.newer_arrived = true;
+                            changed = true;
+                            continue;
+                        }
+                    }
                     let mut appended = false;
                     if let Some(rows) = self.open_messages(&channel) {
                         // The reload after a send may already have brought it in.

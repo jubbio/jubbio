@@ -224,6 +224,7 @@ fn main() {
             os::deep_link::push(url);
         }
     });
+    let background = !benchmark && os::singleton::autostart();
     app.run(move |cx: &mut App| {
         // Inter as the application-wide font, and the kit's key bindings.
         jubbio_ui::init(cx);
@@ -261,7 +262,8 @@ fn main() {
                 WindowOptions {
                     window_bounds: Some(bounds),
                     display_id,
-                    focus: display_id.is_none(),
+                    focus: display_id.is_none() && !background,
+                    show: !cfg!(windows) || !background,
                     window_min_size: Some(gpui::size(gpui::px(os::window_state::MIN_WIDTH), gpui::px(os::window_state::MIN_HEIGHT))),
                     titlebar: Some(gpui::TitlebarOptions {
                         title: Some(if rail_bench { "Jubbio Rail Bench" } else { "Jubbio" }.into()),
@@ -345,7 +347,21 @@ fn main() {
             }
         });
         poll.detach();
-        cx.activate(true);
+        if !background {
+            cx.activate(true);
+        } else {
+            #[cfg(not(windows))]
+            let _ = window.update(cx, |_, window, _| window.minimize_window());
+            // The Windows tray registers on a separate thread. Give it time
+            // to start, then offer a taskbar entry if registration failed.
+            #[cfg(windows)]
+            cx.spawn(async move |_| {
+                Timer::after(Duration::from_secs(2)).await;
+                if !os::tray::available() {
+                    os::tray::show_minimized_if_hidden();
+                }
+            }).detach();
+        }
     });
 }
 

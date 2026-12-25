@@ -184,6 +184,7 @@ pub fn load_devices() -> (Option<String>, Option<String>) {
 }
 
 pub fn save_devices(input: &str, output: &str) {
+    super::devices::set_output(output);
     let Some(path) = device_prefs_path() else { return };
     let Some(parent) = path.parent() else { return };
     let _ = std::fs::create_dir_all(parent);

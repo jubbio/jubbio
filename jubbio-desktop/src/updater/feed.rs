@@ -125,6 +125,12 @@ pub fn release_base(base: &str, version: &str) -> Option<String> {
     valid.then(|| format!("{TAG_BASE}/v{version}"))
 }
 
+#[cfg(any(target_os = "linux", test))]
+pub fn release_page(version: &str) -> Option<String> {
+    release_base(DEFAULT_BASE, version)?;
+    Some(format!("https://github.com/jubbio/jubbio/releases/tag/v{version}"))
+}
+
 pub fn release_url(base: &str, release: &Release) -> Option<String> {
     release_base(base, &release.version).map(|base| file_url(&base, &release.file))
 }
@@ -241,6 +247,8 @@ mod tests {
         assert_eq!(release_url(DEFAULT_BASE, &release).unwrap(),
             "https://github.com/jubbio/jubbio/releases/download/v3.10.0/Jubbio-Setup-3.10.0.exe");
         assert_eq!(release_base(DEFAULT_BASE, "1.2/../3"), None);
+        assert_eq!(release_page("1.2/../3"), None);
+        assert_eq!(release_page("4.3.3").as_deref(), Some("https://github.com/jubbio/jubbio/releases/tag/v4.3.3"));
         assert_eq!(release_base("http://localhost:8080", &release.version).as_deref(), Some("http://localhost:8080"));
     }
 
