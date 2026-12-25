@@ -108,7 +108,7 @@ pub const CATEGORIES: &[Category] = &[
     Category {
         key: "voice",
         label_key: "roles.catVoice",
-        perms: &["CONNECT", "SPEAK", "PRIORITY_SPEAKER", "MUTE_MEMBERS", "DEAFEN_MEMBERS", "MOVE_MEMBERS", "USE_VAD"],
+        perms: &["CONNECT", "SPEAK", "PRIORITY_SPEAKER", "MUTE_MEMBERS", "DEAFEN_MEMBERS", "MOVE_MEMBERS", "USE_VAD", "REQUEST_TO_SPEAK"],
     },
     Category {
         key: "video",

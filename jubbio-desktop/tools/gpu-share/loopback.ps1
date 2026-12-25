@@ -8,6 +8,7 @@ param(
     [switch] $MediaHistory,
     [switch] $ContinuousTalk,
     [switch] $OutputRecovery,
+    [switch] $DevicePtt,
     [switch] $IceCheck,
     [switch] $TcpOnly,
     [switch] $PlayAll,
@@ -39,6 +40,9 @@ if ($TcpOnly -and !$IceCheck) { throw 'Use -TcpOnly with -IceCheck' }
 if ($RoomUi -and $Media -ne 'ptt') { throw 'Use -RoomUi with -Media ptt' }
 if ($OutputRecovery -and ($Media -ne 'ptt' -or $RoomUi)) {
     throw 'Use -OutputRecovery with -Media ptt and without -RoomUi'
+}
+if ($DevicePtt -and (!$IsWindows -or $Media -ne 'ptt' -or $RoomUi -or $OutputRecovery -or $IceCheck)) {
+    throw 'Use -DevicePtt with -Media ptt on Windows, without UI, ICE or output recovery probes'
 }
 if ($ContinuousTalk -and !$RoomUi) { throw 'Use -ContinuousTalk with -RoomUi' }
 if ($MediaHistory -and (!$RoomUi -or $RoomSeconds -lt 20 -or !$env:JUBBIO_IMAGE_CACHE)) {
@@ -257,6 +261,8 @@ try {
         $testInfo.Arguments = 'screen_client_lifecycle --ignored --nocapture'
     } elseif ($Media -eq 'ptt') {
         $testInfo.Arguments = 'room_ptt_duplex --ignored --nocapture'
+        # The real engine with the default microphone and speakers.
+        if ($DevicePtt) { $testInfo.Arguments = 'room_ptt_keeps_other_voices_playing --ignored --nocapture' }
         if ($IceCheck) {
             $testInfo.Arguments = 'room_ice_ports --ignored --nocapture'
             $testInfo.RedirectStandardInput = $true

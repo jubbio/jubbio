@@ -106,7 +106,7 @@ impl HomeView {
         self.sync_voice_hook(cx);
         self.overlay_chat_sync();
         self.overlay_apply(cx);
-        // the clock and the speaking state change while nothing else notifies
+        // Poll focus and message expiry. Speaker changes notify the overlay via HomeView.
         if self.overlay.prefs.enabled && self.overlay.timer.is_none() {
             self.overlay.timer = Some(cx.spawn(async move |this, cx| loop {
                 cx.background_executor().timer(Duration::from_millis(500)).await;
@@ -194,17 +194,24 @@ impl HomeView {
         true
     }
 
-    pub(super) fn overlay_participants(&self) -> Vec<crate::voice::VoiceParticipant> {
+    pub(crate) fn overlay_participants(&self) -> Vec<crate::voice::VoiceParticipant> {
         if !matches!(self.voice.status, VoiceStatus::Joined | VoiceStatus::Reconnecting) {
             return Vec::new();
         }
         let (Some(guild), Some(channel)) = (self.voice.guild_id.as_deref(), self.voice.channel_id.as_deref()) else {
             return Vec::new();
         };
-        if guild.starts_with("dm-call-") {
-            return if self.overlay.social_fullscreen { self.dm_call_people(channel) } else { Vec::new() };
+        if guild.starts_with("dm-call-") && !self.overlay.social_fullscreen {
+            return Vec::new();
         }
-        self.voice_participants(guild, channel)
+        let mut people = self.live_voice_participants(guild, channel, self.me_id().as_deref());
+        for person in &mut people {
+            person.speaking = person.speaking
+                && !person.self_mute
+                && !person.self_deaf
+                && !self.stores.blocked_users.contains_key(&person.user_id);
+        }
+        people
     }
 
     fn overlay_apply(&mut self, cx: &mut Context<Self>) {

@@ -161,7 +161,7 @@ impl HomeView {
 
     pub(crate) fn composer_schedule(&mut self, cx: &mut Context<Self>) {
         let Some(scope) = self.open_scope() else { return };
-        if self.editing.is_some() || self.composer_is_restricted() { return; }
+        if self.editing.is_some() || self.composer_is_restricted() || self.has_composer_command(cx) { return; }
         let draft = self.composer.read(cx).text().to_owned();
         self.home_dash.get_or_insert_with(|| DashboardState::new(cx));
         self.dashboard_schedule(None, cx);

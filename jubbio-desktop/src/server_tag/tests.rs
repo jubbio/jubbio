@@ -143,6 +143,60 @@ fn tier_gate_and_eight_badges_in_server_settings(cx: &mut gpui::TestAppContext) 
 }
 
 #[gpui::test]
+fn user_mention_stays_plain_and_opens_the_profile(cx: &mut gpui::TestAppContext) {
+    use crate::chat::text;
+    use gpui::{Entity, Window};
+
+    struct MentionRow(Entity<HomeView>);
+    impl Render for MentionRow {
+        fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            let mentions = text::Mentions {
+                users: vec![("8".into(), "Mira".into()), ("9".into(), "Ada".into())],
+                ..Default::default()
+            };
+            div().flex().items_start().children(self.0.update(cx, |home, cx| {
+                text::render(home, cx, "123456", "<@8> <@!9>", &mentions)
+            }))
+        }
+    }
+
+    cx.update(jubbio_ui::init);
+    reset();
+    let (row, cx) = cx.add_window_view(|_, cx| {
+        MentionRow(cx.new(|cx| {
+            let mut home = HomeView::create(cx, false);
+            home.bench_start("shell".into(), cx);
+            home.bench = None;
+            home
+        }))
+    });
+    let draw = |cx: &mut gpui::VisualTestContext| {
+        cx.update(|window, cx| {
+            window.refresh();
+            window.draw(cx).clear();
+        });
+        cx.debug_bounds("message-user-mention-@Mira").unwrap()
+    };
+    let plain = draw(cx);
+    crate::name_style::set(8, Some("pixel-bit"));
+    cache::set(8, Some(api::Tag {
+        guild_id: "99".into(),
+        name: "One".into(),
+        style: settings(2, "1").style,
+    }));
+    let mention = draw(cx);
+    assert_eq!(mention.size, plain.size);
+    assert!(cx.debug_bounds("server-tag-pill").is_none());
+    assert!(cx.debug_bounds("message-user-mention-@Ada").unwrap().left() >= mention.right());
+    cx.simulate_click(mention.center(), gpui::Modifiers::none());
+    row.update(cx, |row, cx| {
+        assert_eq!(row.0.read(cx).user_popover.as_ref().map(|p| p.user_id), Some(8));
+    });
+    crate::name_style::set(8, None);
+    reset();
+}
+
+#[gpui::test]
 fn cached_dm_sidebar_and_preview_follow_tier_events(cx: &mut gpui::TestAppContext) {
     use crate::{
         app_api::{DMChannel, DMParticipant},

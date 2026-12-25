@@ -25,6 +25,21 @@ pub(super) enum Tone {
 pub(super) struct Styled {
     pub shown: Range<usize>,
     pub tone: Tone,
+    pub icon: Option<&'static str>,
+}
+
+/// Paint the local SVG in the space reserved before the name, without changing the wire token.
+pub(super) fn channel_icon(
+    path: &'static str, origin: Point<Pixels>, height: Pixels, window: &mut Window, cx: &mut App,
+) -> gpui::AnyElement {
+    let edge = px(14.);
+    let mut icon = crate::ui::icon(path, 14., super::inline_ink(Tone::Channel)).into_any_element();
+    icon.prepaint_as_root(
+        point(origin.x + px(1.), origin.y + (height - edge) / 2.),
+        size(gpui::AvailableSpace::Definite(edge), gpui::AvailableSpace::Definite(edge)),
+        window, cx,
+    );
+    icon
 }
 
 #[derive(Default)]
@@ -80,17 +95,17 @@ impl Display {
     pub fn build(
         source: SharedString,
         urls: &std::collections::HashMap<String, (String, bool)>,
-        labels: &std::collections::HashMap<String, String>,
+        labels: &MentionLabels,
         emojis_on: bool,
     ) -> Self {
         use crate::chat::emoji::{self, Segment};
         // Reserve half an em on either side without adding spaces to the submitted command.
-        if source.starts_with('/') && labels.contains_key(&source[..]) {
+        if source.starts_with('/') && labels.text.contains_key(&source[..]) {
             let text: SharedString = format!("\u{2002}{source}\u{2002}").into();
             let shown = 0..text.len();
             return Self {
                 spans: vec![(0..source.len(), shown.clone())],
-                styled: vec![Styled { shown, tone: Tone::Command }],
+                styled: vec![Styled { shown, tone: Tone::Command, icon: None }],
                 text,
                 source,
                 ..Default::default()
@@ -104,15 +119,22 @@ impl Display {
         while at < source.len() {
             if let Some(len) = mention_len(&source[at..]) {
                 let token = &source[at..at + len];
-                match labels.get(token) {
+                match labels.text.get(token) {
                     Some(label) => {
                         let start = text.len();
                         // a hair space on each side reserves the pill's horizontal padding (React `px-0.5`)
                         text.push('\u{200A}');
-                        text.push_str(label);
+                        let icon = labels.icons.get(token).copied();
+                        if icon.is_some() {
+                            text.push_str("\u{2003}\u{2060}");
+                            text.push_str(label.strip_prefix('#').unwrap_or(label));
+                        } else {
+                            text.push_str(label);
+                        }
                         text.push('\u{200A}');
                         spans.push((at..at + len, start..text.len()));
-                        styled.push(Styled { shown: start..text.len(), tone: if token.starts_with("<#") { Tone::Channel } else { Tone::Mention } });
+                        let tone = if token.starts_with("<#") { Tone::Channel } else { Tone::Mention };
+                        styled.push(Styled { shown: start..text.len(), tone, icon });
                     }
                     None => text.push_str(token),
                 }
@@ -156,7 +178,7 @@ impl Display {
         }
         for range in special_words(&text) {
             if !styled.iter().any(|s: &Styled| s.shown.start < range.end && range.start < s.shown.end) {
-                styled.push(Styled { shown: range, tone: Tone::Mention });
+                styled.push(Styled { shown: range, tone: Tone::Mention, icon: None });
             }
         }
         styled.sort_by_key(|s| s.shown.start);
@@ -235,6 +257,7 @@ mod tests {
             ("<@&548015323215831040>".to_owned(), "@Geliştirici Ekibi".to_owned()),
             ("<#7>".to_owned(), "#genel".to_owned()),
         ].into();
+        let labels = MentionLabels { text: labels, ..Default::default() };
         let display = Display::build(source.clone(), &Default::default(), &labels, false);
         assert_eq!(display.text, "hi \u{200A}@Atlas Belli\u{200A} and \u{200A}@Geliştirici Ekibi\u{200A} \u{200A}#genel\u{200A} @here!");
         assert_eq!(display.styled.len(), 4);
@@ -250,9 +273,41 @@ mod tests {
         assert_eq!(display.unit_around(token.start + 2), Some(&token));
     }
 
+    #[gpui::test]
+    fn channel_icon_preserves_one_editing_unit_and_wire_offsets(cx: &mut gpui::TestAppContext) {
+        cx.update(jubbio_ui::init);
+        let (view, cx) = cx.add_window_view(|_, cx| {
+            let mut input = TextInput::new("", false, cx).with_inline_emojis().with_composer_mode();
+            input.set_text("a <#7>", cx);
+            input.set_mention_labels(MentionLabels {
+                text: [("<#7>".to_owned(), "#belgeler".to_owned())].into(),
+                icons: [("<#7>".to_owned(), crate::url_channel::ICON)].into(),
+            });
+            input
+        });
+        cx.update(|window, cx| {
+            window.draw(cx).clear();
+            view.update(cx, |input, cx| {
+                let display = input.display();
+                assert_eq!(display.styled[0].icon, Some(crate::url_channel::ICON));
+                assert!(display.text.contains("belgeler") && !display.text.contains('#'));
+                assert_eq!(display.unit_around(4), Some(&(2..6)));
+                assert_eq!(display.to_source(display.text.len()), 6);
+                drop(display);
+                assert_eq!(input.text(), "a <#7>");
+                assert_eq!(input.previous_boundary(6), 2);
+                assert_eq!(input.next_boundary(2), 6);
+                input.move_to(6, cx);
+                input.backspace(&Backspace, window, cx);
+                assert_eq!(input.text(), "a ");
+            });
+        });
+    }
+
     #[test]
     fn selected_slash_command_padding_preserves_editing_offsets() {
         let labels = [("/help".to_owned(), "/help".to_owned())].into();
+        let labels = MentionLabels { text: labels, ..Default::default() };
         let display = Display::build("/help".into(), &Default::default(), &labels, true);
         assert_eq!(display.text, "\u{2002}/help\u{2002}");
         assert_eq!(display.to_source(display.text.len()), 5);

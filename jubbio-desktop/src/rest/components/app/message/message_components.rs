@@ -62,11 +62,23 @@ impl ComponentTarget {
         Ok(())
     }
 }
+pub fn seek_progress(api: &AppApi, target: &ComponentTarget, position: u64) -> Result<InteractionAccepted, ApiError> {
+    target.validate()?;
+    let mut body = crate::rest::to_json(target);
+    body["component_type"] = 100.into();
+    body["position"] = position.into();
+    submit_component(api, body)
+}
+
 pub fn press_button(api: &AppApi, target: &ComponentTarget) -> Result<InteractionAccepted, ApiError> {
     target.validate()?;
     let mut body = crate::rest::to_json(target);
     body["component_type"] = 2.into();
     body["values"] = serde_json::json!([]);
+    submit_component(api, body)
+}
+
+fn submit_component(api: &AppApi, body: serde_json::Value) -> Result<InteractionAccepted, ApiError> {
     api.execute_react(
         "src/components/app/message/MessageComponents.tsx.<module>#1",
         Request {

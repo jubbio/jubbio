@@ -18,7 +18,11 @@ fn definitions(kind: &str) -> Vec<Group> {
     let voice = matches!(kind, "voice" | "stage" | "category");
     if voice {
         groups.push(("access", "VoiceAccess", &["VIEW_CHANNEL", "CONNECT"]));
-        groups.push(("voice", "Voice", &["SPEAK", "USE_VAD", "PRIORITY_SPEAKER"]));
+        groups.push(("voice", "Voice", if matches!(kind, "stage" | "category") {
+            &["SPEAK", "USE_VAD", "PRIORITY_SPEAKER", "REQUEST_TO_SPEAK"]
+        } else {
+            &["SPEAK", "USE_VAD", "PRIORITY_SPEAKER"]
+        }));
         groups.push(("video", "VideoStream", &["STREAM", "SHARE_CAMERA"]));
     } else {
         groups.push(("access", "Access", &["VIEW_CHANNEL"]));
@@ -57,7 +61,11 @@ fn definitions(kind: &str) -> Vec<Group> {
         groups.push((
             "moderation",
             "VoiceModeration",
-            &["MANAGE_MESSAGES", "MUTE_MEMBERS", "DEAFEN_MEMBERS", "MOVE_MEMBERS"],
+            if kind == "stage" {
+                &["MANAGE_MESSAGES", "MUTE_MEMBERS", "DEAFEN_MEMBERS", "MOVE_MEMBERS", "MANAGE_CHANNELS"]
+            } else {
+                &["MANAGE_MESSAGES", "MUTE_MEMBERS", "DEAFEN_MEMBERS", "MOVE_MEMBERS"]
+            },
         ));
     } else {
         groups.push(("moderation", "Moderation", &["MANAGE_MESSAGES"]));
@@ -107,12 +115,23 @@ pub(super) fn groups(kind: &str) -> Vec<PermissionGroup> {
                         crate::i18n::tr("appPermissions.useAppDesc").to_owned()
                     } else {
                         let section = if kind == "category" { "categoryPermDesc" } else { "channelPermDesc" };
-                        tr(&format!("roles.{section}.{}", p.key)).to_owned()
+                        crate::i18n::lookup(&format!("roles.{section}.{}", p.key)).map(str::to_owned)
+                            .unwrap_or_else(|| crate::server_settings_perms::desc(p))
                     },
                 })
                 .collect(),
         })
         .collect()
+}
+
+#[test]
+fn stage_moderation_and_request_permissions_survive_grouping() {
+    let includes = |kind: &str, key: &str| definitions(kind).iter().any(|(_, _, keys)| keys.contains(&key));
+    assert!(includes("stage", "REQUEST_TO_SPEAK") && includes("category", "REQUEST_TO_SPEAK"));
+    assert!(includes("stage", "MANAGE_CHANNELS") && includes("stage", "MUTE_MEMBERS"));
+    assert!(!includes("voice", "REQUEST_TO_SPEAK") && !includes("announcement", "CONNECT"));
+    assert!(includes("announcement", "SEND_MESSAGES") && includes("announcement", "MANAGE_MESSAGES"));
+    assert!(groups("stage").iter().flat_map(|g| &g.rows).any(|row| row.bit == 1 << 32));
 }
 
 #[test]

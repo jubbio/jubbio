@@ -344,7 +344,8 @@ impl Flow<'_, '_> {
         if style.bold || style.weight >= 600 {
             element = element.font_weight(FontWeight::BOLD);
         } else if style.weight >= 500 {
-            element = element.font(crate::theme::inter(FontWeight::MEDIUM));
+            // Mention chips inherit the message font, including in previews.
+            element = element.font_weight(FontWeight::MEDIUM);
         }
         if style.italic {
             element = element.italic();
@@ -629,19 +630,31 @@ impl Flow<'_, '_> {
         let label = format!("#{name}");
         let ink = gpui::rgb(BLUE_300);
         let bg = Rgba { a: 0.25, ..gpui::rgb(BLUE_500) };
-        if let Some((_, kind)) = target.filter(|(_, kind)| !self.search_preview && matches!(kind.as_str(), "text" | "announcement" | "forum" | "thread")) {
+        if let Some((_, kind)) = target.as_ref().filter(|(_, kind)| !self.search_preview && matches!(kind.as_str(), "text" | "announcement" | "stage" | "forum" | "thread" | "url")) {
             let channel = id.to_owned();
             let key = format!("channel-mention-{}-{}", self.key, self.counter);
             self.counter += 1;
+            // Copy still yields #name, including when the visible prefix is an icon.
             self.selection_text.push_str(&label);
-            let element = self.styled(&label, Style { color: ink, chip: Some(bg), weight: 500, ..style })
+            let chip = Style { color: ink, chip: Some(bg), weight: 500, ..style };
+            let label = if let Some(path) = super::message_policy::channel_mention_icon(kind) {
+                self.styled("", chip)
+                    .max_w_full().min_w_0().flex().items_center().gap(px(4.))
+                    .child(div().debug_selector(|| format!("mention-icon-{kind}")).flex_none()
+                        .child(crate::ui::icon(path, style.size, ink)))
+                    .child(div().min_w_0().child(name.to_owned()))
+            } else {
+                self.styled(&label, chip)
+            };
+            let kind = kind.clone();
+            let element = label
                 .id(SharedString::from(key)).cursor_pointer().hover(|style| style.underline())
                 .on_click(self.cx.listener(move |this, _, _, cx| {
                     cx.stop_propagation();
-                    if kind == "forum" {
-                        this.open_forum_channel_by_user(channel.clone(), cx);
-                    } else {
-                        this.open_channel_by_user(channel.clone(), cx);
+                    match kind.as_str() {
+                        "url" => this.request_channel_url(channel.clone(), cx),
+                        "forum" => this.open_forum_channel_by_user(channel.clone(), cx),
+                        _ => this.open_channel_by_user(channel.clone(), cx),
                     }
                 }));
             self.out.push(element.into_any_element());
@@ -751,6 +764,7 @@ impl Flow<'_, '_> {
             match kind {
                 'u' => match mentioned_username(self.view, self.mentions, id) {
                     Some(name) => {
+                        // Keep the mention as one text run, without profile styling or a server tag.
                         let label = format!("@{name}");
                         if let Some(user) = id.parse::<i64>().ok().filter(|id| *id > 0 && !self.search_preview && !self.view.message_ui.read_only) {
                             let own = self.view.data().is_some_and(|data| data.me.id == user);

@@ -1001,7 +1001,7 @@ impl OverlayView {
             if let Some(real) = message.message.as_ref() {
                 let grouped = previous_author.as_deref() == Some(real.author_id.as_str()) && !real.author_id.is_empty();
                 previous_author = Some(real.author_id.clone());
-                list = list.child(home.update(cx, |home, hcx| home.message_row(real, grouped, hcx)));
+                list = list.child(home.update(cx, |home, hcx| home.passive_message_row(real, grouped, hcx)));
                 continue;
             }
             previous_author = None;
@@ -1164,7 +1164,10 @@ impl Render for OverlayView {
             };
             root = root.child(widget.child(list));
             let chat = self.passive_chat(cx);
-            return root.children(chat);
+            // Native click-through sends input to the app underneath. GPUI can still
+            // hit-test its cached pointer on redraw or receive macOS popup tracking
+            // events, so keep all passive content out of those hit tests too.
+            return root.children(chat).child(div().absolute().inset_0().occlude());
         }
 
         // Interactive.
@@ -1280,5 +1283,52 @@ impl Render for OverlayView {
         }
         // above everything else: what the page opens (user details, menus, the gallery, dialogs)
         root.children(layers)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use gpui::{size, AppContext, Modifiers};
+
+    #[gpui::test]
+    fn passive_overlay_ignores_message_hover_and_nested_clicks(cx: &mut gpui::TestAppContext) {
+        cx.update(|cx| {
+            jubbio_ui::init(cx);
+            crate::input::bind_keys(cx);
+        });
+        let home = cx.new(|cx| {
+            let mut home = HomeView::create(cx, false);
+            home.overlay.mode = Mode::Passive;
+            home.overlay.main_active = false;
+            home.overlay.prefs.enabled = true;
+            home.overlay.prefs.chat.enabled = true;
+            home.overlay.prefs.chat.channel_id = Some("42".into());
+            assert!(home.overlay_chat_message(&serde_json::json!({
+                "message_id":"123", "channel_id":"42", "author_id":"7", "content":"```js\nexample\n```"
+            })));
+            home
+        });
+        let (_, cx) = cx.add_window_view(|_, cx| OverlayView::new(home.clone(), cx));
+        cx.simulate_resize(size(px(1024.0), px(768.0)));
+        cx.update(|window, cx| window.draw(cx).clear());
+        let body = cx.debug_bounds("message-body-123").unwrap();
+        cx.simulate_mouse_move(body.center(), None, Modifiers::none());
+        cx.run_until_parked();
+        home.read_with(cx, |home, _| assert!(home.message_ui.hovered_message.is_none()));
+
+        let copy = cx.debug_bounds("code-copy-button").unwrap();
+        cx.simulate_click(copy.center(), Modifiers::none());
+        cx.run_until_parked();
+        cx.update(|_, cx| assert!(cx.read_from_clipboard().is_none()));
+
+        // The same message can already be hovered in the main window.
+        home.update(cx, |home, cx| {
+            home.message_ui.hovered_message = Some("123".into());
+            cx.notify();
+        });
+        cx.update(|window, cx| window.draw(cx).clear());
+        assert!(cx.debug_bounds("message-action-more-123").is_none());
+        home.read_with(cx, |home, _| assert_eq!(home.message_ui.hovered_message.as_deref(), Some("123")));
     }
 }

@@ -13,6 +13,7 @@ mod dshow;
 pub(crate) mod devices;
 mod device_panel;
 mod engine;
+mod stage;
 mod roster;
 pub(crate) use engine::run_screen_publisher;
 pub(crate) mod social;
@@ -27,11 +28,13 @@ pub(crate) mod sfx;
 mod sounds;
 pub(crate) mod soundboard;
 mod soundboard_manage;
+mod board;
+mod board_wire;
+mod board_picker;
 pub(crate) mod ui;
 pub(crate) mod watch_together;
 
-/// Soundboard is switched off for now: the voice bar button is hidden and the panel cannot open.
-pub(crate) const SOUNDBOARD_ENABLED: bool = false;
+
 use crate::home::HomeView;
 use gpui::{AppContext as _, Context};
 use serde_json::{json, Value};
@@ -258,6 +261,8 @@ pub enum VoiceStatus {
 }
 #[derive(Default)]
 pub struct VoiceUi {
+    stage_saved_mute: Option<bool>,
+    stage_ui: panel::stage::StageUi,
     pub(crate) social: Option<social::Session>,
     watch_together: watch_together::WatchTogether,
     /// When the room connected (the session timer of the user panel).
@@ -349,14 +354,8 @@ pub struct VoiceUi {
     sound_deleting: std::collections::BTreeSet<String>,
     sound_load_error: bool,
     pub sounds: Vec<crate::rest::types::soundboard::GuildSound>,
-    sounds_guild: Option<String>,
-    sounds_loaded: bool,
-    pub sound_volume: f32,
-    sound_preferences_loaded: bool,
-    pub sound_muted: bool,
+    board: board::Board,
     sound_seen: u64,
-    sound_pending: Option<String>,
-    sound_sent: Option<std::time::Instant>,
     camera_setting: QualitySetting,
     screen_setting: QualitySetting,
     pub policy: Option<crate::rest::services::voice::screen_share_policy::ScreenSharePolicy>,
@@ -406,10 +405,24 @@ impl VoiceUi {
     }
     /// `persistVoiceState(muted, deafened)`: `muted` is the microphone choice of its own, not the forced mute of deafen.
     pub(crate) fn persist(&self) {
-        let muted = if self.self_deaf { self.pre_deaf_mute } else { self.self_mute };
+        let muted = self.stage_saved_mute.unwrap_or(if self.self_deaf { self.pre_deaf_mute } else { self.self_mute });
         let Some(path) = voice_state_path() else { return };
         if let Some(dir) = path.parent() { let _ = std::fs::create_dir_all(dir); }
         let _ = std::fs::write(path, json!({ "muted": muted, "deafened": self.self_deaf }).to_string());
+    }
+    fn restore_stage_mute(&mut self) {
+        if let Some(muted) = self.stage_saved_mute.take() {
+            self.pre_deaf_mute = muted;
+            self.self_mute = self.self_deaf || muted;
+        }
+    }
+    fn begin_stage(&mut self) {
+        self.stage_saved_mute = Some(if self.self_deaf { self.pre_deaf_mute } else { self.self_mute });
+        self.self_mute = true;
+        self.pre_deaf_mute = true;
+        self.can_speak = false;
+        self.can_video = false;
+        self.can_stream = false;
     }
     /// Drops the media engine of a dead room; the call or channel state stays (a reconnect starts a new one).
     pub(crate) fn drop_engine(&mut self) {
@@ -433,8 +446,15 @@ impl VoiceUi {
             _ => 0,
         }
     }
+    pub(crate) fn has_soundboard(&self) -> bool {
+        self.status == VoiceStatus::Joined && self.guild_id.as_ref().is_some_and(|id| !id.starts_with("dm-call-"))
+    }
+
+    pub(crate) fn playing_sound(&self, user: &str) -> bool {
+        self.board.speaking(user)
+    }
     pub(crate) fn is_speaking(&self, user: &str) -> bool {
-        self.snapshot.speaking.contains(user)
+        self.snapshot.speaking.contains(user) || self.board.speaking(user)
     }
     pub fn is_in(&self, channel: &str) -> bool {
         self.status != VoiceStatus::Idle && self.channel_id.as_deref() == Some(channel)
@@ -505,6 +525,15 @@ impl HomeView {
         self.voice.initial_auth_retry = false;
         self.voice.audio_bitrate = None;
         self.voice.recent_guild_removal = None;
+        self.voice.restore_stage_mute();
+        self.voice.stage_ui = Default::default();
+        let stage = !guild.starts_with("dm-call-") && (self.active_guild_channel()
+            .is_some_and(|row| row.id == channel && row.channel_type == "stage")
+            || self.known_channels(&guild).is_some_and(|groups| groups.iter()
+                .flat_map(|g| &g.channels).any(|c| c.id == channel && c.channel_type == "stage")));
+        if stage {
+            self.voice.begin_stage();
+        }
         self.voice.status = VoiceStatus::Joining;
         self.voice.guild_id = Some(guild);
         self.voice.channel_id = Some(channel);
@@ -527,8 +556,7 @@ impl HomeView {
         self.voice.server_muted_seen = false;
         self.voice.pre_server_mute = false;
         self.voice.sound_seen = 0;
-        self.voice.sound_sent = None;
-        self.voice.sound_pending = None;
+        self.voice.board.leave();
         self.voice.vad_denied = false;
         self.voice.rejoin = None;
     }
@@ -539,7 +567,7 @@ impl HomeView {
             let _ = this.update(cx, |this, cx| {
                 if this.voice.status == VoiceStatus::Joining {
                     this.leave_voice(cx);
-                    this.toast(crate::auth::ToastKind::Error, &crate::i18n::tr("voice.screenShare.watchFailed"), "", cx);
+                    this.toast(crate::auth::ToastKind::Error, crate::i18n::tr("voiceReconnect.joinFailed"), "", cx);
                 }
             });
         }));
@@ -586,7 +614,7 @@ impl HomeView {
                     this.leave_voice(cx);
                     this.toast(
                         crate::auth::ToastKind::Error,
-                        &crate::i18n::tr("voice.screenShare.watchFailed"),
+                        crate::i18n::tr("voiceReconnect.joinFailed"),
                         "",
                         cx,
                     );
@@ -625,6 +653,8 @@ impl HomeView {
         self.voice.rejoin = None;
         self.voice.status = VoiceStatus::Idle;
         self.voice.guild_id = None;
+        self.voice.restore_stage_mute();
+        self.voice.stage_ui = Default::default();
         self.voice.channel_id = None;
         self.voice.channel_name = None;
         self.voice.snapshot = Default::default();
@@ -644,8 +674,7 @@ impl HomeView {
         self.voice.sound_draft = None;
         self.voice.sound_deleting.clear();
         self.voice.sound_load_error = false;
-        self.voice.sounds_guild = None;
-        self.voice.sounds_loaded = false;
+        self.voice.board.loaded = None;
         self.voice.previews.clear();
         self.voice.preview_task = None;
         self.voice.watch.clear();
@@ -654,8 +683,7 @@ impl HomeView {
         self.voice.server_muted_seen = false;
         self.voice.pre_server_mute = false;
         self.voice.sound_seen = 0;
-        self.voice.sound_sent = None;
-        self.voice.sound_pending = None;
+        self.voice.board.leave();
         self.voice.ptt_active = false;
         self.voice.ptt_release = None;
         self.sync_voice_hook(cx);
@@ -672,6 +700,7 @@ impl HomeView {
         self.toast(crate::auth::ToastKind::Info, crate::i18n::tr("voice.sessionReplaced"), "", cx);
     }
     pub(crate) fn toggle_self_mute(&mut self, cx: &mut Context<Self>) {
+        if self.voice.stage_saved_mute.is_some() && !self.voice.can_speak { return; }
         // Outside a room the button only flips the stored choice the next join starts with (React `handleMuteClick`).
         if self.voice.status == VoiceStatus::Idle {
             if self.voice.self_deaf {
@@ -728,12 +757,13 @@ impl HomeView {
     }
     pub(crate) fn toggle_self_deaf(&mut self, cx: &mut Context<Self>) {
         self.voice.self_deaf = !self.voice.self_deaf;
+        if self.voice.self_deaf { self.voice.board.stop(); }
         sfx::effect(if self.voice.self_deaf { sounds::Effect::DeafenOn } else { sounds::Effect::DeafenOff });
         if self.voice.self_deaf {
             self.voice.pre_deaf_mute = self.voice.self_mute;
             self.voice.self_mute = true;
         } else {
-            self.voice.self_mute = self.voice.pre_deaf_mute;
+            self.voice.self_mute = self.voice.pre_deaf_mute || (self.voice.stage_saved_mute.is_some() && !self.voice.can_speak);
         }
         self.voice.persist();
         self.send_voice_state(cx);
@@ -785,6 +815,7 @@ impl HomeView {
             channel: self.voice.channel_id.clone().unwrap_or_default(),
             muted: self.voice.self_mute,
             deaf: self.voice.self_deaf,
+            stage: self.voice.stage_saved_mute.is_some(),
             speak: self.voice.can_speak,
             video: self.voice.can_video,
             stream: self.voice.can_stream,
@@ -841,7 +872,12 @@ impl HomeView {
                             this.voice.snapshot.media.clone(),
                             this.voice.panel.view.participant_sounds,
                         );
-                        for effect in effects { sfx::effect(effect); }
+                        for effect in effects {
+                            if effect == sounds::Effect::Join {
+                                this.voice.board.chime = Some(std::time::Instant::now() + Duration::from_millis(870));
+                            }
+                            sfx::effect(effect);
+                        }
                         if let Some(effect) = sounds::microphone_effect(
                             &mut this.voice.pending_mic_sound, this.voice.snapshot.phase,
                             this.voice.snapshot.muted, this.voice.snapshot.error.is_some(),
@@ -857,6 +893,13 @@ impl HomeView {
                             if let Some(stats) = this.voice.snapshot.stats.as_ref().filter(|stats| stats.seq != this.voice.stats_history.seq) {
                                 this.voice.stats_history.push(stats);
                             }
+                        }
+                        if this.voice.stage_saved_mute.is_some() && this.voice.can_speak && !this.voice.snapshot.can_speak {
+                            this.voice.self_mute = true;
+                            this.voice.pre_deaf_mute = true;
+                            this.voice.ptt_release = None;
+                            this.deactivate_ptt(cx);
+                            this.send_voice_state(cx);
                         }
                         this.voice.can_speak = this.voice.snapshot.can_speak;
                         this.voice.can_video = this.voice.snapshot.can_video;
@@ -943,12 +986,7 @@ impl HomeView {
                                 return;
                             }
                         }
-                        if let Some(sound) = this.voice.snapshot.sound.clone().filter(|s| s.nonce > this.voice.sound_seen) {
-                            this.voice.sound_seen = sound.nonce;
-                            if !this.voice.self_deaf {
-                                this.play_voice_sound_inner(&sound.id, false, cx);
-                            }
-                        }
+                        this.receive_board_events(cx);
                         if let Some(key) = this.voice.snapshot.error.filter(|e| Some(*e) != previous_error) {
                             this.voice.permission = match key {
                                 "voice.noDevices" => Some(PermissionKind::NoDevice),
@@ -1010,12 +1048,9 @@ impl HomeView {
             }
             return;
         }
-        if self.voice.status == VoiceStatus::Idle {
-            return;
-        }
         if kind.starts_with("guild_soundboard_sound_") {
             let guild = crate::wire::id(&data["guild_id"]);
-            if guild.as_deref() == self.voice.guild_id.as_deref() {
+            if guild.is_some() && self.voice.board.loaded.is_some() {
                 if kind == "guild_soundboard_sound_delete" {
                     if let Some(id) = crate::wire::id(&data["sound_id"]) { self.voice.sounds.retain(|s| s.id != id); }
                 } else if let Ok(sound) = serde_json::from_value::<crate::rest::types::soundboard::GuildSound>(data["sound"].clone()) {
@@ -1024,6 +1059,9 @@ impl HomeView {
                 }
                 cx.notify();
             }
+            return;
+        }
+        if self.voice.status == VoiceStatus::Idle {
             return;
         }
         if kind == "voice_server_update" {
@@ -1036,6 +1074,7 @@ impl HomeView {
                 }
             }
             let permissions = &data["permissions"];
+            if self.voice.stage_saved_mute.is_some() && self.voice.engine.is_some() { return; }
             self.voice.can_speak = permissions["can_speak"].as_bool().unwrap_or(self.voice.can_speak);
             self.voice.can_video = permissions["can_video"].as_bool().unwrap_or(self.voice.can_video);
             self.voice.can_stream = permissions["can_stream"].as_bool().unwrap_or(self.voice.can_stream);
@@ -1108,18 +1147,15 @@ impl HomeView {
             if data.get("channel_id").is_some_and(Value::is_null) {
                 // The explicit leave from a channel switch can arrive after the next local join starts.
                 if let Some(error) = data["error"].as_str().filter(|error| !error.is_empty()) {
+                    if self.voice.status != VoiceStatus::Joining { return; }
                     self.voice.permission = Some(match error {
-                        "missing_connect_permission" | "voice_connect_failed" | "voice_join_busy" => {
+                        "missing_connect_permission" => {
                             PermissionKind::Connect
                         }
                         "voice_channel_full" => PermissionKind::ChannelFull,
                         _ => {
-                            self.toast(
-                                crate::auth::ToastKind::Error,
-                                &crate::i18n::tr("voice.screenShare.watchFailed"),
-                                "",
-                                cx,
-                            );
+                            self.leave_voice_with(false, cx);
+                            self.toast(crate::auth::ToastKind::Error, crate::i18n::tr("voiceReconnect.joinFailed"), "", cx);
                             return;
                         }
                     });
@@ -1459,6 +1495,7 @@ impl HomeView {
 
     /// Pushes the current prefs into the live session and the global hook.
     pub(crate) fn apply_voice_prefs(&mut self, cx: &mut Context<Self>) {
+        self.refresh_board_levels();
         let devices = (
             self.voice.prefs.input_device.clone(),
             self.voice.prefs.output_device.clone(),
@@ -1717,83 +1754,6 @@ impl HomeView {
         }
         cx.notify();
     }
-    /// Soundboard popover: fetch the guild catalog once (React `listGuildSounds`).
-    pub(crate) fn toggle_voice_soundboard(&mut self, cx: &mut Context<Self>) {
-        if !SOUNDBOARD_ENABLED {
-            return;
-        }
-        self.load_soundboard_preferences();
-        self.voice.soundboard_open = !self.voice.soundboard_open;
-        if self.voice.soundboard_open {
-            self.load_voice_sounds(cx);
-        }
-        cx.notify();
-    }
-    fn load_voice_sounds(&mut self, cx: &mut Context<Self>) {
-        let Some(guild) = self.voice.guild_id.clone() else { return };
-        if self.voice.sounds_loaded && self.voice.sounds_guild.as_deref() == Some(guild.as_str()) {
-            return;
-        }
-        let Some(session) = self.data().map(|d| d.session.clone()) else { return };
-        self.voice.sound_load_error = false;
-        let request = guild.clone();
-        let work = cx.background_spawn(async move {
-            let api = crate::app_api::AppApi::for_session(session, 0)?;
-            crate::rest::soundboard::list_guild_sounds(&api, &request)
-        });
-        cx.spawn(async move |this, cx| {
-            let result = work.await;
-            let _ = this.update(cx, |this, cx| {
-                if this.voice.guild_id.as_deref() != Some(guild.as_str()) {
-                    return;
-                }
-                this.voice.sounds_loaded = result.is_ok();
-                this.voice.sound_load_error = result.is_err();
-                this.voice.sounds_guild = Some(guild);
-                if let Ok(sounds) = result {
-                    this.voice.sounds = sounds;
-                }
-                let pending = this.voice.sound_pending.take();
-                if let Some(id) = pending {
-                    this.play_voice_sound(&id, cx);
-                }
-                cx.notify();
-            });
-        })
-        .detach();
-    }
-    /// Plays a guild sound locally and broadcasts it to the room (React `SoundboardLayer`).
-    pub(crate) fn play_voice_sound(&mut self, id: &str, cx: &mut Context<Self>) {
-        self.play_voice_sound_inner(id, true, cx);
-    }
-    fn play_voice_sound_inner(&mut self, id: &str, broadcast: bool, cx: &mut Context<Self>) {
-        self.load_soundboard_preferences();
-        let Some(sound) = self.voice.sounds.iter().find(|sound| sound.id == id && sound.available).cloned() else {
-            if broadcast && !self.voice.sounds_loaded {
-                self.voice.sound_pending = Some(id.to_owned());
-                self.load_voice_sounds(cx);
-            }
-            return;
-        };
-        if self.voice.sound_muted {
-            return;
-        }
-        if broadcast {
-            let now = std::time::Instant::now();
-            if self.voice.sound_sent.is_some_and(|sent| now.duration_since(sent) < Duration::from_secs(1)) {
-                return;
-            }
-            self.voice.sound_sent = Some(now);
-        }
-        let gain = self.voice.sound_volume * (sound.volume as f32).clamp(0.0, 1.0);
-        soundboard::play(&sound.sound_url, gain);
-        if broadcast {
-            if let Some(engine) = &self.voice.engine {
-                engine.send(engine::Command::Sound(id.to_owned()));
-            }
-        }
-        cx.notify();
-    }
     /// Stream thumbnails for participants who publish a preview (web `StreamPreviewImage`).
     pub(crate) fn start_voice_previews(&mut self, cx: &mut Context<Self>) {
         if self.voice.preview_task.is_some() {
@@ -1846,15 +1806,18 @@ impl HomeView {
         }));
     }
     /// Other voice channels of the session's guild, for the participant "move to" submenu.
-    fn voice_move_targets(&self) -> Vec<(String, String)> {
+    fn voice_move_targets(&self) -> Vec<crate::ui::MenuEntry> {
         let Some(guild) = &self.voice.guild_id else { return Vec::new() };
         let channel = self.voice.channel_id.clone().unwrap_or_default();
         self.known_channels(guild)
             .unwrap_or_default()
             .into_iter()
             .flat_map(|category| category.channels)
-            .filter(|entry| entry.channel_type == "voice" && entry.id != channel)
-            .map(|entry| (entry.id, entry.name))
+            .filter(|entry| matches!(entry.channel_type.as_str(), "voice" | "stage") && entry.id != channel)
+            .map(|entry| {
+                crate::ui::MenuEntry::item(format!("voice-move:{}", entry.id), entry.name)
+                    .icon(crate::server::channel_type_icon(&entry.channel_type))
+            })
             .collect()
     }
     /// Right-click menu of a voice participant tile (React `CustomParticipantTile`).
@@ -1963,12 +1926,7 @@ impl HomeView {
                 entries.push(
                     MenuEntry::item("voice-move", crate::i18n::tr("server.moveToChannel"))
                         .icon("icons/lucide-arrow-right.svg")
-                        .submenu(
-                            targets
-                                .into_iter()
-                                .map(|(id, name)| MenuEntry::item(format!("voice-move:{id}"), name))
-                                .collect(),
-                        ),
+                        .submenu(targets),
                 );
             }
         }
@@ -2002,6 +1960,7 @@ impl HomeView {
     /// Applies and saves the volume of a participant's microphone or stream sound.
     pub(crate) fn set_participant_volume(&mut self, user: &str, stream: bool, volume: f32) {
         volume_prefs::set(user, stream, volume);
+        if !stream { self.refresh_board_levels(); }
         if let Some(engine) = &self.voice.engine {
             engine.send(engine::Command::Volume { identity: user.to_owned(), stream, volume });
         }
@@ -2164,7 +2123,6 @@ impl HomeView {
             rows.insert(id.clone(), serde_json::json!({
                 "user_id": id, "channel_id": channel, "display_name": member.name,
                 "self_mute": voice.snapshot.mics.get(id) == Some(&false),
-                "is_speaking": voice.snapshot.speaking.contains(id),
                 "is_streaming": voice.snapshot.media.contains(&(id.clone(), true)),
                 "is_video_enabled": voice.snapshot.media.contains(&(id.clone(), false)),
             }));
@@ -2176,6 +2134,12 @@ impl HomeView {
         let Some(states) = self.guild_voice_roster(guild) else {
             return Vec::new();
         };
+        // Gateway rows describe membership. LiveKit and the soundboard report speech
+        // independently, and their participant identities only apply to this room.
+        let live = self.voice.status == VoiceStatus::Joined
+            && self.voice.snapshot.phase == engine::Phase::Connected
+            && self.voice.guild_id.as_deref() == Some(guild)
+            && self.voice.channel_id.as_deref() == Some(channel);
         let mut out: Vec<_> = states
             .values()
             .filter(|r| crate::wire::id(&r["channel_id"]).as_deref() == Some(channel))
@@ -2196,12 +2160,12 @@ impl HomeView {
                         .filter(|s| !s.is_empty())
                         .or_else(|| stored.and_then(|u| u["avatar_url"].as_str()))
                         .map(str::to_owned),
+                    speaking: live && self.voice.is_speaking(&user_id),
                     user_id,
                     self_mute: row["self_mute"] == true || row["is_muted"] == true || row["server_mute"] == true,
                     self_deaf: row["self_deaf"] == true || row["is_deafened"] == true || row["server_deaf"] == true,
                     streaming: row["is_streaming"] == true || row["self_stream"] == true,
                     video: row["is_video_enabled"] == true || row["self_video"] == true,
-                    speaking: row["is_speaking"] == true,
                 }
             })
             .collect();
@@ -2263,6 +2227,44 @@ mod tests {
             view.voice.snapshot.sources.pop();
             view.sync_picker_camera(cx);
             assert_eq!(view.voice_picker_choice(), Some(first));
+        });
+    }
+
+    #[gpui::test]
+    fn stage_join_is_muted_and_service_failure_does_not_report_permission_denial(cx: &mut gpui::TestAppContext) {
+        cx.update(jubbio_ui::init);
+        let view = cx.new(|cx| HomeView::create(cx, false));
+        let (gateway, commands) = crate::gateway::Gateway::with_test_commands();
+        view.update(cx, |view, cx| {
+            view.gateway = Some(gateway);
+            view.voice.self_mute = false;
+            view.voice.self_deaf = false;
+            view.channel_sync.finish("8", Some(vec![crate::app_api::ChannelCategory {
+                channels: [("12", "stage"), ("13", "voice"), ("14", "announcement")]
+                    .into_iter()
+                    .map(|(id, kind)| crate::app_api::Channel { id: id.into(), channel_type: kind.into(), ..Default::default() })
+                    .collect(),
+                ..Default::default()
+            }]), std::time::Instant::now());
+            view.voice_prepare_join("8".into(), "12".into(), "Stage".into());
+            view.request_voice_join(cx);
+            assert!(matches!(commands.try_recv(),
+                Ok(crate::gateway::Command::Raw { op: crate::gateway::OP_VOICE_STATE_UPDATE, d })
+                if d["channel_id"] == "12" && d["self_mute"] == true));
+            view.toggle_self_mute(cx);
+            assert!(view.voice.self_mute);
+            let failed = json!({"guild_id":"8","channel_id":null,"error":"voice_connect_failed"});
+            view.on_voice_event("voice_state_update", &failed, cx);
+            assert_eq!(view.voice.status, VoiceStatus::Idle);
+            assert!(!view.voice.self_mute && view.voice.permission.is_none());
+            view.voice_prepare_join("8".into(), "13".into(), "Voice".into());
+            let targets = view.voice_move_targets();
+            assert_eq!(targets.len(), 1);
+            assert_eq!(targets[0].action.as_ref(), "voice-move:12");
+            assert_eq!(targets[0].icon, Some(crate::server::channel_type_icon("stage")));
+            assert_eq!(view.voice_channel_payload().unwrap()["self_mute"], false);
+            view.on_voice_event("voice_state_update", &json!({"guild_id":"8","channel_id":null,"error":"missing_connect_permission"}), cx);
+            assert!(matches!(view.voice.permission, Some(PermissionKind::Connect)));
         });
     }
 

@@ -15,6 +15,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 pub(super) mod layout;
 mod chat;
+pub(super) mod stage;
 mod motion;
 #[cfg(debug_assertions)]
 mod preview;
@@ -188,7 +189,7 @@ impl HomeView {
         let channel = categories
             .iter()
             .flat_map(|category| category.channels.iter())
-            .find(|channel| channel.id == open && channel.channel_type == "voice")?;
+            .find(|channel| channel.id == open && matches!(channel.channel_type.as_str(), "voice" | "stage"))?;
         let guild = self.data().and_then(|data| data.guilds.get(state.guild)).map(|guild| guild.id.clone())?;
         Some((guild, open.to_owned(), channel.name.clone()))
     }
@@ -309,9 +310,7 @@ impl HomeView {
         #[cfg(debug_assertions)]
         if let Some(count) = self.voice.panel.preview_count { return preview::tiles(count); }
         let me_id = self.me_id();
-        // a call room is not a guild channel: its people come from the room itself
-        let mut people: Vec<VoiceParticipant> =
-            if guild.starts_with("dm-call-") { self.dm_call_people(channel) } else { self.voice_participants(guild, channel) };
+        let mut people = self.live_voice_participants(guild, channel, me_id.as_deref());
         if let Some(me) = me_id.as_deref() {
             if !people.iter().any(|person| person.user_id == me) && self.voice.status != VoiceStatus::Idle {
                 let (name, avatar_url) = self
@@ -324,7 +323,7 @@ impl HomeView {
                         user_id: me.to_owned(),
                         name,
                         avatar_url,
-                        self_mute: self.voice.self_mute,
+                        self_mute: self.voice.self_mute || self.voice.self_deaf,
                         self_deaf: self.voice.self_deaf,
                         streaming: self.voice.snapshot.screen,
                         video: self.voice.snapshot.camera,
@@ -380,16 +379,9 @@ impl HomeView {
             avatar_url: person.avatar_url.clone(),
             screen,
             mine: me_id.as_deref() == Some(person.user_id.as_str()),
-            speaking: self.voice.snapshot.speaking.contains(&person.user_id) || person.speaking,
-            // our own tile follows the local state at once; the gateway row only catches up after the round trip
-            muted: if me_id.as_deref() == Some(person.user_id.as_str()) { self.voice.self_mute || self.voice.self_deaf } else {
-                // a remote person in the room: their microphone track decides, like the web; the gateway row is the fallback
-                match self.voice.snapshot.mics.get(&person.user_id) {
-                    Some(open) if self.voice.snapshot.phase == super::engine::Phase::Connected => !open || person.self_deaf,
-                    _ => person.self_mute,
-                }
-            },
-            deafened: if me_id.as_deref() == Some(person.user_id.as_str()) { self.voice.self_deaf } else { person.self_deaf },
+            speaking: person.speaking,
+            muted: person.self_mute,
+            deafened: person.self_deaf,
             camera_on: person.video,
             frame: frame(&person.user_id, screen),
             preview: if screen { self.voice.previews.get(&person.user_id).cloned() } else { None },
@@ -407,6 +399,7 @@ impl HomeView {
             .collect();
         let base_len = cameras.len() + screens.len();
         cameras.retain(|tile| {
+            if self.voice.stage_saved_mute.is_some() { return true; }
             let has_video = tile.camera_on || tile.frame.is_some();
             !((tile.mine && has_video && !view.show_own_camera) || (!has_video && !view.show_without_video))
         });
@@ -461,10 +454,13 @@ impl HomeView {
     pub(crate) fn voice_pane(&mut self, chat: AnyElement, name: &str, cx: &mut Context<Self>) -> AnyElement {
         let Some((guild, channel, _)) = self.open_voice_scope() else { return chat };
         let joined = self.voice_on_this_channel(&channel);
+        let stage = self.is_stage_channel(&channel);
         let chat_open = self.voice.panel.chat_open;
         let fullscreen = self.voice.panel.fullscreen;
         let mut chat = Some(chat);
-        let page = if !joined {
+        let page = if stage && (!joined || self.voice.status == VoiceStatus::Joining) {
+            self.stage_lobby(&guild, &channel, name, cx)
+        } else if !joined {
             self.voice_placeholder(&guild, &channel, name, cx)
         } else if fullscreen {
             // the conference lives in the fullscreen layer, and so does the chat when it is open
@@ -607,7 +603,7 @@ impl HomeView {
             json!({
                 "identity":id, "name":name,
                 "metadata":json!({"userId":id,"display_name":name,"avatar_url":avatar}).to_string(),
-                "isSpeaking":snapshot.speaking.contains(id), "isMicrophoneEnabled":mic,
+                "isSpeaking":self.voice.is_speaking(id), "isMicrophoneEnabled":mic,
                 "screen":snapshot.media.contains(&(id.to_owned(), true))
             })
         };
@@ -660,6 +656,9 @@ impl HomeView {
     }
 
     pub(crate) fn voice_conference(&mut self, guild: &str, channel: &str, name: &str, fullscreen: bool, cx: &mut Context<Self>) -> AnyElement {
+        if self.voice.stage_saved_mute.is_some() || self.is_stage_channel(channel) {
+            return self.stage_conference(guild, channel, name, fullscreen, cx);
+        }
         if self.voice.social.is_some() {
             return self.social_conference(guild, channel, name, fullscreen, cx);
         }
@@ -706,7 +705,6 @@ impl HomeView {
         };
 
         let weak_stats = if self.voice.stats_open { self.voice_stats_panel(cx) } else { None };
-        let sounds = self.voice.soundboard_open.then(|| self.voice_soundboard_panel(cx));
         let focus_info = self.voice.panel.pinned.clone().and_then(|(user, screen)| {
             tiles.iter().find(|tile| tile.user_id == user && tile.screen == screen).cloned()
         });
@@ -765,27 +763,6 @@ impl HomeView {
             .children(weak_stats)
             .children(self.voice_viewers_popover(cx))
             .children(self.voice_camera_preview_card(cx))
-            .children(sounds.map(|panel| {
-                div()
-                    .absolute()
-                    .bottom(px(96.0))
-                    .left_0()
-                    .right_0()
-                    .flex()
-                    .justify_center()
-                    .child(
-                        div()
-                            .w(px(420.0))
-                            .p(px(12.0))
-                            .rounded(px(12.0))
-                            .border_1()
-                            .border_color(Theme::border_default())
-                            .bg(Theme::surface_overlay())
-                            .shadow_lg()
-                            .occlude()
-                            .child(panel),
-                    )
-            }))
             .children(bar)
             .into_any_element()
     }
@@ -1084,7 +1061,7 @@ impl HomeView {
         }
         let compact = size == Size::Sm && !fill && avatar_size < 60.0;
         let avatar_size = if compact { 56.0 } else { avatar_size };
-        let speaking_now = tile.speaking && !tile.muted && !self.stores.blocked_users.contains_key(&tile.user_id);
+        let speaking_now = ((tile.speaking && !tile.muted) || (!tile.screen && self.voice.board.speaking(&tile.user_id))) && !self.stores.blocked_users.contains_key(&tile.user_id);
         let menu_user = tile.user_id.clone();
         let streams = tile.screen;
         let blocked = self.stores.blocked_users.contains_key(&tile.user_id);
@@ -1242,6 +1219,12 @@ impl HomeView {
                         .child(face),
                 ),
             );
+        }
+        if !tile.screen {
+            if speaking_now && tile.frame.is_some() {
+                root = root.child(div().absolute().inset_0().rounded(px(12.)).border_2().border_color(Theme::accent_primary()));
+            }
+            root = root.children(self.board_reactions(&tile.user_id, cx));
         }
         if loading && !tile.screen {
             root = root.child(Self::voice_tile_loading(tile, size));
@@ -1621,7 +1604,8 @@ impl HomeView {
     fn voice_control_bar(&mut self, has_carousel: bool, cx: &mut Context<Self>) -> AnyElement {
         use gpui::rgb;
         use crate::menus::Owner;
-        let social = self.voice.social.is_some();
+        let stage = self.voice.stage_saved_mute.is_some();
+        let social = !stage && self.voice.social.is_some();
         let ink = if social { rgb(0xf3ece6) } else { Theme::text_secondary() };
         let radius = if social { 12.0 } else { 8.0 };
         let shade = |top, base| linear_gradient(180., linear_color_stop(rgb(top), 0.), linear_color_stop(rgb(base), 1.));
@@ -1703,6 +1687,7 @@ impl HomeView {
                 ink
             };
             button("voice-bar-mic", muted && !transmitting)
+                .when(stage, |d| d.debug_selector(|| "stage-mic".into()))
                 .child(icon(
                     if muted { "icons/jubbio-microphone-bold-muted-26.svg" } else { "icons/solar-microphone-bold.svg" },
                     26.0,
@@ -1739,9 +1724,11 @@ impl HomeView {
             .on_click(cx.listener(|this, _, _, cx| this.toggle_voice_video(true, cx)))
             .simple_tooltip("voice-share-tip", tr("voice.screenShare.title"));
         let sounds = button("voice-bar-soundboard", false)
-            .child(icon("icons/solar-soundwave-bold-duotone.svg", 24.0, Theme::text_secondary()))
-            .when(self.voice.soundboard_open, |d| d.bg(alpha(Theme::surface_inset(), 0.6)))
-            .on_click(cx.listener(|this, _, _, cx| this.toggle_voice_soundboard(cx)));
+            .child(crate::ui::anchor::probe("voice-bar-soundboard"))
+            .child(icon("icons/lucide-audio-lines.svg", 20.0, if self.voice.soundboard_open { Theme::accent_primary_text() } else { ink }))
+            .simple_tooltip("soundboard-tip", tr("soundboard.title"))
+            .when(self.voice.soundboard_open, |d| d.bg(alpha(Theme::accent_primary(), 0.15)))
+            .on_click(cx.listener(|this, _, window, cx| this.open_board_from("voice-bar-soundboard", window, cx)));
         let view_button = button("voice-bar-view", false)
             .child(crate::ui::anchor::probe("voice-bar-view"))
             .when(view_menu, |d| d.bg(if social { rgb(0x604e46) } else { alpha(Theme::surface_inset(), 0.6) }))
@@ -1890,15 +1877,15 @@ impl HomeView {
                     chevron("voice-bar-screen-menu").on_click(cx.listener(|this, _, window, cx| this.open_voice_stream_menu(window, cx))),
                 ),
             )
-            .child(
+            .when(!stage, |group| group.child(
                 button("voice-bar-social", social)
                     .child(icon("icons/solar-box-minimalistic-bold-duotone.svg", 24.0,
                         if social { tw::green_400() } else { Theme::text_secondary() }))
                     .when(social, |button| tinted_button(button, "voice-bar-social", tw::green_500(), tw::green_400()))
                     .simple_tooltip("voice-social-tip", self.social_toggle_label())
                     .on_click(cx.listener(|this, _, window, cx| this.toggle_social(window, cx))),
-            )
-            .children(super::SOUNDBOARD_ENABLED.then(|| sounds))
+            ))
+            .when(self.voice.has_soundboard(), |d| d.child(sounds))
             .children(self.voice_watch_available().then(|| {
                 button("voice-bar-watch-together", false)
                     .child(icon("icons/solar-monitor-bold.svg", 24.0, ink))
@@ -1906,6 +1893,7 @@ impl HomeView {
                     .on_click(cx.listener(|this, _, window, cx| this.open_watch_together(window, cx)))
             }))
             .child(view_button)
+            .when(stage && self.stage_width() >= 480., |group| group.child(Self::step_down(false, cx)))
             .child(div().w(px(1.0)).h(px(28.0)).mx(px(2.0)).bg(Theme::border_strong()))
             .child(leave);
         // the strip itself lets pointer events through (the fullscreen key sits in the same row); only the bar blocks
@@ -2019,6 +2007,17 @@ impl HomeView {
 
     /// Escape leaves the fullscreen layout (`handleKeyDown`).
     pub(crate) fn voice_escape(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if self.voice.soundboard_open {
+            if self.voice.board.choices {
+                self.voice.board.choices = false;
+            } else if self.voice.board.menu {
+                self.voice.board.menu = false;
+            } else {
+                self.toggle_voice_soundboard(cx);
+            }
+            cx.notify();
+            return true;
+        }
         // The room WebView handles its menu, emote wheel and captured mouse
         // before the host can leave fullscreen. An idle HUD is still escapable.
         if self.voice.social.as_ref().is_some_and(|room| room.room_owns_escape) {

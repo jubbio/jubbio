@@ -237,9 +237,11 @@
       "guildMember": "GuildMember-Struktur",
       "message": "Nachrichten-Struktur",
       "channel": "Kanal-Strukturen",
-      "collection": "Collection-Hilfsklasse"
+      "collection": "Collection-Hilfsklasse",
+      "embed": "Embed"
     },
     "interSub": {
+      "progressBar": "ProgressBarInteraction",
       "base": "Basis-Interaktion (Gemeinsam)",
       "command": "CommandInteraction (Slash)",
       "button": "ButtonInteraction (Klick)",
@@ -258,7 +260,8 @@
       "slashCommand": "SlashCommandBuilder (Befehlsdefinition)",
       "modal": "ModalBuilder (Formulardialog)",
       "textInput": "TextInputBuilder (Texteingabe)",
-      "componentsV2": "Components V2"
+      "componentsV2": "Components V2",
+      "progressBar": "ProgressBarBuilder"
     },
     "restSub": {
       "constructor": "Konstruktor & Token",
@@ -274,7 +277,8 @@
       "commands": "Slash-Befehl CRUD",
       "interactions": "Interaktionsantworten",
       "mentions": "Erwähnungssystem & Cache",
-      "genericHttp": "Generische HTTP-Methoden"
+      "genericHttp": "Generische HTTP-Methoden",
+      "errors": "RESTError"
     },
     "voiceSub": {
       "setup": "Installation & Anforderungen",
@@ -288,7 +292,9 @@
       "createFromUrl": "createAudioResourceFromUrl (URL)",
       "probe": "probeAudioInfo (Info-Abfrage)",
       "streamType": "StreamType Enum",
-      "example": "Musik-Bot Beispiel"
+      "example": "Musik-Bot Beispiel",
+      "youtube": "YouTube",
+      "spotify": "Spotify"
     },
     "permSub": {
       "check": "Berechtigungsprüfung",
@@ -299,7 +305,9 @@
       "flagsMessages": "Flags — Nachrichten (11-19)",
       "flagsVoice": "Flags — Sprache (20-27)",
       "flagsVideo": "Flags — Video & Bildschirm (28-37)",
-      "flagsAdvanced": "Flags — Erweitert (38-43)"
+      "flagsAdvanced": "Flags — Erweitert (38-43)",
+      "permissionsClass": "Permissions",
+      "bitFieldClass": "BitField"
     },
     "collSub": {
       "base": "Collector (Basisklasse)",
@@ -339,7 +347,8 @@
       "overwriteType": "OverwriteType",
       "shardStatus": "ShardStatus",
       "permissionFlags": "PermissionFlagsBits",
-      "voiceEnums": "@jubbio/voice Enums"
+      "voiceEnums": "@jubbio/voice Enums",
+      "componentType": "ComponentType"
     },
     "fmtSub": {
       "textFormat": "Textformatierung",
@@ -429,7 +438,8 @@
         "envVariables": "Umgebungsvariablen",
         "fairnessLimits": "Fairness-Limits",
         "deployment": "Deployment",
-        "serverExample": "Beispielserver"
+        "serverExample": "Beispielserver",
+        "platformClient": "PlatformClient"
       },
       "cliSub": {
         "cliSetup": "Einrichtung",
@@ -544,7 +554,8 @@
     "appsCardDesc": "GUI-Apps für App-Kanäle",
     "guiApps": "GUI-Apps",
     "guiAppsDesc": "Sandbox-Apps in Echtzeit mit Räumen für Spiele und Tools",
-    "nextStep5": "GUI-Apps erstellen, die in Kanälen laufen"
+    "nextStep5": "GUI-Apps erstellen, die in Kanälen laufen",
+    "guiDesc": "Paket zum Entwickeln von Jubbio-Apps"
   },
   "quickstart": {
     "title": "Schnellstart",
@@ -732,7 +743,21 @@
     "tdBilinmeyenHata": "Unbekannter Fehler",
     "tdBilinmeyenOpcode": "Unbekannter Opcode",
     "tdShardingGerekli": "Sharding erforderlich",
-    "calloutKaliciHatalarBody": "Für die Codes {{code4004}}, {{code4010}}, {{code4011}} und {{code4014}} wird kein Wiederverbindungsversuch unternommen und {{login}} lehnt ab."
+    "calloutKaliciHatalarBody": "Für die Codes {{code4004}}, {{code4010}}, {{code4011}} und {{code4014}} wird kein Wiederverbindungsversuch unternommen und {{login}} lehnt ab.",
+    "tdApplication": "Anwendungs-ID und Verwaltung globaler Befehle",
+    "tdPing": "Letzte Heartbeat-Latenz in Millisekunden, vor der ersten Antwort -1",
+    "tdOptions": "An den Konstruktor übergebene Optionen",
+    "tdWarn": "Warnung des SDK, zum Beispiel ein fehlender Intent",
+    "tdGatewayClose": "Wenn die Gateway-Verbindung geschlossen wird",
+    "loginTimeout": "{{login}} schlägt fehl, wenn {{ready}} nicht innerhalb von 30 Sekunden eintrifft.",
+    "commandsTitle": "Befehlsverwaltung",
+    "commandsDesc": "{{app}} verwaltet globale Befehle, {{guild}} die Befehle eines Servers. Beide akzeptieren Builder und einfache Objekte. Verwenden Sie sie nach dem Ereignis {{ready}}.",
+    "cmdSet": "Ersetzt die gesamte Liste; nicht enthaltene Befehle werden gelöscht",
+    "cmdCreate": "Fügt einen Befehl hinzu",
+    "cmdFetch": "Gibt alle Befehle zurück oder mit ID einen einzelnen",
+    "cmdEdit": "Aktualisiert einen Befehl",
+    "cmdDelete": "Löscht einen Befehl",
+    "cmdCache": "Von diesem Manager abgerufene oder gespeicherte Befehle"
   },
   "events": {
     "title": "Ereignisse",
@@ -788,7 +813,7 @@
     "birKullaniciBirKanalda": "Wird ausgelöst, wenn ein Benutzer in einem Kanal zu tippen beginnt.",
     "clientHatasiOlustugundaTetiklenir": "Wird ausgelöst, wenn ein Client-Fehler auftritt. Wenn Sie nicht auf dieses Ereignis hören, wird der Fehler geworfen.",
     "gatewayVeInternalDebug": "Gateway- und interne Debug-Info. Nützlich während der Entwicklung.",
-    "islenmemisGatewayPaketiTum": "Rohes Gateway-Paket. Erfasst die Rohform aller Ereignisse.",
+    "islenmemisGatewayPaketiTum": "Wird nur für Gateway-Ereignisse ausgelöst, die das SDK nicht selbst verarbeitet.",
     "tdbotHazirOldugunda": "Wenn der Bot bereit ist",
     "tdyeniMesajGeldiginde": "Wenn eine neue Nachricht empfangen wird",
     "tdmesajDuzenlendiginde": "Wenn eine Nachricht bearbeitet wird",
@@ -819,7 +844,7 @@
     "tdislenmemisGatewayPaketi": "Rohes Gateway-Paket",
     "eventsTitle": "Ereignisse",
     "calloutCallbackParamTitle": "Callback-Parameter",
-    "calloutCallbackParamBody": "Nur {{ready}}, {{messageCreate}}, {{interactionCreate}}, {{guildCreate}}, {{guildUpdate}} und {{guildDelete}} Ereignisse geben Strukturinstanzen zurück. Alle anderen Ereignisse werden mit rohen Gateway-Daten ({{data}}) ausgegeben.",
+    "calloutCallbackParamBody": "Diese Ereignisse übergeben Strukturinstanzen: {{structs}}. Mitgliedsereignisse übergeben ein {{member}}, wenn es im Cache liegt, sonst Rohdaten. Alle anderen Ereignisse übergeben Gateway-Rohdaten ({{data}}).",
     "eventListesi": "Ereignisliste",
     "tdDebugBilgisi": "Debug-Info",
     "readyDesc2": "Wird ausgelöst, wenn der Bot sich mit dem Gateway verbindet und alle Server-Daten empfängt. Die {{client}}-Instanz wird an den Callback übergeben.",
@@ -833,7 +858,11 @@
     "kanalEventleri": "Kanal-Ereignisse",
     "rolEventleri": "Rollen-Ereignisse",
     "davetEventleri": "Einladungs-Ereignisse",
-    "sesEventleri": "Sprach-Ereignisse"
+    "sesEventleri": "Sprach-Ereignisse",
+    "reactionTitle": "Reaktionsereignisse",
+    "tdReactionAdd": "Wenn einer Servernachricht eine Reaktion hinzugefügt wird",
+    "tdReactionRemove": "Wenn eine Reaktion von einer Servernachricht entfernt wird",
+    "tdPinsUpdate": "Wenn eine Nachricht angeheftet oder gelöst wird"
   },
   "structures": {
     "title": "Strukturen",
@@ -962,7 +991,6 @@
     "tdSesDurumBilgisi": "Sprachzustandsinformationen",
     "tdMentionFormati": "Nennung im Format <@id>",
     "calloutPermissionsBitfield": "{{permissions}}-Klasse ist Bitfield-basiert. Gildenbesitzer und Mitglieder mit Administrator-Zulassung geben {{true}} automatisch für alle Berechtigungsüberprüfungen zurück.",
-    "calloutPermissionsClassInfo": "{{permissions}} Klasse unterscheidet sich von {{bitField}}. {{member}} ist eine {{permissions}} Instanz, nicht {{bitField}}. Es wird empfohlen, String-Tasten für Überprüfungen zu verwenden.",
     "tdMesajId": "Nachrichten-ID",
     "tdKanalId": "Kanal-ID",
     "tdSunucuIdDmUndefined": "Gildenkennung (in DM nicht definiert)",
@@ -980,7 +1008,30 @@
     "collectionDesc": "Eine Hilfsklasse, die JavaScript-{{map}} erweitert. Server-, Kanal- und Mitglieder-Caches verwenden diese Struktur.",
     "tdKoleksiyonuKlonlar": "Sammlung von Klonen",
     "calloutEmojiFormatBody": "{{react}} akzeptiert nur {{shortcode}}, {{custom}} und {{animated}} Formate. Unicode emoji (      ) wird nicht unterstützt.",
-    "messageChannelDesc": "Kanalobjekt, in dem die Nachricht gesendet wurde (Getter). Ermöglicht den Zugriff auf Eigenschaften und Methoden wie send(), name und type."
+    "messageChannelDesc": "Kanalobjekt, in dem die Nachricht gesendet wurde (Getter). Ermöglicht den Zugriff auf Eigenschaften und Methoden wie send(), name und type.",
+    "tdEmojiString": "Emoji als Text: {{shortcode}} oder {{custom}}",
+    "messageReactionP": "{{react}} gibt eine MessageReaction zurück. Ihre Eigenschaft emoji ist ein ReactionEmoji.",
+    "tdReactionMe": "Ob der Bot diese Reaktion hinzugefügt hat",
+    "tdReactionCount": "Anzahl der Reaktionen; bei einem Objekt aus react() 1",
+    "tdDefaultAvatar": "URL des Standardavatars",
+    "tdGuildCommands": "Befehlsverwaltung dieses Servers",
+    "tdGuildFetch": "Aktualisiert Serverdaten und Mitgliederzahlen über die API",
+    "tdMessageGuild": "Server aus dem Cache oder null",
+    "tdInteractionMetadata": "Der Slash-Befehl, der die Nachricht erzeugt hat",
+    "createOptionsP": "Optionen zum Senden, Beantworten und Bearbeiten von Nachrichten. {{files}} funktioniert beim Senden und Antworten, nicht beim Bearbeiten.",
+    "tdChannelGuards": "Prüft den Kanaltyp",
+    "tdEmbedLength": "Gesamtzahl der Zeichen",
+    "tdEmbedToBuilder": "Gibt eine bearbeitbare Kopie als EmbedBuilder zurück",
+    "colEnsure": "Gibt den Wert zurück und legt ihn an, falls der Schlüssel fehlt",
+    "colPartition": "Teilt in passende und nicht passende Collections auf",
+    "colMapValues": "Wandelt die Werte um und behält die Schlüssel",
+    "colFindKey": "Gibt den Schlüssel des ersten Treffers zurück",
+    "colSweep": "Löscht passende Elemente und gibt deren Anzahl zurück",
+    "colEach": "Führt eine Funktion für jedes Element aus und gibt die Collection zurück",
+    "colKeys": "Erster, letzter oder zufälliger Schlüssel",
+    "colEquals": "Vergleicht zwei Collections",
+    "colSort": "Sortiert die Collection selbst nach Wert oder Schlüssel",
+    "colFrom": "Erstellt eine Collection aus [Schlüssel, Wert]-Paaren"
   },
   "interactions": {
     "title": "Interaktionen",
@@ -1070,9 +1121,14 @@
     "calloutAutocompleteNoReply": "AutocompleteInteraction hat keine Antwortmethoden wie {{reply}}, {{editReply}}. Es wird nur {{respond}} verwendet.",
     "commandOptionsDesc": "Klasse, die Zugriff auf Befehlsoptionen bietet. Zugriff über {{options}} auf {{commandInteraction}} und {{autocompleteInteraction}}.",
     "calloutRequiredParam": "Der {{required}}-Parameter funktioniert in allen Getter-Methoden genauso: Wenn {{true}} übergeben wird und die Option nicht gefunden wird, wird ein {{error}} geworfen. Wenn weggelassen oder {{false}}, wird {{null}} zurückgegeben.",
-    "dosyaGonderimiDesc": "Die Methoden {{reply}}, {{editReply}} und {{followUp}} unterstützen das Senden von Dateien.",
+    "dosyaGonderimiDesc": "{{reply}}, {{editReply}} und {{followUp}} können Dateien senden. Ephemere Antworten können keine Dateien enthalten.",
     "messageUpdates": "Aus Nachrichten geöffnete Modals unterstützen update(options) und deferUpdate(); danach bearbeitet editReply() die Ursprungsnachricht. Befehlsmodals verwenden reply()/deferReply(). Pro Interaktion ist eine erste Bestätigung erlaubt.",
-    "deferUpdateDescription": "Bestätigt ohne Warteanzeige; editReply() aktualisiert später die Ursprungsnachricht."
+    "deferUpdateDescription": "Bestätigt ohne Warteanzeige; editReply() aktualisiert später die Ursprungsnachricht.",
+    "tdEphemeral": "Ob die Antwort nur für den Benutzer sichtbar ist",
+    "tdBarPosition": "Gewählte Position in ganzen Sekunden",
+    "tdBarDuration": "Gesamtdauer in Sekunden",
+    "tdModalMessage": "Ursprungsnachricht, wenn das Modal aus einer Komponente geöffnet wurde",
+    "resolvedBody": "{{getUser}} gibt aus den mitgesendeten Daten ein vollständiges User-Objekt zurück. Ein weiterer API-Aufruf ist nicht nötig."
   },
   "builders": {
     "title": "Builder",
@@ -1176,7 +1232,7 @@
     "calloutAddSetComponents": "{{addComponents}} und {{setComponents}} akzeptieren sowohl Builder-Instanzen als auch Rohobjekte. {{toJSON}} wird automatisch aufgerufen:",
     "calloutLimitlerBody": "Maximal 5 Tasten oder 1 Auswahlmenü können zu einer Aktionszeile hinzugefügt werden. Eine Nachricht kann maximal 5 Aktionszeilen enthalten.",
     "tdNsfwKomutu": "Ist NSFW-Befehl",
-    "calloutSubcommand": "Es gibt keine {{fn}} Methode zum Hinzufügen von Unterbefehlen. Unterbefehle müssen mit Rohoptionen definiert werden.",
+    "calloutSubcommand": "Fügen Sie Unterbefehle mit {{sub}} und Gruppen mit {{group}} hinzu. Den gewählten Unterbefehl lesen Sie mit {{get}}.",
     "tdAlanCustomId": "Feld-Benutzerdefinierte ID",
     "tdAlanEtiketi": "Feldbezeichnung",
     "calloutShowModal": "{{fn}} akzeptiert sowohl einfache Objekte als auch {{builder}}-Instanzen. Der Aufruf von {{toJSON}} ist optional.",
@@ -1184,7 +1240,21 @@
     "componentsV2Intro": "Components V2 ordnet Markdown, Medien und Bedienelemente in verschachtelten Layouts an. Jubbio unterstützt daneben klassische content- und embed-Felder. Das SDK setzt IsComponentsV2 (32768) automatisch; das Flag bleibt bei Änderungen erhalten. Pro Nachricht gelten 40 Komponenten und insgesamt 4000 TextDisplay-Zeichen. Eine Section enthält 1–3 TextDisplays und einen Button oder ein Thumbnail. Container dürfen nicht verschachtelt werden. Medien nutzen HTTP(S) oder attachment://dateiname für hochgeladene Nachrichtendateien.",
     "componentsV2PreviewText": "Text, Bilder und Buttons in einer Jubbio-Karte. Probiere den Button und den Spoiler aus.",
     "componentsV2Refresh": "Aktualisieren",
-    "componentsV2PreviewLabel": "Interaktive Vorschau"
+    "componentsV2PreviewLabel": "Interaktive Vorschau",
+    "progressPause": "Pause",
+    "progressPlay": "Fortsetzen",
+    "progressReset": "Neustart",
+    "progressIntro": "Eine Live-Fortschrittsleiste kann einzeln oder in einem ContainerBuilder stehen. Der Jubbio-Client berechnet die Zeit lokal und hält am Ende an. Regelmäßige Abfragen und sekündliche Nachrichtenänderungen entfallen.",
+    "progressTiming": "setDuration und setPosition erwarten Sekunden. Die Leiste ist anfangs pausiert. setPlaying(true) startet sie. Das SDK setzt den Zeitstempel automatisch. Für ältere Messwerte zuletzt setUpdatedAt mit einem Date oder Unix-Zeit in Millisekunden aufrufen.",
+    "progressEvents": "Die Leiste ist standardmäßig schreibgeschützt. Mit setSeekable(true) und einer eindeutigen setCustomId pro Titel wird sie im Web und in GPUI anklickbar. Klicken Sie in die Vorschau.",
+    "progressAccess": "Gespeicherte Nachrichten akzeptieren ganze Sekunden ab null bis ausschließlich zur Gesamtdauer. Pro Nutzer ist eine Anfrage je Sekunde erlaubt. Der Bot muss die aktive Nachricht und die Berechtigung des Hörers prüfen.",
+    "progressHandler": "Verwenden Sie message und onPlaybackChange aus dem Builder-Beispiel. voiceChannelId bezeichnet den Sprachkanal des Bots. Ihre Funktion seekAudio springt zur gewünschten Stelle und liefert die tatsächliche Position und den Wiedergabestatus. Aktualisieren Sie die Karte auch bei Pause und Fortsetzen.",
+    "tdClearFields": "Entfernt alle Felder",
+    "tdEmbedValidate": "Prüft die Embed-Limits: löst einen Fehler aus, gibt true/false zurück oder listet die Fehler auf",
+    "tdEmbedDefaults": "Standardfarbe, Fußzeile und Zeitstempel für neue Embeds",
+    "tdSubcommand": "Unterbefehl",
+    "tdSubcommandGroup": "Unterbefehlsgruppe",
+    "subcommandOptionsNote": "{{get}} gibt den Gruppennamen zurück. Methoden wie {{getString}} lesen die Optionen des gewählten Unterbefehls."
   },
   "restApi": {
     "description": "Alle REST-API-Methoden, auf die über client.rest zugegriffen wird. Nachrichtenversand, Mitgliederverwaltung, Kanaloperationen und mehr.",
@@ -1262,7 +1332,7 @@
     "tdkullaniciId": "Benutzer-ID",
     "tdislemSebebi": "Grund",
     "tdkanalAdi": "Kanalname",
-    "td0Text2Voice": "0 = Text, 2 = Stimme, 4 = Kategorie (Standard: 0)",
+    "td0Text2Voice": "0 = Text, 2 = Sprache, 4 = Kategorie, 22 = App, 23 = Link (Standard: 0)",
     "tdustKategoriId": "Übergeordnete Kategorie-ID",
     "tdizinUzerineYazmalari": "Berechtigung überschreibt",
     "tdyanitTipiAsagidakiTablo": "Antworttyp (siehe Tabelle unten)",
@@ -1288,7 +1358,6 @@
     "tdMentionVerisiBasic": "Angaben zur Erwähnung",
     "tdDosyaEkleri": "Dateianhänge",
     "calloutContentVeyaEmbeds": "Mindestens eine von {{content}} oder {{embeds}} ist erforderlich.",
-    "calloutEmbedsComponentsYok": "{{embeds}} und {{components}} werden bei dieser Methode nicht unterstützt. Es können nur {{content}} + {{file}} gesendet werden.",
     "calloutDmDestek": "{{components}}, {{mentions}} und {{files}} werden in DM-Nachrichten nicht unterstützt.",
     "mesajaTepkiEkler": "Fügt eine Reaktion auf eine Nachricht hinzu.",
     "sabitleme": "Pinnen",
@@ -1320,13 +1389,19 @@
     "cacheDesc": "Ein Cache-System wird für die Benutzerauflösung während der Auto-Passing verwendet. Benutzer nicht im Cache werden im Format {{format}} angezeigt.",
     "mentionsDataTipi": "MentionsData Typ",
     "tdMesajFlagleri": "Nachrichten-Flaggen (64 = vergänglich)",
-    "calloutParentIdInfo": "Beides {{parentId}} und {{categoryId}} werden akzeptiert. {{topic}}, {{nsfw}}, {{bitrate}}, {{userLimit}} werden in dieser Methode nicht unterstützt.",
+    "calloutParentIdInfo": "Sowohl {{parentId}} als auch {{categoryId}} werden akzeptiert. Setzen Sie {{topic}} und {{nsfw}} nach dem Erstellen des Kanals mit {{editChannel}}.",
     "calloutBulkDeleteEmpty": "Leeres Array kann nicht an {{fn}} gesendet werden. Zusätzliche Einschränkungen können serverseitig gelten.",
     "calloutEmojiSadece": "Nur diese Formate werden unterstützt: {{format1}}, {{format2}}, {{format3}}. Unicode emoji (   ).",
     "reactionsVePinler": "Reaktionen und Pins",
     "calloutDavranisBody": "Wenn {{files}} + {{guildIdChannelId}} zur Verfügung gestellt wird → wird eine Nachricht mit Dateien erstellt. Wenn {{guildIdChannelIdInteractionId}} zur Verfügung gestellt wird → wird eine neue Nachricht erstellt (mit interaction_id ). Wenn keine zur Verfügung gestellt wird → wird die ursprüngliche Nachricht über Webhook PATCH aktualisiert.",
     "rateLimitBehavior": "JSON- und Dateianfragen wiederholen HTTP 429 höchstens dreimal nach retry_after oder Retry-After. Globale Limits verzögern alle Routen, Routenlimits nur die betroffene Route. Andere Fehler werden nicht wiederholt. RateLimitError.retryAfter ist in Millisekunden. REST-Protokolle sind standardmäßig aus; DEBUG_REST=1 aktiviert sie.",
-    "dmRouting": "createDMMessage(userId, data) sendet an den Empfänger, createDMMessageToChannel(channelId, data) an einen bestehenden DM-Kanal. Dateivarianten erwarten files als dritten Parameter. DMChannel.send() nutzt die Kanal-ID auch ohne recipientId."
+    "dmRouting": "createDMMessage(userId, data) sendet an den Empfänger, createDMMessageToChannel(channelId, data) an einen bestehenden DM-Kanal. Dateivarianten erwarten files als dritten Parameter. DMChannel.send() nutzt die Kanal-ID auch ohne recipientId.",
+    "messagesIteratorP": "Liest den Kanalverlauf in Blöcken und übernimmt das Blättern.",
+    "tdChannelUrl": "Adresse, die ein Linkkanal öffnet",
+    "editChannelP": "Ändert nur die übergebenen Felder.",
+    "auditLogP": "Gibt Einträge des Audit-Logs zurück. Sie können nach Benutzer und Aktionstyp filtern; {{before}} lädt ältere Einträge.",
+    "bulkOverwriteP": "{{bulk}}-Methoden ersetzen die gesamte Liste in einer Anfrage und löschen fehlende Befehle. {{register}}-Methoden fügen nur die angegebenen Befehle hinzu.",
+    "tdReplyToId": "ID der beantworteten Nachricht"
   },
   "voice": {
     "title": "Sprache",
@@ -1363,14 +1438,14 @@
     "audioPlayerinOlasiDurumlari": "Mögliche Zustände des Audioplayers.",
     "durumDegisiklikleriOynatmaBitisi": "Zuhören von Änderungen, Wiedergabeende und Fehlern.",
     "dosyaYolundanVeyaUrlden": "Akzeptiert Dateien, HTTP(S)/HLS-Medien-URLs, Readable oder AsyncIterable<Uint8Array>. Plattformlinks löst der Botentwickler auf; es gibt keine automatische Suche.",
-    "urldenSesKaynagiOlusturur": "Erstellt eine Quelle aus einer direkten HTTP(S)-Medien-URL. Für Plattformseiten einen eigenen Resolver verwenden oder useYtDlp ausdrücklich aktivieren.",
-    "urlVeyaAramaSorgusundan": "Ruft Audioinformationen von einer URL oder Suchanfrage. Nutzt yt-dlp.",
+    "urldenSesKaynagiOlusturur": "Erstellt eine Ressource aus einer direkten Medien-URL, einem YouTube-Videolink oder einem Spotify-Tracklink. yt-dlp läuft nur, wenn useYtDlp gesetzt ist.",
+    "urlVeyaAramaSorgusundan": "Ruft Audioinformationen aus einem Link oder einer Suchanfrage ab. YouTube nutzt youtubei.js, Spotify nutzt spotify-url-info, andere Seiten nutzen yt-dlp. Ist ytDlpPath angegeben, wird immer yt-dlp verwendet.",
     "donus": "Rückgabe:",
     "temelBirMuzikBotu": "Warteschlangenbeispiel für direkte Medien-URLs. Der Bot löst Plattformlinks auf und übergibt Stream oder Medien-URL an createAudioResource.",
     "calloutBodyayniGuildchannelKombinasyonuIcin": "Pro Botclient und Server wird eine Verbindung gehalten. Erneutes Beitreten mit demselben adapterCreator und guildId ersetzt die bisherige Verbindung.",
     "calloutBodybirBaglantiyaAyniAnda": "Nur ein Spieler kann eine Verbindung gleichzeitig abonnieren. Wenn ein neuer Spieler sich abmeldet, wird das Abonnement des alten Spielers automatisch entfernt.",
     "calloutBodysuAnSadeceString": "Der Player liest und schließt Streams bei Ende, stop, Ersetzung oder Fehler. Für jede Wiedergabe einen neuen Stream/eine neue Quelle erstellen. Rohes Opus erfordert ein vollständiges Paket pro Element.",
-    "calloutBody30SaniyeTimeoutVar": "Es gibt einen 30-Sekunden-Timeout. Ein Fehler wird geworfen, wenn er überschritten wird.",
+    "calloutBody30SaniyeTimeoutVar": "yt-dlp-Anfragen laufen nach 30 Sekunden ab und lösen einen Fehler aus.",
     "tdsesKanaliId": "Sprachkanal-ID",
     "tdgatewayAdapterOlusturucu": "Gateway-Adapter-Ersteller",
     "tdhayir": "Nein",
@@ -1411,7 +1486,7 @@
     "sesVoiceIntro": "Verbindung mit Sprachkanälen, Wiedergabe von Audio und Verwaltung von Audioquellen. Das Paket {{pkg}} bietet alle Werkzeuge, die für Sprachoperationen benötigt werden.",
     "kurulumTitle": "Installation",
     "gereksinimlerTitle": "Anforderungen",
-    "gereksinimlerDesc": "{{livekit}} ist eine Abhängigkeit von {{voice}}. FFmpeg wird nur zum Dekodieren oder Resampling benötigt; Stereo-PCM mit 48 kHz wird direkt abgespielt. yt-dlp ist nur für ausdrücklich gewählte Hilfsfunktionen nötig.",
+    "gereksinimlerDesc": "{{livekit}} und {{ffmpeg}} werden zusammen mit {{voice}} installiert. Node.js 18 oder neuer ist erforderlich. FFmpeg wird nur zum Dekodieren und Resampling verwendet. Sind Installationsskripte in Ihrem Projekt deaktiviert, geben Sie den Pfad mit ffmpegPath an.",
     "joinVoiceDesc": "Schließt sich einem Sprachkanal an und gibt einen {{conn}} zurück.",
     "tdEvet": "Ja",
     "tdSunucuId": "Gildenkennung",
@@ -1441,7 +1516,26 @@
     "tdFfmpegPath": "Pfad zur ausführbaren FFmpeg-Datei",
     "tdSampleRate": "Abtastrate des PCM-Eingangs",
     "tdNumChannels": "Anzahl der Eingangskanäle",
-    "tdHeaders": "Header der HTTP(S)-Medienanfrage"
+    "tdHeaders": "Header der HTTP(S)-Medienanfrage",
+    "ytIntro": "Sucht mit dem optionalen Paket {{pkg}} öffentliche YouTube-Videos, liest Playlists und spielt deren Ton ab (Node.js 20.3 oder neuer). Private, laufende und geplante Videos schlagen fehl. Die Wiedergabe beginnt mit etwa 5 Sekunden Verzögerung.",
+    "ytParse": "Erkennt ohne Netzwerkanfrage, ob die Eingabe eine Suche, ein Video oder eine Playlist ist. Löst bei einem ungültigen Link TypeError aus.",
+    "ytResolve": "Gibt Videodetails für eine Suche, einen Videolink oder eine Playlist zurück.",
+    "ytStream": "Gibt den Ton eines Videos als Readable zurück. Die Anfrage startet erst beim Lesen des Streams.",
+    "ytResource": "Erstellt aus einer Video-ID oder einem Link eine abspielbare AudioResource.",
+    "optLimit": "Maximale Anzahl zu lesender Einträge, 1 bis 500. Standard: {{def}}",
+    "optSignal": "Bricht die Anfrage ab",
+    "resTracks": "Gefundene Titel",
+    "resSkipped": "Anzahl der Einträge, die nicht abspielbar oder lesbar waren",
+    "resTruncated": "Ob die Liste mehr Einträge enthalten kann, als gelesen wurden",
+    "missingPkg": "Ist das Paket nicht installiert, lautet der Fehlercode {{code}}. Streams und Player melden ihn über das Ereignis {{error}}.",
+    "spIntro": "Liest mit dem optionalen Paket {{pkg}} öffentliche Titel-, Album- und Playlistdaten. Der Ton stammt nicht von Spotify: {{stream}} spielt die passende YouTube-Aufnahme ab und benötigt daher auch {{yt}}. Eine Liste liefert höchstens 100 Einträge.",
+    "spParse": "Gibt Linktyp und ID zurück oder undefined, wenn die Eingabe kein Spotify-Link und keine URI ist.",
+    "spResolve": "Gibt Titeldaten für einen Track-, Album- oder Playlistlink zurück.",
+    "spMatch": "Wählt nach Titel, Interpret und Dauer die ähnlichste Aufnahme oder gibt undefined zurück.",
+    "spStream": "Gibt den Ton eines einzelnen Tracklinks zurück. Album- und Playlistlinks lösen TypeError aus.",
+    "playAccepts": "{{play}} akzeptiert auch einen HTTP(S)-Link oder eine Spotify-Track-URI. Beim Ersetzen der aktuellen Ressource entsteht kein Idle-Zustand dazwischen.",
+    "tdGetRoom": "LiveKit-Raum, solange die Verbindung Ready ist, sonst null",
+    "ffmpegResolve": "Gibt den vom Player verwendeten FFmpeg-Pfad für eigene Audio-Pipelines zurück. Löst einen Fehler aus, wenn FFmpeg fehlt."
   },
   "permissions": {
     "title": "Berechtigungen",
@@ -1509,11 +1603,11 @@
     "tdrolleriYonet": "Rollen verwalten",
     "tdemojileriYonet": "Verwaltung von emijis",
     "tdoncelikliKonusmaci": "Vorrangiger Redner",
-    "permissionsClassDesc": "{{className}} Klasse ist der Typ der Eigenschaft {{memberPermissions}}. Kann aus einem Bitfield String oder BigInt erstellt werden.",
+    "permissionsClassDesc": "{{className}} ist ein anderer Name für {{bitField}} und der Typ von {{memberPermissions}}.",
     "tdPermissionsHas": "Prüft, ob die angegebene Berechtigung vorhanden ist",
     "tdPermissionsToArray": "Gibt die Namen der Rechte als Array zurück",
     "tdPermissionsBits": "Roher BigInt Bitwert",
-    "permissionsVsBitFieldInfo": "{{permissions}} Klasse unterscheidet sich von {{bitField}}. {{member}} ist eine {{permissions}} Instanz. Es wird empfohlen, String-Tasten für Überprüfungen zu verwenden.",
+    "permissionsVsBitFieldInfo": "{{permissions}} und {{bitField}} sind dieselbe Klasse; alle Methoden funktionieren bei beiden. Übergeben Sie numerische Berechtigungen als BigInt; Strings gelten als Berechtigungsnamen.",
     "permissionFlagsDesc": "Objekt, das alle Berechtigungsbits als BigInt exportiert. Hat die gleichen Schlüssel wie PermissionFlagsBits.",
     "bitfieldTabanliIzinSistemi": "Bitfield-basiertes Berechtigungssystem. Member-Zulassungsprüfung, -Erstellung und -Manipulation erfolgen über die {{className}}-Klasse.",
     "adminBypassTitle": "Admin-Umleitung",
@@ -1539,7 +1633,8 @@
     "useExternalStickers": "Externe Sticker verwenden",
     "tdEveryoneHereKullan": "@everyone/@here verwenden",
     "tdKaliteKontrol": "Qualitätskontrolle",
-    "tdAktiviteleriKullan": "Tätigkeiten nutzen"
+    "tdAktiviteleriKullan": "Tätigkeiten nutzen",
+    "bitFieldP": "Allgemeine Klasse für eigene Flag-Sätze. Erweitern Sie sie und definieren Sie {{flags}}."
   },
   "collectors": {
     "title": "Collectors",
@@ -1600,14 +1695,14 @@
     "tdStopOzelSebep": "Benutzerdefinierter Grund über Stop(' custom_reason ')",
     "h3Eventler": "Ereignisse",
     "tdEndEvent": "Wenn Sammler stoppt. gesammelt enthält alle gesammelten Gegenstände",
-    "tdDisposeEvent": "Wenn ein gesammeltes Element entfernt wird. Erfordert options.dispose = true",
+    "tdDisposeEvent": "Wenn handleDispose(item) ein gesammeltes Element entfernt",
     "calloutDisposeEventi": "Ereignis entsorgen",
-    "calloutBodyDisposeEventi": "Das Ereignis deponieren feuert nur, wenn options.dispose = true gesetzt ist. Es löst zum Beispiel aus, wenn eine Reaktion entfernt oder eine Nachricht gelöscht wird.",
+    "calloutBodyDisposeEventi": "Die eingebauten Collectors verfolgen weder gelöschte Nachrichten noch entfernte Reaktionen, daher wird dispose nicht von selbst ausgelöst. Setzen Sie dispose: true und rufen Sie collector.handleDispose(item) in Ihrem eigenen Listener auf.",
     "calloutOtomatikTemizlik": "Automatische Reinigung",
     "calloutBodyOtomatikTemizlik": "Wenn ein Kollektor anhält, werden alle Eventhörer automatisch gereinigt. Es wird kein manueller removeListener Anruf benötigt.",
     "tdMaxDesc": "Maximale Anzahl der Elemente, die den Filter passieren. Stoppt mit 'limit' Grund, wenn erreicht",
     "tdMaxProcessedDesc": "Gesamtzahl der bearbeiteten Gegenstände (ob sie den Filter passieren oder nicht). Stoppt mit'processedLimit'Grund, wenn erreicht",
-    "tdDisposeDesc": "Wenn true, wird Ereignis entsorgen ausgelöst, wenn ein Element entfernt wird",
+    "tdDisposeDesc": "Erlaubt handleDispose(item), Elemente zu entfernen und dispose auszulösen",
     "calloutBodyMaxVsMaxProcessed": "max zählt nur Elemente, die den Filter übergeben. maxProcessed zählt alle eingehenden Elemente unabhängig vom Filter. Zum Beispiel: 5 sammelt 5 gültige Nachrichten, aber maxProcessed: 10 stoppt nach 10 Nachrichten verarbeitet werden (unabhängig von wie viele Pass).",
     "calloutBodyIdleDavranisi": "Der Leerlaufzeitregler setzt mit jedem gesammelten Artikel zurück. Der Kollektor läuft solange die Artikel kommen, und stoppt nur, wenn kein Element für die angegebene Dauer ankommt.",
     "messageCollectorP": "Ein Sammler, der Nachrichten in einem bestimmten Kanal sammelt. Hört sich das messageCreate Ereignis über WebSocket.",
@@ -1621,7 +1716,8 @@
     "reactionCollectorKeyP": "Der Schlüssel in der Sammlung ist der Emojis emoji.id (custom emoji) oder emoji.name (unicode emoji) Wert.",
     "awaitMessagesP": "Promise-basierte Nachrichtensammlung. Verwendet intern MessageCollector und bietet eine kürzere Syntax.",
     "awaitReactionsP": "Promise-basierte Reaktionssammlung. Verwendet ReactionCollector intern.",
-    "awaitReactionsRejectP": "Das Ablehnungsverhalten ist das gleiche wie awaitMessages — lehnt ab, wenn max eingestellt ist und nicht genug Reaktionen gesammelt werden."
+    "awaitReactionsRejectP": "Das Ablehnungsverhalten ist das gleiche wie awaitMessages — lehnt ab, wenn max eingestellt ist und nicht genug Reaktionen gesammelt werden.",
+    "awaitRejectBody": "Ist {{max}} gesetzt und treffen weniger Elemente ein, wird das Promise mit einem Error abgelehnt. Ohne {{max}} liefert es das Gesammelte. Um mit den gesammelten Elementen abzulehnen, verwenden Sie {{channelAwait}} mit {{errors}}."
   },
   "sharding": {
     "description": "Sharding Unterstützung für große Bots, die mehrere Prozesse erfordern.",
@@ -1711,11 +1807,11 @@
     "shardRespawnP": "Restartiert den Shard. Zuerst wird kill() aufgerufen, wartet auf Verzögerung, dann wird lawn() aufgerufen.",
     "calloutBodySpawnHatalari": "Wirft Fehler('Shard X hat bereits einen Prozess'), falls der Prozess bereits existiert. Zurückweist, wenn nicht bereit innerhalb des Timeouts. Zurückweist, wenn vorher getrennt.",
     "calloutReadyKritik": "ready() kritisch",
-    "calloutBodyReadyKritik": "Wenn client.shard.ready() nicht aufgerufen wird, wird ShardingManager.spawn() wegen einer Zeitüberschreitung abgelehnt. Der Aufruf muss in client.on('ready') in der Bot-Datei erfolgen.",
+    "calloutBodyReadyKritik": "Rufen Sie shard.ready() in der Bot-Datei innerhalb von client.on('ready') auf. Sonst läuft ShardingManager.spawn() ab und wird abgelehnt.",
     "shardStatusEnumP": "Enum zur Angabe des aktuellen Status des Shards. Lesen Sie über shard.status.",
     "tdGuildlerBekleniyor": "Warten auf Server",
     "tdOturumDevamEttiriliyor": "Sitzung der erneuten Sitzung",
-    "shardClientUtilP": "Hilfeklasse, die innerhalb des Shard-Prozesses läuft. Zugriff über client.shard. Lies shard-Informationen aus Umgebungsvariablen.",
+    "shardClientUtilP": "Hilfsklasse für die Bot-Datei. Erstellen Sie sie mit new ShardClientUtil(client). Sie liest Shard-ID und -Anzahl aus Umgebungsvariablen.",
     "tdShardIdEnv": "ID dieses Scherbes (ab SHARD_ID env)",
     "tdShardCountEnv": "Gesamte Shardzahl (ab SHARD_COUNT env)",
     "h2EnvVariables": "Shard Umgebungsvariablen",
@@ -1875,7 +1971,7 @@
     "tdSessizMesaj": "Stille Nachricht",
     "tdSunucudanOlayGeldi": "Ereignis vom Server empfangen",
     "tdOturumuDevamEttir": "Sitzung fortsetzen",
-    "activityTypeP": "Enum Angabe von Bot Aktivitätstypen. Wird in setPresence oder setActivity Methoden verwendet.",
+    "activityTypeP": "Aktivitätstypen in Präsenzdaten. Die Klasse Client hat keine Methode zum Setzen der Bot-Aktivität.",
     "tdOynuyor": "Spiel:",
     "tdDinliyor": "Zuhören:",
     "overwriteTypeP": "Enum Angabe Kanalberechtigung überschreiben Typen. Wird in editChannelPermissions und createChannel permission_overwrites verwendet.",
@@ -1889,7 +1985,10 @@
     "tdTamamenYokEdildi": "Vollständig zerstört",
     "streamTypeP": "Enum Angabe von Audio Stream-Typen. Wird als inputType in createAudioResource Optionen verwendet.",
     "tdGenelSesStreami": "Allgemeiner Audiostream",
-    "tdHamPCMSes": "s16le-PCM mit sampleRate und numChannels. Stereo mit 48 kHz benötigt kein FFmpeg."
+    "tdHamPCMSes": "s16le-PCM mit sampleRate und numChannels. Stereo mit 48 kHz benötigt kein FFmpeg.",
+    "tdAppChannel": "App-Kanal",
+    "tdUrlChannel": "Linkkanal",
+    "componentTypeP": "Komponententypen für Nachrichten und Modals."
   },
   "formatting": {
     "title": "Formatierung von Helfern",
@@ -1941,7 +2040,8 @@
     "h2listeler": "Listen",
     "listelerP": "Erstellt ungeordnete und geordnete Listenformate. Erfasst {{type}} als Parameter.",
     "formattersP": "Alle Formatierungsfunktionen sind auch über das Namespace-Objekt {{name}} zugänglich. Für die Kompatibilität Discord.js hinzugefügt.",
-    "formattersEndP": "Sowohl {{importBold}} als auch {{importFormatters}} können verwendet werden. Beide greifen auf die gleichen Funktionen zu."
+    "formattersEndP": "Sowohl {{importBold}} als auch {{importFormatters}} können verwendet werden. Beide greifen auf die gleichen Funktionen zu.",
+    "commandMentionP": "Erstellt einen anklickbaren Slash-Befehl. Nach dem Befehlsnamen sind bis zu zwei Unterbefehlsnamen möglich. Übergeben Sie große IDs als String."
   },
   "botApiChannels": {
     "kanalOlustur": "Kanal erstellen",
@@ -3129,7 +3229,16 @@
     "linkSecurity": "Sicherheit",
     "nextSecurity": "das Sandbox-Modell, Freigaben und Limits.",
     "linkExamples": "Beispiele",
-    "nextExamples": "die Beispiel-Apps Schach, Okey und Lobby."
+    "nextExamples": "die Beispiel-Apps Schach, Okey und Lobby.",
+    "hostHello": "Prüft iframe, Origin und Nonce der ersten Nachricht",
+    "hostAttach": "Lauscht auf einem MessagePort und schließt den vorherigen",
+    "hostEvent": "Sendet ein Ereignis an die App",
+    "hostUpdate": "Ändert den Kontext und benachrichtigt die App",
+    "hostDispose": "Schließt die Verbindung und bricht offene Anfragen ab",
+    "trStart": "Öffnet die WebSocket-Verbindung",
+    "trReady": "Wird erfüllt, sobald die Verbindung bereit ist (Standardlimit: 10 Sekunden)",
+    "trCommand": "Sendet einen Befehl mit eindeutiger requestId; höchstens 32 können gleichzeitig warten",
+    "trResume": "Verbindet neu, wenn 20 Sekunden lang keine Nachricht kam"
   },
   "appsQuickstart": {
     "title": "Schnellstart",
@@ -3713,7 +3822,14 @@
     "exampleTitle": "Vollständiges Beispiel: Tic-Tac-Toe-Server",
     "exampleIntro": "Die beiden folgenden Dateien implementieren ein vollständiges Tic-Tac-Toe für zwei Spieler (mit autoReady, Spielerverfolgung und einem Health-Endpunkt). Sie verwenden nur die echte, auf dieser Seite beschriebene API.",
     "exampleClient": "Auf der GUI-Seite tritt ein Spieler so bei und zieht (siehe die Seite Client-SDK):",
-    "exampleMore": "Ausführlichere Beispiele finden Sie in examples/chess.cjs, okey.cjs und cooperative.cjs im Paket; cooperative zeigt eine Echtzeitsimulation mit flüchtiger Eingabe und tick."
+    "exampleMore": "Ausführlichere Beispiele finden Sie in examples/chess.cjs, okey.cjs und cooperative.cjs im Paket; cooperative zeigt eine Echtzeitsimulation mit flüchtiger Eingabe und tick.",
+    "pcMethodsP": "createAppServer ruft diese Methoden selbst auf. Sie brauchen sie nur, wenn Sie einen eigenen Raumserver schreiben.",
+    "pcIntrospect": "Prüft ein Raumticket und gibt den Spieler zurück",
+    "pcRoom": "Gibt Raumdaten und gespeicherten Zustand zurück",
+    "pcLease": "Übernimmt oder verlängert das Schreibrecht für den Raum",
+    "pcRelease": "Gibt das Schreibrecht frei",
+    "pcCommit": "Speichert einen neuen Raumzustand",
+    "pcReceipt": "Fragt das Ergebnis eines früheren Befehls ab"
   },
   "appsCli": {
     "title": "Jubbio Apps CLI",

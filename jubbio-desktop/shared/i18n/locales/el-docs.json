@@ -237,9 +237,11 @@
       "guildMember": "Δομή Μέλους Συντεχνίας",
       "message": "Δομή Μηνύματος",
       "channel": "Δομές Καναλιού",
-      "collection": "Βοηθός Συλλογής"
+      "collection": "Βοηθός Συλλογής",
+      "embed": "Embed"
     },
     "interSub": {
+      "progressBar": "ProgressBarInteraction",
       "base": "Βασική Αλληλεπίδραση (Κοινή)",
       "command": "Αλληλεπίδραση Εντολής (Slash)",
       "button": "Αλληλεπίδραση Κουμπιού (Click)",
@@ -258,7 +260,8 @@
       "slashCommand": "SlashCommandBuilder (Ορισμός Εντολής)",
       "modal": "ModalBuilder (Διάλογος Φόρμας)",
       "textInput": "TextInputBuilder (Πεδία Κειμένου)",
-      "componentsV2": "Components V2"
+      "componentsV2": "Components V2",
+      "progressBar": "ProgressBarBuilder"
     },
     "restSub": {
       "constructor": "Κατασκευαστής & Token",
@@ -274,7 +277,8 @@
       "commands": "CRUD Εντολών Slash",
       "interactions": "Αντιδράσεις Αλληλεπίδρασης",
       "mentions": "Σύστημα & Cache Αναφορών",
-      "genericHttp": "Γενικές HTTP Μέθοδοι"
+      "genericHttp": "Γενικές HTTP Μέθοδοι",
+      "errors": "RESTError"
     },
     "voiceSub": {
       "setup": "Εγκατάσταση & Απαιτήσεις",
@@ -288,7 +292,9 @@
       "createFromUrl": "createAudioResourceFromUrl (URL)",
       "probe": "probeAudioInfo (Ερώτηση Πληροφορίας)",
       "streamType": "StreamType Enum",
-      "example": "Παράδειγμα Μουσικού Bot"
+      "example": "Παράδειγμα Μουσικού Bot",
+      "youtube": "YouTube",
+      "spotify": "Spotify"
     },
     "permSub": {
       "check": "Έλεγχοι Δικαιωμάτων",
@@ -299,7 +305,9 @@
       "flagsMessages": "Σημαίες — Μηνύματα (11-19)",
       "flagsVoice": "Σημαίες — Φωνή (20-27)",
       "flagsVideo": "Σημαίες — Βίντεο & Οθόνη (28-37)",
-      "flagsAdvanced": "Σημαίες — Προχωρημένα (38-43)"
+      "flagsAdvanced": "Σημαίες — Προχωρημένα (38-43)",
+      "permissionsClass": "Permissions",
+      "bitFieldClass": "BitField"
     },
     "collSub": {
       "base": "Συλλέκτης (Βασική Κλάση)",
@@ -339,7 +347,8 @@
       "overwriteType": "OverwriteType",
       "shardStatus": "ShardStatus",
       "permissionFlags": "PermissionFlagsBits",
-      "voiceEnums": "@jubbio/voice Enums"
+      "voiceEnums": "@jubbio/voice Enums",
+      "componentType": "ComponentType"
     },
     "fmtSub": {
       "textFormat": "Διαμόρφωση Κειμένου",
@@ -429,7 +438,8 @@
         "envVariables": "Μεταβλητές περιβάλλοντος",
         "fairnessLimits": "Όρια δικαιοσύνης",
         "deployment": "Ανάπτυξη",
-        "serverExample": "Παράδειγμα διακομιστή"
+        "serverExample": "Παράδειγμα διακομιστή",
+        "platformClient": "PlatformClient"
       },
       "cliSub": {
         "cliSetup": "Ρύθμιση",
@@ -544,7 +554,8 @@
     "appsCardDesc": "Εφαρμογές GUI για κανάλια εφαρμογών",
     "guiApps": "Εφαρμογές GUI",
     "guiAppsDesc": "Εφαρμογές πραγματικού χρόνου σε sandbox, με δωμάτια για παιχνίδια και εργαλεία",
-    "nextStep5": "φτιάξτε εφαρμογές GUI που εκτελούνται μέσα σε κανάλια"
+    "nextStep5": "φτιάξτε εφαρμογές GUI που εκτελούνται μέσα σε κανάλια",
+    "guiDesc": "Πακέτο για ανάπτυξη εφαρμογών Jubbio"
   },
   "quickstart": {
     "title": "Γρήγορη Εκκίνηση",
@@ -732,7 +743,21 @@
     "tdBilinmeyenHata": "Άγνωστο σφάλμα",
     "tdBilinmeyenOpcode": "Άγνωστο opcode",
     "tdShardingGerekli": "Απαιτείται sharding",
-    "calloutKaliciHatalarBody": "Για τους κωδικούς {{code4004}}, {{code4010}}, {{code4011}} και {{code4014}}, δεν γίνεται προσπάθεια επανασύνδεσης και το {{login}} απορρίπτει."
+    "calloutKaliciHatalarBody": "Για τους κωδικούς {{code4004}}, {{code4010}}, {{code4011}} και {{code4014}}, δεν γίνεται προσπάθεια επανασύνδεσης και το {{login}} απορρίπτει.",
+    "tdApplication": "ID εφαρμογής και διαχείριση καθολικών εντολών",
+    "tdPing": "Τελευταία καθυστέρηση heartbeat σε ms, -1 πριν από την πρώτη απάντηση",
+    "tdOptions": "Επιλογές που δόθηκαν στον constructor",
+    "tdWarn": "Προειδοποίηση του SDK, όπως intent που λείπει",
+    "tdGatewayClose": "Όταν κλείνει η σύνδεση gateway",
+    "loginTimeout": "Το {{login}} αποτυγχάνει αν το {{ready}} δεν φτάσει μέσα σε 30 δευτερόλεπτα.",
+    "commandsTitle": "Διαχείριση εντολών",
+    "commandsDesc": "Το {{app}} διαχειρίζεται καθολικές εντολές και το {{guild}} τις εντολές ενός διακομιστή. Δέχονται builders και απλά αντικείμενα. Χρησιμοποιήστε τα μετά το συμβάν {{ready}}.",
+    "cmdSet": "Αντικαθιστά όλη τη λίστα· όσες εντολές λείπουν διαγράφονται",
+    "cmdCreate": "Προσθέτει μία εντολή",
+    "cmdFetch": "Επιστρέφει όλες τις εντολές ή μία αν δοθεί ID",
+    "cmdEdit": "Ενημερώνει μια εντολή",
+    "cmdDelete": "Διαγράφει μια εντολή",
+    "cmdCache": "Εντολές που έχει ανακτήσει ή αποθηκεύσει ο διαχειριστής"
   },
   "events": {
     "title": "Γεγονότα",
@@ -788,7 +813,7 @@
     "birKullaniciBirKanalda": "Προκαλείται όταν ένας χρήστης αρχίζει να γράφει σε ένα κανάλι.",
     "clientHatasiOlustugundaTetiklenir": "Προκαλείται όταν συμβαίνει σφάλμα πελάτη. Αν δεν ακούν αυτό το γεγονός, το σφάλμα θα προκληθεί.",
     "gatewayVeInternalDebug": "Πληροφορίες πύλης και εσωτερικού εντοπισμού σφαλμάτων. Χρήσιμες κατά την ανάπτυξη.",
-    "islenmemisGatewayPaketiTum": "Ακατέργαστο πακέτο πύλης. Καταγράφει την ακατέργαστη μορφή όλων των γεγονότων.",
+    "islenmemisGatewayPaketiTum": "Εκτελείται μόνο για συμβάντα gateway που δεν χειρίζεται το ίδιο το SDK.",
     "tdbotHazirOldugunda": "Όταν το bot είναι έτοιμο",
     "tdyeniMesajGeldiginde": "Όταν λαμβάνεται ένα νέο μήνυμα",
     "tdmesajDuzenlendiginde": "Όταν ένα μήνυμα επεξεργάζεται",
@@ -819,7 +844,7 @@
     "tdislenmemisGatewayPaketi": "Ακατέργαστο πακέτο πύλης",
     "eventsTitle": "Γεγονότα",
     "calloutCallbackParamTitle": "Παράμετροι Ανάκλησης",
-    "calloutCallbackParamBody": "Μόνο τα γεγονότα {{ready}}, {{messageCreate}}, {{interactionCreate}}, {{guildCreate}}, {{guildUpdate}}, και {{guildDelete}} επιστρέφουν στιγμιότυπα δομής. Όλα τα άλλα γεγονότα εκπέμπονται με τα ακατέργαστα δεδομένα πύλης ({{data}}).",
+    "calloutCallbackParamBody": "Αυτά τα συμβάντα δίνουν δομές: {{structs}}. Τα συμβάντα μελών δίνουν {{member}} αν υπάρχει στην cache, αλλιώς ακατέργαστα δεδομένα. Τα υπόλοιπα δίνουν ακατέργαστα δεδομένα gateway ({{data}}).",
     "eventListesi": "Λίστα Γεγονότων",
     "tdDebugBilgisi": "Πληροφορίες εντοπισμού σφαλμάτων",
     "readyDesc2": "Ενεργοποιείται όταν το bot συνδέεται στην πύλη και λαμβάνει όλα τα δεδομένα του guild. Το στιγμιότυπο {{client}} περνά στη συνάρτηση ανάκλησης.",
@@ -833,7 +858,11 @@
     "kanalEventleri": "Γεγονότα Καναλιού",
     "rolEventleri": "Γεγονότα Ρόλου",
     "davetEventleri": "Γεγονότα Προσκλήσεων",
-    "sesEventleri": "Γεγονότα Φωνής"
+    "sesEventleri": "Γεγονότα Φωνής",
+    "reactionTitle": "Συμβάντα αντιδράσεων",
+    "tdReactionAdd": "Όταν προστίθεται αντίδραση σε μήνυμα διακομιστή",
+    "tdReactionRemove": "Όταν αφαιρείται αντίδραση από μήνυμα διακομιστή",
+    "tdPinsUpdate": "Όταν ένα μήνυμα καρφιτσώνεται ή ξεκαρφιτσώνεται"
   },
   "structures": {
     "title": "Δομές",
@@ -962,7 +991,6 @@
     "tdSesDurumBilgisi": "Πληροφορίες κατάστασης φωνής",
     "tdMentionFormati": "Αναφορά σε μορφή <@id>",
     "calloutPermissionsBitfield": "Η κλάση {{permissions}} βασίζεται σε bitfield. Οι ιδιοκτήτες διακομιστών και τα μέλη με άδεια Διαχειριστή επιστρέφουν αυτόματα {{true}} για όλους τους ελέγχους αδειών.",
-    "calloutPermissionsClassInfo": "Η κλάση {{permissions}} διαφέρει από την {{bitField}}. Το {{member}} είναι μια περίπτωση {{permissions}}, όχι {{bitField}}. Συνιστάται η χρήση κλειδιών συμβολοσειράς για ελέγχους.",
     "tdMesajId": "Ταυτότητα μηνύματος",
     "tdKanalId": "ID Καναλιού",
     "tdSunucuIdDmUndefined": "ID διακομιστή (απροσδιόριστο σε DM)",
@@ -980,7 +1008,30 @@
     "collectionDesc": "Βοηθητική κλάση που επεκτείνει JavaScript {{map}}. Οι κρυφές μνήμες του guild, του καναλιού και των μελών χρησιμοποιούν αυτή τη δομή.",
     "tdKoleksiyonuKlonlar": "Συλλογή αντιγράφων",
     "calloutEmojiFormatBody": "Το {{react}} δέχεται μόνο τα {{shortcode}}, {{custom}} και {{animated}} φορμάτ. Τα emoji Unicode (👍) δεν υποστηρίζονται.",
-    "messageChannelDesc": "Το αντικείμενο καναλιού όπου στάλθηκε το μήνυμα (getter). Παρέχει πρόσβαση σε ιδιότητες και μεθόδους όπως send(), όνομα και τύπο."
+    "messageChannelDesc": "Το αντικείμενο καναλιού όπου στάλθηκε το μήνυμα (getter). Παρέχει πρόσβαση σε ιδιότητες και μεθόδους όπως send(), όνομα και τύπο.",
+    "tdEmojiString": "Emoji ως κείμενο: {{shortcode}} ή {{custom}}",
+    "messageReactionP": "Το {{react}} επιστρέφει MessageReaction. Η ιδιότητα emoji είναι ReactionEmoji.",
+    "tdReactionMe": "Αν την αντίδραση την πρόσθεσε το bot",
+    "tdReactionCount": "Πλήθος αντιδράσεων· 1 για αντικείμενο από το react()",
+    "tdDefaultAvatar": "URL προεπιλεγμένου avatar",
+    "tdGuildCommands": "Διαχειριστής εντολών του διακομιστή",
+    "tdGuildFetch": "Ανανεώνει τα στοιχεία και τα πλήθη μελών από το API",
+    "tdMessageGuild": "Διακομιστής από την cache ή null",
+    "tdInteractionMetadata": "Η εντολή slash που δημιούργησε το μήνυμα",
+    "createOptionsP": "Επιλογές για αποστολή, απάντηση και επεξεργασία μηνυμάτων. Το {{files}} λειτουργεί στην αποστολή και στην απάντηση, όχι στην επεξεργασία.",
+    "tdChannelGuards": "Ελέγχει τον τύπο καναλιού",
+    "tdEmbedLength": "Συνολικός αριθμός χαρακτήρων",
+    "tdEmbedToBuilder": "Επιστρέφει επεξεργάσιμο αντίγραφο ως EmbedBuilder",
+    "colEnsure": "Επιστρέφει την τιμή και τη δημιουργεί αν λείπει το κλειδί",
+    "colPartition": "Χωρίζει σε συλλογές που ταιριάζουν και που δεν ταιριάζουν",
+    "colMapValues": "Μετασχηματίζει τις τιμές και διατηρεί τα κλειδιά",
+    "colFindKey": "Επιστρέφει το κλειδί της πρώτης αντιστοίχισης",
+    "colSweep": "Διαγράφει όσα ταιριάζουν και επιστρέφει το πλήθος τους",
+    "colEach": "Εκτελεί συνάρτηση για κάθε στοιχείο και επιστρέφει τη συλλογή",
+    "colKeys": "Πρώτο, τελευταίο ή τυχαίο κλειδί",
+    "colEquals": "Συγκρίνει δύο συλλογές",
+    "colSort": "Ταξινομεί την ίδια τη συλλογή κατά τιμή ή κλειδί",
+    "colFrom": "Δημιουργεί συλλογή από ζεύγη [κλειδί, τιμή]"
   },
   "interactions": {
     "title": "Αλληλεπιδράσεις",
@@ -1070,9 +1121,14 @@
     "calloutAutocompleteNoReply": "Η AutocompleteInteraction δεν έχει μεθόδους απάντησης όπως {{reply}}, {{editReply}}. Χρησιμοποιείται μόνο το {{respond}}.",
     "commandOptionsDesc": "Κλάση που παρέχει πρόσβαση σε επιλογές εντολών. Προσβάσιμη μέσω του {{options}} στο {{commandInteraction}} και {{autocompleteInteraction}}.",
     "calloutRequiredParam": "Η παράμετρος {{required}} λειτουργεί με τον ίδιο τρόπο σε όλες τις μεθόδους ανάκτησης: αν περαστεί το {{true}} και η επιλογή δεν βρεθεί, εκτοξεύεται {{error}}. Αν παραλειφθεί ή {{false}}, επιστρέφεται {{null}}.",
-    "dosyaGonderimiDesc": "Οι μέθοδοι {{reply}}, {{editReply}} και {{followUp}} υποστηρίζουν την αποστολή αρχείων.",
+    "dosyaGonderimiDesc": "Οι {{reply}}, {{editReply}} και {{followUp}} μπορούν να στείλουν αρχεία. Οι εφήμερες απαντήσεις δεν μπορούν να περιέχουν αρχεία.",
     "messageUpdates": "Τα modal που ανοίγουν από μήνυμα υποστηρίζουν update(options) και deferUpdate(); έπειτα το editReply() επεξεργάζεται το αρχικό μήνυμα. Τα modal εντολών χρησιμοποιούν reply()/deferReply(). Επιτρέπεται μία αρχική επιβεβαίωση.",
-    "deferUpdateDescription": "Επιβεβαιώνει χωρίς μήνυμα αναμονής· το editReply() ενημερώνει αργότερα το αρχικό μήνυμα."
+    "deferUpdateDescription": "Επιβεβαιώνει χωρίς μήνυμα αναμονής· το editReply() ενημερώνει αργότερα το αρχικό μήνυμα.",
+    "tdEphemeral": "Αν η απάντηση είναι ορατή μόνο στον χρήστη",
+    "tdBarPosition": "Επιλεγμένη θέση σε ακέραια δευτερόλεπτα",
+    "tdBarDuration": "Συνολική διάρκεια σε δευτερόλεπτα",
+    "tdModalMessage": "Το αρχικό μήνυμα όταν το modal άνοιξε από στοιχείο",
+    "resolvedBody": "Το {{getUser}} επιστρέφει πλήρες αντικείμενο User από τα δεδομένα της αλληλεπίδρασης. Δεν χρειάζεται επιπλέον κλήση API."
   },
   "builders": {
     "title": "Κατασκευαστές",
@@ -1176,7 +1232,7 @@
     "calloutAddSetComponents": "Τα {{addComponents}} και {{setComponents}} δέχονται τόσο στιγμιότυπα builder όσο και ακατέργαστα αντικείμενα. Το {{toJSON}} καλείται αυτόματα:",
     "calloutLimitlerBody": "Μέγιστο 5 κουμπιά ή 1 μενού επιλογής μπορούν να προστεθούν σε μια Σειρά Δράσης. Ένα μήνυμα μπορεί να περιέχει μέγιστο 5 Σειρές Δράσης.",
     "tdNsfwKomutu": "Είναι εντολή NSFW",
-    "calloutSubcommand": "Δεν υπάρχει μέθοδος {{fn}} για την προσθήκη υποεντολών. Οι υποεντολές πρέπει να οριστούν με ακατέργαστες επιλογές.",
+    "calloutSubcommand": "Προσθέστε υποεντολές με το {{sub}} και ομάδες με το {{group}}. Διαβάστε την επιλεγμένη υποεντολή με το {{get}}.",
     "tdAlanCustomId": "Προσαρμοσμένο ID πεδίου",
     "tdAlanEtiketi": "Ετικέτα πεδίου",
     "calloutShowModal": "{{fn}} δέχεται τόσο ακατέργαστα αντικείμενα όσο και {{builder}} στιγμιότυπα. Η κλήση του {{toJSON}} είναι προαιρετική.",
@@ -1184,7 +1240,21 @@
     "componentsV2Intro": "Το Components V2 συνδυάζει markdown, πολυμέσα και στοιχεία ελέγχου σε ένθετες διατάξεις. Το Jubbio επιτρέπει παράλληλα τα κλασικά content και embeds. Το SDK προσθέτει αυτόματα IsComponentsV2 (32768), που διατηρείται μετά την επεξεργασία. Κάθε μήνυμα έχει έως 40 components και συνολικά 4000 χαρακτήρες TextDisplay. Το Section περιέχει 1–3 TextDisplay και ένα κουμπί ή thumbnail. Δεν επιτρέπεται Container μέσα σε Container. Τα πολυμέσα δέχονται HTTP(S) και attachment://όνομα για αρχεία του μηνύματος.",
     "componentsV2PreviewText": "Κείμενο, εικόνες και κουμπιά σε μία κάρτα Jubbio. Δοκιμάστε το κουμπί και το spoiler.",
     "componentsV2Refresh": "Ανανέωση",
-    "componentsV2PreviewLabel": "Διαδραστική προεπισκόπηση"
+    "componentsV2PreviewLabel": "Διαδραστική προεπισκόπηση",
+    "progressPause": "Παύση",
+    "progressPlay": "Συνέχεια",
+    "progressReset": "Από την αρχή",
+    "progressIntro": "Χρησιμοποιήστε τη γραμμή προόδου μόνη της ή μέσα σε ContainerBuilder. Η εφαρμογή Jubbio υπολογίζει τον χρόνο τοπικά και σταματά στο τέλος. Δεν χρειάζονται περιοδικά αιτήματα ή αλλαγές στο μήνυμα κάθε δευτερόλεπτο.",
+    "progressTiming": "Οι setDuration και setPosition δέχονται δευτερόλεπτα. Η γραμμή ξεκινά σε παύση. Καλέστε setPlaying(true) για έναρξη. Το SDK προσθέτει τη χρονική σήμανση. Για παλαιότερη μέτρηση καλέστε τελευταία τη setUpdatedAt με Date ή χρόνο Unix σε χιλιοστά του δευτερολέπτου.",
+    "progressEvents": "Η γραμμή είναι μόνο για ανάγνωση από προεπιλογή. Για κλικ στον ιστό και στο GPUI χρησιμοποιήστε setSeekable(true) και μοναδική τιμή setCustomId ανά κομμάτι. Δοκιμάστε την προεπισκόπηση.",
+    "progressAccess": "Τα αποθηκευμένα μηνύματα δέχονται ακέραια δευτερόλεπτα από μηδέν έως πριν από το τέλος. Επιτρέπεται ένα αίτημα ανά χρήστη ανά δευτερόλεπτο. Το bot πρέπει να ελέγχει το ενεργό μήνυμα και τα δικαιώματα του ακροατή.",
+    "progressHandler": "Χρησιμοποιήστε τα message και onPlaybackChange του παραδείγματος. Το voiceChannelId είναι το κανάλι φωνής του bot. Η δική σας seekAudio αλλάζει τη θέση και επιστρέφει την πραγματική θέση και την κατάσταση αναπαραγωγής. Ενημερώστε την κάρτα και στην παύση και στη συνέχιση.",
+    "tdClearFields": "Αφαιρεί όλα τα πεδία",
+    "tdEmbedValidate": "Ελέγχει τα όρια του embed: προκαλεί σφάλμα, επιστρέφει true/false ή παραθέτει τα σφάλματα",
+    "tdEmbedDefaults": "Προεπιλεγμένο χρώμα, υποσέλιδο και χρονοσήμανση για νέα embeds",
+    "tdSubcommand": "Υποεντολή",
+    "tdSubcommandGroup": "Ομάδα υποεντολών",
+    "subcommandOptionsNote": "Η {{get}} επιστρέφει το όνομα της ομάδας. Μέθοδοι όπως η {{getString}} διαβάζουν τις επιλογές της επιλεγμένης υποεντολής."
   },
   "restApi": {
     "description": "Όλες οι REST API μέθοδοι προσβάσιμες μέσω client.rest. Αποστολή μηνυμάτων, διαχείριση μελών, λειτουργίες καναλιών και άλλα.",
@@ -1262,7 +1332,7 @@
     "tdkullaniciId": "ID Χρήστη",
     "tdislemSebebi": "Λόγος",
     "tdkanalAdi": "Όνομα καναλιού",
-    "td0Text2Voice": "0 = κείμενο, 2 = φωνή, 4 = κατηγορία (προεπιλογή: 0)",
+    "td0Text2Voice": "0 = κείμενο, 2 = φωνή, 4 = κατηγορία, 22 = εφαρμογή, 23 = σύνδεσμος (προεπιλογή: 0)",
     "tdustKategoriId": "ID μητρικής κατηγορίας",
     "tdizinUzerineYazmalari": "Παράκαμψη δικαιωμάτων",
     "tdyanitTipiAsagidakiTablo": "Τύπος απόκρισης (δείτε τον παρακάτω πίνακα)",
@@ -1288,7 +1358,6 @@
     "tdMentionVerisiBasic": "Δεδομένα αναφοράς",
     "tdDosyaEkleri": "Συνημμένα αρχεία",
     "calloutContentVeyaEmbeds": "Απαιτείται τουλάχιστον ένα από τα {{content}} ή {{embeds}}.",
-    "calloutEmbedsComponentsYok": "Τα {{embeds}} και {{components}} δεν υποστηρίζονται σε αυτή τη μέθοδο. Μπορούν να σταλούν μόνο τα {{content}} + {{file}}.",
     "calloutDmDestek": "Τα {{components}}, {{mentions}}, και {{files}} δεν υποστηρίζονται σε μηνύματα DM.",
     "mesajaTepkiEkler": "Προσθέτει μια αντίδραση σε ένα μήνυμα.",
     "sabitleme": "Καρφίτσωμα",
@@ -1320,13 +1389,19 @@
     "cacheDesc": "Ένα σύστημα cache χρησιμοποιείται για την επίλυση ονομάτων χρηστών κατά την αυτόματη ανάλυση. Οι χρήστες που δεν βρίσκονται στην cache εμφανίζονται σε μορφή {{format}}. Χρονική διάρκεια cache: 5 λεπτά.",
     "mentionsDataTipi": "Τύπος Δεδομένων Mentions",
     "tdMesajFlagleri": "Σημαίες μηνύματος (64 = προσωρινό)",
-    "calloutParentIdInfo": "Τόσο το {{parentId}} όσο και το {{categoryId}} γίνονται αποδεκτά. Τα {{topic}}, {{nsfw}}, {{bitrate}}, {{userLimit}} δεν υποστηρίζονται σε αυτή τη μέθοδο.",
+    "calloutParentIdInfo": "Γίνονται δεκτά και το {{parentId}} και το {{categoryId}}. Ορίστε τα {{topic}} και {{nsfw}} με το {{editChannel}} μετά τη δημιουργία του καναλιού.",
     "calloutBulkDeleteEmpty": "Δεν μπορεί να σταλεί κενός πίνακας στο {{fn}}. Πρόσθετοι περιορισμοί μπορεί να ισχύουν από την πλευρά του διακομιστή.",
     "calloutEmojiSadece": "Υποστηρίζονται μόνο οι ακόλουθες μορφές: {{format1}}, {{format2}}, {{format3}}. Τα emoji Unicode (👍) δεν υποστηρίζονται.",
     "reactionsVePinler": "Αντιδράσεις και καρφιτσώματα",
     "calloutDavranisBody": "Αν παρέχεται {{files}} + {{guildIdChannelId}} → δημιουργείται ένα μήνυμα με αρχεία. Αν παρέχεται {{guildIdChannelIdInteractionId}} → δημιουργείται ένα νέο μήνυμα (με interaction_id). Αν δεν παρέχεται κανένα → το αρχικό μήνυμα ενημερώνεται μέσω PATCH webhook.",
     "rateLimitBehavior": "Τα αιτήματα JSON και αρχείων επαναλαμβάνουν το HTTP 429 έως 3 φορές μετά το retry_after ή Retry-After. Το καθολικό όριο καθυστερεί όλες τις διαδρομές, το όριο διαδρομής μόνο την αντίστοιχη. Άλλα σφάλματα δεν επαναλαμβάνονται. Το RateLimitError.retryAfter είναι σε χιλιοστά δευτερολέπτου. Τα REST logs είναι αρχικά κλειστά· ενεργοποιούνται με DEBUG_REST=1.",
-    "dmRouting": "Το createDMMessage(userId, data) στέλνει στον παραλήπτη και το createDMMessageToChannel(channelId, data) σε υπάρχον κανάλι DM. Οι παραλλαγές αρχείων δέχονται files ως τρίτο όρισμα. Το DMChannel.send() χρησιμοποιεί το ID καναλιού ακόμη και χωρίς recipientId."
+    "dmRouting": "Το createDMMessage(userId, data) στέλνει στον παραλήπτη και το createDMMessageToChannel(channelId, data) σε υπάρχον κανάλι DM. Οι παραλλαγές αρχείων δέχονται files ως τρίτο όρισμα. Το DMChannel.send() χρησιμοποιεί το ID καναλιού ακόμη και χωρίς recipientId.",
+    "messagesIteratorP": "Διαβάζει το ιστορικό του καναλιού σε ομάδες και χειρίζεται τη σελιδοποίηση.",
+    "tdChannelUrl": "Διεύθυνση που ανοίγει το κανάλι συνδέσμου",
+    "editChannelP": "Αλλάζει μόνο τα πεδία που στέλνετε.",
+    "auditLogP": "Επιστρέφει εγγραφές του αρχείου ελέγχου. Μπορείτε να φιλτράρετε κατά χρήστη και τύπο ενέργειας· το {{before}} φέρνει παλαιότερες.",
+    "bulkOverwriteP": "Οι μέθοδοι {{bulk}} αντικαθιστούν όλη τη λίστα με ένα αίτημα και διαγράφουν όσες εντολές λείπουν. Οι μέθοδοι {{register}} προσθέτουν μόνο τις εντολές που δίνετε.",
+    "tdReplyToId": "ID του μηνύματος που απαντάται"
   },
   "voice": {
     "title": "Φωνή",
@@ -1363,14 +1438,14 @@
     "audioPlayerinOlasiDurumlari": "Πιθανά κατάστασης του αναπαραγωγέα ήχου.",
     "durumDegisiklikleriOynatmaBitisi": "Ακρόαση αλλαγών κατάστασης, λήξης αναπαραγωγής και σφαλμάτων.",
     "dosyaYolundanVeyaUrlden": "Δέχεται αρχείο, HTTP(S)/HLS URL πολυμέσων, Readable ή AsyncIterable<Uint8Array>. Τους συνδέσμους πλατφορμών επιλύει ο δημιουργός του bot· δεν γίνεται αυτόματη αναζήτηση.",
-    "urldenSesKaynagiOlusturur": "Δημιουργεί πηγή από άμεσο HTTP(S) URL πολυμέσων. Για σελίδες πλατφορμών χρησιμοποιήστε δικό σας resolver ή ενεργοποιήστε ρητά το useYtDlp.",
-    "urlVeyaAramaSorgusundan": "Λαμβάνει πληροφορίες ήχου από ένα URL ή αναζήτηση. Χρησιμοποιεί yt-dlp.",
+    "urldenSesKaynagiOlusturur": "Δημιουργεί πόρο από άμεσο URL πολυμέσων, σύνδεσμο βίντεο YouTube ή σύνδεσμο κομματιού Spotify. Το yt-dlp εκτελείται μόνο όταν έχει οριστεί το useYtDlp.",
+    "urlVeyaAramaSorgusundan": "Λαμβάνει πληροφορίες ήχου από σύνδεσμο ή αναζήτηση. Το YouTube χρησιμοποιεί το youtubei.js, το Spotify το spotify-url-info και οι άλλες σελίδες το yt-dlp. Αν δοθεί ytDlpPath, χρησιμοποιείται πάντα το yt-dlp.",
     "donus": "Επιστρέφει:",
     "temelBirMuzikBotu": "Παράδειγμα ουράς για άμεσα URL πολυμέσων. Το bot επιλύει συνδέσμους πλατφορμών και δίνει τη ροή ή το URL στο createAudioResource.",
     "calloutBodyayniGuildchannelKombinasyonuIcin": "Διατηρείται μία σύνδεση ανά client bot και διακομιστή. Η επανασύνδεση με ίδια adapterCreator και guildId αντικαθιστά την προηγούμενη.",
     "calloutBodybirBaglantiyaAyniAnda": "Μόνο μία συσκευή αναπαραγωγής μπορεί να συνδεθεί κάθε φορά. Αν συνδεθεί νέα, η προηγούμενη αποσυνδέεται αυτόματα.",
     "calloutBodysuAnSadeceString": "Ο player καταναλώνει και κλείνει τις ροές στη λήξη, στο stop, στην αντικατάσταση ή σε σφάλμα. Δημιουργείτε νέα ροή/πηγή ανά αναπαραγωγή. Το raw Opus απαιτεί ένα πλήρες πακέτο ανά στοιχείο.",
-    "calloutBody30SaniyeTimeoutVar": "Υπάρχει χρονικό όριο 30 δευτερολέπτων. Προκαλείται σφάλμα αν ξεπεραστεί.",
+    "calloutBody30SaniyeTimeoutVar": "Τα αιτήματα yt-dlp λήγουν μετά από 30 δευτερόλεπτα και προκαλούν σφάλμα.",
     "tdsesKanaliId": "ID καναλιού φωνής",
     "tdgatewayAdapterOlusturucu": "Δημιουργός προσαρμογέα πύλης",
     "tdhayir": "Όχι",
@@ -1411,7 +1486,7 @@
     "sesVoiceIntro": "Σύνδεση σε φωνητικά κανάλια, αναπαραγωγή ήχου και διαχείριση πηγών ήχου. Το πακέτο {{pkg}} παρέχει όλα τα εργαλεία που χρειάζονται για λειτουργίες φωνής.",
     "kurulumTitle": "Εγκατάσταση",
     "gereksinimlerTitle": "Απαιτήσεις",
-    "gereksinimlerDesc": "Το {{livekit}} είναι εξάρτηση του {{voice}}. Το FFmpeg χρειάζεται μόνο για αποκωδικοποίηση ή επαναδειγματοληψία· το στερεοφωνικό PCM 48 kHz παίζει απευθείας. Το yt-dlp χρειάζεται μόνο για ρητά επιλεγμένες βοηθητικές λειτουργίες.",
+    "gereksinimlerDesc": "Τα {{livekit}} και {{ffmpeg}} εγκαθίστανται μαζί με το {{voice}}. Απαιτείται Node.js 18 ή νεότερο. Το FFmpeg χρησιμοποιείται μόνο για αποκωδικοποίηση και αλλαγή ρυθμού δειγματοληψίας. Αν τα σενάρια εγκατάστασης είναι απενεργοποιημένα, δώστε τη διαδρομή με το ffmpegPath.",
     "joinVoiceDesc": "Συνδέεται σε ένα φωνητικό κανάλι και επιστρέφει ένα {{conn}}.",
     "tdEvet": "Ναι",
     "tdSunucuId": "Αναγνωριστικό Συλλόγου",
@@ -1441,7 +1516,26 @@
     "tdFfmpegPath": "Διαδρομή εκτελέσιμου FFmpeg",
     "tdSampleRate": "Ρυθμός δειγματοληψίας εισόδου PCM",
     "tdNumChannels": "Πλήθος καναλιών εισόδου",
-    "tdHeaders": "Κεφαλίδες αιτήματος πολυμέσων HTTP(S)"
+    "tdHeaders": "Κεφαλίδες αιτήματος πολυμέσων HTTP(S)",
+    "ytIntro": "Με το προαιρετικό πακέτο {{pkg}} αναζητά δημόσια βίντεο YouTube, διαβάζει λίστες και αναπαράγει τον ήχο τους (Node.js 20.3 ή νεότερο). Ιδιωτικά, ζωντανά και προγραμματισμένα βίντεο αποτυγχάνουν. Η αναπαραγωγή ξεκινά με καθυστέρηση περίπου 5 δευτερολέπτων.",
+    "ytParse": "Προσδιορίζει χωρίς αίτημα δικτύου αν η είσοδος είναι αναζήτηση, βίντεο ή λίστα. Προκαλεί TypeError για μη έγκυρο σύνδεσμο.",
+    "ytResolve": "Επιστρέφει στοιχεία βίντεο για αναζήτηση, σύνδεσμο βίντεο ή λίστα.",
+    "ytStream": "Επιστρέφει τον ήχο ενός βίντεο ως Readable. Το αίτημα ξεκινά όταν διαβαστεί η ροή.",
+    "ytResource": "Δημιουργεί AudioResource για αναπαραγωγή από ID ή σύνδεσμο βίντεο.",
+    "optLimit": "Μέγιστος αριθμός καταχωρίσεων, από 1 έως 500. Προεπιλογή: {{def}}",
+    "optSignal": "Ακυρώνει το αίτημα",
+    "resTracks": "Κομμάτια που βρέθηκαν",
+    "resSkipped": "Αριθμός καταχωρίσεων που παραλείφθηκαν επειδή δεν αναπαράγονται ή δεν διαβάζονται",
+    "resTruncated": "Αν η λίστα μπορεί να περιέχει περισσότερες καταχωρίσεις από όσες διαβάστηκαν",
+    "missingPkg": "Αν το πακέτο δεν είναι εγκατεστημένο, ο κωδικός σφάλματος είναι {{code}}. Οι ροές και ο player το αναφέρουν με το συμβάν {{error}}.",
+    "spIntro": "Με το προαιρετικό πακέτο {{pkg}} διαβάζει δημόσια στοιχεία κομματιών, άλμπουμ και λιστών. Ο ήχος δεν προέρχεται από το Spotify: το {{stream}} αναπαράγει την αντίστοιχη εγγραφή YouTube, άρα χρειάζεται και το {{yt}}. Μια λίστα επιστρέφει έως 100 καταχωρίσεις.",
+    "spParse": "Επιστρέφει τον τύπο και το ID του συνδέσμου ή undefined αν η είσοδος δεν είναι σύνδεσμος ή URI του Spotify.",
+    "spResolve": "Επιστρέφει στοιχεία κομματιών για σύνδεσμο κομματιού, άλμπουμ ή λίστας.",
+    "spMatch": "Επιλέγει την πλησιέστερη εγγραφή με βάση τίτλο, καλλιτέχνη και διάρκεια ή επιστρέφει undefined.",
+    "spStream": "Επιστρέφει τον ήχο ενός συνδέσμου κομματιού. Σύνδεσμοι άλμπουμ και λίστας προκαλούν TypeError.",
+    "playAccepts": "Το {{play}} δέχεται και σύνδεσμο HTTP(S) ή URI κομματιού Spotify. Η αντικατάσταση του τρέχοντος πόρου δεν παράγει ενδιάμεση κατάσταση Idle.",
+    "tdGetRoom": "Το δωμάτιο LiveKit όσο η σύνδεση είναι Ready, αλλιώς null",
+    "ffmpegResolve": "Επιστρέφει τη διαδρομή FFmpeg του player για δική σας επεξεργασία ήχου. Προκαλεί σφάλμα αν δεν βρεθεί το FFmpeg."
   },
   "permissions": {
     "title": "Άδειες",
@@ -1509,11 +1603,11 @@
     "tdrolleriYonet": "Διαχείριση ρόλων",
     "tdemojileriYonet": "Διαχείριση emojis",
     "tdoncelikliKonusmaci": "Προτεραιότητα ομιλητή",
-    "permissionsClassDesc": "Η κλάση {{className}} είναι ο τύπος της ιδιότητας {{memberPermissions}}. Μπορεί να δημιουργηθεί από μια συμβολοσειρά bitfield ή BigInt.",
+    "permissionsClassDesc": "Το {{className}} είναι άλλο όνομα για το {{bitField}} και ο τύπος του {{memberPermissions}}.",
     "tdPermissionsHas": "Ελέγχει αν η καθορισμένη άδεια είναι παρούσα",
     "tdPermissionsToArray": "Επιστρέφει τα ονόματα των αδειών που κατέχει ως πίνακα",
     "tdPermissionsBits": "Ακατέργαστη τιμή bit BigInt",
-    "permissionsVsBitFieldInfo": "Η κλάση {{permissions}} διαφέρει από την {{bitField}}. Η {{member}} είναι μια παρουσία {{permissions}}. Συνιστάται η χρήση κλειδιών συμβολοσειράς για ελέγχους.",
+    "permissionsVsBitFieldInfo": "Τα {{permissions}} και {{bitField}} είναι η ίδια κλάση, άρα όλες οι μέθοδοι λειτουργούν και στα δύο. Δώστε αριθμητικά δικαιώματα ως BigInt· τα string διαβάζονται ως ονόματα δικαιωμάτων.",
     "permissionFlagsDesc": "Αντικείμενο που εξάγει όλα τα bits αδειών ως BigInt. Έχει τα ίδια κλειδιά με το PermissionFlagsBits.",
     "bitfieldTabanliIzinSistemi": "Σύστημα αδειών βασισμένο σε bitfield. Ο έλεγχος, η δημιουργία και η διαχείριση αδειών μέλους γίνεται μέσω της κλάσης {{className}}.",
     "adminBypassTitle": "Παράκαμψη για διαχειριστές",
@@ -1539,7 +1633,8 @@
     "useExternalStickers": "Χρησιμοποιήστε εξωτερικά αυτοκόλλητα",
     "tdEveryoneHereKullan": "Χρησιμοποιήστε @everyone/@here",
     "tdKaliteKontrol": "Έλεγχος ποιότητας",
-    "tdAktiviteleriKullan": "Χρήση δραστηριοτήτων"
+    "tdAktiviteleriKullan": "Χρήση δραστηριοτήτων",
+    "bitFieldP": "Γενική κλάση για δικά σας σύνολα flags. Επεκτείνετέ την και ορίστε το {{flags}}."
   },
   "collectors": {
     "title": "Συλλέκτες",
@@ -1600,14 +1695,14 @@
     "tdStopOzelSebep": "Προσαρμοσμένος λόγος μέσω stop('custom_reason')",
     "h3Eventler": "Γεγονότα",
     "tdEndEvent": "Όταν ο συλλέκτης σταματά. Το συλλεχθέν περιέχει όλα τα συλλεχθέντα αντικείμενα",
-    "tdDisposeEvent": "Όταν ένα συλλεχθέν αντικείμενο αφαιρείται. Απαιτεί options.dispose = true",
+    "tdDisposeEvent": "Όταν το handleDispose(item) αφαιρεί ένα στοιχείο που έχει συλλεχθεί",
     "calloutDisposeEventi": "γεγονός απόρριψης",
-    "calloutBodyDisposeEventi": "Το γεγονός απόρριψης εκτελείται μόνο όταν η επιλογή options.dispose = true είναι ενεργοποιημένη. Για παράδειγμα, ενεργοποιείται όταν αφαιρείται μια αντίδραση ή διαγράφεται ένα μήνυμα.",
+    "calloutBodyDisposeEventi": "Οι ενσωματωμένοι collectors δεν παρακολουθούν διαγραμμένα μηνύματα ή αντιδράσεις, άρα το dispose δεν ενεργοποιείται μόνο του. Ορίστε dispose: true και καλέστε collector.handleDispose(item) από δικό σας listener.",
     "calloutOtomatikTemizlik": "Αυτόματος Καθαρισμός",
     "calloutBodyOtomatikTemizlik": "Όταν ένας συλλέκτης σταματά, όλοι οι ακροατές γεγονότων καθαρίζονται αυτόματα. Δεν χρειάζεται κλήση removeListener χειροκίνητα.",
     "tdMaxDesc": "Μέγιστος αριθμός αντικειμένων που περνούν το φίλτρο. Σταματά με λόγο 'limit' όταν επιτευχθεί",
     "tdMaxProcessedDesc": "Συνολικός αριθμός επεξεργασμένων αντικειμένων (είτε περνούν το φίλτρο είτε όχι). Σταματά με λόγο 'processedLimit' όταν επιτευχθεί",
-    "tdDisposeDesc": "Αν είναι αληθές, το γεγονός απόρριψης ενεργοποιείται όταν ένα αντικείμενο αφαιρείται",
+    "tdDisposeDesc": "Επιτρέπει στο handleDispose(item) να αφαιρεί στοιχεία και να εκπέμπει το dispose",
     "calloutBodyMaxVsMaxProcessed": "Το max μετρά μόνο τα αντικείμενα που περνούν το φίλτρο. Το maxProcessed μετρά όλα τα εισερχόμενα αντικείμενα ανεξάρτητα από το φίλτρο. Για παράδειγμα, το max: 5 συλλέγει 5 έγκυρα μηνύματα, αλλά το maxProcessed: 10 σταματά μετά από επεξεργασία 10 μηνυμάτων (ανεξάρτητα από το πόσα περνούν).",
     "calloutBodyIdleDavranisi": "Ο χρονοδιακόπτης αδράνειας επαναφέρεται με κάθε συλλεγόμενο αντικείμενο. Ο συλλέκτης συνεχίζει να λειτουργεί όσο συνεχίζουν να έρχονται αντικείμενα και σταματά μόνο όταν δεν φτάσει κανένα αντικείμενο για τη συγκεκριμένη διάρκεια.",
     "messageCollectorP": "Ένας συλλέκτης που συγκεντρώνει μηνύματα σε ένα συγκεκριμένο κανάλι. Ακούει το γεγονός messageCreate μέσω WebSocket.",
@@ -1621,7 +1716,8 @@
     "reactionCollectorKeyP": "Το κλειδί στη συλλογή είναι η τιμή emoji.id του emoji (προσαρμοσμένο emoji) ή emoji.name (Unicode emoji).",
     "awaitMessagesP": "Συλλογή μηνυμάτων βασισμένη σε υπόσχεση (Promise). Χρησιμοποιεί εσωτερικά τον MessageCollector, προσφέρει συντομότερη σύνταξη.",
     "awaitReactionsP": "Συλλογή αντιδράσεων βασισμένη σε υπόσχεση (Promise). Χρησιμοποιεί εσωτερικά τον ReactionCollector.",
-    "awaitReactionsRejectP": "Η συμπεριφορά απόρριψης είναι η ίδια με το awaitMessages — απορρίπτεται αν έχει οριστεί max και δεν έχουν συλλεχθεί αρκετές αντιδράσεις."
+    "awaitReactionsRejectP": "Η συμπεριφορά απόρριψης είναι η ίδια με το awaitMessages — απορρίπτεται αν έχει οριστεί max και δεν έχουν συλλεχθεί αρκετές αντιδράσεις.",
+    "awaitRejectBody": "Αν έχει οριστεί {{max}} και φτάσουν λιγότερα στοιχεία, το Promise απορρίπτεται με Error. Χωρίς {{max}} επιστρέφει όσα συλλέχθηκαν. Για απόρριψη με τα στοιχεία που συλλέχθηκαν, χρησιμοποιήστε {{channelAwait}} με {{errors}}."
   },
   "sharding": {
     "description": "Υποστήριξη Sharding για μεγάλα bots που απαιτούν πολλαπλές διεργασίες.",
@@ -1711,11 +1807,11 @@
     "shardRespawnP": "Επανεκκινεί το shard. Αρχικά καλείται το kill(), περιμένει για καθυστέρηση, και μετά καλείται το spawn().",
     "calloutBodySpawnHatalari": "Ρίχνει Error('Shard X already has a process') αν η διαδικασία υπάρχει ήδη. Απορρίπτεται αν δεν είναι έτοιμο εντός του χρονικού ορίου. Απορρίπτεται αν αποσυνδεθεί πριν είναι έτοιμο.",
     "calloutReadyKritik": "ready() Κρίσιμο",
-    "calloutBodyReadyKritik": "Αν δεν καλείται το client.shard.ready(), το ShardingManager.spawn() θα απορριφθεί με χρονικό όριο. Πρέπει να καλείται μέσα στο client.on('ready') στο αρχείο του bot.",
+    "calloutBodyReadyKritik": "Καλέστε το shard.ready() μέσα στο client.on('ready') στο αρχείο του bot. Διαφορετικά το ShardingManager.spawn() λήγει και απορρίπτεται.",
     "shardStatusEnumP": "Enum που καθορίζει την τρέχουσα κατάσταση του shard. Διαβάζεται μέσω shard.status.",
     "tdGuildlerBekleniyor": "Αναμονή για guilds",
     "tdOturumDevamEttiriliyor": "Συνέχιση συνεδρίας",
-    "shardClientUtilP": "Βοηθητική κλάση που τρέχει μέσα στη διεργασία τμήματος (shard). Πρόσβαση μέσω client.shard. Διαβάζει πληροφορίες του shard από μεταβλητές περιβάλλοντος.",
+    "shardClientUtilP": "Βοηθητική κλάση για το αρχείο του bot. Δημιουργήστε την με new ShardClientUtil(client). Διαβάζει το ID και το πλήθος των shards από μεταβλητές περιβάλλοντος.",
     "tdShardIdEnv": "Το ID αυτού του shard (από SHARD_ID env)",
     "tdShardCountEnv": "Συνολικός αριθμός shards (από SHARD_COUNT env)",
     "h2EnvVariables": "Μεταβλητές περιβάλλοντος του Shard",
@@ -1875,7 +1971,7 @@
     "tdSessizMesaj": "Ήσυχο μήνυμα",
     "tdSunucudanOlayGeldi": "Συμβάν ληφθέν από διακομιστή",
     "tdOturumuDevamEttir": "Συνέχιση συνεδρίας",
-    "activityTypeP": "Enum που καθορίζει τους τύπους δραστηριότητας bot. Χρησιμοποιείται στις μεθόδους setPresence ή setActivity.",
+    "activityTypeP": "Τύποι δραστηριότητας στα δεδομένα παρουσίας. Η κλάση Client δεν έχει μέθοδο που ορίζει τη δραστηριότητα του bot.",
     "tdOynuyor": "Παίζει: ...",
     "tdDinliyor": "Ακούει: ...",
     "overwriteTypeP": "Enum που καθορίζει τους τύπους παραβίασης δικαιωμάτων καναλιού. Χρησιμοποιείται στις μεθόδους editChannelPermissions και createChannel permission_overwrites.",
@@ -1889,7 +1985,10 @@
     "tdTamamenYokEdildi": "Εντελώς καταστραμμένο",
     "streamTypeP": "Enum που καθορίζει τους τύπους ροής ήχου. Χρησιμοποιείται ως inputType στις επιλογές createAudioResource.",
     "tdGenelSesStreami": "Γενική ροή ήχου",
-    "tdHamPCMSes": "PCM s16le με sampleRate και numChannels. Το στερεοφωνικό 48 kHz δεν απαιτεί FFmpeg."
+    "tdHamPCMSes": "PCM s16le με sampleRate και numChannels. Το στερεοφωνικό 48 kHz δεν απαιτεί FFmpeg.",
+    "tdAppChannel": "Κανάλι εφαρμογής",
+    "tdUrlChannel": "Κανάλι συνδέσμου",
+    "componentTypeP": "Τύποι στοιχείων για μηνύματα και modals."
   },
   "formatting": {
     "title": "Βοηθητικά εργαλεία μορφοποίησης",
@@ -1941,7 +2040,8 @@
     "h2listeler": "Λίστες",
     "listelerP": "Δημιουργεί μορφές μη ταξινομημένης και ταξινομημένης λίστας. Δέχεται {{type}} ως παράμετρο.",
     "formattersP": "Όλες οι λειτουργίες μορφοποίησης είναι επίσης προσβάσιμες μέσω του αντικειμένου ονόματος χώρου {{name}}. Προστέθηκε για συμβατότητα με Discord.js.",
-    "formattersEndP": "Μπορούν να χρησιμοποιηθούν και τα {{importBold}} και {{importFormatters}}. Και οι δύο έχουν πρόσβαση στις ίδιες λειτουργίες."
+    "formattersEndP": "Μπορούν να χρησιμοποιηθούν και τα {{importBold}} και {{importFormatters}}. Και οι δύο έχουν πρόσβαση στις ίδιες λειτουργίες.",
+    "commandMentionP": "Δημιουργεί εντολή slash με δυνατότητα κλικ. Μετά το όνομα της εντολής μπορείτε να προσθέσετε έως δύο ονόματα υποεντολών. Δώστε τα μεγάλα ID ως string."
   },
   "botApiChannels": {
     "kanalOlustur": "Δημιουργία Καναλιού",
@@ -3129,7 +3229,16 @@
     "linkSecurity": "Ασφάλεια",
     "nextSecurity": "το μοντέλο sandbox, οι άδειες και τα όρια.",
     "linkExamples": "Παραδείγματα",
-    "nextExamples": "οι εφαρμογές-παραδείγματα σκάκι, Okey και lobby."
+    "nextExamples": "οι εφαρμογές-παραδείγματα σκάκι, Okey και lobby.",
+    "hostHello": "Ελέγχει το iframe, το origin και το nonce του πρώτου μηνύματος",
+    "hostAttach": "Ξεκινά ακρόαση σε MessagePort και κλείνει την προηγούμενη",
+    "hostEvent": "Στέλνει συμβάν στην εφαρμογή",
+    "hostUpdate": "Αλλάζει το context και ειδοποιεί την εφαρμογή",
+    "hostDispose": "Κλείνει τη σύνδεση και ακυρώνει τα εκκρεμή αιτήματα",
+    "trStart": "Ανοίγει τη σύνδεση WebSocket",
+    "trReady": "Ολοκληρώνεται όταν η σύνδεση είναι έτοιμη (προεπιλεγμένο όριο: 10 δευτερόλεπτα)",
+    "trCommand": "Στέλνει εντολή με μοναδικό requestId· έως 32 μπορούν να εκκρεμούν ταυτόχρονα",
+    "trResume": "Επανασυνδέεται αν δεν έχει έρθει μήνυμα για 20 δευτερόλεπτα"
   },
   "appsQuickstart": {
     "title": "Quickstart",
@@ -3713,7 +3822,14 @@
     "exampleTitle": "Πλήρες παράδειγμα: διακομιστής τρίλιζας",
     "exampleIntro": "Τα δύο αρχεία παρακάτω υλοποιούν μια πλήρη τρίλιζα για δύο παίκτες (με autoReady, παρακολούθηση παικτών και endpoint υγείας). Χρησιμοποιούν μόνο το πραγματικό API που περιγράφεται σε αυτή τη σελίδα.",
     "exampleClient": "Στην πλευρά του GUI, ένας παίκτης συμμετέχει και κινείται ως εξής (δείτε τη σελίδα Client SDK):",
-    "exampleMore": "Για πληρέστερα παραδείγματα δείτε τα examples/chess.cjs, okey.cjs και cooperative.cjs στο πακέτο· το cooperative δείχνει μια προσομοίωση πραγματικού χρόνου με εφήμερη είσοδο και tick."
+    "exampleMore": "Για πληρέστερα παραδείγματα δείτε τα examples/chess.cjs, okey.cjs και cooperative.cjs στο πακέτο· το cooperative δείχνει μια προσομοίωση πραγματικού χρόνου με εφήμερη είσοδο και tick.",
+    "pcMethodsP": "Το createAppServer καλεί μόνο του αυτές τις μεθόδους. Τις χρειάζεστε μόνο αν γράφετε δικό σας διακομιστή δωματίων.",
+    "pcIntrospect": "Επαληθεύει το εισιτήριο δωματίου και επιστρέφει τον παίκτη",
+    "pcRoom": "Επιστρέφει τα δεδομένα και την αποθηκευμένη κατάσταση του δωματίου",
+    "pcLease": "Λαμβάνει ή ανανεώνει το δικαίωμα εγγραφής στο δωμάτιο",
+    "pcRelease": "Αποδεσμεύει το δικαίωμα εγγραφής",
+    "pcCommit": "Αποθηκεύει νέα κατάσταση δωματίου",
+    "pcReceipt": "Αναζητά το αποτέλεσμα προηγούμενης εντολής"
   },
   "appsCli": {
     "title": "Jubbio Apps CLI",

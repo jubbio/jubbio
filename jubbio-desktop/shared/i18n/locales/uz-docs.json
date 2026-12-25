@@ -237,9 +237,11 @@
       "guildMember": "GuildMember tuzilmasi",
       "message": "Message tuzilmasi",
       "channel": "Channel tuzilmalari",
-      "collection": "Collection yordamchisi"
+      "collection": "Collection yordamchisi",
+      "embed": "Embed"
     },
     "interSub": {
+      "progressBar": "ProgressBarInteraction",
       "base": "Base Interaction (Umumiy)",
       "command": "CommandInteraction (Slash buyruq)",
       "button": "ButtonInteraction (Tugma bosish)",
@@ -258,7 +260,8 @@
       "slashCommand": "SlashCommandBuilder (Buyruq ta'rifi)",
       "modal": "ModalBuilder (Forma dialogi)",
       "textInput": "TextInputBuilder (Matn kiritish)",
-      "componentsV2": "Components V2"
+      "componentsV2": "Components V2",
+      "progressBar": "ProgressBarBuilder"
     },
     "restSub": {
       "constructor": "Constructor va Token",
@@ -274,7 +277,8 @@
       "commands": "Slash buyruq CRUD",
       "interactions": "Interaction javoblari",
       "mentions": "Mention tizimi va Cache",
-      "genericHttp": "Umumiy HTTP Metodlari"
+      "genericHttp": "Umumiy HTTP Metodlari",
+      "errors": "RESTError"
     },
     "voiceSub": {
       "setup": "O'rnatish va talablar",
@@ -288,7 +292,9 @@
       "createFromUrl": "createAudioResourceFromUrl (URL'dan)",
       "probe": "probeAudioInfo (Ma'lumot so'rash)",
       "streamType": "StreamType Enum",
-      "example": "Musiqa boti namunasi"
+      "example": "Musiqa boti namunasi",
+      "youtube": "YouTube",
+      "spotify": "Spotify"
     },
     "permSub": {
       "check": "Ruxsat tekshiruvi",
@@ -299,7 +305,9 @@
       "flagsMessages": "Flag'lar — Xabarlar (11-19)",
       "flagsVoice": "Flag'lar — Ovoz (20-27)",
       "flagsVideo": "Flag'lar — Video va ekran (28-37)",
-      "flagsAdvanced": "Flag'lar — Ilg'or (38-43)"
+      "flagsAdvanced": "Flag'lar — Ilg'or (38-43)",
+      "permissionsClass": "Permissions",
+      "bitFieldClass": "BitField"
     },
     "collSub": {
       "base": "Collector (Asosiy sinf)",
@@ -339,7 +347,8 @@
       "overwriteType": "OverwriteType",
       "shardStatus": "ShardStatus",
       "permissionFlags": "PermissionFlagsBits",
-      "voiceEnums": "@jubbio/voice Enum'lari"
+      "voiceEnums": "@jubbio/voice Enum'lari",
+      "componentType": "ComponentType"
     },
     "fmtSub": {
       "textFormat": "Matn formatlash",
@@ -429,7 +438,8 @@
         "envVariables": "Muhit o'zgaruvchilari",
         "fairnessLimits": "Adolat cheklovlari",
         "deployment": "Joylashtirish",
-        "serverExample": "Namunaviy server"
+        "serverExample": "Namunaviy server",
+        "platformClient": "PlatformClient"
       },
       "cliSub": {
         "cliSetup": "Sozlash",
@@ -544,7 +554,8 @@
     "appsCardDesc": "Ilova kanallari uchun GUI ilovalar",
     "guiApps": "GUI ilovalar",
     "guiAppsDesc": "O'yinlar va vositalar uchun xonalari bor, sandbox'dagi real vaqtli ilovalar",
-    "nextStep5": "kanallar ichida ishlaydigan GUI ilovalar yarating"
+    "nextStep5": "kanallar ichida ishlaydigan GUI ilovalar yarating",
+    "guiDesc": "Jubbio ilovalarini yaratish paketi"
   },
   "quickstart": {
     "title": "Tez boshlash",
@@ -732,7 +743,21 @@
     "tdBilinmeyenHata": "Noma'lum xato",
     "tdBilinmeyenOpcode": "Noma'lum opcode",
     "tdShardingGerekli": "Sharding talab qilinadi",
-    "calloutKaliciHatalarBody": "{{code4004}}, {{code4010}}, {{code4011}} va {{code4014}} kodlarida qayta ulanish urinilmaydi, {{login}} reject bo'ladi."
+    "calloutKaliciHatalarBody": "{{code4004}}, {{code4010}}, {{code4011}} va {{code4014}} kodlarida qayta ulanish urinilmaydi, {{login}} reject bo'ladi.",
+    "tdApplication": "Ilova ID'si va global buyruqlar menejeri",
+    "tdPing": "Oxirgi heartbeat kechikishi (ms), birinchi javobgacha -1",
+    "tdOptions": "Constructor'ga berilgan parametrlar",
+    "tdWarn": "SDK ogohlantirishi, masalan, yetishmayotgan intent",
+    "tdGatewayClose": "Gateway ulanishi yopilganda",
+    "loginTimeout": "30 soniya ichida {{ready}} kelmasa, {{login}} xato beradi.",
+    "commandsTitle": "Buyruqlarni boshqarish",
+    "commandsDesc": "{{app}} global buyruqlarni, {{guild}} esa bitta server buyruqlarini boshqaradi. Ikkalasi ham builder va oddiy obyektni qabul qiladi. {{ready}} hodisasidan keyin foydalaning.",
+    "cmdSet": "Butun ro'yxatni almashtiradi, ro'yxatda yo'q buyruqlar o'chiriladi",
+    "cmdCreate": "Bitta buyruq qo'shadi",
+    "cmdFetch": "Barcha buyruqlarni, ID berilsa bitta buyruqni qaytaradi",
+    "cmdEdit": "Buyruqni yangilaydi",
+    "cmdDelete": "Buyruqni o'chiradi",
+    "cmdCache": "Menejer olgan yoki saqlagan buyruqlar"
   },
   "events": {
     "title": "Hodisalar (Events)",
@@ -788,7 +813,7 @@
     "birKullaniciBirKanalda": "Foydalanuvchi kanalda yozishni boshlaganda ishga tushadi.",
     "clientHatasiOlustugundaTetiklenir": "Client xatosi yuz berganda ishga tushadi. Bu event'ni tinglamasangiz xato tashlanadi.",
     "gatewayVeInternalDebug": "Gateway va internal debug ma'lumotlari. Ishlab chiqish jarayonida foydali.",
-    "islenmemisGatewayPaketiTum": "Qayta ishlanmagan gateway paketi. Barcha event'larning xom holatini ushlaydi.",
+    "islenmemisGatewayPaketiTum": "Faqat SDK o'zi qayta ishlamaydigan gateway hodisalari uchun ishlaydi.",
     "tdbotHazirOldugunda": "Bot tayyor bo'lganda",
     "tdyeniMesajGeldiginde": "Yangi xabar kelganda",
     "tdmesajDuzenlendiginde": "Xabar tahrirlanganda",
@@ -819,7 +844,7 @@
     "tdislenmemisGatewayPaketi": "Qayta ishlanmagan gateway paketi",
     "eventsTitle": "Hodisalar (Events)",
     "calloutCallbackParamTitle": "Callback parametrlari",
-    "calloutCallbackParamBody": "Faqat {{ready}}, {{messageCreate}}, {{interactionCreate}}, {{guildCreate}}, {{guildUpdate}} va {{guildDelete}} event'lari tuzilma instance'i qaytaradi. Boshqa barcha event'lar raw gateway ma'lumoti ({{data}}) bilan emit qilinadi.",
+    "calloutCallbackParamBody": "Bu hodisalar tuzilma obyektini beradi: {{structs}}. A'zo hodisalari a'zo cache'da bo'lsa {{member}}, aks holda xom ma'lumot beradi. Qolgan hodisalar xom gateway ma'lumotini ({{data}}) beradi.",
     "eventListesi": "Event ro'yxati",
     "tdDebugBilgisi": "Debug ma'lumoti",
     "readyDesc2": "Bot gateway'ga ulanib barcha guild ma'lumotlarini olganda ishga tushadi. Callback'ga {{client}} instance'i uzatiladi.",
@@ -833,7 +858,11 @@
     "kanalEventleri": "Kanal Event'lari",
     "rolEventleri": "Rol Event'lari",
     "davetEventleri": "Taklifnoma Event'lari",
-    "sesEventleri": "Ovoz Event'lari"
+    "sesEventleri": "Ovoz Event'lari",
+    "reactionTitle": "Reaksiya hodisalari",
+    "tdReactionAdd": "Server xabariga reaksiya qo'shilganda",
+    "tdReactionRemove": "Server xabaridan reaksiya olib tashlanganda",
+    "tdPinsUpdate": "Xabar qadalganda yoki qadoqdan olinganda"
   },
   "structures": {
     "title": "Tuzilmalar (Structures)",
@@ -962,7 +991,6 @@
     "tdSesDurumBilgisi": "Ovoz holati ma'lumoti",
     "tdMentionFormati": "<@id> formatida mention",
     "calloutPermissionsBitfield": "{{permissions}} sinfi bitfield asosidadir. Server egasi va Administrator ruxsatiga ega a'zolar barcha ruxsat tekshiruvlarida avtomatik ravishda {{true}} qaytaradi.",
-    "calloutPermissionsClassInfo": "{{permissions}} sinfi {{bitField}}-dan farq qiladi. {{member}} bir {{permissions}} instance-idir, {{bitField}} emas. String key bilan tekshirish tavsiya etiladi.",
     "tdMesajId": "Xabar ID",
     "tdKanalId": "Kanal ID",
     "tdSunucuIdDmUndefined": "Server ID (DM'larda undefined)",
@@ -980,7 +1008,30 @@
     "collectionDesc": "JavaScript {{map}}'ni kengaytiruvchi yordamchi sinf. Guild, kanal va a'zo cache'lari ushbu tuzilmadan foydalanadi.",
     "tdKoleksiyonuKlonlar": "Kolleksiyani klonlaydi",
     "calloutEmojiFormatBody": "{{react}} faqat {{shortcode}}, {{custom}} va {{animated}} formatlarini qabul qiladi. Unicode emoji (👍) qo'llab-quvvatlanmaydi.",
-    "messageChannelDesc": "Xabar yuborilgan kanal obyekti (getter). send(), name va type kabi xususiyat va metodlarga kirish imkonini beradi."
+    "messageChannelDesc": "Xabar yuborilgan kanal obyekti (getter). send(), name va type kabi xususiyat va metodlarga kirish imkonini beradi.",
+    "tdEmojiString": "Matn ko'rinishidagi emoji: {{shortcode}} yoki {{custom}}",
+    "messageReactionP": "{{react}} MessageReaction qaytaradi. Uning emoji xususiyati ReactionEmoji turida.",
+    "tdReactionMe": "Bu reaksiyani bot qo'shganmi",
+    "tdReactionCount": "Reaksiyalar soni; react() qaytargan obyektda 1",
+    "tdDefaultAvatar": "Standart avatar URL'i",
+    "tdGuildCommands": "Shu serverning buyruqlar menejeri",
+    "tdGuildFetch": "Server ma'lumoti va a'zolar sonini API'dan yangilaydi",
+    "tdMessageGuild": "Cache'dagi server yoki null",
+    "tdInteractionMetadata": "Xabarni yaratgan slash buyrug'i ma'lumoti",
+    "createOptionsP": "Xabar yuborish, javob berish va tahrirlash parametrlari. {{files}} yuborish va javob berishda ishlaydi, tahrirlashda ishlamaydi.",
+    "tdChannelGuards": "Kanal turini tekshiradi",
+    "tdEmbedLength": "Belgilarning umumiy soni",
+    "tdEmbedToBuilder": "Tahrirlanadigan EmbedBuilder nusxasini qaytaradi",
+    "colEnsure": "Qiymatni qaytaradi, kalit bo'lmasa yaratadi",
+    "colPartition": "Shartga mos va mos bo'lmaganlarni ikki to'plamga ajratadi",
+    "colMapValues": "Qiymatlarni o'zgartiradi, kalitlarni saqlaydi",
+    "colFindKey": "Birinchi mos elementning kalitini qaytaradi",
+    "colSweep": "Mos elementlarni o'chiradi va o'chirilganlar sonini qaytaradi",
+    "colEach": "Har bir element uchun funksiyani ishga tushiradi va to'plamni qaytaradi",
+    "colKeys": "Birinchi, oxirgi yoki tasodifiy kalit",
+    "colEquals": "Ikki to'plamni solishtiradi",
+    "colSort": "To'plamning o'zini qiymat yoki kalit bo'yicha saralaydi",
+    "colFrom": "[kalit, qiymat] juftliklaridan to'plam yaratadi"
   },
   "interactions": {
     "title": "O'zaro ta'sirlar (Interactions)",
@@ -1070,9 +1121,14 @@
     "calloutAutocompleteNoReply": "AutocompleteInteraction'da {{reply}}, {{editReply}} kabi javob method'lari yo'q. Faqat {{respond}} ishlatiladi.",
     "commandOptionsDesc": "Buyruq tanlovlariga murojaat qilish imkonini beruvchi sinf. {{commandInteraction}} va {{autocompleteInteraction}} orqali {{options}} bilan foydalaniladi.",
     "calloutRequiredParam": "Barcha getter method'larida {{required}} parametri bir xil ishlaydi: {{true}} berilsa va tanlov topilmasa {{error}} chiqaradi. Berilmasa yoki {{false}} bo'lsa {{null}} qaytaradi.",
-    "dosyaGonderimiDesc": "{{reply}}, {{editReply}} va {{followUp}} method'lari fayl yuborishni qo'llab-quvvatlaydi.",
+    "dosyaGonderimiDesc": "{{reply}}, {{editReply}} va {{followUp}} fayl yubora oladi. Maxfiy (ephemeral) javoblarda fayl bo‘lishi mumkin emas.",
     "messageUpdates": "Xabardan ochilgan modallar update(options) va deferUpdate() ni qo‘llaydi; undan keyin editReply() manba xabarni tahrirlaydi. Buyruq modallarida reply()/deferReply() ishlatiladi. Dastlabki javob faqat bir marta beriladi.",
-    "deferUpdateDescription": "Kutish xabarisiz tasdiqlaydi; editReply() manba xabarni keyin yangilaydi."
+    "deferUpdateDescription": "Kutish xabarisiz tasdiqlaydi; editReply() manba xabarni keyin yangilaydi.",
+    "tdEphemeral": "Javob faqat foydalanuvchiga ko'rinadimi",
+    "tdBarPosition": "Tanlangan joy (butun soniyalarda)",
+    "tdBarDuration": "Umumiy davomiylik (soniya)",
+    "tdModalMessage": "Modal komponentdan ochilgan bo'lsa, manba xabar",
+    "resolvedBody": "{{getUser}} interaksiya bilan kelgan ma'lumotdan to'liq User obyektini qaytaradi. Qo'shimcha API so'rovi kerak emas."
   },
   "builders": {
     "title": "Builder'lar",
@@ -1176,7 +1232,7 @@
     "calloutAddSetComponents": "{{addComponents}} va {{setComponents}} ham builder instance ham raw obekt qabul qiladi. {{toJSON}} avtomatik chaqiriladi:",
     "calloutLimitlerBody": "Bitta Action Row'ga maksimal 5 tugma yoki 1 select menu qo'shilishi mumkin. Bitta xabarda maksimal 5 Action Row bo'lishi mumkin.",
     "tdNsfwKomutu": "NSFW buyruqmi",
-    "calloutSubcommand": "Subcommand qo'shish uchun {{fn}} method'i yo'q. Alt buyruqlar raw options bilan belgilanishi kerak.",
+    "calloutSubcommand": "Ichki buyruqlarni {{sub}}, guruhlarni {{group}} bilan qo'shing. Tanlangan ichki buyruqni {{get}} orqali o'qing.",
     "tdAlanCustomId": "Maydon custom ID",
     "tdAlanEtiketi": "Maydon yorlig'i",
     "calloutShowModal": "{{fn}} ham raw obekt ham {{builder}} instance qabul qiladi. {{toJSON}} chaqiruvi ixtiyoriy.",
@@ -1184,7 +1240,21 @@
     "componentsV2Intro": "Components V2 markdown matni, media va interaktiv boshqaruvlarni ichma-ich joylashtiradi. Jubbio klassik content va embed bilan V2 ni birga qo‘llaydi. SDK IsComponentsV2 (32768) bayrog‘ini avtomatik qo‘shadi; tahrirda olib tashlanmaydi. Xabarda jami 40 component va TextDisplay matnlarida 4000 belgi bo‘lishi mumkin. Section 1–3 TextDisplay va bitta tugma/thumbnail aksessuarini oladi. Container ichiga Container qo‘yilmaydi. Media HTTP(S) va yuklangan xabar fayllari uchun attachment://fayl-nomi manzillarini qo‘llaydi.",
     "componentsV2PreviewText": "Matn, rasmlar va tugmalar bitta Jubbio kartasida. Tugma va spoiler maydonini sinang.",
     "componentsV2Refresh": "Yangilash",
-    "componentsV2PreviewLabel": "Interaktiv ko‘rinish"
+    "componentsV2PreviewLabel": "Interaktiv ko‘rinish",
+    "progressPause": "Pauza",
+    "progressPlay": "Davom etish",
+    "progressReset": "Boshidan",
+    "progressIntro": "Jonli jarayon panelini alohida yoki ContainerBuilder ichida ishlating. Jubbio ilovasi vaqtni mahalliy hisoblaydi va oxirida to‘xtaydi. Davriy so‘rovlar yuborish yoki xabarni har soniyada tahrirlash kerak emas.",
+    "progressTiming": "setDuration va setPosition soniyalarni qabul qiladi. Panel dastlab pauzada turadi. Boshlash uchun setPlaying(true) ni chaqiring. SDK vaqt belgisini qo‘shadi. Oldingi o‘lchov uchun oxirida setUpdatedAt ga Date yoki Unix vaqtini millisoniyalarda bering.",
+    "progressEvents": "Panel odatda faqat o‘qish uchun. Veb va GPUI da bosib o‘tish uchun setSeekable(true) va har bir trekka noyob setCustomId qiymatini bering. Namunada panelni bosing.",
+    "progressAccess": "Saqlangan xabarlar noldan boshlab trek davomiyligidan kichik butun soniyalarni qabul qiladi. Har foydalanuvchi soniyasiga bitta so‘rov yuborishi mumkin. Bot faol xabar va tinglovchi ruxsatini tekshirishi kerak.",
+    "progressHandler": "Namunadagi message va onPlaybackChange dan foydalaning. voiceChannelId botning ovozli kanali. O‘zingizning seekAudio funksiyangiz joyni o‘zgartirib, haqiqiy vaqt va ijro holatini qaytarishi kerak. Pauza va davom ettirishda ham kartani yangilang.",
+    "tdClearFields": "Barcha maydonlarni olib tashlaydi",
+    "tdEmbedValidate": "Embed cheklovlarini tekshiradi: xato beradi, true/false qaytaradi yoki xatolarni sanaydi",
+    "tdEmbedDefaults": "Yangi embed'lar uchun standart rang, pastki matn va vaqt belgisi",
+    "tdSubcommand": "Ichki buyruq",
+    "tdSubcommandGroup": "Ichki buyruqlar guruhi",
+    "subcommandOptionsNote": "Guruh nomini {{get}} qaytaradi. {{getString}} kabi metodlar tanlangan ichki buyruqning parametrlarini o‘qiydi."
   },
   "restApi": {
     "description": "client.rest orqali foydalaniladigan barcha REST API metod'lari. Xabar yuborish, a'zo boshqaruvi, kanal amallari va boshqalar.",
@@ -1262,7 +1332,7 @@
     "tdkullaniciId": "Foydalanuvchi ID",
     "tdislemSebebi": "Amal sababi",
     "tdkanalAdi": "Kanal nomi",
-    "td0Text2Voice": "0 = text, 2 = voice, 4 = category (standart: 0)",
+    "td0Text2Voice": "0 = matn, 2 = ovoz, 4 = turkum, 22 = ilova, 23 = havola (standart: 0)",
     "tdustKategoriId": "Yuqori kategoriya ID",
     "tdizinUzerineYazmalari": "Ruxsat ustiga yozishlar",
     "tdyanitTipiAsagidakiTablo": "Javob turi (quyidagi jadval)",
@@ -1288,7 +1358,6 @@
     "tdMentionVerisiBasic": "Mention ma'lumoti",
     "tdDosyaEkleri": "Fayl ilovalari",
     "calloutContentVeyaEmbeds": "{{content}} yoki {{embeds}}'dan kamida bittasi majburiy.",
-    "calloutEmbedsComponentsYok": "Bu metod'da {{embeds}} va {{components}} qo'llab-quvvatlanmaydi. Faqat {{content}} + {{file}} yuborilishi mumkin.",
     "calloutDmDestek": "DM xabarlarida {{components}}, {{mentions}} va {{files}} qo'llab-quvvatlanmaydi.",
     "mesajaTepkiEkler": "Xabarga reaksiya qo'shadi.",
     "sabitleme": "Biriktirish",
@@ -1320,13 +1389,19 @@
     "cacheDesc": "Avtomatik parse jarayonida foydalanuvchi nomi hal qilish uchun cache tizimi ishlatiladi. Cache'da bo'lmagan foydalanuvchilar {{format}} formatida ko'rsatiladi. Cache TTL: 5 daqiqa.",
     "mentionsDataTipi": "MentionsData Tipi",
     "tdMesajFlagleri": "Xabar flag'lari (64 = ephemeral)",
-    "calloutParentIdInfo": "{{parentId}} va {{categoryId}} ikkisi ham qabul qilinadi. {{topic}}, {{nsfw}}, {{bitrate}}, {{userLimit}} ushbu metod'da qo'llab-quvvatlanmaydi.",
+    "calloutParentIdInfo": "{{parentId}} ham, {{categoryId}} ham qabul qilinadi. {{topic}} va {{nsfw}} ni kanal yaratilgandan keyin {{editChannel}} bilan belgilang.",
     "calloutBulkDeleteEmpty": "{{fn}}'ga bo'sh array yuborib bo'lmaydi. Server tomonida qo'shimcha cheklovlar bo'lishi mumkin.",
     "calloutEmojiSadece": "Faqat quyidagi formatlar qo'llab-quvvatlanadi: {{format1}}, {{format2}}, {{format3}}. Unicode emoji (👍) qo'llab-quvvatlanmaydi.",
     "reactionsVePinler": "Reaksiyalar va Biriktirishlar",
     "calloutDavranisBody": "{{files}} + {{guildIdChannelId}} berilsa → faylli xabar yaratiladi. {{guildIdChannelIdInteractionId}} berilsa → yangi xabar yaratiladi (interaction_id bilan). Hech biri berilmasa → webhook PATCH bilan asl xabar yangilanadi.",
     "rateLimitBehavior": "JSON va fayl so‘rovlari HTTP 429 da retry_after yoki Retry-After muddatini kutib, ko‘pi bilan 3 marta takrorlanadi. Global limit barcha yo‘llarni, yo‘l limiti tegishli yo‘lni kutdiradi. Boshqa xatolar takrorlanmaydi. RateLimitError.retryAfter millisekundlarda. REST loglari odatda o‘chiq; DEBUG_REST=1 bilan yoqiladi.",
-    "dmRouting": "createDMMessage(userId, data) qabul qiluvchiga, createDMMessageToChannel(channelId, data) mavjud DM kanaliga yuboradi. Faylli variantlarda files uchinchi parametr. DMChannel.send() recipientId bo‘lmasa ham kanal ID-si orqali yuboradi."
+    "dmRouting": "createDMMessage(userId, data) qabul qiluvchiga, createDMMessageToChannel(channelId, data) mavjud DM kanaliga yuboradi. Faylli variantlarda files uchinchi parametr. DMChannel.send() recipientId bo‘lmasa ham kanal ID-si orqali yuboradi.",
+    "messagesIteratorP": "Kanal tarixini qismlarga bo'lib o'qiydi va sahifalashni o'zi boshqaradi.",
+    "tdChannelUrl": "Havola kanali ochadigan manzil",
+    "editChannelP": "Faqat siz yuborgan maydonlarni o'zgartiradi.",
+    "auditLogP": "Audit jurnali yozuvlarini qaytaradi. Foydalanuvchi va amal turi bo'yicha saralash mumkin; {{before}} eskiroq yozuvlarni yuklaydi.",
+    "bulkOverwriteP": "{{bulk}} metodlari butun ro'yxatni bitta so'rovda almashtiradi va unda yo'q buyruqlarni o'chiradi. {{register}} metodlari faqat berilgan buyruqlarni qo'shadi.",
+    "tdReplyToId": "Javob berilayotgan xabar ID si"
   },
   "voice": {
     "title": "Ovoz (Voice)",
@@ -1363,14 +1438,14 @@
     "audioPlayerinOlasiDurumlari": "Audio player'ning mumkin bo'lgan holatlari.",
     "durumDegisiklikleriOynatmaBitisi": "Holat o'zgarishlari, ijro tugashi va xatolarni tinglash.",
     "dosyaYolundanVeyaUrlden": "Fayl, HTTP(S)/HLS media URL, Readable yoki AsyncIterable<Uint8Array> qabul qiladi. Platforma havolasini bot muallifi yechadi; avtomatik qidiruv yo‘q.",
-    "urldenSesKaynagiOlusturur": "Bevosita HTTP(S) media URL dan manba yaratadi. Platforma sahifalari uchun o‘z yechimingizdan foydalaning yoki useYtDlp ni aniq yoqing.",
-    "urlVeyaAramaSorgusundan": "URL yoki qidiruv so'rovidan ovoz ma'lumotini oladi. yt-dlp ishlatadi.",
+    "urldenSesKaynagiOlusturur": "To'g'ridan-to'g'ri media URL, YouTube video havolasi yoki Spotify qo'shiq havolasidan manba yaratadi. yt-dlp faqat useYtDlp berilganda ishlaydi.",
+    "urlVeyaAramaSorgusundan": "Havola yoki qidiruv so'rovidan audio ma'lumotini oladi. YouTube uchun youtubei.js, Spotify uchun spotify-url-info, boshqa sahifalar uchun yt-dlp ishlatiladi. ytDlpPath berilsa, har doim yt-dlp ishlaydi.",
     "donus": "Qaytish:",
     "temelBirMuzikBotu": "Bevosita media URL lar uchun navbat misoli. Botingiz platforma havolasini yechib, oqim yoki media URL ni createAudioResource ga beradi.",
     "calloutBodyayniGuildchannelKombinasyonuIcin": "Har bot mijozi va server uchun bitta ulanish saqlanadi. Bir xil adapterCreator va guildId bilan qayta kirish avvalgi ulanishni almashtiradi.",
     "calloutBodybirBaglantiyaAyniAnda": "Bitta ulanishga bir vaqtda faqat bitta player obuna bo'lishi mumkin. Yangi player obuna qilinsa, eski player'ning obunasi avtomatik olib tashlanadi.",
     "calloutBodysuAnSadeceString": "Pleyer oqimni tugash, stop, almashtirish yoki xatoda yopadi. Har ijro uchun yangi oqim/manba yarating. Xom Opus da har element bitta to‘liq paket bo‘lishi kerak.",
-    "calloutBody30SaniyeTimeoutVar": "30 sekund timeout mavjud. Vaqt o'tsa xato chiqaradi.",
+    "calloutBody30SaniyeTimeoutVar": "yt-dlp so'rovlari 30 soniyadan keyin tugaydi va xato beradi.",
     "tdsesKanaliId": "Ovoz kanali ID",
     "tdgatewayAdapterOlusturucu": "Gateway adapter yaratuvchi",
     "tdhayir": "Yo'q",
@@ -1411,7 +1486,7 @@
     "sesVoiceIntro": "Ovoz kanallariga ulanish, ovoz ijro etish va ovoz manbasi boshqaruvi. {{pkg}} paketi ovoz amallari uchun zarur barcha vositalarni ta'minlaydi.",
     "kurulumTitle": "O'rnatish",
     "gereksinimlerTitle": "Talablar",
-    "gereksinimlerDesc": "{{livekit}} — {{voice}} bog‘liqligi. FFmpeg faqat dekodlash yoki qayta namunalash uchun kerak; 48 kHz stereo PCM bevosita ijro etiladi. yt-dlp faqat aniq tanlangan yordamchilar uchun kerak.",
+    "gereksinimlerDesc": "{{livekit}} va {{ffmpeg}} {{voice}} bilan birga o'rnatiladi. Node.js 18 yoki undan yangi versiya kerak. FFmpeg faqat dekodlash va qayta namunalash uchun ishlatiladi. Loyihangizda o'rnatish skriptlari o'chirilgan bo'lsa, yo'lini ffmpegPath orqali bering.",
     "joinVoiceDesc": "Ovoz kanaliga ulanadi va {{conn}} qaytaradi.",
     "tdEvet": "Ha",
     "tdSunucuId": "Server ID",
@@ -1441,7 +1516,26 @@
     "tdFfmpegPath": "FFmpeg bajariluvchi fayli yo‘li",
     "tdSampleRate": "Xom PCM kirishining namunalash tezligi",
     "tdNumChannels": "Kirish kanallari soni",
-    "tdHeaders": "HTTP(S) media so‘rovi sarlavhalari"
+    "tdHeaders": "HTTP(S) media so‘rovi sarlavhalari",
+    "ytIntro": "Ixtiyoriy {{pkg}} paketi bilan ochiq YouTube videolarini qidiradi, pleylistlarni o'qiydi va ovozini ijro etadi (Node.js 20.3 yoki yangiroq). Yopiq, jonli va hali chiqmagan videolar xato beradi. Ijro taxminan 5 soniyadan keyin boshlanadi.",
+    "ytParse": "Kiritilgan matn qidiruv, video yoki pleylist ekanini tarmoq so'rovisiz aniqlaydi. Noto'g'ri havolada TypeError beradi.",
+    "ytResolve": "Qidiruv, video havolasi yoki pleylist uchun video ma'lumotlarini qaytaradi.",
+    "ytStream": "Bitta videoning ovozini Readable sifatida qaytaradi. So'rov oqim o'qila boshlaganda yuboriladi.",
+    "ytResource": "Video ID yoki havolasidan ijro etiladigan AudioResource yaratadi.",
+    "optLimit": "O'qiladigan yozuvlarning eng ko'p soni, 1 dan 500 gacha. Standart: {{def}}",
+    "optSignal": "So'rovni bekor qiladi",
+    "resTracks": "Topilgan treklar",
+    "resSkipped": "Ijro etib yoki o'qib bo'lmagani uchun o'tkazib yuborilgan yozuvlar soni",
+    "resTruncated": "Ro'yxatda o'qilganidan ko'proq yozuv bo'lishi mumkinligi",
+    "missingPkg": "Paket o'rnatilmagan bo'lsa, xato kodi {{code}} bo'ladi. Oqimlar va pleyer buni {{error}} hodisasi orqali bildiradi.",
+    "spIntro": "Ixtiyoriy {{pkg}} paketi bilan ochiq qo'shiq, albom va pleylist ma'lumotlarini o'qiydi. Ovoz Spotify'dan olinmaydi: {{stream}} mos YouTube yozuvini ijro etadi, shuning uchun {{yt}} ham kerak. Ro'yxatdan ko'pi bilan 100 ta yozuv qaytadi.",
+    "spParse": "Havola turi va ID'sini qaytaradi. Kiritilgan matn Spotify havolasi yoki URI bo'lmasa, undefined qaytaradi.",
+    "spResolve": "Qo'shiq, albom yoki pleylist havolasi uchun qo'shiq ma'lumotlarini qaytaradi.",
+    "spMatch": "Nomi, ijrochisi va davomiyligi bo'yicha eng yaqin yozuvni tanlaydi yoki undefined qaytaradi.",
+    "spStream": "Bitta qo'shiq havolasining ovozini qaytaradi. Albom va pleylist havolalarida TypeError beradi.",
+    "playAccepts": "{{play}} HTTP(S) havola yoki Spotify qo'shiq URI'sini ham qabul qiladi. Joriy manbani almashtirish orada Idle holatini hosil qilmaydi.",
+    "tdGetRoom": "Ulanish Ready holatida bo'lsa LiveKit xonasi, aks holda null",
+    "ffmpegResolve": "O'z audio ishlovingiz uchun pleyer ishlatadigan FFmpeg yo'lini qaytaradi. FFmpeg topilmasa, xato beradi."
   },
   "permissions": {
     "title": "Ruxsatlar (Permissions)",
@@ -1509,11 +1603,11 @@
     "tdrolleriYonet": "Rollarni boshqarish",
     "tdemojileriYonet": "Emoji'larni boshqarish",
     "tdoncelikliKonusmaci": "Ustuvor so'zlovchi",
-    "permissionsClassDesc": "{{className}} sinfi {{memberPermissions}} property-sining tipidir. Bitfield string yoki BigInt-dan yaratilishi mumkin.",
+    "permissionsClassDesc": "{{className}} {{bitField}} ning boshqa nomi va {{memberPermissions}} turidir.",
     "tdPermissionsHas": "Ko'rsatilgan ruxsatga ega ekanligini tekshiradi",
     "tdPermissionsToArray": "Ega bo'lgan ruxsat nomlarini massiv sifatida qaytaradi",
     "tdPermissionsBits": "Xom BigInt bit qiymati",
-    "permissionsVsBitFieldInfo": "{{permissions}} sinfi {{bitField}}-dan farq qiladi. {{member}} bir {{permissions}} instance-idir. String key bilan tekshirish tavsiya etiladi.",
+    "permissionsVsBitFieldInfo": "{{permissions}} va {{bitField}} bitta sinf, shuning uchun barcha metodlar ikkalasida ham ishlaydi. Raqamli ruxsatlarni BigInt sifatida bering; string qiymatlar ruxsat nomi sifatida o'qiladi.",
     "permissionFlagsDesc": "Barcha ruxsat bitlarini BigInt sifatida eksport qiluvchi obekt. PermissionFlagsBits bilan bir xil key-larga ega.",
     "bitfieldTabanliIzinSistemi": "Bitfield asosidagi ruxsat tizimi. A'zo ruxsatlarini tekshirish, yaratish va boshqarish amallari {{className}} sinfi orqali amalga oshiriladi.",
     "adminBypassTitle": "Admin Bypass",
@@ -1539,7 +1633,8 @@
     "useExternalStickers": "Tashqi stikerlardan foydalanish",
     "tdEveryoneHereKullan": "@everyone/@here ishlatish",
     "tdKaliteKontrol": "Sifat nazorati",
-    "tdAktiviteleriKullan": "Aktivitelarni ishlatish"
+    "tdAktiviteleriKullan": "Aktivitelarni ishlatish",
+    "bitFieldP": "O'z bayroqlar to'plamingiz uchun umumiy sinf. Undan meros oling va {{flags}} ni belgilang."
   },
   "collectors": {
     "title": "Yig'uvchilar (Collectors)",
@@ -1600,14 +1695,14 @@
     "tdStopOzelSebep": "stop('custom_reason') bilan maxsus sabab",
     "h3Eventler": "Event'lar",
     "tdEndEvent": "Collector to'xtaganda. collected barcha yig'ilgan elementlar",
-    "tdDisposeEvent": "Yig'ilgan element olib tashlanganida. options.dispose = true talab qilinadi",
+    "tdDisposeEvent": "handleDispose(item) to'plangan elementni olib tashlaganda",
     "calloutDisposeEventi": "dispose Event'i",
-    "calloutBodyDisposeEventi": "dispose event'i faqat options.dispose = true sozlanganda ishlaydi. Masalan reaksiya olib tashlanganida yoki xabar o'chirilganida ishga tushadi.",
+    "calloutBodyDisposeEventi": "Tayyor collector'lar o'chirilgan xabarlar yoki olib tashlangan reaksiyalarni kuzatmaydi, shuning uchun dispose o'zi ishlamaydi. dispose: true bering va o'z tinglovchingizdan collector.handleDispose(item) ni chaqiring.",
     "calloutOtomatikTemizlik": "Avtomatik Tozalash",
     "calloutBodyOtomatikTemizlik": "Collector to'xtaganda barcha event listener'lar avtomatik ravishda tozalanadi. Qo'lda removeListener chaqirishga hojat yo'q.",
     "tdMaxDesc": "Filtrdan o'tgan maksimal element soni. Yetilganda 'limit' sababi bilan to'xtaydi",
     "tdMaxProcessedDesc": "Ishlangan umumiy element soni (filtrdan o'tsin o'tmasin). Yetilganda 'processedLimit' sababi bilan to'xtaydi",
-    "tdDisposeDesc": "true bo'lsa element olib tashlanganida dispose event'i ishga tushadi",
+    "tdDisposeDesc": "handleDispose(item) elementni olib tashlab, dispose hodisasini chiqarishiga imkon beradi",
     "calloutBodyMaxVsMaxProcessed": "max faqat filtrdan o'tgan elementlarni sanaydi. maxProcessed esa filtrdan o'tsin o'tmasin barcha kelgan elementlarni sanaydi. Masalan max: 5 bilan 5 ta yaroqli xabar yig'iladi, lekin maxProcessed: 10 bilan 10 ta xabar ishlangandan keyin (nechtasi o'tsa o'tsin) to'xtaydi.",
     "calloutBodyIdleDavranisi": "idle taymeri har yig'ilgan elementda qayta o'rnatiladi. Ya'ni doimiy element kelayotganda collector ishlashda davom etadi, faqat belgilangan vaqt davomida hech element kelmasa to'xtaydi.",
     "messageCollectorP": "Ma'lum bir kanalda xabar yig'uvchi collector. WebSocket orqali kelayotgan messageCreate event'ini tinglaydi.",
@@ -1621,7 +1716,8 @@
     "reactionCollectorKeyP": "Kolleksiyadagi key, emoji'ning emoji.id (maxsus emoji) yoki emoji.name (unicode emoji) qiymatidir.",
     "awaitMessagesP": "Promise asosidagi xabar yig'ish. Ichki tomondan MessageCollector ishlatadi, qisqaroq sintaksis taqdim etadi.",
     "awaitReactionsP": "Promise asosidagi reaksiya yig'ish. Ichki tomondan ReactionCollector ishlatadi.",
-    "awaitReactionsRejectP": "Reject xatti-harakati awaitMessages bilan bir xil — max sozlangan bo'lsa va yetarli reaksiya yig'ilmasa reject qiladi."
+    "awaitReactionsRejectP": "Reject xatti-harakati awaitMessages bilan bir xil — max sozlangan bo'lsa va yetarli reaksiya yig'ilmasa reject qiladi.",
+    "awaitRejectBody": "{{max}} berilgan va kamroq element kelsa, Promise Error bilan rad etiladi. {{max}} bo'lmasa, to'planganlarni qaytaradi. To'plangan elementlar bilan rad etish uchun {{channelAwait}} da {{errors}} dan foydalaning."
   },
   "sharding": {
     "description": "Birdan ortiq jarayon talab qiladigan katta botlar uchun sharding qo'llab-quvvatlashi.",
@@ -1711,11 +1807,11 @@
     "shardRespawnP": "Shard'ni qayta ishga tushiradi. Avval kill() chaqiriladi, delay qadar kutiladi, keyin spawn() chaqiriladi.",
     "calloutBodySpawnHatalari": "Allaqachon process mavjud bo'lsa Error('Shard X already has a process') chiqaradi. Timeout ichida ready bo'lmasa reject qiladi. Ready bo'lmasdan disconnect bo'lsa reject qiladi.",
     "calloutReadyKritik": "ready() Muhim",
-    "calloutBodyReadyKritik": "client.shard.ready() chaqirilmasa ShardingManager.spawn() timeout bilan reject bo'ladi. Bot faylida client.on('ready') ichida albatta chaqirilishi kerak.",
+    "calloutBodyReadyKritik": "Bot faylida client.on('ready') ichida shard.ready() ni chaqiring. Aks holda ShardingManager.spawn() vaqti tugab, xato beradi.",
     "shardStatusEnumP": "Shard'ning mavjud holatini belgilovchi enum. shard.status orqali o'qiladi.",
     "tdGuildlerBekleniyor": "Guild'lar kutilmoqda",
     "tdOturumDevamEttiriliyor": "Sessiya davom ettirilmoqda",
-    "shardClientUtilP": "Shard process'i ichida ishlaydigan yordamchi sinf. client.shard orqali foydalaniladi. Environment variable'lardan shard ma'lumotlarini o'qiydi.",
+    "shardClientUtilP": "Bot fayli uchun yordamchi sinf. Uni new ShardClientUtil(client) bilan yarating. Shard ID'si va sonini muhit o'zgaruvchilaridan o'qiydi.",
     "tdShardIdEnv": "Ushbu shard'ning ID'si (SHARD_ID env'dan)",
     "tdShardCountEnv": "Umumiy shard soni (SHARD_COUNT env'dan)",
     "h2EnvVariables": "Shard Environment Variables",
@@ -1875,7 +1971,7 @@
     "tdSessizMesaj": "Ovozsiz xabar",
     "tdSunucudanOlayGeldi": "Serverdan hodisa keldi",
     "tdOturumuDevamEttir": "Sessiyani davom ettirish",
-    "activityTypeP": "Bot holat turlarini belgilovchi enum. setPresence yoki setActivity metod'larida ishlatiladi.",
+    "activityTypeP": "Holat ma'lumotidagi faoliyat turlari. Client sinfida bot faoliyatini o'rnatadigan metod yo'q.",
     "tdOynuyor": "O'ynayapti: ...",
     "tdDinliyor": "Tinglamoqda: ...",
     "overwriteTypeP": "Kanal ruxsat ustiga yozish turlarini belgilovchi enum. editChannelPermissions va createChannel permission_overwrites'da ishlatiladi.",
@@ -1889,7 +1985,10 @@
     "tdTamamenYokEdildi": "To'liq yo'q qilindi",
     "streamTypeP": "Ovoz stream turlarini belgilovchi enum. createAudioResource sozlamalarida inputType sifatida ishlatiladi.",
     "tdGenelSesStreami": "Umumiy ovoz stream'i",
-    "tdHamPCMSes": "s16le PCM; sampleRate va numChannels bilan belgilanadi. 48 kHz stereo uchun FFmpeg kerak emas."
+    "tdHamPCMSes": "s16le PCM; sampleRate va numChannels bilan belgilanadi. 48 kHz stereo uchun FFmpeg kerak emas.",
+    "tdAppChannel": "Ilova kanali",
+    "tdUrlChannel": "Havola kanali",
+    "componentTypeP": "Xabar va modallarda ishlatiladigan komponent turlari."
   },
   "formatting": {
     "title": "Formatlash",
@@ -1941,7 +2040,8 @@
     "h2listeler": "Ro'yxatlar",
     "listelerP": "Tartibsiz va tartibli ro'yxat formatini yaratadi. Parametr sifatida {{type}} oladi.",
     "formattersP": "Barcha formatlash funksiyalari {{name}} namespace obekti orqali ham foydalanilishi mumkin. Discord.js mosligi uchun qo'shilgan.",
-    "formattersEndP": "Ham {{importBold}} ham {{importFormatters}} bilan ishlatilishi mumkin. Ikkisi ham bir xil funksiyalarga murojaat qiladi."
+    "formattersEndP": "Ham {{importBold}} ham {{importFormatters}} bilan ishlatilishi mumkin. Ikkisi ham bir xil funksiyalarga murojaat qiladi.",
+    "commandMentionP": "Bosiladigan slash buyrug'ini yaratadi. Buyruq nomidan keyin ikkitagacha ichki buyruq nomini qo'shish mumkin. Katta ID'larni string sifatida bering."
   },
   "botApiChannels": {
     "kanalOlustur": "Kanal Yaratish",
@@ -3129,7 +3229,16 @@
     "linkSecurity": "Xavfsizlik",
     "nextSecurity": "sandbox modeli, grant'lar va cheklovlar.",
     "linkExamples": "Misollar",
-    "nextExamples": "shaxmat, Okey va lobbi namunaviy ilovalari."
+    "nextExamples": "shaxmat, Okey va lobbi namunaviy ilovalari.",
+    "hostHello": "Birinchi xabarning iframe, origin va nonce qiymatlarini tekshiradi",
+    "hostAttach": "MessagePort'ni tinglashni boshlaydi va avvalgisini yopadi",
+    "hostEvent": "Ilovaga hodisa yuboradi",
+    "hostUpdate": "Kontekstni o'zgartiradi va ilovaga xabar beradi",
+    "hostDispose": "Ulanishni yopadi va kutilayotgan so'rovlarni bekor qiladi",
+    "trStart": "WebSocket ulanishini ochadi",
+    "trReady": "Ulanish tayyor bo'lganda yakunlanadi (standart chegara: 10 soniya)",
+    "trCommand": "Noyob requestId bilan buyruq yuboradi, bir vaqtda 32 tagacha buyruq kutishi mumkin",
+    "trResume": "20 soniya davomida xabar kelmasa, qayta ulanadi"
   },
   "appsQuickstart": {
     "title": "Tezkor boshlash",
@@ -3713,7 +3822,14 @@
     "exampleTitle": "To'liq misol: krestiki-noliki serveri",
     "exampleIntro": "Quyidagi ikki fayl ikki o'yinchili to'liq krestiki-nolikini (autoReady, o'yinchilarni kuzatish va health endpoint bilan) amalga oshiradi. Ular faqat shu sahifada tasvirlangan haqiqiy API'dan foydalanadi.",
     "exampleClient": "GUI tomonida o'yinchi shunday qo'shiladi va yurish qiladi (Klient SDK sahifasiga qarang):",
-    "exampleMore": "Batafsilroq misollar uchun paketdagi examples/chess.cjs, okey.cjs va cooperative.cjs fayllariga qarang; cooperative vaqtinchalik kiritish va tick bilan real vaqtli simulyatsiyani ko'rsatadi."
+    "exampleMore": "Batafsilroq misollar uchun paketdagi examples/chess.cjs, okey.cjs va cooperative.cjs fayllariga qarang; cooperative vaqtinchalik kiritish va tick bilan real vaqtli simulyatsiyani ko'rsatadi.",
+    "pcMethodsP": "createAppServer bu metodlarni o'zi chaqiradi. Ular faqat o'z xona serveringizni yozsangiz kerak bo'ladi.",
+    "pcIntrospect": "Xona chiptasini tekshiradi va o'yinchini qaytaradi",
+    "pcRoom": "Xona ma'lumoti va saqlangan holatni qaytaradi",
+    "pcLease": "Xonaga yozish huquqini oladi yoki yangilaydi",
+    "pcRelease": "Yozish huquqini bo'shatadi",
+    "pcCommit": "Xonaning yangi holatini saqlaydi",
+    "pcReceipt": "Oldingi buyruq natijasini so'raydi"
   },
   "appsCli": {
     "title": "Jubbio Apps CLI",

@@ -259,6 +259,7 @@ pub struct HomeView {
     pub expanded: HashSet<String>,
     pub open_menu: Option<crate::menus::OpenMenu>,
     pub(crate) dm_menu: crate::dm_cards::menu::State,
+    pub(crate) announcements: crate::chat::announcement::State,
     pub(crate) message_ui: crate::chat::message_overlays::State,
     pub nav: crate::navigation::History,
     pub(crate) route_motion: crate::navigation::RouteMotion,
@@ -563,6 +564,7 @@ impl HomeView {
             viewport_h: 800.0,
             scale_factor: 1.0,
             reaction_hover: Default::default(),
+            announcements: Default::default(),
             message_ui: Default::default(),
             guild_rows: HashMap::new(),
             guild_access_sync: Default::default(),
@@ -686,6 +688,7 @@ impl HomeView {
         self.members_stale = false;
         self.stores = Default::default();
         self.name_style_reset();
+        self.announcements = Default::default();
         self.message_ui = Default::default();
         self.home_sidebar = Default::default();
         self.characters = None;
@@ -805,6 +808,7 @@ impl HomeView {
         self.guild_actions = Default::default();
         self.stores = Default::default();
         self.name_style_reset();
+        self.announcements = Default::default();
         self.message_ui = Default::default();
         self.home_sidebar = Default::default();
         self.characters = None;
@@ -899,8 +903,13 @@ impl HomeView {
             || !self.message_channel_permission(crate::chat::message_policy::SEND_MESSAGES) {
             return;
         }
+        if !stickers.is_empty() && self.has_composer_command(cx) { return; }
         if stickers.is_empty() && self.send_composer_command(cx) { return; }
         let text = self.composer.read(cx).text().trim().to_owned();
+        self.send_prepared_text(text, stickers, cx);
+    }
+
+    pub(crate) fn send_prepared_text(&mut self, text: String, stickers: Vec<crate::app_api::stickers::Sticker>, cx: &mut Context<Self>) {
         let content = crate::chat::emoji::to_shortcodes(&text);
         let limit = self.composer_message_limit();
         if text.encode_utf16().count() > limit || content.len() > limit * 4 {
@@ -929,6 +938,7 @@ impl HomeView {
             self.restore_composer_draft(cx);
         } else if !from_preview {
             // React: the preview's caption stays in the box until the request settles
+            self.clear_composer_command();
             self.clear_message_draft(&channel, cx);
         }
         self.last_typing_sent = None;
@@ -1985,8 +1995,7 @@ impl HomeView {
         let deafened = self.voice.self_deaf;
         let face = self.avatar_shaped(avatar.as_deref(), &name, 40.0, 16.0, Some(6.0), cx);
         let speaking = self.voice.status == crate::voice::VoiceStatus::Joined
-            && !muted
-            && self.me_id().is_some_and(|me| self.voice.is_speaking(&me));
+            && self.me_id().is_some_and(|me| if muted { self.voice.playing_sound(&me) } else { self.voice.is_speaking(&me) });
         let voice_hud = self.voice_hud(cx);
         // React shows what the user is playing or listening to in place of the status text
         let own_activity = self.me_id().and_then(|id| id.parse::<i64>().ok()).and_then(|id| self.activity_of(id));
@@ -2222,9 +2231,7 @@ impl HomeView {
         80.0 + voice
     }
 
-    /// The connected-voice section of the user panel (React `SidebarUserPanel` voice block, `px-3 pt-3 pb-2`): the
-    /// connection bars, `#channel`, the session timer and the noise-suppression key on the first row; the screen-share
-    /// and leave keys below. The 3D-room key of the web is not drawn: the 3D room is not in the native client.
+    /// Matches the two rows of the web SidebarUserPanel in a connected voice room.
     fn voice_hud(&mut self, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
         use crate::theme::{alpha, mix, tw};
         use crate::voice::VoiceStatus;
@@ -2374,7 +2381,7 @@ impl HomeView {
         use crate::ui::SimpleTooltip;
         let button = |id: &'static str| div()
             .id(id)
-            .group(id)
+            .debug_selector(|| id.into())
             .relative()
             .flex_1()
             .h(px(36.0))
@@ -2382,32 +2389,46 @@ impl HomeView {
             .items_center()
             .justify_center()
             .rounded(px(8.0))
+            .border_1()
             .cursor_pointer()
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation());
         let control = |id: &'static str, path: &'static str, active: bool| {
-            let edge = crate::ui::raised_edge(8.0).hover_group(id);
             button(id)
-                .when(active, |d| {
-                    let (rest, hover) = crate::ui::raised::raised_tinted_fills(tw::green_500());
-                    d.bg(rest).hover(move |s| s.bg(hover))
-                })
-                .when(!active, |d| d.bg(key_bg).hover(move |s| s.bg(hover_bg)).child(crate::ui::raised_fill(8.0)))
-                .child(crate::ui::icon(path, 18.0, if active { tw::green_400() } else { Theme::text_secondary() }))
-                .child(if active { edge.tint(tw::green_400()) } else { edge })
+                .when(active, |d| d.bg(Theme::accent_subtle()).border_color(gpui::transparent_black())
+                    .shadow(vec![gpui::BoxShadow {
+                        color: alpha(Theme::accent_primary(), 0.5).into(),
+                        offset: gpui::point(px(0.0), px(0.0)),
+                        blur_radius: px(0.0),
+                        spread_radius: px(2.0),
+                    }]))
+                .when(!active, |d| d.bg(key_bg).border_color(key_border).hover(move |s| s.bg(hover_bg)))
+                .child(crate::ui::icon(path, 18.0, if active { Theme::accent_primary_text() } else { Theme::text_secondary() }))
         };
-        let share = control("voice-toggle-screen", "icons/solar-monitor-bold.svg", self.voice.screen_active())
+        let sounds = self.voice.has_soundboard().then(|| {
+            control("voice-hud-board", "icons/lucide-audio-lines.svg", self.voice.soundboard_open)
+                .child(crate::ui::anchor::probe("voice-hud-board"))
+                .simple_tooltip("voice-hud-board-tip", crate::i18n::tr("soundboard.title"))
+                .on_click(cx.listener(|this, _, window, cx| this.open_board_from("voice-hud-board", window, cx)))
+        });
+        let sharing = self.voice.screen_active();
+        let share = button("voice-toggle-screen")
+            .when(sharing, |d| d.bg(alpha(tw::green_500(), 0.2)).border_color(alpha(tw::green_500(), 0.2))
+                .hover(|s| s.bg(alpha(tw::green_500(), 0.3))))
+            .when(!sharing, |d| d.bg(key_bg).border_color(key_border).hover(move |s| s.bg(hover_bg)))
+            .child(crate::ui::icon("icons/solar-monitor-bold.svg", 18.0, if sharing { tw::green_400() } else { Theme::text_secondary() }))
+            .simple_tooltip("voice-hud-share-tip", crate::i18n::tr(if sharing { "app.voicePanel.stopScreenShare" } else { "app.voicePanel.startScreenShare" }))
             .on_click(cx.listener(|this, _, _, cx| this.toggle_voice_video(true, cx)));
-        let social = control("voice-toggle-social", "icons/solar-box-minimalistic-bold-duotone.svg", self.voice.social.is_some())
+        let social = control("voice-toggle-social", "icons/solar-box-minimalistic-bold.svg", self.voice.social.is_some())
             .simple_tooltip("voice-toggle-social-tip", self.social_toggle_label())
             .on_click(cx.listener(|this, _, window, cx| this.toggle_social(window, cx)));
         let leave = button("voice-disconnect")
             .bg(tw::red_500())
+            .border_color(alpha(tw::red_400(), 0.5))
             .hover(|s| s.bg(tw::red_600()))
+            .simple_tooltip("voice-hud-leave-tip", crate::i18n::tr("app.voicePanel.leaveVoice"))
             .on_click(cx.listener(|this, _, _, cx| this.leave_voice(cx)))
-            .child(crate::ui::raised_fill(8.0))
-            .child(crate::ui::icon("icons/solar-call-cancel-bold.svg", 20.0, tw::white()))
-            .child(crate::ui::raised_edge(8.0).active().hover_group("voice-disconnect"));
-        let row_two = div().flex().items_center().gap(px(6.0)).child(share).child(social).child(leave);
+            .child(crate::ui::icon("icons/solar-call-cancel-bold.svg", 20.0, tw::white()));
+        let row_two = div().flex().items_center().gap(px(6.0)).children(sounds).child(share).child(social).child(leave);
 
         // The noise-suppression card (`NoiseSuppressionCard` in a `w-80` popover above the key).
         let card = self.voice_noise_popover("voice-hud-noise", cx);
@@ -2905,6 +2926,8 @@ impl Render for HomeView {
                 .children(tip_layer)
                 .children(controls_over_panel)
                 .children(self.voice_fullscreen_layer(cx))
+                .children(self.stage_editor(cx))
+                .children(self.announcement_dialog(cx))
                 .children(self.voice_widget_layer(window, cx))
                 .children(message_overlay)
                 .children(self.quick_switcher_layer(cx))
@@ -2960,7 +2983,7 @@ impl HomeView {
     fn render_body(&mut self, window: &mut Window, moderation_blocked: bool, bar_under_panel: bool, cx: &mut Context<Self>) -> AnyElement {
         self.sync_api_feedback(cx);
         self.forum_unread_discover(cx);
-        let voice_layer = (!moderation_blocked).then(|| self.voice_layer(cx)).flatten();
+        let voice_layer = (!moderation_blocked).then(|| self.voice_layer(window, cx)).flatten();
         let call_layer = (!moderation_blocked).then(|| self.dm_call_layer(cx)).flatten();
         let oauth_layer = (!moderation_blocked).then(|| self.store_oauth_dialog(window, cx)).flatten();
         let update_dialog = self.updater_dialog(cx);

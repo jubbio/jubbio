@@ -17,6 +17,7 @@
 #include "livekit/frame_cryptor.h"
 
 #include <memory>
+#include <unordered_map>
 
 #include "absl/types/optional.h"
 #include "api/make_ref_counted.h"
@@ -102,6 +103,90 @@ KeyDerivationAlgorithmToFrameCryptorKeyDerivationAlgorithm(
   }
 }
 
+namespace {
+
+// Jubbio v1 reserves slot zero for legacy clients and rotates across 16
+// additional indices. A new index lets queued frames finish with the old
+// key. Reinstalling a legacy key must still isolate outstanding ratchets.
+constexpr int kVoiceKeyRingSize = 1 + 16;
+
+// ParticipantKeyHandler::SetKeyFromMaterial holds the reader lock throughout
+// key derivation. Build the next handler off the audio path instead. Only
+// the preceding KeySet is shared, never the previous handler or its ratchet.
+class VoiceKeyHandler : public webrtc::ParticipantKeyHandler {
+ public:
+  VoiceKeyHandler(webrtc::KeyProvider* provider,
+                  int index,
+                  const webrtc::scoped_refptr<VoiceKeyHandler>& previous)
+      : ParticipantKeyHandler(provider), index_(index) {
+    if (previous && previous->index_ != index) {
+      previous_index_ = previous->index_;
+      previous_key_ = previous->GetKeySet(previous_index_);
+    }
+  }
+
+  webrtc::scoped_refptr<KeySet> GetKeySet(int index) override {
+    if (index >= 0 && index == previous_index_) {
+      return previous_key_;
+    }
+    return ParticipantKeyHandler::GetKeySet(index);
+  }
+
+ private:
+  const int index_;
+  int previous_index_ = -1;
+  webrtc::scoped_refptr<KeySet> previous_key_;
+};
+
+class VoiceKeyProvider : public webrtc::DefaultKeyProviderImpl {
+ public:
+  explicit VoiceKeyProvider(webrtc::KeyProviderOptions& options)
+      : webrtc::DefaultKeyProviderImpl(options) {}
+
+  bool SetKey(const std::string participant_id,
+              int index,
+              std::vector<uint8_t> key) override {
+    // The voice bridge uses an empty update only to forget a departed SID.
+    // Never install an empty key. A subscription for a returning identity
+    // must start with MissingKey, not ratchet a key from the previous call.
+    if (key.empty()) {
+      webrtc::MutexLock lock(&mutex_);
+      handlers_.erase(participant_id);
+      return true;
+    }
+    webrtc::scoped_refptr<VoiceKeyHandler> current;
+    {
+      webrtc::MutexLock lock(&mutex_);
+      auto it = handlers_.find(participant_id);
+      if (it != handlers_.end()) {
+        current = it->second;
+      }
+    }
+    auto next = webrtc::make_ref_counted<VoiceKeyHandler>(this, index, current);
+    next->SetKey(std::move(key), index);
+    webrtc::MutexLock lock(&mutex_);
+    handlers_[participant_id] = std::move(next);
+    return true;
+  }
+
+  const webrtc::scoped_refptr<webrtc::ParticipantKeyHandler> GetKey(
+      const std::string participant_id) const override {
+    webrtc::MutexLock lock(&mutex_);
+    auto it = handlers_.find(participant_id);
+    if (it == handlers_.end()) {
+      return nullptr;
+    }
+    return it->second;
+  }
+
+ private:
+  mutable webrtc::Mutex mutex_;
+  std::unordered_map<std::string, webrtc::scoped_refptr<VoiceKeyHandler>>
+      handlers_ RTC_GUARDED_BY(mutex_);
+};
+
+}  // namespace
+
 KeyProvider::KeyProvider(KeyProviderOptions options) {
   webrtc::KeyProviderOptions rtc_options;
   rtc_options.shared_key = options.shared_key;
@@ -117,8 +202,12 @@ KeyProvider::KeyProvider(KeyProviderOptions options) {
   rtc_options.key_derivation_algorithm =
       KeyDerivationAlgorithmToFrameCryptorKeyDerivationAlgorithm(
           options.key_derivation_algorithm);
-  impl_ =
-      new webrtc::RefCountedObject<webrtc::DefaultKeyProviderImpl>(rtc_options);
+  if (!rtc_options.shared_key && rtc_options.key_ring_size == kVoiceKeyRingSize) {
+    impl_ = new webrtc::RefCountedObject<VoiceKeyProvider>(rtc_options);
+  } else {
+    impl_ =
+        new webrtc::RefCountedObject<webrtc::DefaultKeyProviderImpl>(rtc_options);
+  }
 }
 
 FrameCryptor::FrameCryptor(

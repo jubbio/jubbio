@@ -7,6 +7,10 @@ use serde_json::Value;
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Webhook {
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "crate::rest::lenient::opt_string")]
+    pub source_channel_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "crate::rest::lenient::opt_string")]
+    pub source_guild_id: Option<String>,
     #[serde(deserialize_with = "crate::rest::lenient::string")]
     pub id: String,
     #[serde(deserialize_with = "crate::rest::lenient::string")]

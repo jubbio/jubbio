@@ -11,6 +11,8 @@ fn pill_style(kind: &str) -> (gpui::Rgba, gpui::Rgba) {
     match kind {
         "url" => (alpha(tw::sky_500(), 0.2), tw::sky_400()),
         "app" => (alpha(tw::indigo_500(), 0.2), tw::indigo_400()),
+        "announcement" => (alpha(tw::orange_500(), 0.2), tw::orange_400()),
+        "stage" => (alpha(tw::pink_500(), 0.2), tw::pink_400()),
         "voice" => (alpha(tw::purple_500(), 0.2), tw::purple_400()),
         "forum" => (alpha(tw::orange_500(), 0.2), tw::orange_400()),
         "rules" => (alpha(tw::amber_500(), 0.2), tw::amber_400()),
@@ -30,24 +32,14 @@ fn type_label(kind: &str) -> SharedString {
 
 /// The 20px glyph of the name box for a channel type (`selectOptions[].icon` / the clone dialog's `channelIcon`).
 fn type_icon(kind: &str) -> &'static str {
-    match kind {
-        "app" => "icons/solar-widget-bold-duotone.svg",
-        "url" => crate::url_channel::ICON,
-        "voice" => "icons/solar-volume-loud-bold-duotone.svg",
-        "forum" => "icons/solar-chat-round-bold-duotone.svg",
-        "rules" => "icons/solar-shield-bold-duotone.svg",
-        "stream" => "icons/solar-clapperboard-play-bold-duotone.svg",
-        _ => "icons/lucide-hash.svg",
-    }
+    crate::server::channel_type_icon(kind)
 }
 
-/// `DuplicateChannelDialog` icons: lucide Hash / Volume2 / Megaphone / Radio, solar forum and rules.
 fn clone_icon(kind: &str) -> &'static str {
     match kind {
         "url" => crate::url_channel::ICON,
         "voice" => "icons/lucide-volume-2.svg",
-        "announcement" => "icons/lucide-megaphone.svg",
-        "stage" => "icons/lucide-radio.svg",
+        "announcement" | "stage" => type_icon(kind),
         "forum" => "icons/solar-chat-round-bold-duotone.svg",
         "rules" => "icons/solar-shield-bold-duotone.svg",
         _ => "icons/lucide-hash.svg",
@@ -265,7 +257,7 @@ impl HomeView {
         let create_channel = matches!(operation, Operation::CreateChannel(_));
         if create_channel {
             let mut pills = div().flex().flex_wrap().gap(px(6.0));
-            for kind in ["app", "text", "voice", "forum", "rules", "url", "stream"] {
+            for kind in ["app", "text", "voice", "announcement", "stage", "forum", "rules", "url", "stream"] {
                 if kind == "stream" && !creator {
                     continue;
                 }
@@ -360,7 +352,7 @@ impl HomeView {
         if selected == "url" {
             body = body.child(crate::url_channel::field(&url?, cx));
         }
-        if create_channel && selected != "stage" {
+        if create_channel {
             let visibility_weak = weak.clone();
             body = body.child(
                 jubbio_ui::VisibilitySwitch::new(

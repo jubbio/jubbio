@@ -15,16 +15,12 @@ pub fn embed(root: &Path) {
         if root.join("../package-lock.json").exists() {
             println!("cargo:rerun-if-changed=../package-lock.json");
         }
-        let mut command = Command::new("node");
-        command
+        let status = Command::new("node")
             .current_dir(root)
             .arg("tools/social/build.mjs")
             .arg(&bundle)
-            .arg(&inputs);
-        if env::var("PROFILE").as_deref() == Ok("debug") {
-            command.arg("--debug-rooms");
-        }
-        let status = command.status()
+            .arg(&inputs)
+            .status()
             .expect("Node is required to bundle the desktop social room");
         assert!(
             status.success(),

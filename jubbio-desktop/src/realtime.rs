@@ -210,6 +210,7 @@ impl HomeView {
         self.stores.emoji_requests.clear();
         self.store_oauth = None;
         self.realtime.generation = self.realtime.generation.wrapping_add(1);
+        self.clear_command_cache();
         self.rail_drag = Default::default();
         self.realtime.message_receipts.clear();
         self.realtime.task = None;
@@ -350,6 +351,10 @@ impl HomeView {
                     self.realtime.leases.insert("dm", lease);
                 }
             }
+        }
+        // We only receive command invalidations for the subscribed guild.
+        if self.realtime.guild != guild {
+            self.clear_command_cache();
         }
         self.realtime.guild = guild;
         self.realtime.channel = channel;
@@ -577,6 +582,50 @@ impl HomeView {
         self.apply_events(batch, false, cx);
     }
 
+    fn bot_application_deleted(&mut self, data: &serde_json::Value) {
+        let Some(app) = data["application_id"].as_str().filter(|id| id.parse::<i64>().is_ok_and(|v| v > 0)) else { return };
+        let Some(user) = crate::wire::id(&data["user_id"]).and_then(|id| id.parse::<i64>().ok()).filter(|id| *id > 0) else { return };
+        self.bot_commands_deleted(app);
+        self.stores.profiles.bot_deleted(user);
+        // The targeted DM notification has no guild. Leave conversations intact.
+        let Some(guild) = crate::wire::id(&data["guild_id"]) else { return };
+        self.stores.profiles.invalidate_member(user, &guild);
+        let open = self.server.as_ref().and_then(|s| self.data()?.guilds.get(s.guild))
+            .is_some_and(|g| g.id == guild);
+        if let Some(state) = self.server.as_mut().filter(|_| open) {
+            if let crate::home::Fetch::Ready(rows) = &mut state.members {
+                crate::members_presence::remove_member(rows, user);
+                crate::members_sidebar::sync_list(&state.members_list, &mut state.members_keys, rows);
+            }
+        }
+        if let Some(settings) = self.server_settings.as_mut().filter(|s| s.guild_id == guild) {
+            if let Some(form) = settings.roles.as_mut().and_then(|roles| roles.form.as_mut()) {
+                if let Some(rows) = form.members.as_mut() {
+                    rows.retain(|m| m.user_id != user);
+                }
+                if form.remove_member.as_ref().is_some_and(|m| m.user_id == user) {
+                    form.remove_member = None;
+                }
+            }
+            if let Some(tab) = settings.members.as_mut() {
+                tab.selected.remove(&user);
+                tab.initial_members.retain(|m| m.user_id != user);
+                if tab.assigner_open == Some(user) { tab.assigner_open = None; }
+                if tab.more_roles.as_ref().is_some_and(|m| m.0 == user) { tab.more_roles = None; }
+                if tab.remove_role.as_ref().is_some_and(|m| m.0 == user) { tab.remove_role = None; }
+                if let Some(targets) = &mut tab.kick {
+                    targets.retain(|m| m.user_id != user);
+                    if targets.is_empty() { tab.kick = None; }
+                }
+                if let Some(rows) = tab.members.as_mut() {
+                    let before = rows.len();
+                    rows.retain(|m| m.user_id != user);
+                    tab.total = (tab.total - (before - rows.len()) as i64).max(0);
+                }
+            }
+        }
+    }
+
     fn apply_events(&mut self, batch: Vec<GatewayEvent>, replaying_history: bool, cx: &mut Context<Self>) {
         self.message_ui.permission_cache = None;
         let mut changed = false;
@@ -585,6 +634,21 @@ impl HomeView {
         for event in batch {
             if let GatewayEvent::Dispatch { event_type, data } = &event {
                 let kind = event_type.to_ascii_lowercase();
+                if kind == "bot_application_deleted" || (kind == "member_left" && data["left_by"] == "application_deleted") {
+                    self.bot_application_deleted(data);
+                    changed = true;
+                    if kind == "bot_application_deleted" { continue; }
+                }
+                if kind == "guild_commands_changed" {
+                    if let Some(guild) = crate::wire::id(&data["guild_id"]) {
+                        if let Some(app) = data["removed_application_id"].as_str().filter(|id| id.parse::<i64>().is_ok_and(|n| n > 0)) {
+                            self.bot_left_command_guild(&guild, app, cx);
+                        } else {
+                            self.guild_commands_changed(Some(&guild), cx);
+                        }
+                    }
+                    continue;
+                }
                 if matches!(kind.as_str(), "notification:message" | "notification:mention") {
                     if let Some(raw) = notification_message(data, kind == "notification:mention") {
                         if let Some(message) = parse_realtime_message(&raw) {
@@ -1266,6 +1330,9 @@ impl HomeView {
                     }
                 }
                 GatewayEvent::Status(status) => {
+                    if status == crate::gateway::ConnectionStatus::Connected && self.realtime.status != status {
+                        self.guild_commands_changed(None, cx);
+                    }
                     self.realtime.status = status;
                     if status == crate::gateway::ConnectionStatus::Connecting {
                         self.realtime.error = None;

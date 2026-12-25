@@ -6,6 +6,14 @@ RTC_PLAYWRIGHT can point to an installed Playwright module. Set RTC_LOCAL_IP
 to a host-only adapter if the media server cannot use 127.0.0.1.
 RTC_HD=1 selects 720p30 and native encoder selection; RTC_SWITCH=1 exercises
 a half-size/half-rate interval within the same publication.
+
+For the five-client encrypted audio regression (no browser required), build
+cargo build --locked --example voice_e2ee and run this script with
+PATH_TO_LIVEKIT_SERVER e2ee. Use e2ee-web for three native and two Chrome
+clients, or e2ee-browser for Chrome-only joins and departures.
+Optional RTC_V1_BUNDLE supplies a local pre-change browser bundle exporting
+Room, RoomEvent, Track and AutomaticVoiceEncryption on window.probe. It
+joins at the end of the browser and mixed runs to exercise v1 fallback.
 """
 import base64
 import hashlib
@@ -78,6 +86,18 @@ def run():
                 raise RuntimeError("Local server did not listen")
             results = {}
             for kind in (sys.argv[2:] or ["audio", "camera", "screen"]):
+                if kind in ("e2ee", "e2ee-web", "e2ee-browser"):
+                    binary = "voice_e2ee.exe" if os.name == "nt" else "voice_e2ee"
+                    room = "e2ee-" + secrets.token_hex(6)
+                    count = 5 if kind == "e2ee" else 7
+                    env = dict(os.environ, **{f"TEST_TOKEN_{i}": token(str(i), room) for i in range(count)})
+                    command = [TARGET / "debug/examples" / binary]
+                    if kind == "e2ee-web":
+                        command = ["node", HERE / "e2ee.cjs", *command]
+                    elif kind == "e2ee-browser":
+                        command = ["node", HERE / "e2ee.cjs"]
+                    subprocess.run(command, env=env, check=True, timeout=90)
+                    continue
                 start = round(time.time()*1000) + 6000
                 peers = []
                 try:

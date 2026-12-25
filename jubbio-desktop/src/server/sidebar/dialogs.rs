@@ -373,6 +373,37 @@ impl HomeView {
 
 #[cfg(test)]
 #[gpui::test]
+fn stage_and_announcement_form_and_channel_icons(cx: &mut gpui::TestAppContext) {
+    cx.update(|cx| {
+        jubbio_ui::init(cx);
+        crate::input::bind_keys(cx);
+    });
+    let (home, cx) = cx.add_window_view(|_, cx| {
+        let mut home = HomeView::create(cx, false);
+        home.bench_start("chat-search".into(), cx);
+        home.bench = None;
+        home.message_search.search_open = false;
+        home.set_sidebar_dialog(Operation::CreateChannel(None), cx);
+        home
+    });
+    cx.simulate_resize(gpui::size(px(1280.), px(800.)));
+    for (kind, selector, path) in [
+        ("announcement", "create-channel-type-announcement", "icons/solar-megaphone-bold-duotone.svg"),
+        ("stage", "create-channel-type-stage", "icons/solar-microphone-bold-duotone.svg"),
+        ("url", "create-channel-type-url", "icons/solar-square-arrow-right-up-bold-duotone.svg"),
+    ] {
+        cx.run_until_parked();
+        cx.update(|window, cx| { window.refresh(); window.draw(cx).clear() });
+        let bounds = cx.debug_bounds(selector).expect("channel option");
+        cx.simulate_click(bounds.center(), gpui::Modifiers::none());
+        home.update(cx, |home, _| assert_eq!(home.channel_dialog_ref().unwrap().channel_type, kind));
+        assert_eq!(crate::server::channel_type_icon(kind), path);
+        assert!(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("assets").join(path).is_file());
+    }
+}
+
+#[cfg(test)]
+#[gpui::test]
 fn url_channel_form_switches_the_address_field(cx: &mut gpui::TestAppContext) {
     cx.update(|cx| {
         jubbio_ui::init(cx);

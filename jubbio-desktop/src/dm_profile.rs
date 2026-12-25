@@ -471,6 +471,7 @@ impl HomeView {
                     .flex_col()
                     .child(banner)
                     .child(name_block)
+                    .children(self.bot_profile_panel(&person, None, "dm", &palette.at(0.4), cx))
                     .children(badges)
                     .child(info),
             )

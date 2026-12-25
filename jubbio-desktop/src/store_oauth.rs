@@ -16,6 +16,7 @@ pub(crate) struct StoreOAuth {
     generation: u64,
     client: String,
     link: Option<crate::os::deep_link::OAuthLink>,
+    profile_guilds: Option<Vec<String>>,
     info: Fetch<OAuth2AuthorizeInfo>,
     guilds: Fetch<Vec<GuildSummary>>,
     selected: String,
@@ -61,6 +62,11 @@ fn tr(key: &'static str) -> String {
 const BOT_PERMISSIONS: &[u64] = &[
     0x8, 0x20, 0x10000000, 0x10, 0x2, 0x4, 0x2000, 0x400, 0x800, 0x4000, 0x8000, 0x40, 0x80000000, 0x100000, 0x200000,
 ];
+
+pub(crate) fn known_bot_permissions() -> u64 {
+    BOT_PERMISSIONS.iter().fold(0, |known, bit| known | bit)
+}
+
 fn eligible(guild: &GuildSummary) -> bool {
     guild.is_owner == Some(true)
         || guild
@@ -94,6 +100,10 @@ impl HomeView {
         self.store_oauth.as_ref().is_some_and(|state| state.generation == self.realtime.generation)
     }
 
+    pub(crate) fn oauth_link_open(&self, link: &crate::os::deep_link::OAuthLink) -> bool {
+        self.oauth_consent_open() && self.store_oauth.as_ref().and_then(|state| state.link.as_ref()) == Some(link)
+    }
+
     pub(crate) fn open_store_oauth(&mut self, cx: &mut Context<Self>) {
         if self.oauth_consent_open() {
             return;
@@ -112,14 +122,21 @@ impl HomeView {
         }) else {
             return;
         };
-        self.open_oauth(client, None, cx);
+        self.open_oauth(client, None, None, cx);
     }
 
     pub(crate) fn open_link_oauth(&mut self, link: crate::os::deep_link::OAuthLink, cx: &mut Context<Self>) {
-        self.open_oauth(link.client_id.clone(), Some(link), cx);
+        self.open_oauth(link.client_id.clone(), Some(link), None, cx);
     }
 
-    fn open_oauth(&mut self, client: String, link: Option<crate::os::deep_link::OAuthLink>, cx: &mut Context<Self>) {
+    pub(crate) fn open_bot_profile_oauth(&mut self, client: String, guilds: Vec<String>, cx: &mut Context<Self>) {
+        if self.oauth_consent_open() || guilds.is_empty() || client.is_empty() { return; }
+        self.close_user_popover(cx);
+        self.close_profile_modal(cx);
+        self.open_oauth(client, None, Some(guilds), cx);
+    }
+
+    fn open_oauth(&mut self, client: String, link: Option<crate::os::deep_link::OAuthLink>, profile_guilds: Option<Vec<String>>, cx: &mut Context<Self>) {
         if self.store_oauth.as_ref().is_some_and(|state| state.pending.is_some()) {
             return;
         }
@@ -135,6 +152,7 @@ impl HomeView {
             generation: self.realtime.generation,
             client,
             link,
+            profile_guilds,
             info: Fetch::Loading,
             guilds: Fetch::Loading,
             selected: String::new(),
@@ -182,7 +200,8 @@ impl HomeView {
                     return;
                 };
                 state.guilds = match result {
-                    Ok(rows) => Fetch::Ready(rows.into_iter().filter(eligible).collect()),
+                    Ok(rows) => Fetch::Ready(rows.into_iter().filter(eligible)
+                        .filter(|g| state.profile_guilds.as_ref().is_none_or(|ids| ids.contains(&g.id))).collect()),
                     Err(error) => Fetch::Failed(error.message),
                 };
                 cx.notify();
@@ -270,7 +289,13 @@ impl HomeView {
                                 cx.open_url(url.as_str());
                             }
                         }
+                        let installed = approve && response.success == Some(true)
+                            && this.store_oauth.as_ref().is_some_and(|s| s.needs_guild());
                         this.store_oauth = None;
+                        if installed {
+                            this.stores.profiles.invalidate_bot_installs();
+                            this.ensure_open_profile_sections(cx);
+                        }
                     }
                     Err(error) if approve => {
                         if let Some(state) = this.store_oauth.as_mut() {
@@ -525,7 +550,7 @@ impl HomeView {
         scopes = scopes.child(row);
         }
         let mask = permissions.as_deref().and_then(|value| value.parse::<u64>().ok()).unwrap_or(0);
-        let known_mask = BOT_PERMISSIONS.iter().fold(0, |known, bit| known | bit);
+        let known_mask = known_bot_permissions();
         let scopes = scopes.children((needs_guild && mask != 0).then(|| {
             div().flex().flex_col().gap(px(8.0)).text_size(px(12.0))
                 .text_color(Theme::text_secondary())

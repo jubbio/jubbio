@@ -55,6 +55,7 @@ struct ManagerInner {
     options: Option<E2eeOptions>, // If Some, it means the e2ee was initialized
     enabled: bool,                // Used to enable/disable e2ee
     dc_encryption_enabled: bool,
+    sender_key_index: i32,
     frame_cryptors: HashMap<(ParticipantIdentity, TrackSid), FrameCryptor>,
     data_packet_cryptor: Option<DataPacketCryptor>,
 }
@@ -79,6 +80,7 @@ impl E2eeManager {
             inner: Arc::new(Mutex::new(ManagerInner {
                 enabled: options.is_some(), // Enabled by default if options is provided
                 dc_encryption_enabled: options.is_some() && with_dc_encryption,
+                sender_key_index: 0,
                 options,
                 frame_cryptors: HashMap::new(),
                 data_packet_cryptor,
@@ -191,14 +193,27 @@ impl E2eeManager {
             return;
         }
 
-        let frame_cryptor = self.setup_rtp_sender(&identity, sender);
+        let mut inner = self.inner.lock();
+        let frame_cryptor = Self::setup_rtp_sender(&inner, &identity, sender);
         if let Some(handler) = packet_trailer_handler.as_ref() {
             frame_cryptor.set_packet_trailer_handler(handler);
         }
         self.setup_cryptor(&frame_cryptor);
 
-        let mut inner = self.inner.lock();
         inner.frame_cryptors.insert((identity, publication.sid()), frame_cryptor.clone());
+    }
+
+    /// Switch all local publications together. Keep the index for tracks
+    /// published later (including republished tracks after a reconnect).
+    pub fn set_sender_key_index(&self, local: &LocalParticipant, index: i32) {
+        let identity = local.identity();
+        let mut inner = self.inner.lock();
+        inner.sender_key_index = index;
+        for ((owner, _), cryptor) in &inner.frame_cryptors {
+            if *owner == identity {
+                cryptor.set_key_index(index);
+            }
+        }
     }
 
     fn setup_cryptor(&self, frame_cryptor: &FrameCryptor) {
@@ -264,11 +279,10 @@ impl E2eeManager {
     }
 
     fn setup_rtp_sender(
-        &self,
+        inner: &ManagerInner,
         participant_identity: &ParticipantIdentity,
         sender: RtpSender,
     ) -> FrameCryptor {
-        let inner = self.inner.lock();
         let options = inner.options.as_ref().unwrap();
 
         let frame_cryptor = FrameCryptor::new_for_rtp_sender(
@@ -278,6 +292,7 @@ impl E2eeManager {
             options.key_provider.handle.clone(),
             sender,
         );
+        frame_cryptor.set_key_index(inner.sender_key_index);
         frame_cryptor.set_enabled(inner.enabled);
         frame_cryptor
     }

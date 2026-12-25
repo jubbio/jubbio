@@ -10,7 +10,7 @@ use std::io::{self, Write};
 use std::path::Path;
 use std::sync::Mutex;
 
-static PENDING: Mutex<Vec<String>> = Mutex::new(Vec::new());
+static PENDING: Mutex<Vec<DeepLink>> = Mutex::new(Vec::new());
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum DeepLink {
@@ -53,21 +53,36 @@ fn parse_oauth(rest: &str) -> Option<OAuthLink> {
             .map(|(_, value)| value.into_owned()).filter(|value| !value.is_empty())
     };
     let client_id = param("client_id")?;
-    if !client_id.bytes().all(|byte| byte.is_ascii_digit()) || client_id.len() > 32 {
+    // Applications are issued 16 random bytes encoded as hex. Keep numeric links working too.
+    let issued_id = client_id.len() == 32 && client_id.bytes().all(|byte| byte.is_ascii_hexdigit());
+    let numeric_id = client_id.len() <= 32 && client_id.bytes().all(|byte| byte.is_ascii_digit());
+    if !issued_id && !numeric_id {
         return None;
     }
     let redirect_uri = param("redirect_uri");
     if redirect_uri.as_deref().is_some_and(|uri| web_callback(uri).is_none()) {
         return None;
     }
-    let permissions = param("permissions");
-    if permissions.as_ref().is_some_and(|value| value.parse::<u64>().is_err()) {
-        return None;
-    }
+    let scope = param("scope").unwrap_or_default();
+    let permissions = match param("permissions") {
+        Some(value) if value.starts_with('-') => {
+            // Older portal URLs used JS signed bitwise OR for the slash-command bit.
+            // Only recover combinations the generator could emit (admin always used "8").
+            let signed = value.parse::<i32>().ok()?;
+            let mask = u64::from(signed as u32);
+            let allowed = crate::store_oauth::known_bot_permissions() & !0x8;
+            if signed >= 0 || mask & !allowed != 0 || !scope.split_whitespace().any(|s| s == "bot") {
+                return None;
+            }
+            Some(mask.to_string())
+        }
+        Some(value) => Some(value.parse::<u64>().ok()?.to_string()),
+        None => None,
+    };
     Some(OAuthLink {
         client_id,
         redirect_uri,
-        scope: param("scope").unwrap_or_default(),
+        scope,
         permissions,
         state: param("state"),
         response_type: param("response_type"),
@@ -82,12 +97,10 @@ pub(crate) fn web_callback(value: &str) -> Option<reqwest::Url> {
         && url.username().is_empty() && url.password().is_none()).then_some(url)
 }
 
-pub fn push(url: impl Into<String>) {
-    PENDING.lock().unwrap().push(url.into());
-}
-
-pub fn drain() -> Vec<String> {
-    std::mem::take(&mut *PENDING.lock().unwrap())
+pub fn push(url: impl AsRef<str>) {
+    if let Some(link) = parse(url.as_ref()) {
+        PENDING.lock().unwrap().push(link);
+    }
 }
 
 fn queue_file() -> Option<std::path::PathBuf> {
@@ -133,13 +146,15 @@ pub fn queue_for_running_instance(url: &str) {
     }
 }
 
-pub fn drain_file() {
+fn drain_file() {
     let Some(path) = queue_file() else { return };
     if !path.exists() {
         return;
     }
     if let Ok(links) = take_queued_links(&path) {
-        PENDING.lock().unwrap().extend(links);
+        for url in links {
+            push(url);
+        }
     }
 }
 
@@ -223,12 +238,11 @@ fn query_code(url: &str) -> Option<String> {
         .map(|code| code.to_owned())
 }
 
-/// Runs the link against the loaded home view. Unknown routes are ignored on purpose.
-pub fn apply(home: &mut HomeView, url: &str, cx: &mut gpui::Context<HomeView>) {
-    match parse(url) {
-        Some(DeepLink::Invite(code)) => home.open_invite_modal(code, cx),
-        Some(DeepLink::StickerPack(token)) => home.open_shared_pack(token, cx),
-        Some(DeepLink::Template(code)) => {
+fn apply(home: &mut HomeView, link: DeepLink, cx: &mut gpui::Context<HomeView>) {
+    match link {
+        DeepLink::Invite(code) => home.open_invite_modal(code, cx),
+        DeepLink::StickerPack(token) => home.open_shared_pack(token, cx),
+        DeepLink::Template(code) => {
             home.open_create_server(cx);
             if let Some(state) = home.create_server.as_mut() {
                 state.step = crate::create_server::CreateServerStep::Template;
@@ -237,53 +251,70 @@ pub fn apply(home: &mut HomeView, url: &str, cx: &mut gpui::Context<HomeView>) {
             home.create_server_code_changed(code, cx);
             cx.notify();
         }
-        Some(DeepLink::CheckoutSuccess) => home.nexus_checkout_success(cx),
-        Some(DeepLink::Server(id)) => {
+        DeepLink::CheckoutSuccess => home.nexus_checkout_success(cx),
+        DeepLink::Server(id) => {
             if let Some(position) = home.data().and_then(|data| data.guilds.iter().position(|guild| guild.id == id)) {
                 home.select_by_user(Some(position), cx);
             }
         }
-        Some(DeepLink::App) => home.open_home(cx),
-        Some(DeepLink::Focus) => crate::os::tray::restore_main_window(),
-        Some(DeepLink::Notification { account, guild, channel, message }) => {
+        DeepLink::App => home.open_home(cx),
+        DeepLink::Focus => crate::os::tray::restore_main_window(),
+        DeepLink::Notification { account, guild, channel, message } => {
             if home.data().is_some_and(|data| data.me.id == account) {
                 home.open_message_destination(guild, channel, Some(message), cx);
             }
         }
-        Some(DeepLink::NotificationFriends(account)) => {
+        DeepLink::NotificationFriends(account) => {
             if home.data().is_some_and(|data| data.me.id == account) {
                 home.select_by_user(None, cx);
                 home.friends_tab("pending", cx);
             }
         }
-        Some(DeepLink::OAuth(link)) => home.open_link_oauth(link, cx),
-        None => {}
+        DeepLink::OAuth(link) => home.open_link_oauth(link, cx),
     }
 }
 
-pub fn drain_and_apply(home: &mut HomeView, cx: &mut gpui::Context<HomeView>) -> bool {
+pub fn drain_and_apply(home: &mut HomeView, cx: &mut gpui::Context<HomeView>) {
     drain_file();
-    let urls = drain();
-    let mut changed = false;
-    for url in &urls {
-        let link = parse(url);
-        if matches!(link, Some(DeepLink::Notification { .. } | DeepLink::NotificationFriends(_)))
-            && !home.realtime.snapshot_ready && matches!(&home.load, crate::home::Load::Loading | crate::home::Load::Ready(_))
-        {
-            push(url.clone());
-            continue;
-        }
-        if (matches!(link, Some(DeepLink::OAuth(_) | DeepLink::CheckoutSuccess | DeepLink::StickerPack(_))) && home.data().is_none())
-            || (matches!(link, Some(DeepLink::OAuth(_))) && home.oauth_consent_open())
-        {
-            push(url.clone());
-            continue;
-        }
-        let before = home.invite_modal.is_some() || home.create_server.is_some();
-        apply(home, url, cx);
-        changed |= !before || home.invite_modal.is_some() || home.create_server.is_some() || link.is_some();
+    let links = std::mem::take(&mut *PENDING.lock().unwrap());
+    if links.is_empty() {
+        return;
     }
-    changed
+    let waiting = apply_pending(home, links, cx);
+    if !waiting.is_empty() {
+        PENDING.lock().unwrap().splice(..0, waiting);
+    }
+}
+
+fn apply_pending(home: &mut HomeView, links: Vec<DeepLink>, cx: &mut gpui::Context<HomeView>) -> Vec<DeepLink> {
+    // Load::Ready precedes gateway startup, which clears OAuth state. Wait until the
+    // signed-in UI can actually render dialogs, including after an interactive login.
+    let ready = home.data().is_some() && home.realtime.snapshot_ready && home.realtime.error.is_none();
+    let mut waiting = Vec::new();
+    for link in links {
+        let defer = match &link {
+            DeepLink::Focus => false,
+            DeepLink::Notification { .. } | DeepLink::NotificationFriends(_) => {
+                !home.realtime.snapshot_ready && matches!(home.load, crate::home::Load::Loading | crate::home::Load::Ready(_))
+            }
+            // The web gate tries automatically and can send the same link again on click.
+            DeepLink::Invite(code) if home.invite_modal.as_ref().is_some_and(|state| state.code == *code) => continue,
+            DeepLink::OAuth(request) if home.oauth_link_open(request) => continue,
+            DeepLink::Template(code) if home.create_server.as_ref().is_some_and(|state| {
+                state.step == crate::create_server::CreateServerStep::Template && state.code_text == *code
+            }) => continue,
+            DeepLink::Invite(_) | DeepLink::OAuth(_) | DeepLink::Template(_) => {
+                !ready || home.invite_modal.is_some() || home.oauth_consent_open() || home.create_server.is_some()
+            }
+            DeepLink::App | DeepLink::CheckoutSuccess | DeepLink::StickerPack(_) | DeepLink::Server(_) => !ready,
+        };
+        if defer {
+            waiting.push(link);
+            continue;
+        }
+        apply(home, link, cx);
+    }
+    waiting
 }
 
 #[cfg(test)]
@@ -319,7 +350,107 @@ mod tests {
         std::fs::remove_dir_all(dir).unwrap();
     }
 
-    use super::{parse, DeepLink};
+    use super::{apply_pending, parse, DeepLink, HomeView};
+    use crate::home::Load;
+
+    const BOT_URL: &str = "jubbio://oauth2/authorize?client_id=0123456789abcdef0123456789abcdef&response_type=code&scope=bot+applications.commands&permissions=2147485696";
+
+    #[test]
+    fn bot_link_accepts_issued_client_ids_and_preserves_the_request() {
+        let Some(DeepLink::OAuth(link)) = parse(BOT_URL) else { panic!("missing bot consent") };
+        assert_eq!(link.client_id, "0123456789abcdef0123456789abcdef");
+        assert_eq!(link.scope, "bot applications.commands");
+        assert_eq!(link.permissions.as_deref(), Some("2147485696"));
+        assert_eq!(link.response_type.as_deref(), Some("code"));
+        for invalid in ["", "abcd", "0123456789abcdef0123456789abcdeg", "0123456789abcdef0123456789abcdef0", "42%2F.."] {
+            assert!(parse(&format!("jubbio://oauth2/authorize?client_id={invalid}&scope=bot")).is_none());
+        }
+    }
+
+    #[test]
+    fn only_recovers_legacy_signed_masks_for_known_bot_permissions() {
+        let legacy = BOT_URL.replace("2147485696", "-2147481600");
+        assert_eq!(parse(&legacy), parse(BOT_URL));
+        assert!(parse(&legacy.replace("scope=bot", "scope=identify")).is_none());
+        for invalid in ["-1", "-2147483640", "-2147483649", "-0", "invalid"] {
+            assert!(parse(&BOT_URL.replace("2147485696", invalid)).is_none());
+        }
+    }
+
+    #[gpui::test]
+    fn browser_invite_after_login(cx: &mut gpui::TestAppContext) {
+        check_browser_dialog(cx, "jubbio://invite/AbC-123");
+    }
+
+    #[gpui::test]
+    fn browser_bot_consent_after_login(cx: &mut gpui::TestAppContext) {
+        check_browser_dialog(cx, BOT_URL);
+    }
+
+    fn offline_account() -> Load {
+        Load::Ready(crate::home::load_data(
+            std::sync::Arc::new(crate::bench::OfflineSession),
+            crate::app_api::CurrentUser { id: 1, ..Default::default() },
+        ).unwrap())
+    }
+
+    fn check_browser_dialog(cx: &mut gpui::TestAppContext, url: &str) {
+        use gpui::{px, size};
+        cx.update(jubbio_ui::init);
+        let (view, visual) = cx.add_window_view(|_, cx| HomeView::create(cx, false));
+        view.update(visual, |home, cx| {
+            let pending = apply_pending(home, vec![parse(url).unwrap()], cx);
+            home.load = Load::SignedOut;
+            let pending = apply_pending(home, pending, cx);
+            home.load = offline_account();
+            let pending = apply_pending(home, pending, cx);
+            assert_eq!(pending, [parse(url).unwrap()]);
+            assert!(home.invite_modal.is_none() && !home.oauth_consent_open());
+
+            home.stop_gateway();
+            home.realtime.snapshot_ready = true;
+            assert!(apply_pending(home, pending, cx).is_empty());
+            match parse(url).unwrap() {
+                DeepLink::Invite(code) => assert_eq!(home.invite_modal.as_ref().unwrap().code, code),
+                DeepLink::OAuth(link) => assert!(home.oauth_link_open(&link)),
+                _ => unreachable!(),
+            }
+            // Clicking again must not queue a second copy behind the visible dialog.
+            assert!(apply_pending(home, vec![parse(url).unwrap()], cx).is_empty());
+        });
+        visual.simulate_resize(size(px(1280.), px(800.)));
+        assert!(visual.debug_bounds("dialog-card").is_some());
+    }
+
+    #[gpui::test]
+    fn running_instance_opens_distinct_requests_in_order(cx: &mut gpui::TestAppContext) {
+        use gpui::AppContext;
+        cx.update(jubbio_ui::init);
+        let view = cx.new(|cx| HomeView::create(cx, false));
+        view.update(cx, |home, cx| {
+            home.load = offline_account();
+            home.realtime.snapshot_ready = true;
+            let next = format!("{BOT_URL}&state=next");
+            let links = [BOT_URL, &next, "jubbio://invite/abc", "jubbio://template/xyz"]
+                .map(|url| parse(url).unwrap());
+            let pending = apply_pending(home, links.into(), cx);
+            assert_eq!(pending.len(), 3);
+            let Some(DeepLink::OAuth(first)) = parse(BOT_URL) else { unreachable!() };
+            assert!(home.oauth_link_open(&first));
+            assert!(home.invite_modal.is_none() && home.create_server.is_none());
+
+            home.dismiss_store_oauth(cx);
+            let pending = apply_pending(home, pending, cx);
+            let Some(DeepLink::OAuth(second)) = parse(&next) else { unreachable!() };
+            assert!(home.oauth_link_open(&second));
+            home.dismiss_store_oauth(cx);
+            let pending = apply_pending(home, pending, cx);
+            assert_eq!(home.invite_modal.as_ref().unwrap().code, "abc");
+            home.close_invite_modal(cx);
+            assert!(apply_pending(home, pending, cx).is_empty());
+            assert_eq!(home.create_server.as_ref().unwrap().code_text, "xyz");
+        });
+    }
 
     #[test]
     fn notification_links_carry_the_account_and_validate_the_message_target() {

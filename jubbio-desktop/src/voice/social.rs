@@ -33,7 +33,6 @@ pub(super) fn valid_packet(topic: &str, len: usize) -> bool {
         "jubbio.social-room.v1" => 1024,
         "jubbio.social-roomtype.v1" | "jubbio.social-tables.v1" => 128,
         "jubbio.social-pomodoro.v1" => 256,
-        #[cfg(debug_assertions)]
         "jubbio.talent.v1" => 14_500,
         _ => return false,
     };
@@ -381,7 +380,7 @@ mod tests {
         assert!(packet(&msg).is_none());
         assert!(!valid_packet("jubbio.social-roomtype.v1", 129));
         assert!(!valid_packet("jubbio.social-room.v1", 1025));
-        assert_eq!(valid_packet("jubbio.talent.v1", 14_500), cfg!(debug_assertions));
+        assert!(valid_packet("jubbio.talent.v1", 14_500));
         assert!(!valid_packet("jubbio.talent.v1", 14_501));
     }
 }

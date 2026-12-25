@@ -22,6 +22,7 @@
 #include <mmdeviceapi.h>  // MMDevice
 #include <comdef.h>
 #include <objbase.h>
+#include <atomic>
 
 #include "api/scoped_refptr.h"
 #include "modules/audio_device/audio_device_generic.h"
@@ -50,6 +51,7 @@ class JubbioAudioDeviceWindowsCore : public AudioDeviceGeneric {
   JubbioAudioDeviceWindowsCore();
   ~JubbioAudioDeviceWindowsCore();
   bool NonDuckingPolicyApplied() const { return no_duck_applied_; }
+  bool ProbePlayoutDuringCaptureSetup();
 
   class DeviceStateListener : public IMMNotificationClient {
    public:
@@ -253,6 +255,9 @@ class JubbioAudioDeviceWindowsCore : public AudioDeviceGeneric {
   ScopedCOMInitializer _comInit;
   AudioDeviceBuffer* _ptrAudioBuffer;
   mutable Mutex mutex_;
+  // Capture activation can take several render periods. Only output
+  // lifecycle changes take both locks, in device -> render order.
+  Mutex render_mutex_ RTC_ACQUIRED_AFTER(mutex_);
   mutable Mutex volume_mutex_ RTC_ACQUIRED_AFTER(mutex_);
 
   IMMDeviceEnumerator* _ptrEnumerator;
@@ -292,7 +297,7 @@ class JubbioAudioDeviceWindowsCore : public AudioDeviceGeneric {
   uint32_t _playBlockSize;
   uint32_t _devicePlayBlockSize;
   uint32_t _playChannels;
-  uint32_t _sndCardPlayDelay;
+  std::atomic<uint32_t> _sndCardPlayDelay;
   UINT64 _writtenSamples;
   UINT64 _readSamples;
 

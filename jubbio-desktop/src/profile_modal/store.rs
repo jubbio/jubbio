@@ -99,12 +99,25 @@ impl HomeView {
         }
     }
 
-    pub(crate) fn ensure_profile_sections(&mut self, user: i64, sections: Vec<Section>, cx: &mut Context<Self>) {
+    pub(crate) fn ensure_profile_sections(&mut self, user: i64, mut sections: Vec<Section>, cx: &mut Context<Self>) {
         if self.data().is_none() {
             return;
         }
         let (allowed, note_allowed) = self.profile_access(user);
         let badges_allowed = !self.profile_blocked(user);
+        if allowed && (self.participant_from_any(user).is_some_and(|p| p.is_bot == Some(true))
+            || self.profile_modal.as_ref().is_some_and(|s| s.user_id == user && s.is_bot))
+        {
+            if let Some(s) = self.profile_modal.as_ref().filter(|s| s.user_id == user) {
+                sections.push(Section::Bot(s.guild_id.clone()));
+            }
+            if let Some(s) = self.user_popover.as_ref().filter(|s| s.user_id == user) {
+                sections.push(Section::Bot(s.member_guild.clone()));
+            }
+            if self.dm.as_ref().is_some_and(|dm| dm.profile.user_id == user) {
+                sections.push(Section::Bot(None));
+            }
+        }
         for section in sections {
             let permitted = match &section {
                 // React loads the own profile's badges and connections too: only a block hides them.
@@ -127,6 +140,11 @@ impl HomeView {
             let target = section.clone();
             self.run_in_background(
                 move |api| match &target {
+                    Section::Bot(guild) => {
+                        let query = guild.iter().map(|id| ("guild_id", id.clone())).collect();
+                        api.get(&format!("/api/v1/bots/{user}/profile"), query)
+                            .map(|data| Update::Bot(guild.clone(), data))
+                    }
                     Section::Badges => {
                         crate::rest::badge::get_user_badges(&api, user).map(|r| Update::Badges(r.badges))
                     }
@@ -143,7 +161,16 @@ impl HomeView {
                     }
                 },
                 move |this, result, cx| {
+                    let bot_detail = matches!(&result, Ok(Update::MemberDetail(_, detail)) if detail.is_bot == Some(true));
                     this.stores.profiles.finish(user, section, revision, result.ok());
+                    if bot_detail {
+                        if let Some(state) = this.profile_modal.as_mut().filter(|state| state.user_id == user) {
+                            state.is_bot = true;
+                            state.friends_tab = false;
+                        }
+                        this.ensure_profile_sections(user, Vec::new(), cx);
+                        return;
+                    }
                     this.sync_profile_views(user, cx);
                     cx.notify();
                 },

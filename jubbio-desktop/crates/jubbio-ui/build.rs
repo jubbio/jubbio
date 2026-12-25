@@ -90,6 +90,9 @@ fn main() {
     walk(&root, &root, &mut files);
     let mut code = String::from("pub static FILES: &[(&str, &[u8])] = &[\n");
     for file in &files {
+        // A removal need not change the newest file mtime in the directory.
+        // Track individual inputs so a moved sound cannot leave a stale include_bytes! entry.
+        println!("cargo:rerun-if-changed=../../assets/{file}");
         if matches!(file.as_str(), "icons/nexus.png" | "presence/online.png" | "presence/offline.png" | "presence/dnd.png" | "presence/idle.png") {
             let name = file.replace(".png", "-small.png");
             let output = Path::new(&env::var("OUT_DIR").unwrap()).join(name.replace('/', "-"));

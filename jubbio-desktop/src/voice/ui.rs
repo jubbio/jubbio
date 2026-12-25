@@ -43,17 +43,20 @@ pub(super) fn picker_camera_key(source: &Source) -> String {
 impl HomeView {
     /// Dialog stack of the voice feature: permission/blocked/reconnect first (they belong to the join flow), then the
     /// source picker with the quality dialog above it (the picker's quality key opens it).
-    pub(crate) fn voice_layer(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
+    pub(crate) fn voice_layer(&mut self, window: &gpui::Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         if let Some(modal) = self.voice_permission_modal(cx) {
             return Some(modal);
         }
         if self.voice.quality_preferences_only && self.voice.quality.is_some() {
             return self.voice_quality_modal(cx);
         }
+        self.check_sound_editor_scope();
         if self.voice.status == VoiceStatus::Idle {
             return None;
         }
-        if let Some(modal) = self.voice_sound_add_dialog(cx) { return Some(modal); }
+        if self.server_settings.is_none() {
+            if let Some(modal) = self.voice_sound_add_dialog(cx) { return Some(modal); }
+        }
         if let Some(modal) = self.voice_blocked_modal(cx) {
             return Some(modal);
         }
@@ -67,7 +70,7 @@ impl HomeView {
             return Some(dialog);
         }
         match (picker, quality, stats) {
-            (None, None, None) => None,
+            (None, None, None) => self.voice_soundboard_panel(window, cx),
             (picker, quality, stats) => Some(
                 div().absolute().inset_0().children(picker).children(quality).children(stats).into_any_element(),
             ),

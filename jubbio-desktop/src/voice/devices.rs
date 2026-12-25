@@ -47,7 +47,8 @@ mod tests {
             fn jubbio_probe_non_ducking_playout() -> i32;
         }
         // Native probe checks the policy on each actual IAudioClient, exercises
-        // stop/reinitialize/drop, and checks process handle count after teardown.
+        // stop/reinitialize/drop, checks for uninterrupted output during slow
+        // capture setup, and checks process handle count after teardown.
         assert_eq!(unsafe { jubbio_probe_non_ducking_playout() }, 0);
         let input = super::system_default(true).expect("default microphone ID");
         let output = super::system_default(false).expect("default output ID");

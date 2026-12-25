@@ -70,6 +70,51 @@ impl Render for EmbedFixture {
 }
 
 #[gpui::test]
+fn channel_mentions_show_their_type_icon_in_chat(cx: &mut TestAppContext) {
+    let (view, cx) = fixture(cx, Message {
+        id: "123456".into(),
+        content: "<#100> <#101> <#102> <#103>".into(),
+        ..Default::default()
+    });
+    view.update(cx, |fixture, cx| {
+        fixture.home.update(cx, |home, cx| {
+            home.bench_start("chat-history".into(), cx);
+            home.bench = None;
+            let channels = ["url", "announcement", "stage", "text"]
+                .into_iter()
+                .enumerate()
+                .map(|(i, kind)| crate::app_api::Channel {
+                    id: (100 + i).to_string(),
+                    name: kind.into(),
+                    channel_type: kind.into(),
+                    effective_permissions: Some(u64::MAX),
+                    ..Default::default()
+                })
+                .collect();
+            home.server.as_mut().unwrap().set_channels(crate::home::Fetch::Ready(vec![
+                crate::app_api::ChannelCategory { channels, ..Default::default() },
+            ]));
+        });
+    });
+    draw(&view, cx, 420.);
+    for selector in ["mention-icon-url", "mention-icon-announcement", "mention-icon-stage"] {
+        assert_inside_row(cx, selector);
+    }
+    assert!(cx.debug_bounds("mention-icon-text").is_none());
+}
+
+#[gpui::test]
+fn announcement_copy_shows_channel_icon(cx: &mut TestAppContext) {
+    let (view, cx) = fixture(cx, Message {
+        id: "123456".into(), content: "update".into(), webhook_id: Some("43".into()),
+        flags: super::announcement::COPY, ..Default::default()
+    });
+    draw(&view, cx, 375.0);
+    assert!(cx.debug_bounds("message-badge-HOOK").is_none());
+    assert_eq!(cx.debug_bounds("msg-123456-copy").unwrap().size, gpui::size(px(18.), px(18.)));
+}
+
+#[gpui::test]
 fn slash_header_renders_above_private_and_public_replies(cx: &mut TestAppContext) {
     let (view, cx) = fixture(cx, Message {
         id: "123456".into(), content: "ok".into(), ephemeral: true, flags: 64,
@@ -406,6 +451,61 @@ fn embed_media_reserves_height_before_loading_and_keeps_footer_inside_after_load
     );
     draw(&view, cx, 320.0);
     assert_inside_row(cx, "message-embed-123456-0-footer");
+}
+
+#[gpui::test]
+fn v2_gallery_reserves_declared_size_before_the_image_loads(cx: &mut TestAppContext) {
+    let url = "https://embed.test/card.png";
+    let (view, cx) = fixture(cx, Message {
+        id: "123456".into(), flags: 32768,
+        components: Some(vec![
+            json!({"type":12,"items":[{"media":{"url":url,"width":1200,"height":440}}]}),
+            json!({"type":12,"items":[{"media":{"url":"attachment://pending.png","height":96}}]}),
+            json!({"type":10,"content":"Ses %85"}),
+        ]),
+        ..Default::default()
+    });
+    let card = "component-media-123456:component:0/media/0/0";
+    let pending = "component-media-123456:component:1/media/0/0";
+    cx.update(|_, cx| crate::media::seed_test_image(url, None, cx));
+    draw(&view, cx, 550.0);
+    let before = cx.debug_bounds(card).unwrap();
+    let next = cx.debug_bounds("after-embed").unwrap().top();
+    assert!(before.size.width > px(100.0));
+    assert!((before.size.height - before.size.width * (440.0 / 1200.0)).abs() <= px(1.0));
+    assert_eq!(cx.debug_bounds(pending).unwrap().size.height, px(96.0));
+    cx.update(|_, cx| crate::media::seed_test_image(url, Some((410, 150)), cx));
+    draw(&view, cx, 550.0);
+    assert_eq!(before, cx.debug_bounds(card).unwrap());
+    assert_eq!(next, cx.debug_bounds("after-embed").unwrap().top());
+    assert_inside_row(cx, pending);
+}
+
+#[gpui::test]
+fn v2_thumbnail_reserves_its_square_while_waiting_for_the_attachment(cx: &mut TestAppContext) {
+    let url = "https://embed.test/thumbnail.png";
+    let (view, cx) = fixture(cx, Message {
+        id: "123456".into(), flags: 32768,
+        components: Some(vec![json!({
+            "type":9,"components":[{"type":10,"content":"Text"}],
+            "accessory":{"type":11,"media":{"url":"attachment://thumb.png","width":128,"height":128}}
+        })]),
+        ..Default::default()
+    });
+    let thumb = "component-media-123456:component:0/accessory";
+    draw(&view, cx, 320.0);
+    let before = cx.debug_bounds(thumb).unwrap();
+    assert_eq!(before.size, size(px(64.0), px(64.0)));
+    let next = cx.debug_bounds("after-embed").unwrap().top();
+    cx.update(|_, cx| crate::media::seed_test_image(url, Some((128, 128)), cx));
+    view.update(cx, |fixture, _| {
+        fixture.message.attachments.push(crate::app_api::Attachment {
+            filename: "thumb.png".into(), url: url.into(), ..Default::default()
+        });
+    });
+    draw(&view, cx, 320.0);
+    assert_eq!(before, cx.debug_bounds(thumb).unwrap());
+    assert_eq!(next, cx.debug_bounds("after-embed").unwrap().top());
 }
 
 #[gpui::test]

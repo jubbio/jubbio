@@ -252,15 +252,15 @@ impl HomeView {
     }
 
     pub(crate) fn member_sidebar(&mut self, surface: MemberSurface, width: f32, cx: &mut Context<Self>) -> AnyElement {
-        let list = match surface {
-            MemberSurface::Server => self.server.as_ref().map(|state| state.members_list.clone()),
+        let (list, request) = match surface {
+            MemberSurface::Server => self.server.as_ref().map(|state| (state.members_list.clone(), state.members_request)),
             MemberSurface::GroupDm => self
                 .dm
                 .as_ref()
                 .and_then(|dm| dm.group_members.as_ref())
-                .map(|state| state.list.clone()),
+                .map(|state| (state.list.clone(), state.request)),
         }
-        .unwrap_or_else(list_state);
+        .unwrap_or_else(|| (list_state(), 0));
         let body = match self.member_lines(surface) {
             Some(Fetch::Ready(rows)) if !rows.is_empty() => {
                 let count = rows.len();
@@ -363,7 +363,8 @@ impl HomeView {
                     "dm.noMembers"
                 }))
                 .into_any_element(),
-            _ => member_skeleton(),
+            Some(Fetch::Loading) => DeferredMembers { request }.into_any_element(),
+            None => div().into_any_element(),
         };
         let id = if surface == MemberSurface::Server {
             "server-members-scrollbar"
@@ -597,8 +598,32 @@ impl HomeView {
     }
 }
 
+// Key the delay to the loading request. GPUI drops the state when the list replaces this element.
+#[derive(IntoElement)]
+struct DeferredMembers {
+    request: u64,
+}
+
+impl RenderOnce for DeferredMembers {
+    fn render(self, window: &mut gpui::Window, cx: &mut gpui::App) -> impl IntoElement {
+        let visible = window.use_keyed_state(("member-skeleton", self.request), cx, |_, cx| {
+            let timer = cx.background_executor().timer(std::time::Duration::from_millis(300));
+            cx.spawn(async move |visible, cx| {
+                timer.await;
+                let _ = visible.update(cx, |visible, cx| {
+                    *visible = true;
+                    cx.notify();
+                });
+            })
+            .detach();
+            false
+        });
+        if *visible.read(cx) { member_skeleton() } else { div().into_any_element() }
+    }
+}
+
 fn member_skeleton() -> AnyElement {
-    let mut rows = div().w_full().flex().flex_col();
+    let mut rows = div().debug_selector(|| "member-skeleton".into()).w_full().flex().flex_col();
     for count in [5, 3] {
         rows = rows.child(
             div()
@@ -629,6 +654,35 @@ fn member_skeleton() -> AnyElement {
         }
     }
     rows.into_any_element()
+}
+
+#[cfg(test)]
+#[gpui::test]
+fn member_skeleton_waits_for_the_current_request(cx: &mut gpui::TestAppContext) {
+    struct Fixture(Option<u64>);
+    impl Render for Fixture {
+        fn render(&mut self, _: &mut gpui::Window, _: &mut Context<Self>) -> impl IntoElement {
+            div().size_full().children(self.0.map(|request| DeferredMembers { request }))
+        }
+    }
+
+    cx.update(jubbio_ui::init);
+    let (view, cx) = cx.add_window_view(|_, _| Fixture(Some(1)));
+    let advance = |cx: &mut gpui::VisualTestContext, ms| {
+        cx.run_until_parked();
+        cx.executor().advance_clock(std::time::Duration::from_millis(ms));
+        cx.run_until_parked();
+        cx.update(|window, cx| window.draw(cx).clear());
+        cx.debug_bounds("member-skeleton").is_some()
+    };
+    assert!(!advance(cx, 0));
+    assert!(!advance(cx, 200));
+    view.update(cx, |view, cx| { view.0 = Some(2); cx.notify(); });
+    assert!(!advance(cx, 0));
+    assert!(!advance(cx, 299));
+    assert!(advance(cx, 1));
+    view.update(cx, |view, cx| { view.0 = None; cx.notify(); });
+    assert!(!advance(cx, 0));
 }
 
 #[test]

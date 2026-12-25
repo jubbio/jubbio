@@ -271,6 +271,7 @@ impl ServerSettingsState {
             Tab::new("roles", tr("serverSettings.tabs.roles"), "icons/solar-shield-bold-duotone.svg", g_members),
             Tab::new("bans", tr("serverSettings.tabs.bans"), "icons/solar-forbidden-bold-duotone.svg", g_members),
             Tab::new("stickers", tr("stickers.title"), "icons/sticker.svg", g_custom),
+            Tab::new("soundboard", tr("soundboard.title"), "icons/solar-soundwave-bold-duotone.svg", g_custom),
             Tab::new("emojis", tr("serverSettings.tabs.emojis"), "icons/solar-emoji-funny-circle-bold.svg", g_custom),
             Tab::new("theme", tr("serverSettings.tabs.theme"), "icons/solar-palette-bold-duotone.svg", g_custom).premium(),
             Tab::new("audit-log", tr("serverSettings.tabs.auditLog"), "icons/solar-shield-bold-duotone.svg", tr("serverSettings.groups.auditSecurity")),
@@ -294,7 +295,7 @@ impl ServerSettingsState {
             "orientation" => self.access.has(1 << 5) && self.access.has(1 << 41),
             "bans" => self.access.has(1 << 2),
             "audit-log" => self.access.has(1 << 7),
-            "emojis" => self.access.has(1 << 42),
+            "emojis" | "soundboard" => self.access.has(1 << 42),
             "stickers" => self.access.has(1 << 42),
             "invites" => self.access.has(1),
             "general"|"community"|"members"|"onboarding"|"theme" => self.access.has(1 << 5),
@@ -701,6 +702,9 @@ impl HomeView {
         if active == "server-tag" {
             if let Some(dialog) = self.guild_actions_layer(cx) { panel = panel.overlay(dialog); }
         }
+        if active == "soundboard" {
+            if let Some(dialog) = self.voice_sound_add_dialog(cx) { panel = panel.overlay(dialog); freeze_content = true; }
+        }
         if active == "stickers" {
             if let Some(dialog) = self.sticker_dialog(true, cx) { panel = panel.overlay(dialog); }
         }
@@ -776,6 +780,7 @@ impl HomeView {
         if self.ss_sensitive_close(cx) { return true; }
         if self.ss_ownership_close_picker(cx) { return true; }
         if self.ss_bans_close_overlay(cx) { return true; }
+        if self.server_settings.as_ref().is_some_and(|s| s.active == "soundboard") && self.close_sound_editor(cx) { return true; }
         if self.server_settings.as_ref().is_some_and(|s| s.active == "stickers") && self.close_sticker_dialog(true, cx) { return true; }
         if self.ss_emoji_close(cx) { return true; }
         if self.ss_audit_close_filter(cx) { return true; }

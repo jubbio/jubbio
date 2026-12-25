@@ -56,6 +56,7 @@ pub fn style(ns_view: *mut std::ffi::c_void, passive: bool) {
     // NSPopUpMenuWindowLevel: above the game's own window, like Electron's 'pop-up-menu' level
     window.setLevel(101);
     window.setIgnoresMouseEvents(passive);
+    window.setAcceptsMouseMovedEvents(!passive);
     window.setHasShadow(false);
     window.setCollectionBehavior(
         NSWindowCollectionBehavior::CanJoinAllSpaces

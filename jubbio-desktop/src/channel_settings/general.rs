@@ -22,6 +22,45 @@ impl ChannelSettingsState {
 }
 
 impl HomeView {
+    pub(super) fn cs_convert_announcement(&mut self, cx: &mut Context<Self>) {
+        let Some(state) = self.channel_settings.as_mut().filter(|s| !s.saving && s.general.loaded) else { return };
+        let next = match state.general.channel_type.as_str() {
+            "text" => "announcement",
+            "announcement" if state.general.confirm_to_text => "text",
+            "announcement" => {
+                state.general.confirm_to_text = true;
+                cx.notify();
+                return;
+            }
+            _ => return,
+        };
+        let instance = state.name.entity_id();
+        let (guild, channel) = (state.guild_id.clone(), state.channel_id.clone());
+        let path = format!("/api/v1/channels/{guild}/{channel}");
+        state.saving = true;
+        state.general.confirm_to_text = false;
+        cx.notify();
+        self.run_in_background(move |api| api.silent_json::<serde_json::Value>(
+            reqwest::Method::PATCH, &path, Some(&serde_json::json!({"type":next})),
+        ), move |this, result, cx| {
+            if let Some(state) = this.channel_settings.as_mut().filter(|s| s.name.entity_id() == instance) {
+                state.saving = false;
+                if result.is_ok() {
+                    state.channel_type = next.into();
+                    state.general.channel_type = next.into();
+                }
+            }
+            if result.is_ok() {
+                this.channel_event("channel_updated", &serde_json::json!({
+                    "guild_id":guild, "channel_id":channel, "changes":{"type":next}
+                }), cx);
+            } else {
+                this.toast(crate::auth::ToastKind::Error, crate::i18n::tr("announcement.convertFailed"), "", cx);
+            }
+            cx.notify();
+        }, cx);
+    }
+
     pub(super) fn cs_general(&mut self, cx: &mut Context<Self>) -> AnyElement {
         let tr = |key: &str| crate::i18n::tr_dynamic(key);
         let state = self.channel_settings.as_ref().expect("open");
@@ -160,6 +199,20 @@ impl HomeView {
             .flex_col()
             .gap(px(32.0))
             .children(app_trigger)
+            .when(matches!(g.channel_type.as_str(), "text" | "announcement"), |content| {
+                let enabled = g.channel_type == "announcement";
+                let control = div().flex().items_center().gap(px(12.)).rounded(px(12.))
+                    .border_1().border_color(Theme::border_default()).bg(alpha(Theme::surface_raised(), 0.5)).px(px(16.)).py(px(12.))
+                    .child(icon(crate::server::channel_type_icon("announcement"), 20., tw::orange_500()))
+                    .child(div().flex_1().min_w_0()
+                        .child(div().text_size(px(16.)).line_height(px(22.)).font(crate::theme::inter(FontWeight::SEMIBOLD))
+                            .text_color(Theme::text_secondary()).child(tr("announcement.channelToggle")))
+                        .child(div().text_size(px(14.)).line_height(px(19.)).text_color(Theme::text_muted()).child(tr("announcement.channelToggleHint"))))
+                    .child(crate::ui::Switch::new("cs-announcement", enabled)
+                        .disabled(saving || g.confirm_to_text)
+                        .on_toggle(cx.listener(|this, _, _, cx| this.cs_convert_announcement(cx))));
+                content.child(control)
+            })
             .when(url.is_none(), |content| content.child(
                 div()
                     .child(crate::ui::SectionHeader::new(tr("serverSettings.channelSettings.channelAvatar")).icon("icons/solar-gallery-bold-duotone.svg").description(tr("serverSettings.channelSettings.channelAvatarDesc")).mb(8.0).element())
@@ -181,14 +234,7 @@ impl HomeView {
                         Field::new("channel-name", &name)
                             .label(tr("serverSettings.channelSettings.nameLabel"))
                             .label_size(14.0)
-                            .icon(match g.channel_type.as_str() {
-                                "voice" | "announcement" => "icons/solar-volume-loud-bold-duotone.svg",
-                                "stage" => "icons/solar-radio-bold-duotone.svg",
-                                "forum" => "icons/solar-chat-round-bold-duotone.svg",
-                                "rules" => "icons/solar-shield-bold-duotone.svg",
-                                "url" => crate::url_channel::ICON,
-                                _ => "icons/solar-hashtag-bold-duotone.svg",
-                            })
+                            .icon(crate::server::channel_type_icon(&g.channel_type))
                             .right(emoji)
                             .error(error.clone().map(|error| SharedString::from(error)).unwrap_or_default()),
                     )
@@ -237,7 +283,7 @@ impl HomeView {
                 }))),
         );
         // React's NSFW and auto-archive sections are commented out; do not expose extra fields.
-        if g.channel_type == "voice" {
+        if matches!(g.channel_type.as_str(), "voice" | "stage") {
             let mut bitrate = Select::new("channel-bitrate", Some(SharedString::from(g.bitrate.to_string())))
                 .full_width()
                 .disabled(saving);
@@ -315,7 +361,7 @@ impl HomeView {
                     .flex()
                     .flex_col()
                     .gap(px(24.0))
-                    .child(crate::ui::SectionHeader::new(tr("serverSettings.channelSettings.voiceSettings")).icon("icons/solar-volume-loud-bold-duotone.svg").description(tr("serverSettings.channelSettings.voiceSettingsDesc")).mb(8.0).element())
+                    .child(crate::ui::SectionHeader::new(tr("serverSettings.channelSettings.voiceSettings")).icon(crate::server::channel_type_icon(&g.channel_type)).description(tr("serverSettings.channelSettings.voiceSettingsDesc")).mb(8.0).element())
                     .child(
                         div()
                             .child(settings_label(tr("serverSettings.channelSettings.bitrate")))

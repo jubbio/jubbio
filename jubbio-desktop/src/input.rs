@@ -13,6 +13,12 @@ mod inline;
 mod boundary;
 mod context_menu;
 
+#[derive(Default, PartialEq)]
+pub(crate) struct MentionLabels {
+    pub text: std::collections::HashMap<String, String>,
+    pub icons: std::collections::HashMap<String, &'static str>,
+}
+
 actions!(
     text_input,
     [
@@ -147,7 +153,7 @@ pub struct TextInput {
     inline_cache: std::cell::RefCell<inline::Display>,
     inline_urls: std::collections::HashMap<String, (String, bool)>,
     /// Shown text of mention tokens (`<@42>` to `@Atlas`), composer only.
-    mention_labels: std::collections::HashMap<String, String>,
+    mention_labels: MentionLabels,
     /// The same display without emoji images, for the wrapped editor.
     context_menu: Option<Entity<crate::ui::Menu>>,
     multiline: bool,
@@ -197,7 +203,7 @@ impl TextInput {
     }
 
     /// What `<@id>` / `<@&id>` / `<#id>` tokens are shown as in the composer (React's mention nodes).
-    pub fn set_mention_labels(&mut self, labels: std::collections::HashMap<String, String>) {
+    pub(crate) fn set_mention_labels(&mut self, labels: MentionLabels) {
         if self.mention_labels != labels {
             self.mention_labels = labels;
             *self.inline_cache.borrow_mut() = inline::Display::build(self.content.clone(), &self.inline_urls, &self.mention_labels, true);
@@ -1185,6 +1191,12 @@ impl Element for TextElement {
                     size(gpui::AvailableSpace::Definite(px(20.0)), gpui::AvailableSpace::Definite(px(20.0))), window, cx,
                 );
                 emojis.push(element);
+            }
+        }
+        for item in &styled {
+            if let Some(path) = item.icon {
+                let origin = point(bounds.left() + line.x_for_index(item.shown.start), bounds.top());
+                emojis.push(inline::channel_icon(path, origin, bounds.size.height, window, cx));
             }
         }
         let pills = styled

@@ -5,6 +5,7 @@ pub mod components;
 mod embed_layout_tests;
 pub mod markdown;
 pub mod messages;
+pub(crate) mod announcement;
 pub mod message_actions;
 pub mod message_policy;
 pub mod message_overlays;

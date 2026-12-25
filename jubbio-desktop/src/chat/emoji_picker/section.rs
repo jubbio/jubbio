@@ -91,12 +91,7 @@ pub(crate) struct EmojiSection {
 impl EmojiSection {
     pub(super) fn new(cx: &mut Context<HomeView>) -> Self {
         let prefs = prefs::load();
-        let search = cx.new(|cx| {
-            TextInput::new(crate::i18n::tr("chat.searchEmoji"), false, cx)
-                .with_text_size(13.0)
-                .with_colors(Theme::text_secondary(), Theme::text_muted())
-                .with_placeholder_alpha(1.0)
-        });
+        let search = cx.new(|cx| super::picker_input(crate::i18n::tr("chat.searchEmoji"), cx));
         cx.subscribe(&search, |this, input, _: &Edited, cx| {
             let text = input.read(cx).text().to_owned();
             if let Some(picker) = this.message_ui.emoji_picker.as_mut() {
@@ -615,11 +610,8 @@ impl HomeView {
             .items_center()
             .justify_center()
             .rounded(px(8.0))
-            .border_1()
-            .border_color(gpui::transparent_black())
-            .bg(Theme::surface_overlay())
             .cursor_pointer()
-            .hover(|s| s.border_color(Theme::border_default()))
+            .hover(|s| s.bg(Theme::surface_inset()))
             .child(match wave {
                 Some(wave) => sprite_el(wave, &skin, 22.0),
                 None => div().text_size(px(18.0)).child("👋").into_any_element(),
@@ -800,8 +792,10 @@ impl HomeView {
         div()
             .size_full()
             .flex()
-            .child(sidebar)
-            .child(div().flex_1().min_w_0().flex().flex_col().child(search_row).child(scroll_area).child(preview))
+            .flex_col()
+            .child(search_row)
+            .child(div().flex_1().min_h_0().flex().child(sidebar)
+                .child(div().flex_1().min_w_0().flex().flex_col().child(scroll_area).child(preview)))
             .children(skin_popover)
             .into_any_element()
     }

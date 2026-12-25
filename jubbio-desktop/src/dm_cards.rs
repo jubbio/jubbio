@@ -151,28 +151,9 @@ fn preview(dm: &DMChannel, current_user: Option<i64>, me_name: Option<&str>) -> 
 
 /// The chat's own sentence for a system message, for the card's last-message line.
 fn system_preview(message: &crate::app_api::DMLastMessage, author: &str) -> Option<String> {
-    use crate::i18n::{format, tr_dynamic};
     const PREVIEW_CHARS: usize = 50;
-    let key = match message.message_type.as_str() {
-        "member_join" => "memberJoin",
-        "member_leave" => "memberLeave",
-        "boost" => "boost",
-        "call_started" => "callStarted",
-        "call_missed" => "callMissed",
-        "call_ended" => "callEnded",
-        "message_pinned" => "messagePinned",
-        _ => return None,
-    };
-    let content = message.content.as_str();
-    let templated = ["WELCOME_", "LEAVE_", "BOOST_", "TIER_UP_"].iter().any(|prefix| {
-        content.strip_prefix(prefix).is_some_and(|rest| !rest.is_empty() && rest.bytes().all(|byte| byte.is_ascii_digit()))
-    }) && !tr_dynamic(&format!("systemMessages.{content}")).is_empty();
-    let key = if templated { format!("systemMessages.{content}") } else { format!("systemMessages.{key}") };
-    let duration = content.split_once("duration:").and_then(|(_, tail)| {
-        tail.split(|ch: char| !ch.is_ascii_digit()).next()?.parse::<u64>().ok()
-    }).map(|seconds| format!("{}:{:02}", seconds / 60, seconds % 60)).unwrap_or_default();
     let name = if author.is_empty() { "???" } else { author };
-    let text = format(&key, &[("username", name), ("duration", &duration)]);
+    let text = crate::chat::message_policy::system_text(&message.message_type, &message.content, name)?;
     let short: String = text.chars().take(PREVIEW_CHARS).collect();
     let ellipsis = if short.len() < text.len() { "…" } else { "" };
     Some(format!("{short}{ellipsis}"))

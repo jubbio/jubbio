@@ -67,6 +67,7 @@ use crate::settings_permissions::PermissionForm as ChannelPermsForm;
 /// Loaded-once General form state + baselines for the dirty flag.
 #[derive(Clone, Default)]
 pub struct ChannelGeneralForm {
+    pub confirm_to_text: bool,
     pub loaded: bool,
     pub avatar_url: Option<String>,
     pub nsfw: bool,
@@ -239,16 +240,7 @@ impl ChannelSettingsState {
 
     /// Icon + gradient for the channel type (React `channelTypeConfig`).
     fn type_icon(&self) -> &'static str {
-        match self.channel_type.as_str() {
-            "voice" | "announcement" => "icons/solar-volume-loud-bold-duotone.svg",
-            "forum" => "icons/solar-chat-round-bold-duotone.svg",
-            "stage" => "icons/solar-radio-bold-duotone.svg",
-            "rules" => "icons/solar-shield-bold-duotone.svg",
-            "stream" => "icons/solar-clapperboard-play-bold-duotone.svg",
-            "app" => "icons/solar-widget-bold-duotone.svg",
-            "url" => crate::url_channel::ICON,
-            _ => "icons/lucide-hash.svg",
-        }
+        crate::server::channel_type_icon(&self.channel_type)
     }
 
     fn general_dirty(&self, cx: &Context<HomeView>) -> bool {
@@ -923,6 +915,7 @@ impl HomeView {
 
     fn cs_webhook_row(&mut self, webhook: &Webhook, cx: &mut Context<Self>) -> AnyElement {
         let wid = webhook.id.clone();
+        let follower = webhook.source_channel_id.is_some();
         let token = webhook.token.clone();
         let url = format!("https://gateway.jubbio.com/api/v1/webhooks/{}/{}", webhook.id, webhook.token);
         let avatar = webhook.avatar_url.clone();
@@ -978,7 +971,9 @@ impl HomeView {
                     .items_center()
                     .gap(px(8.0))
                     .flex_none()
-                    .child(cs_icon_button("cs-wh-url", &webhook.id, "icons/solar-link-bold-duotone.svg", crate::i18n::tr("serverSettings.channelSettings.webhooks.copyUrl"), {
+                    .when(follower, |row| row.child(icon(crate::server::channel_type_icon("announcement"), 18., tw::orange_400()))
+                        .child(crate::i18n::tr("announcement.followedChannel")))
+                    .when(!follower, |row| row.child(cs_icon_button("cs-wh-url", &webhook.id, "icons/solar-link-bold-duotone.svg", crate::i18n::tr("serverSettings.channelSettings.webhooks.copyUrl"), {
                         let url = url.clone();
                         cx.listener(move |this, _, _, cx| {
                             cx.write_to_clipboard(gpui::ClipboardItem::new_string(url.clone()));
@@ -995,7 +990,7 @@ impl HomeView {
                     .child(cs_icon_button("cs-wh-edit", &webhook.id, "icons/solar-pen-bold-duotone.svg", crate::i18n::tr("serverSettings.channelSettings.webhooks.edit"), {
                         let webhook = webhook.clone();
                         cx.listener(move |this, _, _, cx| this.cs_start_webhook_edit(&webhook, cx))
-                    }))
+                    })))
                     .child(
                         div()
                             .id(gpui::ElementId::Name(gpui::SharedString::from(format!("cs-wh-del-{wid}"))))
@@ -1023,6 +1018,21 @@ impl HomeView {
     /// Confirm dialogs: delete channel, delete webhook (React `ConfirmDialog`).
     fn cs_confirm_dialog(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let state = self.channel_settings.as_ref()?;
+        if state.general.confirm_to_text {
+            let view = cx.entity();
+            return Some(crate::ui::ConfirmDialog::new("cs-announcement-confirm", crate::i18n::tr("announcement.channelToggle"))
+                .description(crate::i18n::tr("announcement.convertToTextConfirm"))
+                .icon(crate::server::channel_type_icon("announcement")).danger()
+                .on_confirm(cx.listener(|this, _, _, cx| this.cs_convert_announcement(cx)))
+                .on_cancel(cx.listener(|this, _, _, cx| {
+                    if let Some(state) = &mut this.channel_settings { state.general.confirm_to_text = false; }
+                    cx.notify();
+                }))
+                .on_dismiss(move |_, cx| view.update(cx, |this, cx| {
+                    if let Some(state) = &mut this.channel_settings { state.general.confirm_to_text = false; }
+                    cx.notify();
+                })).into_any_element());
+        }
         if state.confirm_delete {
             let name = state.channel_name.clone();
             return Some(cs_confirm(

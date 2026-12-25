@@ -8,7 +8,7 @@ use crate::{
     rest::favorite_gifs::AddFavoriteGifPayload,
     rest::types::tenor::{TenorCategory, TenorGif},
     theme::{alpha, Theme},
-    ui::icon,
+    ui::{icon, SimpleTooltip},
 };
 use gpui::{
     div, linear_color_stop, linear_gradient, prelude::*, px, svg, AnyElement, Context, ElementId, Entity,
@@ -62,9 +62,7 @@ fn masonry(cells: Vec<Cell>) -> [Vec<Cell>; 2] {
 
 impl GifSection {
     pub(super) fn new(cx: &mut Context<HomeView>) -> Self {
-        let search = cx.new(|cx| {
-            TextInput::new(crate::i18n::tr("chat.searchGif"), false, cx).with_text_size(13.0)
-        });
+        let search = cx.new(|cx| super::picker_input(crate::i18n::tr("chat.searchGif"), cx));
         cx.subscribe(&search, |this, _, _: &Edited, cx| this.gif_query_edited(cx)).detach();
         Self {
             search,
@@ -312,18 +310,13 @@ impl HomeView {
             .id("gif-favorites-toggle")
             .flex_none()
             .flex()
-            .h(px(36.0))
-            .px(px(10.0))
+            .size(px(36.0))
             .items_center()
             .justify_center()
-            .gap(px(6.0))
             .rounded(px(8.0))
             .cursor_pointer()
-            .bg(Theme::surface_inset())
-            .text_size(px(12.0))
-            .font(crate::theme::inter(FontWeight::SEMIBOLD))
-            .text_color(Theme::text_secondary())
-            .hover(|s| s.text_color(Theme::text_primary()))
+            .hover(|s| s.bg(Theme::surface_inset()))
+            .simple_tooltip("gif-favorites-tip", t(if favorites_tab {"common.back"} else {"chat.favorites"}))
             .on_click(cx.listener(move |this, _, _, cx| {
                 if let Some(gif) = this.gif_state() {
                     gif.favorites_tab = !favorites_tab;
@@ -353,8 +346,7 @@ impl HomeView {
             };
             super::picker_header()
                 .child(super::picker_search(&search, branding, window, cx))
-                .child(switch.child(icon("icons/solar-heart-bold.svg", 16.0, crate::theme::tw::red_400()))
-                    .when(width >= 420.0, |s| s.child(t("chat.favorites"))))
+                .child(switch.child(icon("icons/solar-heart-bold.svg", 20.0, crate::theme::tw::red_400())))
         };
 
         // ---- masonry cells ----

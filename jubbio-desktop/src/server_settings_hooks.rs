@@ -71,6 +71,7 @@ impl HomeView {
                 let guild = self.server_settings.as_ref().map(|s| (s.guild_id.clone(), s.instance));
                 self.sticker_panel_body(guild, window, cx)
             }
+            "soundboard" => self.ss_soundboard(cx),
             "emojis" => self.ss_emojis(window, cx),
             "partnership" => self.ss_partnership(window, cx),
             "template" => self.ss_template(window, cx),

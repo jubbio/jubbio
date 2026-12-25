@@ -179,6 +179,13 @@ impl Element for MultilineElement {
             );
             pictures.push(element);
         }
+        for pill in &self.pills {
+            if let Some(path) = pill.icon {
+                if let Some(origin) = self.layout.position_for_index(pill.shown.start) {
+                    pictures.push(inline::channel_icon(path, origin, line_height, window, cx));
+                }
+            }
+        }
         pictures
     }
     fn paint(

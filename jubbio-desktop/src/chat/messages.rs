@@ -838,6 +838,13 @@ impl HomeView {
                 .into_any_element()
         };
 
+        let kind = (!meta.is_dm && !meta.is_forum).then(|| self.active_guild_channel().map(|c| c.channel_type.as_str())).flatten();
+        let announcement = kind == Some("announcement") && self.current_announcement().is_some();
+        let welcome_color = match kind {
+            Some("stage") => tw::pink_400(),
+            Some("announcement") => tw::orange_400(),
+            _ => tw::green_400(),
+        };
         let icon_view = if individual {
             match meta.welcome_avatar.as_deref().and_then(|url| self.images.get(url, 68, cx)) {
                 // the picture carries its own radius: GPUI's overflow clip does not round children
@@ -881,7 +888,9 @@ impl HomeView {
                     .flex()
                     .items_center()
                     .justify_center()
-                    .child(crate::ui::icon("icons/solar-hashtag-bold-duotone.svg", 36.0, crate::theme::tw::green_400()))
+                    .child(crate::ui::icon(
+                        self.active_guild_channel().map(crate::server::channel_icon).unwrap_or("icons/solar-hashtag-bold-duotone.svg"),
+                        36.0, welcome_color))
                     .into_any_element(),
             }
         };
@@ -897,6 +906,8 @@ impl HomeView {
             crate::i18n::format("chat.welcomeDM", &[("name", &name)])
         } else if meta.is_forum {
             crate::i18n::tr("forum.threadStart").to_string()
+        } else if announcement {
+            crate::i18n::tr("announcement.barText").to_string()
         } else {
             crate::i18n::format("chat.welcomeChannelDesc", &[("name", &name)])
         };
@@ -952,6 +963,9 @@ impl HomeView {
             );
         }
 
+        if announcement {
+            block = block.children(self.announcement_follow(true, cx));
+        }
         block.into_any_element()
     }
 
@@ -1131,37 +1145,32 @@ impl HomeView {
     // ==================== SYSTEM MESSAGE ====================
     /// Renders a system message (member_join, member_leave, etc.)
     pub(crate) fn system_message_row(&self, message: &Message, interactive: bool, cx: &mut Context<Self>) -> AnyElement {
-        use crate::i18n::{format, tr_dynamic};
         let pinned = message.message_type == "message_pinned";
         // React `SystemMessage.tsx` `iconMap` (and `tierUpIconMap` for the tier-up templates)
-        let (key, icon_path, ink, tile) = match message.message_type.as_str() {
-            "member_leave" => ("memberLeave", "icons/solar-logout-2-bold-duotone.svg", Theme::status_warning(), Theme::status_warning_subtle()),
-            "message_pinned" => ("messagePinned", "icons/solar-pin-bold.svg", Theme::text_secondary(), Theme::surface_inset()),
-            "boost" => ("boost", "icons/solar-gas-station-bold-duotone.svg", gpui::rgb(0xfb7185), alpha(gpui::rgb(0xf43f5e), 0.1)),
-            "call_started" => ("callStarted", "icons/solar-phone-bold.svg", Theme::status_success(), Theme::status_success_subtle()),
-            "call_missed" => ("callMissed", "icons/solar-call-dropped-bold.svg", Theme::status_error(), Theme::status_error_subtle()),
-            "call_ended" => ("callEnded", "icons/solar-call-cancel-bold.svg", Theme::text_tertiary(), Theme::surface_inset()),
-            _ => ("memberJoin", "icons/solar-login-2-bold.svg", Theme::status_success(), Theme::status_success_subtle()),
+        let (icon_path, ink, tile) = match message.message_type.as_str() {
+            "channel_follow_add" => ("icons/solar-volume-loud-bold-duotone.svg", tw::orange_500(), alpha(tw::orange_500(), 0.1)),
+            "member_leave" => ("icons/solar-logout-2-bold-duotone.svg", Theme::status_warning(), Theme::status_warning_subtle()),
+            "message_pinned" => ("icons/solar-pin-bold.svg", Theme::text_secondary(), Theme::surface_inset()),
+            "boost" => ("icons/solar-gas-station-bold-duotone.svg", gpui::rgb(0xfb7185), alpha(gpui::rgb(0xf43f5e), 0.1)),
+            "call_started" => ("icons/solar-phone-bold.svg", Theme::status_success(), Theme::status_success_subtle()),
+            "call_missed" => ("icons/solar-call-dropped-bold.svg", Theme::status_error(), Theme::status_error_subtle()),
+            "call_ended" => ("icons/solar-call-cancel-bold.svg", Theme::text_tertiary(), Theme::surface_inset()),
+            _ => ("icons/solar-login-2-bold.svg", Theme::status_success(), Theme::status_success_subtle()),
         };
         let content = message.content.as_str();
-        let (icon_path, ink, tile) = match content {
+        let template = if message.message_type == "channel_follow_add" { "" } else { content };
+        let (icon_path, ink, tile) = match template {
             "TIER_UP_1" => ("icons/solar-bottle-bold-duotone.svg", tw::emerald_400(), alpha(tw::emerald_500(), 0.1)),
             "TIER_UP_2" => ("icons/solar-gas-station-bold-duotone.svg", tw::violet_400(), alpha(tw::violet_500(), 0.1)),
             "TIER_UP_3" => ("icons/solar-rocket-2-bold-duotone.svg", tw::amber_400(), alpha(tw::amber_500(), 0.1)),
             _ => (icon_path, ink, tile),
         };
-        let tier_up = content.starts_with("TIER_UP_");
+        let tier_up = template.starts_with("TIER_UP_");
         let rotated = message.message_type == "member_leave" && !tier_up;
-        let template_key = format!("systemMessages.{content}");
-        let has_template = ["WELCOME_", "LEAVE_", "BOOST_", "TIER_UP_"].iter().any(|prefix| {
-            content.strip_prefix(prefix).is_some_and(|suffix| !suffix.is_empty() && suffix.bytes().all(|byte| byte.is_ascii_digit()))
-        }) && !tr_dynamic(&template_key).is_empty();
-        let key = if has_template { template_key } else { format!("systemMessages.{key}") };
-        let duration = content.split_once("duration:").and_then(|(_, tail)| {
-            tail.split(|ch: char| !ch.is_ascii_digit()).next()?.parse::<u64>().ok()
-        }).map(|seconds| format!("{}:{:02}", seconds / 60, seconds % 60)).unwrap_or_default();
         let marker = "￼";
-        let localized = format(&key, &[("username", marker), ("duration", &duration)]);
+        let localized = super::message_policy::system_text(&message.message_type, content, marker)
+            .or_else(|| super::message_policy::system_text("system", content, marker))
+            .unwrap_or_default();
         // `min-w-0 self-center text-sm leading-relaxed text-text-secondary`
         let mut label = div().min_w_0().my_auto().mr(px(8.0)).flex().flex_wrap().items_center()
             .text_size(px(14.0)).line_height(px(22.75)).font(crate::theme::inter(FontWeight::NORMAL))
@@ -2424,6 +2433,13 @@ impl HomeView {
             .into_any_element()
     }
 
+    fn announcement_copy_icon(key: &str) -> AnyElement {
+        div().id(SharedString::from(format!("{key}-copy"))).flex_none().debug_selector(|| format!("{key}-copy")).size(px(18.))
+            .simple_tooltip(format!("{key}-copy-tip"), crate::i18n::tr("announcement.copyBadgeHint"))
+            .child(icon(crate::server::channel_type_icon("announcement"), 18., tw::orange_400()))
+            .into_any_element()
+    }
+
     /// A small uppercase identity badge next to the author name (React BOT/HOOK pill): bold label
     /// in `fg` on a faint `bg` chip.
     fn message_badge(label: &'static str, fg: gpui::Rgba, bg: gpui::Rgba) -> AnyElement {
@@ -2488,6 +2504,9 @@ impl HomeView {
         // only when laying out horizontally.
         let mut body = div().flex().flex_col().min_w(px(0.0)).flex_none()
             .debug_selector({ let id = message.id.clone(); move || format!("message-body-{id}") });
+        if message.flags & super::announcement::SOURCE_DELETED != 0 {
+            return (body.child(div().text_size(px(14.)).italic().text_color(Theme::text_muted()).child(crate::i18n::tr("announcement.sourceDeleted"))), None);
+        }
         // Forwarded-from header (React forwarded-message label), above the content.
         if message.forwarded_from.as_ref().is_some_and(|f| !f.is_null()) {
             body = body.child(Self::forward_header());
@@ -2841,12 +2860,18 @@ impl HomeView {
     /// Renders a single message row with avatar, header, content, and hover actions.
     /// `grouped` collapses the avatar/header for a same-author follow-up message.
     pub(crate) fn message_row(&mut self, message: &Message, grouped: bool, cx: &mut Context<Self>) -> AnyElement {
-        self.message_row_with_pending(message, grouped, None, [MESSAGE_PADDING; 2], cx)
+        self.message_row_with_pending(message, grouped, None, [MESSAGE_PADDING; 2], true, cx)
+    }
+
+    /// The overlay shares HomeView with the chat. It must not inherit a hovered
+    /// row or overwrite the main window's hover bounds for the same message.
+    pub(crate) fn passive_message_row(&mut self, message: &Message, grouped: bool, cx: &mut Context<Self>) -> AnyElement {
+        self.message_row_with_pending(message, grouped, None, [MESSAGE_PADDING; 2], false, cx)
     }
 
     fn message_row_with_pending(
         &mut self, message: &Message, grouped: bool, pending_files: Option<&[String]>,
-        [top, bottom]: [f32; 2], cx: &mut Context<Self>,
+        [top, bottom]: [f32; 2], interactive: bool, cx: &mut Context<Self>,
     ) -> AnyElement {
         let author = message.author.clone().unwrap_or_default();
         let display = author
@@ -2901,7 +2926,8 @@ impl HomeView {
                 .child(crate::name_style::name(Some(author_id).filter(|id| *id > 0 && message.webhook_id.is_none()), display.clone()))
                 .children(role_icon.take())
                 .child(":"))
-            .when(message.webhook_id.is_some(), |name| name.child(Self::message_badge(
+            .when(message.flags & super::announcement::COPY != 0, |name| name.child(Self::announcement_copy_icon(&msg_key)))
+            .when(message.webhook_id.is_some() && message.flags & super::announcement::COPY == 0, |name| name.child(Self::message_badge(
                 "HOOK", tw::purple_400(), alpha(tw::purple_500(), 0.15),
             )))
             .on_click(cx.listener(move |this, _: &gpui::ClickEvent, window, cx| {
@@ -2919,6 +2945,9 @@ impl HomeView {
             if compact_block { name_beside = Some(name); } else { self.message_ui.compact_lead = Some(name); }
         }
         let (mut body, reaction_row) = self.message_body_parts(message, compact, MESSAGE_LINE_HEIGHT, cx);
+        if interactive && pending_files.is_none() && message.deleted_at.is_none() {
+            body = body.children(self.announcement_footer(message, cx));
+        }
         // not taken by the text (an invite card, a GIF, no text at all): the name stays beside the body
         if name_beside.is_none() { name_beside = self.message_ui.compact_lead.take(); }
         if let Some(files) = pending_files {
@@ -2939,7 +2968,7 @@ impl HomeView {
         // Hover actions toolbar (reply / edit / delete / more)
         // The 34px toolbar straddles the row's actual top edge without changing
         // message padding or reserving space in the row's layout.
-        let hover_toolbar = if pending_files.is_none() && !self.message_ui.read_only && !self.selecting_messages() && !message.deferred && self.editing.as_deref() != Some(&message.id) && message.deleted_at.is_none() {
+        let hover_toolbar = if interactive && pending_files.is_none() && !self.message_ui.read_only && !self.selecting_messages() && !message.deferred && self.editing.as_deref() != Some(&message.id) && message.deleted_at.is_none() {
             self.hover_actions(message, cx)
         } else { div().into_any_element() };
 
@@ -3056,7 +3085,9 @@ impl HomeView {
             };
             let mut head = div().flex().items_center().line_height(px(MESSAGE_LINE_HEIGHT)).gap(px(8.0)).child(name_el).children(role_icon);
             // Identity badges (React: HOOK for webhooks, BOT for bots/applications), after the name.
-            if message.webhook_id.is_some() {
+            if message.flags & super::announcement::COPY != 0 {
+                head = head.child(Self::announcement_copy_icon(&msg_key));
+            } else if message.webhook_id.is_some() {
                 head = head.child(Self::message_badge(
                     "HOOK",
                     tw::purple_400(),
@@ -3174,15 +3205,17 @@ impl HomeView {
         let mention_highlight = mentioned && !editing && !answer && !selected;
         // Set the row hover style once, shared by compact, grouped and header layouts.
         // Adding another hover for mentions would trigger GPUI's "hover style already set" panic.
-        let hovered = self.message_ui.hovered_message.as_deref() == Some(message.id.as_str());
-        let hover_id = message.id.clone();
-        let row = row
-            .child(crate::ui::anchor::surface_probe(format!("message-row-bounds-{}", message.id)))
-            .on_hover_with_layout(cx.listener(move |this, over, window, cx| {
-                this.message_hover_changed(&hover_id, *over, window, cx);
-            }))
-            .when(hovered, |row| row.bg(if mention_highlight { alpha(Theme::accent_subtle(), 0.8) } else { Theme::interactive_hover() }))
-            .when(!selected, |row| row.hover(move|style|style.bg(if mention_highlight{alpha(Theme::accent_subtle(),0.8)}else{Theme::interactive_hover()})))
+        let row = row.when(interactive, |row| {
+            let hovered = self.message_ui.hovered_message.as_deref() == Some(message.id.as_str());
+            let hover_id = message.id.clone();
+            let background = if mention_highlight { alpha(Theme::accent_subtle(), 0.8) } else { Theme::interactive_hover() };
+            row.child(crate::ui::anchor::surface_probe(format!("message-row-bounds-{}", message.id)))
+                .on_hover_with_layout(cx.listener(move |this, over, window, cx| {
+                    this.message_hover_changed(&hover_id, *over, window, cx);
+                }))
+                .when(hovered, |row| row.bg(background))
+                .when(!selected, |row| row.hover(move |style| style.bg(background)))
+        })
             // every row reserves the 2px left border (transparent unless highlighted), so a reply / mention / pinned
             // row's text starts at the same x as its neighbours'
             .border_l_2()
@@ -3225,7 +3258,7 @@ impl HomeView {
         });
 
         // Add right-click context menu
-        let row = row.when(!self.message_ui.read_only && !self.selecting_messages(), |row| row.on_mouse_down(
+        let row = row.when(interactive && !self.message_ui.read_only && !self.selecting_messages(), |row| row.on_mouse_down(
             gpui::MouseButton::Right,
             cx.listener(move |this, event: &gpui::MouseDownEvent, window, cx| {
                 cx.stop_propagation();
@@ -3422,7 +3455,7 @@ impl HomeView {
         let compact = self.data().is_some_and(|data| data.me.settings.pointer("/appearance/messageDensity")
             .and_then(|value| value.as_str()) == Some("compact"));
         // Padding is part of the virtual row's measured height.
-        let row = self.message_row_with_pending(message, grouped, pending_files, padding, cx);
+        let row = self.message_row_with_pending(message, grouped, pending_files, padding, true, cx);
         div().relative().w_full().pt(px(if group_gap && !compact { 8.0 } else { 0.0 }))
             .child(row)
             .when(pending_files.is_none(), |item| item.children(self.message_selection_overlay(message, cx)))
@@ -3922,11 +3955,13 @@ impl HomeView {
         let is_forum = open_channel.as_ref().is_some_and(|(kind, _)| kind == "forum");
         let thread_in_panel = is_forum
             && self.server.as_ref().and_then(|state| state.forum.as_ref()).is_some_and(|forum| forum.post.is_some());
+        let announcement = open_channel.as_ref().is_some_and(|(kind, _)| kind == "announcement") && custom_actions.is_none();
         let actions = custom_actions.or_else(|| self.channel_header_actions(is_forum, thread_in_panel, cx));
         let kind_icon = match open_channel.as_ref().map(|(kind, _)| kind.as_str()) {
             Some("rules") => "icons/solar-shield-bold-duotone.svg",
             Some("forum") => "icons/solar-chat-round-bold-duotone.svg",
             Some("app") => "icons/solar-widget-bold-duotone.svg",
+            Some(kind @ ("announcement" | "stage")) => crate::server::channel_type_icon(kind),
             Some("voice") | Some("stream") => "icons/solar-volume-loud-bold-duotone.svg",
             _ if prefix == "#" => "icons/lucide-hash.svg",
             _ => "icons/solar-volume-loud-bold-duotone.svg",
@@ -4018,6 +4053,7 @@ impl HomeView {
                     })),
             )
             .children(extra)
+            .when(announcement, |header| header.relative().child(self.announcement_width(cx)).children(self.announcement_follow(false, cx)))
             .children(actions)
             .into_any_element()
     }
@@ -4038,6 +4074,7 @@ impl HomeView {
     ) -> AnyElement {
         self.composer
             .update(cx, |input, cx| input.set_placeholder(placeholder, cx));
+        self.sync_announcement(cx);
         let header = if self.selecting_messages() {
             self.message_selection_header(true, cx)
         } else {
@@ -4252,7 +4289,7 @@ impl HomeView {
             }
         }
         self.composer.update(cx, |input, _| input.set_inline_emoji_urls(emoji_urls));
-        let mention_labels = self.composer_mention_labels(&self.composer.read(cx).text().to_owned());
+        let mention_labels = self.composer_mentions(self.composer.read(cx).text());
         self.composer.update(cx, |input, _| input.set_mention_labels(mention_labels));
         let has_text = !self.composer.read(cx).text().trim().is_empty() || self.open_scope().and_then(|(_,channel)|self.composer_attachments.get(&channel)).is_some_and(|files|!files.is_empty());
         let focus = gpui::Focusable::focus_handle(self.composer.read(cx), cx);

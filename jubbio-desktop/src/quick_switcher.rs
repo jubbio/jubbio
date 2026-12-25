@@ -102,11 +102,7 @@ impl HomeView {
                         target: Target::Channel { guild: index, channel: channel.id.clone() },
                         name: channel.name.clone(),
                         subtitle: Some(guild.name.clone()),
-                        icon: if channel.channel_type == "voice" {
-                            "icons/lucide-volume-2.svg"
-                        } else {
-                            "icons/lucide-hash.svg"
-                        },
+                        icon: crate::server::channel_icon(&channel),
                         type_key: "shortcuts.typeChannel",
                     });
                 }

@@ -96,12 +96,46 @@ pub(crate) fn patch_interaction_message(
     message.deferred = false;
 }
 
+pub(super) fn channel_mention_icon(kind: &str) -> Option<&'static str> {
+    matches!(kind, "announcement" | "stage" | "url").then(|| crate::server::channel_type_icon(kind))
+}
+
+fn system_key(kind: &str) -> Option<&'static str> {
+    Some(match kind {
+        "member_join" | "system" => "systemMessages.memberJoin",
+        "member_leave" => "systemMessages.memberLeave",
+        "boost" | "tier_up" => "systemMessages.boost",
+        "call_started" => "systemMessages.callStarted",
+        "call_missed" => "systemMessages.callMissed",
+        "call_ended" => "systemMessages.callEnded",
+        "message_pinned" => "systemMessages.messagePinned",
+        "channel_follow_add" => "systemMessages.channelFollowAdd",
+        _ => return None,
+    })
+}
+
 pub(crate) fn system_message(message: &Message) -> bool {
-    message.content_type == "system" || matches!(
-        message.message_type.as_str(),
-        "member_join" | "member_leave" | "system" | "boost" | "message_pinned"
-            | "call_started" | "call_missed" | "call_ended"
-    )
+    message.content_type == "system" || system_key(&message.message_type).is_some()
+}
+
+/// The chat row supplies a placeholder for its clickable author. Previews supply the name.
+pub(crate) fn system_text(kind: &str, content: &str, username: &str) -> Option<String> {
+    use crate::i18n::{format, tr_dynamic};
+
+    let key = system_key(kind)?;
+    // Follow events carry the literal source "Server #channel", never a template key.
+    if kind == "channel_follow_add" {
+        return Some(format(key, &[("username", username), ("channel", content)]));
+    }
+    let template_key = format!("systemMessages.{content}");
+    let has_template = ["WELCOME_", "LEAVE_", "BOOST_", "TIER_UP_"].iter().any(|prefix| {
+        content.strip_prefix(prefix).is_some_and(|suffix| !suffix.is_empty() && suffix.bytes().all(|byte| byte.is_ascii_digit()))
+    }) && !tr_dynamic(&template_key).is_empty();
+    let key = if has_template { &template_key } else { key };
+    let duration = content.split_once("duration:").and_then(|(_, tail)| {
+        tail.split(|ch: char| !ch.is_ascii_digit()).next()?.parse::<u64>().ok()
+    }).map(|seconds| format!("{}:{:02}", seconds / 60, seconds % 60)).unwrap_or_default();
+    Some(format(key, &[("username", username), ("duration", &duration)]))
 }
 
 /// React utils/messageText.ts: only content and type-10 component text, in wire order.
@@ -210,6 +244,22 @@ pub(crate) fn mentions_user(message: &Message, user: i64) -> bool {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn announcement_follow_is_a_localized_system_message() {
+        let message = Message {
+            message_type: "channel_follow_add".into(),
+            content: "TIER_UP_1 Test #duyuru".into(),
+            ..Default::default()
+        };
+        assert!(system_message(&message));
+        let text = system_text(&message.message_type, &message.content, "Ada").unwrap();
+        assert!(text.contains("Ada") && text.contains(&message.content), "{text}");
+        assert!(!text.contains("{{"));
+        assert!(system_text("call_ended", "duration:65", "Ada").unwrap().contains("1:05"));
+        assert_eq!(system_text("tier_up", "TIER_UP_1", "Ada").unwrap(), crate::i18n::tr("systemMessages.TIER_UP_1"));
+        assert!(system_text("default", "channel_follow_add", "Ada").is_none());
+    }
 
     #[test]
     fn unknown_or_denied_channel_masks_do_not_inherit_guild_access() {

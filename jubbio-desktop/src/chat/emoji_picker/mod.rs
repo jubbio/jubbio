@@ -62,18 +62,26 @@ impl EmojiPickerState {
     }
 }
 
-pub(super) fn picker_header() -> gpui::Div {
+pub(crate) fn picker_input(placeholder: &'static str, cx: &mut Context<crate::input::TextInput>) -> crate::input::TextInput {
+    crate::input::TextInput::new(placeholder, false, cx)
+        .with_text_size(15.0)
+        .with_colors(Theme::text_primary(), Theme::text_muted())
+        .with_placeholder_alpha(1.0)
+}
+
+pub(crate) fn picker_header() -> gpui::Div {
     div()
         .flex_none()
         .flex()
         .items_center()
-        .gap(px(8.0))
-        .p(px(12.0))
-        .border_b_1()
-        .border_color(Theme::border_default())
+        .w_full()
+        .h(px(48.0))
+        .gap(px(4.0))
+        .pr(px(8.0))
+        .bg(alpha(Theme::surface_base(), 0.4))
 }
 
-pub(super) fn picker_search(
+pub(crate) fn picker_search(
     search: &gpui::Entity<crate::input::TextInput>,
     trailing: Option<AnyElement>,
     window: &Window,
@@ -85,31 +93,33 @@ pub(super) fn picker_search(
     div()
         .flex_1()
         .min_w_0()
-        .h(px(36.0))
-        .px(px(10.0))
+        .h_full()
+        .pl(px(14.0))
         .flex()
         .items_center()
-        .gap(px(8.0))
-        .rounded(px(8.0))
-        .border_1()
-        .border_color(if focused { Theme::accent_border() } else { Theme::border_subtle() })
-        .bg(alpha(Theme::surface_inset(), if focused { 0.4 } else { 0.3 }))
-        .child(icon("icons/solar-magnifer-bold.svg", 16.0, if focused { Theme::text_secondary() } else { Theme::text_muted() }))
+        .gap(px(14.0))
+        .text_size(px(15.0))
+        .cursor_text()
+        .on_mouse_down(gpui::MouseButton::Left, {
+            let search = input.clone();
+            move |_, window, cx| search.update(cx, |field, _| field.focus(window))
+        })
+        .child(icon("icons/solar-magnifer-bold.svg", 20.0, if focused { Theme::text_secondary() } else { Theme::text_tertiary() }))
         .child(div().flex_1().min_w_0().child(search.clone()))
         .children(trailing)
         .when(has_query, |row| {
             row.child(
                 div()
                     .id("picker-clear")
-                    .size(px(20.0))
+                    .size(px(36.0))
                     .flex_none()
                     .flex()
                     .items_center()
                     .justify_center()
-                    .rounded(px(6.0))
+                    .rounded(px(8.0))
                     .cursor_pointer()
                     .hover(|s| s.bg(Theme::surface_inset()))
-                    .child(icon("icons/lucide-x.svg", 14.0, Theme::text_secondary()))
+                    .child(icon("icons/lucide-x.svg", 20.0, Theme::text_secondary()))
                     .on_click(cx.listener(move |_, _, window, cx| {
                         input.update(cx, |input, cx| {
                             input.set_text("", cx);

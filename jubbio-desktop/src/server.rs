@@ -21,6 +21,15 @@ pub(crate) mod sidebar;
 
 pub(crate) const CHANNEL_SIDE_PANEL_WIDTH: f32 = 288.0;
 
+impl HomeView {
+    pub(crate) fn active_guild_channel(&self) -> Option<&Channel> {
+        let state = self.server.as_ref()?;
+        let id = state.channel.as_deref()?;
+        let Fetch::Ready(groups) = &state.channels else { return None };
+        groups.iter().flat_map(|g| &g.channels).find(|c| c.id == id)
+    }
+}
+
 /// Global channels (category "0") first and without a header, then the categories by fractional
 /// position (`category_position` when one has none), channels by fractional position, then id.
 pub fn order(categories: &mut [ChannelCategory]) {
@@ -126,14 +135,7 @@ impl HomeView {
         let Some(index) = self.server.as_ref().map(|state| state.guild) else {
             return (div().into_any_element(), div().into_any_element());
         };
-        let (open_name, open_topic, open_avatar) = self
-            .server
-            .as_ref()
-            .and_then(|state| {
-                let Fetch::Ready(categories) = &state.channels else { return None };
-                let active = state.channel.as_deref()?;
-                categories.iter().flat_map(|category| &category.channels).find(|channel| channel.id == active)
-            })
+        let (open_name, open_topic, open_avatar) = self.active_guild_channel()
             .map(|channel| (
                 channel.name.clone(),
                 channel.topic.clone().filter(|topic| !topic.is_empty()),
@@ -905,7 +907,10 @@ impl HomeView {
                                 groups.retain(|group| group["status"] != "offline");
                             }
                         }
-                        let rows = parse_members(&raw, &roles);
+                        let mut rows = parse_members(&raw, &roles);
+                        for &id in &this.stores.profiles.deleted_bots {
+                            crate::members_presence::remove_member(&mut rows, id);
+                        }
                         if cursor.is_some() {
                             if let Fetch::Ready(current) = &mut state.members {
                                 merge_member_page(current, rows);
@@ -981,10 +986,15 @@ const CHANNEL_ROW_RADIUS: f32 = 6.0;
 
 /// Channel type icon (`ChannelTypeIcons.icon`).
 pub(crate) fn channel_icon(channel: &Channel) -> &'static str {
-    match channel.channel_type.as_str() {
-        "voice" | "announcement" => "icons/solar-volume-loud-bold-duotone.svg",
+    channel_type_icon(&channel.channel_type)
+}
+
+pub(crate) fn channel_type_icon(kind: &str) -> &'static str {
+    match kind {
+        "announcement" => "icons/solar-megaphone-bold-duotone.svg",
+        "voice" => "icons/solar-volume-loud-bold-duotone.svg",
         "dm" | "forum" => "icons/solar-chat-round-bold-duotone.svg",
-        "stage" => "icons/solar-radio-bold-duotone.svg",
+        "stage" => "icons/solar-microphone-bold-duotone.svg",
         "rules" => "icons/solar-shield-bold-duotone.svg",
         "stream" => "icons/solar-clapperboard-play-bold-duotone.svg",
         "app" => "icons/solar-widget-bold-duotone.svg",
@@ -1028,8 +1038,8 @@ impl HomeView {
         let menu_type = channel.channel_type.clone();
         let is_url = channel.channel_type == "url";
         let is_forum = channel.channel_type == "forum";
-        let is_voice = channel.channel_type == "voice";
-        let has_limit = is_voice || channel.channel_type == "stage";
+        let is_voice = matches!(channel.channel_type.as_str(), "voice" | "stage");
+        let is_stage = channel.channel_type == "stage";
         // Guild id of the open server, for a voice join. The voice roster lives per guild.
         let join_guild = self
             .server
@@ -1046,7 +1056,7 @@ impl HomeView {
         let guild_for_voice = join_guild.clone();
         let voice_target = channel.id.clone();
         // Roster of users currently in this voice channel (rendered under the row).
-        let participants = if has_limit && has_participants {
+        let participants = if is_voice && has_participants {
             match &join_guild {
                 Some(guild) => self.voice_participants(guild, &channel.id),
                 None => Vec::new(),
@@ -1054,10 +1064,13 @@ impl HomeView {
         } else {
             Vec::new()
         };
+        let stage_topic = join_guild.as_deref().filter(|_| is_stage).and_then(|guild| {
+            self.stage_live_topic(guild, &channel.id, !participants.is_empty(), cx)
+        });
         let in_this_voice = self.voice.is_in(&channel.id);
         let mentions = if is_url { 0 } else { self.sidebar_mentions(&channel.id) };
         let unread = !is_url && self.sidebar_channel_unread(&id);
-        let strong = selected || unread || live;
+        let strong = selected || unread || live || stage_topic.is_some();
         let avatar_url = channel.avatar_url.as_deref().filter(|url| !url.is_empty());
         let tile = match avatar_url.and_then(|url| self.images.get(url, 56, cx)) {
             Some(picture) => crate::media::picture(picture, format!("channel-avatar-{}", channel.id)).size(px(CHANNEL_TILE)).object_fit(gpui::ObjectFit::Cover).rounded(px(4.0)).into_any_element(),
@@ -1147,6 +1160,13 @@ impl HomeView {
                     )),
             )
             .child(label)
+            .when_some(stage_topic, |row, topic| row.child(
+                div().id(SharedString::from(format!("stage-live-{}", channel.id)))
+                    .flex_none().rounded(px(6.)).px(px(6.)).text_size(px(10.)).line_height(px(18.))
+                    .font_weight(FontWeight::BOLD).bg(alpha(Theme::status_error(), 0.15)).text_color(Theme::status_error())
+                    .simple_tooltip(format!("stage-live-topic-{}", channel.id), topic)
+                    .child(crate::i18n::tr("stage.live")),
+            ))
             .when(live, |row| row.child(
                 div().flex_none().flex().items_center().gap(px(4.0)).px(px(6.0)).py(px(2.0)).rounded_sm()
                     .bg(alpha(tw::red_400(), 0.15)).text_color(tw::red_400()).text_size(px(9.0)).font_weight(FontWeight::BOLD)
@@ -1162,7 +1182,7 @@ impl HomeView {
                     .debug_selector(move || format!("sidebar-channel-mention-{channel}-{mentions}-{selected}"))
                     .child(crate::ui::UnreadBadge::mention(mentions)))
             })
-            .when_some(channel.user_limit.filter(|limit| has_limit && *limit > 0), |row, limit| {
+            .when_some(channel.user_limit.filter(|limit| is_voice && *limit > 0), |row, limit| {
                 let count = participants.len() as i64;
                 let full = count >= limit;
                 // `text-[11px] font-medium tabular-nums leading-none`: two segments, the people in the room and the limit
@@ -1228,7 +1248,8 @@ impl HomeView {
         // Voice channel with people in it: the channel row plus the participant list beneath it,
         // indented, each with a mic/deafen status icon (web renders VoiceChannelUsers under the row).
         let me_id = self.me_id();
-        let mut list = div().flex().flex_col().gap(px(2.0)).pl(px(36.0));
+        // Channel inset (12px) plus VoiceChannelParticipants' pl-3 and pr-2.
+        let mut list = div().flex().flex_col().gap(px(2.0)).pl(px(24.0)).pr(px(8.0));
         for person in &participants {
             let is_me = me_id.as_deref() == Some(person.user_id.as_str());
             let face = self.avatar(person.avatar_url.as_deref(), &person.name, 24.0, 11.0, cx);
@@ -1271,28 +1292,26 @@ impl HomeView {
                     .rounded(px(4.0))
                     .cursor_pointer()
                     // `opacity-100` while speaking, `opacity-60 hover:opacity-80` otherwise
-                    .opacity(if person.speaking { 1.0 } else { 0.6 })
+                    .opacity(if speaking_now { 1.0 } else { 0.6 })
                     .hover(move |s| {
                         let s = s.bg(alpha(Theme::surface_inset(), 0.35));
                         if speaking_now { s } else { s.opacity(0.8) }
                     })
                     // `w-6 h-6 rounded-full ring-2`: the ring sits outside the 24px picture and takes no room
                     .child(
-                        div()
+                        div().relative()
                             .size(px(24.0))
                             .flex_none()
-                            .child(
+                            .child(face)
+                            .when(speaking_now, |avatar| avatar.child(
                                 div()
+                                    .debug_selector(|| format!("sidebar-speaker-{}", person.user_id))
+                                    .absolute().left(px(-2.0)).top(px(-2.0))
                                     .size(px(28.0))
-                                    .m(px(-2.0))
                                     .rounded_full()
                                     .border_2()
-                                    .border_color(if person.speaking { Theme::accent_primary() } else { alpha(tw::black(), 0.0) })
-                                    .flex()
-                                    .items_center()
-                                    .justify_center()
-                                    .child(div().size(px(24.0)).rounded_full().overflow_hidden().child(face)),
-                            ),
+                                    .border_color(Theme::accent_primary()),
+                            )),
                     )
                     .child(
                         div()
@@ -1302,7 +1321,7 @@ impl HomeView {
                             .text_size(px(13.0))
                             .line_height(px(18.0))
                             .font_weight(FontWeight::MEDIUM)
-                            .text_color(if person.speaking { Theme::text_primary() } else { Theme::text_secondary() })
+                            .text_color(if speaking_now { Theme::text_primary() } else { Theme::text_secondary() })
                             .child(crate::name_style::name(person.user_id.parse::<i64>().ok(), label.clone())),
                     )
                     .children(duration.map(|text| {

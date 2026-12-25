@@ -28,6 +28,7 @@
 
 #include <algorithm>
 #include <iomanip>
+#include <optional>
 
 #include "api/make_ref_counted.h"
 #include "api/environment/environment_factory.h"
@@ -669,6 +670,7 @@ AudioDeviceGeneric::InitStatus JubbioAudioDeviceWindowsCore::Init() {
 
 int32_t JubbioAudioDeviceWindowsCore::Terminate() {
   MutexLock lock(&mutex_);
+  MutexLock render_lock(&render_mutex_);
 
   if (!_initialized) {
     return 0;
@@ -1864,6 +1866,7 @@ int32_t JubbioAudioDeviceWindowsCore::RecordingIsAvailable(bool& available) {
 
 int32_t JubbioAudioDeviceWindowsCore::InitPlayout() {
   MutexLock lock(&mutex_);
+  MutexLock render_lock(&render_mutex_);
 
   if (_playing) {
     return -1;
@@ -2561,6 +2564,7 @@ int32_t JubbioAudioDeviceWindowsCore::StopPlayout() {
 
   {
     MutexLock lockScoped(&mutex_);
+    MutexLock render_lock(&render_mutex_);
 
     if (_hPlayThread == NULL) {
       RTC_LOG(LS_VERBOSE)
@@ -2591,6 +2595,7 @@ int32_t JubbioAudioDeviceWindowsCore::StopPlayout() {
 
   {
     MutexLock lockScoped(&mutex_);
+    MutexLock render_lock(&render_mutex_);
     RTC_LOG(LS_VERBOSE) << "webrtc_core_audio_render_thread is now closed";
 
     // to reset this event manually at each time we finish with it,
@@ -2721,7 +2726,11 @@ DWORD JubbioAudioDeviceWindowsCore::DoRenderThread() {
     }
   }
 
-  _Lock();
+  // The render client and its format are pinned until StopPlayout joins
+  // this thread. Never wait behind microphone activation on a PTT edge.
+  // As before, release the lock around the WebRTC callback.
+  std::optional<MutexLock> render_lock;
+  render_lock.emplace(&render_mutex_);
 
   // Get size of rendering buffer (length is expressed as the number of audio
   // frames the buffer can hold). This value is fixed during the rendering
@@ -2788,7 +2797,7 @@ DWORD JubbioAudioDeviceWindowsCore::DoRenderThread() {
   hr = _ptrClientOut->Start();
   EXIT_ON_ERROR(hr);
 
-  _UnLock();
+  render_lock.reset();
 
   // Set event which will ensure that the calling thread modifies the playing
   // state to true.
@@ -2821,12 +2830,12 @@ DWORD JubbioAudioDeviceWindowsCore::DoRenderThread() {
     }
 
     while (keepPlaying) {
-      _Lock();
+      render_lock.emplace(&render_mutex_);
 
       // Sanity check to ensure that essential states are not modified
       // during the unlocked period.
       if (_ptrRenderClient == NULL || _ptrClientOut == NULL) {
-        _UnLock();
+        render_lock.reset();
         RTC_LOG(LS_ERROR)
             << "output state has been modified during unlocked period";
         goto Exit;
@@ -2844,7 +2853,7 @@ DWORD JubbioAudioDeviceWindowsCore::DoRenderThread() {
       // Do we have 10 ms available in the render buffer?
       if (framesAvailable < _playBlockSize) {
         // Not enough space in render buffer to store next render packet.
-        _UnLock();
+        render_lock.reset();
         break;
       }
 
@@ -2859,13 +2868,13 @@ DWORD JubbioAudioDeviceWindowsCore::DoRenderThread() {
         if (_ptrAudioBuffer) {
           // Request data to be played out (#bytes =
           // _playBlockSize*_audioFrameSize)
-          _UnLock();
+          render_lock.reset();
           int32_t nSamples =
               _ptrAudioBuffer->RequestPlayoutData(_playBlockSize);
-          _Lock();
+          render_lock.emplace(&render_mutex_);
 
           if (nSamples == -1) {
-            _UnLock();
+            render_lock.reset();
             RTC_LOG(LS_ERROR) << "failed to read data from render client";
             goto Exit;
           }
@@ -2873,7 +2882,7 @@ DWORD JubbioAudioDeviceWindowsCore::DoRenderThread() {
           // Sanity check to ensure that essential states are not modified
           // during the unlocked period
           if (_ptrRenderClient == NULL || _ptrClientOut == NULL) {
-            _UnLock();
+            render_lock.reset();
             RTC_LOG(LS_ERROR)
                 << "output state has been modified during unlocked"
                    " period";
@@ -2912,16 +2921,15 @@ DWORD JubbioAudioDeviceWindowsCore::DoRenderThread() {
         }
       }
 
-      _UnLock();
+      render_lock.reset();
     }
   }
 
   // ------------------ THREAD LOOP ------------------ <<
 
   Thread::SleepMs(static_cast<DWORD>(endpointBufferSizeMS + 0.5));
-  hr = _ptrClientOut->Stop();
-  // Normal shutdown is outside the mutex. Only EXIT_ON_ERROR jumps
-  // here with the mutex held, even if the endpoint was just removed.
+  render_lock.emplace(&render_mutex_);
+  hr = _ptrClientOut ? _ptrClientOut->Stop() : S_OK;
   if (FAILED(hr)) {
     _TraceCOMError(hr);
     hr = S_OK;
@@ -2931,10 +2939,10 @@ Exit:
   SAFE_RELEASE(clock);
 
   if (FAILED(hr)) {
-    _ptrClientOut->Stop();
-    _UnLock();
+    if (render_lock && _ptrClientOut) _ptrClientOut->Stop();
     _TraceCOMError(hr);
   }
+  render_lock.reset();
 
   if (_winSupportAvrt) {
     if (NULL != hMmTask) {
@@ -4289,6 +4297,21 @@ bool JubbioAudioDeviceWindowsCore::KeyPressed() const {
   return (key_down > 0);
 }
 
+// Only called by the opt-in probe below. Simulate slow microphone activation
+// without opening a capture device. Count actual WASAPI writes while the
+// device lock is unavailable, not just incoming packets or decoded frames.
+bool JubbioAudioDeviceWindowsCore::ProbePlayoutDuringCaptureSetup() {
+  MutexLock device_lock(&mutex_);
+  UINT64 before;
+  {
+    MutexLock render_lock(&render_mutex_);
+    before = _writtenSamples;
+  }
+  Sleep(100);
+  MutexLock render_lock(&render_mutex_);
+  return _playBlockSize > 0 && _writtenSamples >= before + 5 * _playBlockSize;
+}
+
 }  // namespace webrtc
 
 // Opt-in integration probe used by the application's ignored Windows test.
@@ -4314,7 +4337,9 @@ extern "C" int jubbio_probe_non_ducking_playout() {
     if (!observed->NonDuckingPolicyApplied()) return 6;
     if (adm->StartPlayout() != 0) return 7;
     Sleep(50);
+    const bool advanced = observed->ProbePlayoutDuringCaptureSetup();
     if (adm->StopPlayout() != 0) return 8;
+    if (!advanced) return 12;
     // Exercise partial initialization and reinitialization too.
     if (adm->InitPlayout() != 0 || !observed->NonDuckingPolicyApplied()) return 9;
     if (adm->StopPlayout() != 0 || adm->Terminate() != 0) return 10;

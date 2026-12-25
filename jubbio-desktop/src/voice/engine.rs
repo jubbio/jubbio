@@ -171,12 +171,6 @@ pub struct Stats {
     pub transport: String,
     pub videos: Vec<VideoStat>,
 }
-/// A soundboard packet that the UI should play; `nonce` tells the UI it is new.
-#[derive(Clone, Default)]
-pub struct SoundEvent {
-    pub nonce: u64,
-    pub id: String,
-}
 #[derive(PartialEq, Eq)]
 pub(super) struct RemoteMember {
     pub name: String,
@@ -188,6 +182,7 @@ pub(super) type RemoteMembers = Arc<BTreeMap<String, RemoteMember>>;
 
 #[derive(Clone, Default)]
 pub struct Snapshot {
+    pub(super) stage: Arc<super::stage::RoomState>,
     pub identity: String,
     pub cinema_lights_off: bool,
     pub watch_revision: u64,
@@ -205,6 +200,8 @@ pub struct Snapshot {
     pub can_stream: bool,
     /// Server-side voice restrictions from the local participant's LiveKit metadata.
     pub server_muted: bool,
+    pub server_deaf: bool,
+    pub board_blocked: bool,
     pub server_video_blocked: bool,
     pub server_stream_blocked: bool,
     pub sources: Vec<Source>,
@@ -226,7 +223,9 @@ pub struct Snapshot {
     /// Applied quality ceiling, independent of transient network downscaling.
     pub screen_limits: Option<VideoLimits>,
     pub stats: Option<Stats>,
-    pub sound: Option<SoundEvent>,
+    pub(super) sound_events: std::collections::VecDeque<super::board_wire::Event>,
+    pub(super) sound_blocked: std::collections::BTreeSet<String>,
+    pub(super) local_sid: String,
     pub error: Option<&'static str>,
     pub remote_disconnect: bool,
     pub disconnect: Disconnect,
@@ -261,7 +260,7 @@ pub enum Command {
     /// The volume (0.0–2.0) of one participant's microphone (`stream` false) or stream sound (`stream` true).
     Volume { identity: String, stream: bool, volume: f32 },
     /// Broadcast a guild soundboard id on the LiveKit data channel.
-    Sound(String),
+    Sound(Vec<u8>),
 }
 // Intentionally no Debug: credentials and encryption key must never enter logs.
 pub struct Config {
@@ -272,6 +271,7 @@ pub struct Config {
     pub channel: String,
     pub muted: bool,
     pub deaf: bool,
+    pub stage: bool,
     pub speak: bool,
     pub video: bool,
     pub stream: bool,
@@ -674,7 +674,7 @@ impl Drop for Readers {
     }
 }
 /// Web `SoundboardLayer` topic and payload contract.
-const SOUND_TOPIC: &str = "jubbio.soundboard.v1";
+use super::board_wire;
 
 fn speakers(room: &Room) -> std::collections::BTreeSet<String> {
     let mut out = std::collections::BTreeSet::new();
@@ -740,6 +740,41 @@ fn lights_off(room: &Room) -> bool {
         .is_ok_and(|value| value["cinema_lights_off"] == true)
 }
 
+fn sync_stage(room: &Room, snapshot: &mut Snapshot) {
+    use super::stage::{Member, RoomState};
+    let local = room.local_participant();
+    let member = Member::read(&local.metadata());
+    if !member.stage && snapshot.stage.members.is_empty() { return; }
+    let mut next = RoomState { stage: RoomState::live(&room.metadata()), ..Default::default() };
+    next.members.insert(local.identity().to_string(), member);
+    for remote in room.remote_participants().values() {
+        let id = remote.identity().to_string();
+        if !id.starts_with("screen:") {
+            next.members.insert(id, Member::read(&remote.metadata()));
+        }
+    }
+    if *snapshot.stage != next { snapshot.stage = Arc::new(next); }
+}
+
+// A grant and member metadata can arrive in either order. Both must agree.
+fn publication_grants(room: &Room, config: &mut Config) {
+    let local = room.local_participant();
+    let member = super::stage::Member::read(&local.metadata());
+    config.stage |= member.stage;
+    if let Some(grant) = local.permission() {
+        let allowed = |source| grant.can_publish && (grant.can_publish_sources.is_empty() || grant.can_publish_sources.contains(&source));
+        config.speak = allowed(2);
+        config.video = allowed(1);
+        config.stream = allowed(3);
+    }
+    if config.stage && (!member.speaker() || local.permission().is_none()) {
+        config.speak = false;
+        config.video = false;
+        config.stream = false;
+        config.muted = true;
+    }
+}
+
 fn sync_participants(room: &Room, state: &watch::Sender<Snapshot>) {
     let speaking = speakers(room);
     let quality = participant_quality(room);
@@ -755,12 +790,18 @@ fn sync_remote_members(room: &Room, snapshot: &mut Snapshot) {
     if room.connection_state() != ConnectionState::Connected { return; }
     let mut mics = BTreeMap::new();
     let mut members = BTreeMap::new();
+    snapshot.sound_blocked.clear();
+    sync_stage(room, snapshot);
+    snapshot.local_sid = room.local_participant().sid().to_string();
     for participant in room.remote_participants().values() {
         let id = participant.identity().to_string();
         if id.starts_with("screen:") {
             continue;
         }
         let open = participant.track_publications().values().any(|publication| publication.source() == TrackSource::Microphone && !publication.is_muted());
+        if !board_wire::permitted(&participant.metadata()) || participant.permission().is_some_and(|p| !p.can_publish_data) {
+            snapshot.sound_blocked.insert(id.clone());
+        }
         members.insert(id.clone(), RemoteMember {
             name: participant.name(),
             sid: participant.sid().to_string(),
@@ -798,6 +839,10 @@ fn participant_media(room: &Room) -> std::collections::BTreeSet<(String, bool)> 
 /// (web `LiveKitState.updateRestrictionsFromMetadata`).
 fn sync_restrictions(room: &Room, s: &mut Snapshot) {
     let (server_muted, video_blocked, stream_blocked) = parse_restrictions(&room.local_participant().metadata());
+    let local = room.local_participant();
+    let metadata = local.metadata();
+    s.server_deaf = serde_json::from_str::<serde_json::Value>(&metadata).is_ok_and(|v| v["server_deaf"] == true);
+    s.board_blocked = !board_wire::permitted(&metadata) || local.permission().is_some_and(|p| !p.can_publish_data);
     s.server_muted = server_muted;
     s.server_video_blocked = video_blocked;
     s.server_stream_blocked = stream_blocked;
@@ -1195,14 +1240,7 @@ async fn session(
     if let Some(exchange) = &mut exchange {
         exchange.begin(&room);
     }
-    if let Some(permission) = room.local_participant().permission() {
-        config.speak = permission.can_publish
-            && (permission.can_publish_sources.is_empty() || permission.can_publish_sources.contains(&2));
-        config.video = permission.can_publish
-            && (permission.can_publish_sources.is_empty() || permission.can_publish_sources.contains(&1));
-        config.stream = permission.can_publish
-            && (permission.can_publish_sources.is_empty() || permission.can_publish_sources.contains(&3));
-    }
+    publication_grants(&room, config);
     // The UI diffs every connected snapshot. A placeholder with no members
     // would turn the local identity and every existing peer into new arrivals.
     // Publish the baseline together, independent of microphone availability.
@@ -1259,7 +1297,6 @@ async fn session(
     let mut viewers_remote: BTreeMap<String, Vec<String>> = BTreeMap::new();
     let mut viewers_local: Vec<String> = Vec::new();
     let mut readers = Readers(BTreeMap::new());
-    let mut key_retry = tokio::time::interval(Duration::from_millis(500));
     let mut capture_health = tokio::time::interval(Duration::from_secs(1));
     capture_health.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     // Keep the UI at two seconds while forwarding voice pressure to a busy publisher.
@@ -1327,8 +1364,8 @@ async fn session(
                     state.send_modify(|s| { s.stats = Some(stats); s.screen_live = screen_live; });
                 }
             }
-            _ = key_retry.tick(), if exchange.as_ref().is_some_and(|exchange| exchange.retries_pending()) => {
-                if let Some(exchange) = &mut exchange { if exchange.retry_due() { exchange.hello(&room, None).await; } }
+            _ = super::exchange::Exchange::wait(exchange.as_ref()) => {
+                if let Some(exchange) = &mut exchange { exchange.maintain(&room).await; }
             }
             _ = capture_health.tick(), if camera.is_some() || screen.is_some() => {
                 if camera.as_mut().is_some_and(|p| p.media.finished()) {
@@ -1438,8 +1475,8 @@ async fn session(
                                 apply_audio(audio.as_ref(), mic.as_ref(), mic_published, config, state, immediate_audio).await;
                             }
                         } else if let Some(mic) = &mic {
-                            // Key edges affect only the local track. Never reinitialize
-                            // the shared audio device while other people are speaking.
+                            // Only gate the local track here. WebRTC may reopen
+                            // microphone capture when the track is enabled.
                             immediate_audio.lock().unwrap_or_else(|p| p.into_inner())
                                 .apply_ptt(mic, active && allowed && mic_published);
                         }
@@ -1559,16 +1596,17 @@ async fn session(
                         watched = identities.into_iter().filter(|id| id != me.as_str()).collect();
                         apply_subscriptions(&room, viewing, social.is_some(), &watched);
                     }
-                    Command::Sound(id) => {
-                        let payload = serde_json::json!({"v": 1, "id": id, "guild": config.guild}).to_string().into_bytes();
+                    Command::Sound(payload) => {
+                        if config.deaf || !config.speak || state.borrow().board_blocked { continue; }
                         let _ = room.local_participant().publish_data(livekit::DataPacket {
                             payload,
-                            topic: Some(SOUND_TOPIC.to_owned()),
+                            topic: Some(board_wire::TOPIC.to_owned()),
                             reliable: true,
                             ..Default::default()
                         }).await;
                     }
                     Command::Permissions { speak, video, stream } => {
+                        if config.stage { continue; }
                         config.speak = speak; config.video = video; config.stream = stream;
                         state.send_modify(|s| { s.can_speak = speak; s.can_video = video; s.can_stream = stream; });
                         if speak && !mic_published { mic_published = publish_microphone(&room, mic.as_ref(), mic_bitrate).await; }
@@ -1611,12 +1649,38 @@ async fn session(
                 let Some(event) = event else { break };
                 // the watched streams change with these; a reconnect or the first connect announces them again
                 let viewers_changed = matches!(event, RoomEvent::TrackSubscribed { .. } | RoomEvent::TrackUnsubscribed { .. } | RoomEvent::TrackUnpublished { .. } | RoomEvent::ParticipantDisconnected(..));
+                if config.stage && matches!(&event, RoomEvent::ParticipantMetadataChanged { participant: Participant::Local(_), .. }
+                    | RoomEvent::ParticipantPermissionChanged { participant: Participant::Local(_), .. } | RoomEvent::Reconnected) {
+                    publication_grants(&room, config);
+                    state.send_modify(|s| {
+                        sync_restrictions(&room, s);
+                        sync_stage(&room, s);
+                        s.can_speak = config.speak;
+                        s.can_video = config.video;
+                        s.can_stream = config.stream;
+                    });
+                    if !config.speak && mic_published {
+                        if let Some(track) = &mic {
+                            track.mute();
+                            let _ = room.local_participant().unpublish_track(&track.sid()).await;
+                        }
+                        mic_published = false;
+                    } else if config.speak && !mic_published {
+                        mic_published = publish_microphone(&room, mic.as_ref(), mic_bitrate).await;
+                    }
+                    apply_audio(audio.as_ref(), mic.as_ref(), mic_published, config, state, immediate_audio).await;
+                    if !config.video { stop_video(&room, &mut camera, false, config, state).await; }
+                    if !config.stream { stop_video(&room, &mut screen, true, config, state).await; }
+                }
                 let viewers_announce = matches!(event, RoomEvent::Reconnected | RoomEvent::Connected { .. });
                 if let RoomEvent::ParticipantDisconnected(participant) = &event {
                     viewers_remote.remove(participant.identity().as_str());
                 }
                 match event {
-                    RoomEvent::RoomMetadataChanged { .. } => state.send_modify(|s| s.cinema_lights_off = lights_off(&room)),
+                    RoomEvent::RoomMetadataChanged { .. } => state.send_modify(|s| {
+                        s.cinema_lights_off = lights_off(&room);
+                        if config.stage { sync_stage(&room, s); }
+                    }),
                     RoomEvent::DataReceived { payload, topic: Some(topic), participant: Some(peer), .. }
                         if super::social::valid_packet(&topic, payload.len()) =>
                     {
@@ -1680,17 +1744,18 @@ async fn session(
                     RoomEvent::DataReceived { payload, topic, participant: Some(participant), .. } if topic.as_deref() == Some(super::exchange::TOPIC) => {
                         if let Some(exchange) = &mut exchange { exchange.receive(&room, &participant, &payload).await; }
                     }
-                    RoomEvent::DataReceived { payload, topic, participant, .. } if topic.as_deref() == Some(SOUND_TOPIC) => {
-                        if let Some(_participant) = participant {
-                            if payload.len() <= 200 {
-                                if let Ok(message) = serde_json::from_slice::<serde_json::Value>(&payload) {
-                                    if let Some(id) = message["id"].as_str().filter(|_| message["v"] == 1 && message["guild"].as_str() == Some(config.guild.as_str())) {
-                                        sound_nonce += 1;
-                                        let event = SoundEvent { nonce: sound_nonce, id: id.to_owned() };
-                                        state.send_modify(|s| s.sound = Some(event));
-                                    }
-                                }
-                            }
+                    RoomEvent::DataReceived { payload, topic: Some(topic), participant, sender_identity, sender_sid, .. }
+                        if topic == board_wire::TOPIC || topic == board_wire::ENTRANCE => {
+                        if config.deaf || participant.as_ref().is_some_and(|p| !board_wire::permitted(&p.metadata())) { continue; }
+                        let sender = participant.as_ref().map(|p| p.identity().to_string())
+                            .or_else(|| sender_identity.map(|id| id.to_string()).filter(|id| !id.is_empty()));
+                        if sender.is_none() && sender_sid.is_some_and(|sid| !sid.to_string().is_empty()) { continue; }
+                        if let Some(event) = board_wire::parse(&topic, &payload, &config.guild, sender, sound_nonce+1) {
+                            sound_nonce += 1;
+                            state.send_modify(|s| {
+                                if s.sound_events.len() >= 32 { s.sound_events.pop_front(); }
+                                s.sound_events.push_back(event);
+                            });
                         }
                     }
                     RoomEvent::ParticipantConnected(participant) => {
@@ -1751,7 +1816,10 @@ async fn session(
                         sync_participants(&room, state);
                     }
                     RoomEvent::LocalTrackPublished { .. } | RoomEvent::TrackUnpublished { .. } => sync_participants(&room, state),
-                    RoomEvent::ParticipantPermissionChanged { participant: Participant::Local(_), .. } => {
+                    RoomEvent::ParticipantPermissionChanged { participant: Participant::Remote(_), .. }
+                    | RoomEvent::ParticipantMetadataChanged { participant: Participant::Remote(_), .. } => sync_participants(&room, state),
+                    RoomEvent::ParticipantPermissionChanged { participant: Participant::Local(_), .. } if !config.stage => {
+                        state.send_modify(|s| sync_restrictions(&room, s));
                         if let Some(permission) = room.local_participant().permission() {
                             config.speak = permission.can_publish && (permission.can_publish_sources.is_empty() || permission.can_publish_sources.contains(&2));
                             config.video = permission.can_publish && (permission.can_publish_sources.is_empty() || permission.can_publish_sources.contains(&1));
@@ -2110,8 +2178,8 @@ async fn apply_audio(
         return;
     };
     configure_audio_processing(audio, config);
-    // WASAPI initialization takes the same mutex as rendering. Keep capture
-    // ready in PTT mode, but never transmit while the key is up.
+    // Prepare the microphone on entry to PTT mode. After a release WebRTC
+    // can stop capture until the next press, independently of playout.
     let allowed = config.speak && !config.deaf && !state.borrow().server_muted;
     let capture_wanted = published && allowed && (config.push_to_talk || !config.muted);
     let mut capture_failed = false;

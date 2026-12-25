@@ -6,7 +6,7 @@
 //! Left column (main profile): banner (16:6) with the favorite / message / block action buttons at
 //! the top-left, the overlapping 120px avatar with its presence badge, the custom-status bubble,
 //! the name (+ owner crown / bot badge) and `@username`, the right-side action (edit for yourself,
-//! message for a bot, the `FriendActionButtons` state machine otherwise, unblock when blocked), the
+//! a menu for a bot, the `FriendActionButtons` state machine otherwise, unblock when blocked), the
 //! incoming-request banner, the badges grid, the "about me" bio card, the mutual-friends/servers
 //! tabs with their list and the live activity card. Right column: linked accounts and their empty state.
 //!
@@ -16,6 +16,7 @@
 //! fetched into `ProfileModalState` when the modal opens, so it always belongs to the opened user
 //! rather than to the open conversation.
 mod note_state;
+mod bot;
 mod store;
 mod note;
 use std::time::Instant;
@@ -172,7 +173,7 @@ impl HomeView {
 
     pub(crate) fn open_profile_modal_for(&mut self, user_id: i64, is_bot: bool, is_self: bool, cx: &mut Context<Self>) {
         if self.data().is_none() { return; }
-        let is_bot = self.participant_from_any(user_id).and_then(|person| person.is_bot).unwrap_or(is_bot);
+        let is_bot = is_bot || self.participant_from_any(user_id).is_some_and(|person| person.is_bot == Some(true));
         // React gets the join/account dates as props from the server member/voice surfaces; the
         // native equivalent is a member-detail fetch, which only has a guild while a server is open.
         let guild_id = match self.active_route() {
@@ -456,7 +457,9 @@ impl HomeView {
         // header path identical), otherwise synthesize a `DMParticipant` from any source that knows
         // this user (friends, open channel/DM message authors, server members, presence store), so
         // the modal opens from every entry point the way React's `ProfileModal` does.
-        let person = self.participant_from_any(user_id)?;
+        let mut person = self.participant_from_any(user_id)?;
+        if self.profile_modal.as_ref()?.is_bot { person.is_bot = Some(true); }
+        let bot_scope = self.profile_modal.as_ref()?.guild_id.clone();
         let is_self = self.data().is_some_and(|data| data.me.id == user_id);
         let member = self.current_server_member(user_id);
         let server_owner = member.as_ref().is_some_and(|member| member.owner);
@@ -516,6 +519,7 @@ impl HomeView {
                     .child(div().w(px(left_width)).flex_none().flex().flex_col()
                     .child(banner)
                     .child(name_block)
+                    .children(self.bot_profile_panel(&person, bot_scope, "modal", &palette.at(0.5), cx))
                     .children(badges)
                     .children(activity)
                     .children(bio.map(|b| div().px(px(20.0)).pb(px(12.0)).child(b)))
@@ -726,7 +730,7 @@ impl HomeView {
                     })),
             );
             // React hides the message button when DMs are disabled and no channel exists.
-            if self.friend_can_open(id) {
+            if person.is_bot != Some(true) && self.friend_can_open(id) {
                 actions = actions.child(
                     action_btn("pm-msg", "icons/solar-chat-round-dots-bold-duotone.svg", false)
                         .simple_tooltip("pm-msg-tip", crate::i18n::tr("profileModal.sendMessage"))
@@ -823,7 +827,7 @@ impl HomeView {
     }
 
     /// Name + `@username` (+ owner crown / bot badge), and the right-side action column (edit /
-    /// message / FriendActionButtons / unblock). Followed by the incoming-request banner.
+    /// bot menu / FriendActionButtons / unblock). Followed by the incoming-request banner.
     fn pm_name_block(
         &mut self,
         person: &DMParticipant,
@@ -982,36 +986,6 @@ impl HomeView {
                     .on_click(cx.listener(move |this, _, _, cx| this.confirm_unblock(id, username.clone(), cx)))
                     .into_any_element(),
             )
-        } else if is_bot {
-            // A bot: only a message button (opens/creates the bot DM, like React).
-            let id = person.user_id;
-            Some(
-                div()
-                    .id("pm-bot-msg")
-                    .h(px(28.0))
-                    .px(px(10.0))
-                    .flex()
-                    .items_center()
-                    .gap(px(6.0))
-                    .rounded(px(8.0))
-                    .border_1()
-                    .border_color(if palette.themed { alpha(palette.soft, 0.3) } else { Theme::accent_border() })
-                    .bg(if palette.themed { alpha(palette.soft, 0.12) } else { Theme::accent_subtle() })
-                    .cursor_pointer()
-                    .child(icon("icons/solar-chat-round-dots-bold-duotone.svg", 14.0, palette.accent_text()))
-                    .child(
-                        div()
-                            .text_size(px(11.0))
-                            .font(crate::theme::inter(FontWeight::MEDIUM))
-                            .text_color(palette.accent_text())
-                            .child(SharedString::from(crate::i18n::tr("profileModal.sendMessage"))),
-                    )
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.close_profile_modal(cx);
-                        this.open_dm_with(id, cx);
-                    }))
-                    .into_any_element(),
-            )
         } else {
             Some(self.pm_action_buttons(person, palette, friend, false, cx))
         };
@@ -1144,6 +1118,33 @@ impl HomeView {
             b.hover(move |s| s.bg(palette.hover_from(fill)))
         };
 
+        let is_bot = person.is_bot == Some(true);
+        let menu_friend = friend.clone();
+        let more = crate::ui::anchor::anchored(
+            "pm-fa-more",
+            // Share the separator in both themes. A negative margin here
+            // makes Taffy underestimate the group's intrinsic width.
+            button("pm-fa-more", None, "icons/solar-menu-dots-bold.svg", 16.0, palette.overlay, palette.ink, Some(palette.line), 6.0, 6.0)
+                .when(!is_bot, |button| button.rounded_l(px(0.)).border_l_0())
+                .simple_tooltip("pm-fa-more-tip", crate::i18n::tr("friends.moreOptions")),
+        )
+        .on_click(cx.listener(move |this, event: &gpui::ClickEvent, window, cx| {
+            // FriendActionButtons DropdownMenu: below the trigger, align="end" (right edge
+            // aligned), sideOffset 5 (cursor unused). Falls back to the cursor only until the
+            // trigger has been painted once.
+            let at = match crate::ui::anchor::bounds("pm-fa-more") {
+                Some(b) => point(b.right() - px(crate::ui::Menu::WIDTH), b.bottom() + px(5.0)),
+                None => {
+                    let p = event.position();
+                    point((p.x - px(crate::ui::Menu::WIDTH)).max(px(8.0)), p.y + px(8.0))
+                }
+            };
+            this.pm_open_more_menu(id, &menu_friend, is_bot, at, window, cx);
+        }));
+        if is_bot {
+            return more.into_any_element();
+        }
+
         // The popover's identity column yields space to the whole button group,
         // including the menu trigger and any translated request label.
         let mut row = div().flex().items_center().when(popover_style, |row| row.flex_none());
@@ -1188,32 +1189,7 @@ impl HomeView {
                     .on_click(cx.listener(move |this, _, _, cx| this.pm_friend_action(&p, "add", cx))),
             );
         }
-
-        let friend = friend.clone();
-        row = row.child(
-            crate::ui::anchor::anchored(
-                "pm-fa-more",
-                // Share the separator in both themes. A negative margin here
-                // makes Taffy underestimate the group's intrinsic width.
-                button("pm-fa-more", None, "icons/solar-menu-dots-bold.svg", 16.0, palette.overlay, palette.ink, Some(palette.line), 0.0, 6.0)
-                    .border_l_0()
-                    .simple_tooltip("pm-fa-more-tip", crate::i18n::tr("friends.moreOptions")),
-            )
-            .on_click(cx.listener(move |this, event: &gpui::ClickEvent, window, cx| {
-                // FriendActionButtons DropdownMenu: below the trigger, align="end" (right edge
-                // aligned), sideOffset 5 (cursor unused). Falls back to the cursor only until the
-                // trigger has been painted once.
-                let at = match crate::ui::anchor::bounds("pm-fa-more") {
-                    Some(b) => point(b.right() - px(crate::ui::Menu::WIDTH), b.bottom() + px(5.0)),
-                    None => {
-                        let p = event.position();
-                        point((p.x - px(crate::ui::Menu::WIDTH)).max(px(8.0)), p.y + px(8.0))
-                    }
-                };
-                this.pm_open_more_menu(id, &friend, at, window, cx);
-            })),
-        );
-        row.into_any_element()
+        row.child(more).into_any_element()
     }
 
     /// Fires a friend action from the modal (shares the side panel's request-id resolution).
@@ -1248,14 +1224,18 @@ impl HomeView {
         &mut self,
         id: i64,
         friend: &FriendState,
+        is_bot: bool,
         at: gpui::Point<gpui::Pixels>,
         window: &mut gpui::Window,
         cx: &mut Context<Self>,
     ) {
         let mut rows = Vec::new();
-        // React's menu starts with Send Message (hidden when DMs are disabled and no channel exists).
-        if self.friend_can_open(id) {
+        // Bots can start a DM without a friendship and have no friendship actions.
+        if is_bot || self.friend_can_open(id) {
             rows.push(MenuEntry::item("message", crate::i18n::tr("profileModal.sendMessage")).icon("icons/solar-chat-round-dots-bold-duotone.svg"));
+        }
+        if is_bot {
+            return self.show_menu(Owner::ProfileModal(id), rows, Vec::new(), at, window, cx);
         }
         if friend.is_blocked {
             rows.push(MenuEntry::item("unblock", crate::i18n::tr("friends.unblock")).icon("icons/solar-forbidden-bold-duotone.svg"));
@@ -1273,6 +1253,9 @@ impl HomeView {
     pub(crate) fn profile_modal_picked(&mut self, id: i64, action: &str, cx: &mut Context<Self>) {
         match action {
             "message" => {
+                if self.user_popover.as_ref().is_some_and(|popover| popover.user_id == id) {
+                    self.close_user_popover(cx);
+                }
                 self.close_profile_modal(cx);
                 self.open_dm_with(id, cx);
             }

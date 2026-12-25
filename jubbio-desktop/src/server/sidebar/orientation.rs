@@ -680,7 +680,7 @@ impl HomeView {
         match row.channel_type.as_str() {
             "url" => self.request_channel_url(row.id, cx),
             "forum" => self.open_forum_channel_by_user(row.id, cx),
-            "voice" => {
+            "voice" | "stage" => {
                 if let Some(guild) = self.channel_sidebar_guild() {
                     self.sidebar_join_voice(guild, row.id.clone(), row.name, cx);
                     self.open_channel_by_user(row.id, cx);

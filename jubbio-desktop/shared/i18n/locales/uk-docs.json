@@ -237,9 +237,11 @@
       "guildMember": "Структура учасника сервера",
       "message": "Структура повідомлення",
       "channel": "Структури каналів",
-      "collection": "Допоміжник колекції"
+      "collection": "Допоміжник колекції",
+      "embed": "Embed"
     },
     "interSub": {
+      "progressBar": "ProgressBarInteraction",
       "base": "Базова взаємодія (Загальна)",
       "command": "Взаємодія команди (Слеш)",
       "button": "Взаємодія кнопки (Клік)",
@@ -258,7 +260,8 @@
       "slashCommand": "SlashCommandBuilder (Визначення команди)",
       "modal": "ModalBuilder (Форма діалогу)",
       "textInput": "TextInputBuilder (Текстове введення)",
-      "componentsV2": "Components V2"
+      "componentsV2": "Components V2",
+      "progressBar": "ProgressBarBuilder"
     },
     "restSub": {
       "constructor": "Конструктор та токен",
@@ -274,7 +277,8 @@
       "commands": "CRUD команд слешу",
       "interactions": "Взаємодія у відповідях",
       "mentions": "Система згадок та кеш",
-      "genericHttp": "Загальні методи HTTP"
+      "genericHttp": "Загальні методи HTTP",
+      "errors": "RESTError"
     },
     "voiceSub": {
       "setup": "Встановлення та вимоги",
@@ -288,7 +292,9 @@
       "createFromUrl": "createAudioResourceFromUrl (URL)",
       "probe": "probeAudioInfo (Запит інформації)",
       "streamType": "Перелік Типів Потоку",
-      "example": "Приклад Музичного Бота"
+      "example": "Приклад Музичного Бота",
+      "youtube": "YouTube",
+      "spotify": "Spotify"
     },
     "permSub": {
       "check": "Перевірки Дозволів",
@@ -299,7 +305,9 @@
       "flagsMessages": "Флаги — Повідомлення (11-19)",
       "flagsVoice": "Флаги — Голос (20-27)",
       "flagsVideo": "Флаги — Відео та Екран (28-37)",
-      "flagsAdvanced": "Флаги — Розширені (38-43)"
+      "flagsAdvanced": "Флаги — Розширені (38-43)",
+      "permissionsClass": "Permissions",
+      "bitFieldClass": "BitField"
     },
     "collSub": {
       "base": "Колектор (Базовий Клас)",
@@ -339,7 +347,8 @@
       "overwriteType": "OverwriteType",
       "shardStatus": "ShardStatus",
       "permissionFlags": "PermissionFlagsBits",
-      "voiceEnums": "@jubbio/voice Enums"
+      "voiceEnums": "@jubbio/voice Enums",
+      "componentType": "ComponentType"
     },
     "fmtSub": {
       "textFormat": "Форматування Тексту",
@@ -429,7 +438,8 @@
         "envVariables": "Змінні середовища",
         "fairnessLimits": "Обмеження справедливості",
         "deployment": "Розгортання",
-        "serverExample": "Приклад сервера"
+        "serverExample": "Приклад сервера",
+        "platformClient": "PlatformClient"
       },
       "cliSub": {
         "cliSetup": "Налаштування",
@@ -544,7 +554,8 @@
     "appsCardDesc": "GUI-застосунки для app-каналів",
     "guiApps": "GUI-застосунки",
     "guiAppsDesc": "Застосунки реального часу в пісочниці з кімнатами для ігор та інструментів",
-    "nextStep5": "створюйте GUI-застосунки, що працюють усередині каналів"
+    "nextStep5": "створюйте GUI-застосунки, що працюють усередині каналів",
+    "guiDesc": "Пакет для створення застосунків Jubbio"
   },
   "quickstart": {
     "title": "Швидкий Старт",
@@ -732,7 +743,21 @@
     "tdBilinmeyenHata": "Невідома помилка",
     "tdBilinmeyenOpcode": "Невідомий опкод",
     "tdShardingGerekli": "Потрібне шардування",
-    "calloutKaliciHatalarBody": "Для кодів {{code4004}}, {{code4010}}, {{code4011}} та {{code4014}} повторне підключення не відбувається, а {{login}} відхиляє."
+    "calloutKaliciHatalarBody": "Для кодів {{code4004}}, {{code4010}}, {{code4011}} та {{code4014}} повторне підключення не відбувається, а {{login}} відхиляє.",
+    "tdApplication": "ID застосунку та менеджер глобальних команд",
+    "tdPing": "Остання затримка heartbeat у мілісекундах, до першої відповіді -1",
+    "tdOptions": "Параметри, передані в конструктор",
+    "tdWarn": "Попередження SDK, наприклад про відсутній intent",
+    "tdGatewayClose": "Коли з'єднання з gateway закривається",
+    "loginTimeout": "{{login}} завершується помилкою, якщо {{ready}} не надходить протягом 30 секунд.",
+    "commandsTitle": "Керування командами",
+    "commandsDesc": "{{app}} керує глобальними командами, а {{guild}} — командами одного сервера. Обидва приймають builder і звичайні об'єкти. Використовуйте їх після події {{ready}}.",
+    "cmdSet": "Замінює весь список; відсутні в ньому команди видаляються",
+    "cmdCreate": "Додає одну команду",
+    "cmdFetch": "Повертає всі команди або одну, якщо задано ID",
+    "cmdEdit": "Оновлює команду",
+    "cmdDelete": "Видаляє команду",
+    "cmdCache": "Команди, отримані або збережені цим менеджером"
   },
   "events": {
     "title": "Події",
@@ -788,7 +813,7 @@
     "birKullaniciBirKanalda": "Викликається, коли користувач починає друкувати в каналі.",
     "clientHatasiOlustugundaTetiklenir": "Викликається, коли відбувається помилка клієнта. Якщо ви не слухаєте цю подію, помилка буде викинута.",
     "gatewayVeInternalDebug": "Інформація шлюзу та внутрішнє налагодження. Корисно під час розробки.",
-    "islenmemisGatewayPaketiTum": "Сирий пакет шлюзу. Захоплює сирий вигляд усіх подій.",
+    "islenmemisGatewayPaketiTum": "Спрацьовує лише для подій gateway, які SDK не обробляє само.",
     "tdbotHazirOldugunda": "Коли бот готовий",
     "tdyeniMesajGeldiginde": "Коли отримано нове повідомлення",
     "tdmesajDuzenlendiginde": "Коли повідомлення редагується",
@@ -819,7 +844,7 @@
     "tdislenmemisGatewayPaketi": "Сирий пакет шлюзу",
     "eventsTitle": "Події",
     "calloutCallbackParamTitle": "Параметри зворотного виклику",
-    "calloutCallbackParamBody": "Лише події {{ready}}, {{messageCreate}}, {{interactionCreate}}, {{guildCreate}}, {{guildUpdate}} і {{guildDelete}} повертають екземпляри структури. Всі інші події надсилаються з сирими даними шлюзу ({{data}}).",
+    "calloutCallbackParamBody": "Ці події передають екземпляри структур: {{structs}}. Події учасників передають {{member}}, якщо він є в кеші, інакше — вихідні дані. Решта передають вихідні дані gateway ({{data}}).",
     "eventListesi": "Список подій",
     "tdDebugBilgisi": "Налагоджувальна інформація",
     "readyDesc2": "Викликається, коли бот підключається до шлюзу і отримує всі дані сервера. Екземпляр {{client}} передається у зворотний виклик.",
@@ -833,7 +858,11 @@
     "kanalEventleri": "Події каналів",
     "rolEventleri": "Події ролей",
     "davetEventleri": "Події запрошень",
-    "sesEventleri": "Аудіо події"
+    "sesEventleri": "Аудіо події",
+    "reactionTitle": "Події реакцій",
+    "tdReactionAdd": "Коли до повідомлення на сервері додають реакцію",
+    "tdReactionRemove": "Коли з повідомлення на сервері прибирають реакцію",
+    "tdPinsUpdate": "Коли повідомлення закріплюють або відкріплюють"
   },
   "structures": {
     "title": "Структури",
@@ -962,7 +991,6 @@
     "tdSesDurumBilgisi": "Інформація про стан голосу",
     "tdMentionFormati": "Згадка у форматі <@id>",
     "calloutPermissionsBitfield": "Клас {{permissions}} базується на бітових полях. Власники сервера та учасники з правами Адміністратора автоматично повертають {{true}} для всіх перевірок прав.",
-    "calloutPermissionsClassInfo": "Клас {{permissions}} відрізняється від {{bitField}}. {{member}} є екземпляром {{permissions}}, а не {{bitField}}. Рекомендовано використовувати строкові ключі для перевірок.",
     "tdMesajId": "Ідентифікатор повідомлення",
     "tdKanalId": "ID каналу",
     "tdSunucuIdDmUndefined": "ID сервера (не визначено у приватних повідомленнях)",
@@ -980,7 +1008,30 @@
     "collectionDesc": "Клас-помічник, що розширює JavaScript {{map}}. Кеші сервера, каналів та учасників використовують цю структуру.",
     "tdKoleksiyonuKlonlar": "Клонує колекцію",
     "calloutEmojiFormatBody": "{{react}} приймає тільки формати {{shortcode}}, {{custom}} та {{animated}}. Юнікодні емодзі (👍) не підтримуються.",
-    "messageChannelDesc": "Об'єкт каналу, у який надіслане повідомлення (гетер). Надає доступ до властивостей та методів, таких як send(), name та type."
+    "messageChannelDesc": "Об'єкт каналу, у який надіслане повідомлення (гетер). Надає доступ до властивостей та методів, таких як send(), name та type.",
+    "tdEmojiString": "Емодзі як текст: {{shortcode}} або {{custom}}",
+    "messageReactionP": "{{react}} повертає MessageReaction. Його властивість emoji має тип ReactionEmoji.",
+    "tdReactionMe": "Чи додав цю реакцію бот",
+    "tdReactionCount": "Кількість реакцій; 1 для об'єкта, повернутого react()",
+    "tdDefaultAvatar": "URL стандартного аватара",
+    "tdGuildCommands": "Менеджер команд цього сервера",
+    "tdGuildFetch": "Оновлює дані сервера та кількість учасників через API",
+    "tdMessageGuild": "Сервер із кешу або null",
+    "tdInteractionMetadata": "Slash-команда, що створила повідомлення",
+    "createOptionsP": "Параметри надсилання, відповіді та редагування повідомлень. {{files}} працює під час надсилання й відповіді, але не під час редагування.",
+    "tdChannelGuards": "Перевіряє тип каналу",
+    "tdEmbedLength": "Загальна кількість символів",
+    "tdEmbedToBuilder": "Повертає редаговану копію як EmbedBuilder",
+    "colEnsure": "Повертає значення і створює його, якщо ключа немає",
+    "colPartition": "Ділить на відповідну та невідповідну колекції",
+    "colMapValues": "Перетворює значення, зберігаючи ключі",
+    "colFindKey": "Повертає ключ першого збігу",
+    "colSweep": "Видаляє відповідні елементи й повертає їхню кількість",
+    "colEach": "Виконує функцію для кожного елемента й повертає колекцію",
+    "colKeys": "Перший, останній або випадковий ключ",
+    "colEquals": "Порівнює дві колекції",
+    "colSort": "Сортує саму колекцію за значенням або ключем",
+    "colFrom": "Створює колекцію з пар [ключ, значення]"
   },
   "interactions": {
     "title": "Взаємодії",
@@ -1070,9 +1121,14 @@
     "calloutAutocompleteNoReply": "AutocompleteInteraction не має методів відповіді, таких як {{reply}}, {{editReply}}. Використовується лише {{respond}}.",
     "commandOptionsDesc": "Клас, який надає доступ до опцій команди. Доступний через {{options}} на {{commandInteraction}} та {{autocompleteInteraction}}.",
     "calloutRequiredParam": "Параметр {{required}} працює однаково у всіх методах отримання: якщо передано {{true}} і опцію не знайдено, викидається {{error}}. Якщо пропущено або {{false}}, повертається {{null}}.",
-    "dosyaGonderimiDesc": "Методи {{reply}}, {{editReply}} та {{followUp}} підтримують надсилання файлів.",
+    "dosyaGonderimiDesc": "{{reply}}, {{editReply}} і {{followUp}} можуть надсилати файли. Приховані (ephemeral) відповіді не можуть містити файлів.",
     "messageUpdates": "Модальні вікна, відкриті з повідомлення, підтримують update(options) і deferUpdate(); потім editReply() змінює вихідне повідомлення. Для вікон команд використовуються reply()/deferReply(). Початкове підтвердження дозволене один раз.",
-    "deferUpdateDescription": "Підтверджує без повідомлення очікування; editReply() оновлює вихідне повідомлення пізніше."
+    "deferUpdateDescription": "Підтверджує без повідомлення очікування; editReply() оновлює вихідне повідомлення пізніше.",
+    "tdEphemeral": "Чи бачить відповідь лише користувач",
+    "tdBarPosition": "Вибрана позиція в цілих секундах",
+    "tdBarDuration": "Загальна тривалість у секундах",
+    "tdModalMessage": "Вихідне повідомлення, якщо модальне вікно відкрито з компонента",
+    "resolvedBody": "{{getUser}} повертає повний об'єкт User із даних взаємодії. Додатковий виклик API не потрібен."
   },
   "builders": {
     "title": "Будівельники",
@@ -1176,7 +1232,7 @@
     "calloutAddSetComponents": "{{addComponents}} та {{setComponents}} приймають як екземпляри билдера, так і сирі об’єкти. {{toJSON}} викликається автоматично:",
     "calloutLimitlerBody": "До рядка дії можна додати максимум 5 кнопок або 1 меню вибору. Повідомлення може містити максимум 5 рядків дії.",
     "tdNsfwKomutu": "Це NSFW команда",
-    "calloutSubcommand": "Не існує методу {{fn}} для додавання підкоманд. Підкоманди повинні бути визначені за допомогою сирих опцій.",
+    "calloutSubcommand": "Додавайте підкоманди через {{sub}}, а групи — через {{group}}. Вибрану підкоманду читайте через {{get}}.",
     "tdAlanCustomId": "Користувацький ID поля",
     "tdAlanEtiketi": "Мітка поля",
     "calloutShowModal": "{{fn}} приймає як сирі об’єкти, так і екземпляри {{builder}}. Виклик {{toJSON}} є необов’язковим.",
@@ -1184,7 +1240,21 @@
     "componentsV2Intro": "Components V2 поєднує markdown, медіа та елементи керування у вкладених макетах. Jubbio також підтримує класичні content і embeds. SDK автоматично додає IsComponentsV2 (32768); прапорець зберігається після редагування. Повідомлення може мати 40 компонентів і загалом 4000 символів TextDisplay. Section містить 1–3 TextDisplay та кнопку або thumbnail. Container не можна вкладати в Container. Медіа підтримує HTTP(S) та attachment://назва для файлів, завантажених із повідомленням.",
     "componentsV2PreviewText": "Текст, зображення та кнопки в одній картці Jubbio. Спробуйте кнопку та спойлер.",
     "componentsV2Refresh": "Оновити",
-    "componentsV2PreviewLabel": "Інтерактивний перегляд"
+    "componentsV2PreviewLabel": "Інтерактивний перегляд",
+    "progressPause": "Пауза",
+    "progressPlay": "Продовжити",
+    "progressReset": "Спочатку",
+    "progressIntro": "Використовуйте індикатор прогресу окремо або в ContainerBuilder. Клієнт Jubbio відлічує час локально й зупиняється в кінці. Періодичні запити та щосекундне редагування повідомлення не потрібні.",
+    "progressTiming": "setDuration і setPosition приймають секунди. Спочатку відлік призупинено. Викличте setPlaying(true) для запуску. SDK додає позначку часу. Для попереднього вимірювання останнім викличте setUpdatedAt із Date або часом Unix у мілісекундах.",
+    "progressEvents": "За замовчуванням індикатор доступний лише для читання. Для перемотування клацанням у вебклієнті й GPUI використовуйте setSeekable(true) та унікальне значення setCustomId для кожного треку. Спробуйте в прикладі.",
+    "progressAccess": "Збережені повідомлення приймають цілі секунди від нуля до тривалості треку, не включаючи її. Дозволено один запит за секунду на користувача. Бот має перевірити активне повідомлення й права слухача.",
+    "progressHandler": "Використовуйте message і onPlaybackChange з прикладу. voiceChannelId — голосовий канал бота. Ваша функція seekAudio має перемотати запис і повернути фактичну позицію та стан відтворення. Оновлюйте картку також після паузи й відновлення.",
+    "tdClearFields": "Видаляє всі поля",
+    "tdEmbedValidate": "Перевіряє обмеження embed: викидає помилку, повертає true/false або список помилок",
+    "tdEmbedDefaults": "Колір, нижній колонтитул і час за замовчуванням для нових embed",
+    "tdSubcommand": "Підкоманда",
+    "tdSubcommandGroup": "Група підкоманд",
+    "subcommandOptionsNote": "{{get}} повертає назву групи. Методи на кшталт {{getString}} читають параметри вибраної підкоманди."
   },
   "restApi": {
     "description": "Усі REST API методи доступні через client.rest. Надсилання повідомлень, управління учасниками, операції з каналами та інше.",
@@ -1262,7 +1332,7 @@
     "tdkullaniciId": "ID користувача",
     "tdislemSebebi": "Причина",
     "tdkanalAdi": "Назва каналу",
-    "td0Text2Voice": "0 = текст, 2 = голос, 4 = категорія (за замовчуванням: 0)",
+    "td0Text2Voice": "0 = текст, 2 = голос, 4 = категорія, 22 = застосунок, 23 = посилання (типово: 0)",
     "tdustKategoriId": "ID батьківської категорії",
     "tdizinUzerineYazmalari": "Перезапис прав",
     "tdyanitTipiAsagidakiTablo": "Тип відповіді (див. таблицю нижче)",
@@ -1288,7 +1358,6 @@
     "tdMentionVerisiBasic": "Дані згадок",
     "tdDosyaEkleri": "Прикріплені файли",
     "calloutContentVeyaEmbeds": "Потрібен принаймні один із {{content}} або {{embeds}}.",
-    "calloutEmbedsComponentsYok": "{{embeds}} та {{components}} не підтримуються цим методом. Можна відправляти лише {{content}} + {{file}}.",
     "calloutDmDestek": "{{components}}, {{mentions}} та {{files}} не підтримуються у приватних повідомленнях.",
     "mesajaTepkiEkler": "Додає реакцію до повідомлення.",
     "sabitleme": "Закріплення",
@@ -1320,13 +1389,19 @@
     "cacheDesc": "Для автоматичного оброблення використовується система кешування імен користувачів. Користувачі, яких немає в кеші, відображаються у форматі {{format}}. Час життя кешу: 5 хвилин.",
     "mentionsDataTipi": "Тип даних Mentions",
     "tdMesajFlagleri": "Позначки повідомлення (64 = тимчасове)",
-    "calloutParentIdInfo": "Приймаються обидва формати: {{parentId}} та {{categoryId}}. {{topic}}, {{nsfw}}, {{bitrate}}, {{userLimit}} у цьому методі не підтримуються.",
+    "calloutParentIdInfo": "Приймаються і {{parentId}}, і {{categoryId}}. Задайте {{topic}} і {{nsfw}} через {{editChannel}} після створення каналу.",
     "calloutBulkDeleteEmpty": "Порожній масив не можна відправити в {{fn}}. Можуть застосовуватися додаткові обмеження на стороні сервера.",
     "calloutEmojiSadece": "Підтримуються лише ці формати: {{format1}}, {{format2}}, {{format3}}. Юнікодові емодзі (👍) не підтримуються.",
     "reactionsVePinler": "Реакції та закріплення",
     "calloutDavranisBody": "Якщо {{files}} + {{guildIdChannelId}} надаються → створюється повідомлення з файлами. Якщо {{guildIdChannelIdInteractionId}} надається → створюється нове повідомлення (з interaction_id). Якщо нічого не надано → оригінальне повідомлення оновлюється за допомогою webhook PATCH.",
     "rateLimitBehavior": "JSON-запити й завантаження файлів повторюються при HTTP 429 щонайбільше 3 рази після retry_after або Retry-After. Глобальний ліміт затримує всі маршрути, ліміт маршруту — лише відповідний. Інші помилки не повторюються. RateLimitError.retryAfter заданий у мілісекундах. Логи REST вимкнені за замовчуванням; DEBUG_REST=1 вмикає їх.",
-    "dmRouting": "createDMMessage(userId, data) надсилає одержувачу, createDMMessageToChannel(channelId, data) — до наявного DM-каналу. Файлові варіанти приймають files третім аргументом. DMChannel.send() використовує ID каналу навіть без recipientId."
+    "dmRouting": "createDMMessage(userId, data) надсилає одержувачу, createDMMessageToChannel(channelId, data) — до наявного DM-каналу. Файлові варіанти приймають files третім аргументом. DMChannel.send() використовує ID каналу навіть без recipientId.",
+    "messagesIteratorP": "Читає історію каналу порціями й сам керує сторінками.",
+    "tdChannelUrl": "Адреса, яку відкриває канал-посилання",
+    "editChannelP": "Змінює лише передані поля.",
+    "auditLogP": "Повертає записи журналу аудиту. Можна фільтрувати за користувачем і типом дії; {{before}} завантажує старіші записи.",
+    "bulkOverwriteP": "Методи {{bulk}} замінюють увесь список одним запитом і видаляють відсутні команди. Методи {{register}} лише додають указані команди.",
+    "tdReplyToId": "ID повідомлення, на яке дається відповідь"
   },
   "voice": {
     "title": "Голос",
@@ -1363,14 +1438,14 @@
     "audioPlayerinOlasiDurumlari": "Можливі стани аудіопрогравача.",
     "durumDegisiklikleriOynatmaBitisi": "Слухання змін стану, завершення відтворення та помилок.",
     "dosyaYolundanVeyaUrlden": "Приймає файл, HTTP(S)/HLS URL медіаданих, Readable або AsyncIterable<Uint8Array>. Посилання платформ обробляє автор бота; автоматичного пошуку немає.",
-    "urldenSesKaynagiOlusturur": "Створює джерело з прямого HTTP(S) URL медіаданих. Для сторінок платформ використовуйте власний обробник або явно ввімкніть useYtDlp.",
-    "urlVeyaAramaSorgusundan": "Отримує аудіоінформацію з URL або запиту для пошуку. Використовує yt-dlp.",
+    "urldenSesKaynagiOlusturur": "Створює ресурс із прямого посилання на медіа, посилання на відео YouTube або посилання на трек Spotify. yt-dlp запускається лише за заданого useYtDlp.",
+    "urlVeyaAramaSorgusundan": "Отримує відомості про аудіо за посиланням або пошуковим запитом. Для YouTube використовується youtubei.js, для Spotify — spotify-url-info, для інших сторінок — yt-dlp. Якщо задано ytDlpPath, завжди використовується yt-dlp.",
     "donus": "Повертає:",
     "temelBirMuzikBotu": "Приклад черги прямих URL медіаданих. Бот обробляє посилання платформ і передає потік або URL до createAudioResource.",
     "calloutBodyayniGuildchannelKombinasyonuIcin": "Для кожного клієнта бота й сервера зберігається одне з’єднання. Повторне приєднання з тими самими adapterCreator та guildId замінює попереднє.",
     "calloutBodybirBaglantiyaAyniAnda": "Водночас до з'єднання може підписатися лише один програвач. Якщо новий програвач підписується, підписка старого програвача автоматично видаляється.",
     "calloutBodysuAnSadeceString": "Програвач споживає та закриває потоки після завершення, stop, заміни або помилки. Для кожного відтворення створюйте новий потік/джерело. Сирий Opus вимагає одного повного пакета на елемент.",
-    "calloutBody30SaniyeTimeoutVar": "Існує тайм-аут у 30 секунд. При перевищенні виникає помилка.",
+    "calloutBody30SaniyeTimeoutVar": "Запити yt-dlp перериваються через 30 секунд із помилкою.",
     "tdsesKanaliId": "ID голосового каналу",
     "tdgatewayAdapterOlusturucu": "Створювач шлюзового адаптера",
     "tdhayir": "Ні",
@@ -1411,7 +1486,7 @@
     "sesVoiceIntro": "Підключення до голосових каналів, відтворення аудіо та управління аудіо джерелами. Пакет {{pkg}} надає всі потрібні інструменти для голосових операцій.",
     "kurulumTitle": "Встановлення",
     "gereksinimlerTitle": "Вимоги",
-    "gereksinimlerDesc": "{{livekit}} є залежністю {{voice}}. FFmpeg потрібен лише для декодування або ресемплінгу; стерео PCM 48 кГц відтворюється напряму. yt-dlp потрібен лише для явно вибраних допоміжних функцій.",
+    "gereksinimlerDesc": "{{livekit}} і {{ffmpeg}} встановлюються разом із {{voice}}. Потрібен Node.js 18 або новіший. FFmpeg використовується лише для декодування та передискретизації. Якщо скрипти встановлення у проєкті вимкнено, вкажіть шлях через ffmpegPath.",
     "joinVoiceDesc": "Підключається до голосового каналу та повертає {{conn}}.",
     "tdEvet": "Так",
     "tdSunucuId": "ID сервера",
@@ -1441,7 +1516,26 @@
     "tdFfmpegPath": "Шлях до виконуваного файлу FFmpeg",
     "tdSampleRate": "Частота дискретизації вхідного PCM",
     "tdNumChannels": "Кількість вхідних каналів",
-    "tdHeaders": "Заголовки HTTP(S) запиту медіаданих"
+    "tdHeaders": "Заголовки HTTP(S) запиту медіаданих",
+    "ytIntro": "З необов'язковим пакетом {{pkg}} шукає публічні відео YouTube, читає плейлисти та відтворює їхній звук (Node.js 20.3 або новіший). Приватні, прямі та заплановані відео спричиняють помилку. Відтворення починається приблизно через 5 секунд.",
+    "ytParse": "Визначає без мережевого запиту, чи є введення пошуком, відео або плейлистом. За неправильного посилання викидає TypeError.",
+    "ytResolve": "Повертає дані відео для пошуку, посилання на відео або плейлиста.",
+    "ytStream": "Повертає звук одного відео як Readable. Запит починається під час читання потоку.",
+    "ytResource": "Створює відтворюваний AudioResource з ID або посилання на відео.",
+    "optLimit": "Максимальна кількість записів для читання, від 1 до 500. Типово: {{def}}",
+    "optSignal": "Скасовує запит",
+    "resTracks": "Знайдені треки",
+    "resSkipped": "Кількість пропущених записів, які не можна відтворити або прочитати",
+    "resTruncated": "Чи може список містити більше записів, ніж прочитано",
+    "missingPkg": "Якщо пакет не встановлено, код помилки — {{code}}. Потоки та плеєр повідомляють про неї подією {{error}}.",
+    "spIntro": "З необов'язковим пакетом {{pkg}} читає публічні дані треків, альбомів і плейлистів. Звук береться не зі Spotify: {{stream}} відтворює відповідний запис з YouTube, тому потрібен і {{yt}}. Список повертає щонайбільше 100 записів.",
+    "spParse": "Повертає тип посилання та ID або undefined, якщо це не посилання й не URI Spotify.",
+    "spResolve": "Повертає дані треків для посилання на трек, альбом або плейлист.",
+    "spMatch": "Вибирає найближчий запис за назвою, виконавцем і тривалістю або повертає undefined.",
+    "spStream": "Повертає звук за посиланням на один трек. Для альбомів і плейлистів викидає TypeError.",
+    "playAccepts": "{{play}} також приймає посилання HTTP(S) або URI треку Spotify. Під час заміни поточного ресурсу проміжний стан Idle не виникає.",
+    "tdGetRoom": "Кімната LiveKit, поки з'єднання у стані Ready, інакше null",
+    "ffmpegResolve": "Повертає шлях до FFmpeg, який використовує плеєр, для власної обробки звуку. Викидає помилку, якщо FFmpeg не знайдено."
   },
   "permissions": {
     "title": "Дозволи",
@@ -1509,11 +1603,11 @@
     "tdrolleriYonet": "Керувати ролями",
     "tdemojileriYonet": "Керувати емодзі",
     "tdoncelikliKonusmaci": "Пріоритетний спікер",
-    "permissionsClassDesc": "Клас {{className}} є типом властивості {{memberPermissions}}. Може бути створений із рядка бітового поля або BigInt.",
+    "permissionsClassDesc": "{{className}} — інша назва {{bitField}} і тип {{memberPermissions}}.",
     "tdPermissionsHas": "Перевіряє, чи присутній вказаний дозвіл",
     "tdPermissionsToArray": "Повертає власні назви дозволів у вигляді масиву",
     "tdPermissionsBits": "Сире значення біту BigInt",
-    "permissionsVsBitFieldInfo": "Клас {{permissions}} відрізняється від {{bitField}}. {{member}} є екземпляром {{permissions}}. Рекомендується використовувати рядкові ключі для перевірок.",
+    "permissionsVsBitFieldInfo": "{{permissions}} і {{bitField}} — той самий клас, тому всі методи працюють в обох. Числові права передавайте як BigInt; рядки читаються як назви прав.",
     "permissionFlagsDesc": "Об’єкт, що експортує всі біти дозволів як BigInt. Має ті самі ключі, що й PermissionFlagsBits.",
     "bitfieldTabanliIzinSistemi": "Система дозволів на основі бітових полів. Перевірка дозволів учасників, створення та маніпуляції здійснюються через клас {{className}}.",
     "adminBypassTitle": "Адмін обхід",
@@ -1539,7 +1633,8 @@
     "useExternalStickers": "Використовувати зовнішні наліпки",
     "tdEveryoneHereKullan": "Використовувати @everyone/@here",
     "tdKaliteKontrol": "Контроль якості",
-    "tdAktiviteleriKullan": "Використовувати активності"
+    "tdAktiviteleriKullan": "Використовувати активності",
+    "bitFieldP": "Загальний клас для власних наборів прапорців. Успадкуйте його та задайте {{flags}}."
   },
   "collectors": {
     "title": "Колектори",
@@ -1600,14 +1695,14 @@
     "tdStopOzelSebep": "Користувацька причина через stop('custom_reason')",
     "h3Eventler": "Події",
     "tdEndEvent": "Коли колектор зупиняється. collected містить усі зібрані елементи",
-    "tdDisposeEvent": "Коли зібраний елемент видаляється. Потрібно, щоб options.dispose = true",
+    "tdDisposeEvent": "Коли handleDispose(item) видаляє зібраний елемент",
     "calloutDisposeEventi": "Подія dispose",
-    "calloutBodyDisposeEventi": "Подія dispose спрацьовує тільки тоді, коли встановлено options.dispose = true. Наприклад, вона спрацьовує, коли реакцію видаляють або повідомлення видаляють.",
+    "calloutBodyDisposeEventi": "Вбудовані collectors не відстежують видалені повідомлення та зняті реакції, тому dispose сам не спрацьовує. Задайте dispose: true і викликайте collector.handleDispose(item) зі свого обробника.",
     "calloutOtomatikTemizlik": "Автоматичне очищення",
     "calloutBodyOtomatikTemizlik": "Коли колектор зупиняється, усі слухачі подій автоматично очищуються. Виклик removeListener вручну не потрібен.",
     "tdMaxDesc": "Максимальна кількість елементів, що проходять фільтр. Зупиняється з причиною 'limit', коли досягнуто",
     "tdMaxProcessedDesc": "Загальна кількість оброблених елементів (незалежно від того, проходять вони фільтр чи ні). Зупиняється з причиною 'processedLimit', коли досягнуто",
-    "tdDisposeDesc": "Якщо true, подія dispose спрацьовує, коли елемент видаляється",
+    "tdDisposeDesc": "Дозволяє handleDispose(item) видаляти елементи та викликати dispose",
     "calloutBodyMaxVsMaxProcessed": "max рахує тільки ті елементи, що пройшли фільтр. maxProcessed рахує всі вхідні елементи незалежно від фільтру. Наприклад, max: 5 збирає 5 дійсних повідомлень, але maxProcessed: 10 зупиняється після обробки 10 повідомлень (незалежно від того, скільки пройшло).",
     "calloutBodyIdleDavranisi": "Таймер простою скидається з кожним зібраним елементом. Колектор продовжує працювати, поки надходять елементи, і зупиняється тільки тоді, коли елементів не надходить протягом зазначеного часу.",
     "messageCollectorP": "Колектор, який збирає повідомлення в певному каналі. Слухає подію messageCreate через WebSocket.",
@@ -1621,7 +1716,8 @@
     "reactionCollectorKeyP": "Ключ у колекції — це значення emoji.id (для кастомних емодзі) або emoji.name (для юнікод емодзі).",
     "awaitMessagesP": "Збір повідомлень на основі Promise. Використовує MessageCollector внутрішньо, пропонує коротший синтаксис.",
     "awaitReactionsP": "Збір реакцій на основі Promise. Використовує ReactionCollector внутрішньо.",
-    "awaitReactionsRejectP": "Поведінка відхилення така ж, як у awaitMessages — відхиляє, якщо встановлено max і не зібрано достатньо реакцій."
+    "awaitReactionsRejectP": "Поведінка відхилення така ж, як у awaitMessages — відхиляє, якщо встановлено max і не зібрано достатньо реакцій.",
+    "awaitRejectBody": "Якщо задано {{max}} і надійшло менше елементів, Promise відхиляється з Error. Без {{max}} він повертає зібране. Щоб отримати зібрані елементи під час відхилення, використовуйте {{channelAwait}} з {{errors}}."
   },
   "sharding": {
     "description": "Підтримка шардингу для великих ботів, які потребують кількох процесів.",
@@ -1711,11 +1807,11 @@
     "shardRespawnP": "Перезапускає шард. Спочатку викликається kill(), чекає на затримку, потім викликається spawn().",
     "calloutBodySpawnHatalari": "Викидає Error('Shard X already has a process'), якщо процес вже існує. Відхиляє, якщо не готовий протягом часу очікування. Відхиляє, якщо відключено до того, як стане готовим.",
     "calloutReadyKritik": "ready() Критично",
-    "calloutBodyReadyKritik": "Якщо client.shard.ready() не викликається, ShardingManager.spawn() відхилить із тайм-аутом. Повинен бути викликаний всередині client.on('ready') у файлі бота.",
+    "calloutBodyReadyKritik": "Викличте shard.ready() усередині client.on('ready') у файлі бота. Інакше ShardingManager.spawn() завершиться помилкою через тайм-аут.",
     "shardStatusEnumP": "Перерахування, що визначає поточний стан шарда. Читається через shard.status.",
     "tdGuildlerBekleniyor": "Очікування на серверів",
     "tdOturumDevamEttiriliyor": "Відновлення сесії",
-    "shardClientUtilP": "Допоміжний клас, що працює в процесі шарду. Доступ здійснюється через client.shard. Читає інформацію про шард з змінних оточення.",
+    "shardClientUtilP": "Допоміжний клас для файлу бота. Створіть його через new ShardClientUtil(client). Він читає ID і кількість шардів зі змінних оточення.",
     "tdShardIdEnv": "ID цього шарду (зі змінної оточення SHARD_ID)",
     "tdShardCountEnv": "Загальна кількість шардів (зі змінної оточення SHARD_COUNT)",
     "h2EnvVariables": "Змінні оточення шарду",
@@ -1875,7 +1971,7 @@
     "tdSessizMesaj": "Тихе повідомлення",
     "tdSunucudanOlayGeldi": "Подія отримана від сервера",
     "tdOturumuDevamEttir": "Відновити сесію",
-    "activityTypeP": "Перелічення, що визначає типи активності бота. Використовується у методах setPresence або setActivity.",
+    "activityTypeP": "Типи активності в даних присутності. У класі Client немає методу, що задає активність бота.",
     "tdOynuyor": "Грає: ...",
     "tdDinliyor": "Слухає: ...",
     "overwriteTypeP": "Перелічення, що визначає типи перезапису дозволів каналу. Використовується у editChannelPermissions та createChannel permission_overwrites.",
@@ -1889,7 +1985,10 @@
     "tdTamamenYokEdildi": "Повністю знищено",
     "streamTypeP": "Перерахування, що визначає типи аудіопотоків. Використовується як inputType у параметрах createAudioResource.",
     "tdGenelSesStreami": "Загальний аудіопотік",
-    "tdHamPCMSes": "PCM s16le з параметрами sampleRate та numChannels. Стерео 48 кГц не потребує FFmpeg."
+    "tdHamPCMSes": "PCM s16le з параметрами sampleRate та numChannels. Стерео 48 кГц не потребує FFmpeg.",
+    "tdAppChannel": "Канал застосунку",
+    "tdUrlChannel": "Канал-посилання",
+    "componentTypeP": "Типи компонентів у повідомленнях і модальних вікнах."
   },
   "formatting": {
     "title": "Допоміжні засоби форматування",
@@ -1941,7 +2040,8 @@
     "h2listeler": "Списки",
     "listelerP": "Створює формати невпорядкованих та впорядкованих списків. Приймає {{type}} як параметр.",
     "formattersP": "Всі функції форматування також доступні через об'єкт простору імен {{name}}. Додано для сумісності з Discord.js.",
-    "formattersEndP": "Обидва {{importBold}} і {{importFormatters}} можна використовувати. Обидва надають доступ до тих самих функцій."
+    "formattersEndP": "Обидва {{importBold}} і {{importFormatters}} можна використовувати. Обидва надають доступ до тих самих функцій.",
+    "commandMentionP": "Створює клікабельну slash-команду. Після імені команди можна вказати до двох підкоманд. Великі ID передавайте рядком."
   },
   "botApiChannels": {
     "kanalOlustur": "Створити канал",
@@ -3129,7 +3229,16 @@
     "linkSecurity": "Безпека",
     "nextSecurity": "модель пісочниці, grants і обмеження.",
     "linkExamples": "Приклади",
-    "nextExamples": "приклади застосунків: шахи, Okey і лобі."
+    "nextExamples": "приклади застосунків: шахи, Okey і лобі.",
+    "hostHello": "Перевіряє iframe, origin і nonce першого повідомлення",
+    "hostAttach": "Починає слухати MessagePort і закриває попередній",
+    "hostEvent": "Надсилає подію застосунку",
+    "hostUpdate": "Змінює контекст і повідомляє застосунок",
+    "hostDispose": "Закриває з'єднання та скасовує запити, що очікують",
+    "trStart": "Відкриває з'єднання WebSocket",
+    "trReady": "Завершується, коли з'єднання готове (типовий ліміт: 10 секунд)",
+    "trCommand": "Надсилає команду з унікальним requestId; одночасно можуть очікувати до 32",
+    "trResume": "Перепідключається, якщо 20 секунд не було повідомлень"
   },
   "appsQuickstart": {
     "title": "Швидкий старт",
@@ -3713,7 +3822,14 @@
     "exampleTitle": "Повний приклад: сервер хрестиків-нуликів",
     "exampleIntro": "Два файли нижче реалізують повну гру у хрестики-нулики для двох гравців (з autoReady, відстеженням гравців і health-ендпоінтом). Вони використовують лише реальне API, описане на цій сторінці.",
     "exampleClient": "На боці GUI гравець приєднується та робить ходи так (див. сторінку клієнтського SDK):",
-    "exampleMore": "Повніші приклади дивіться в examples/chess.cjs, okey.cjs і cooperative.cjs у пакеті; cooperative показує симуляцію в реальному часі з ефемерним введенням і tick."
+    "exampleMore": "Повніші приклади дивіться в examples/chess.cjs, okey.cjs і cooperative.cjs у пакеті; cooperative показує симуляцію в реальному часі з ефемерним введенням і tick.",
+    "pcMethodsP": "createAppServer викликає ці методи сам. Вони потрібні, лише якщо ви пишете власний сервер кімнат.",
+    "pcIntrospect": "Перевіряє квиток кімнати й повертає гравця",
+    "pcRoom": "Повертає дані кімнати та збережений стан",
+    "pcLease": "Отримує або продовжує право запису в кімнату",
+    "pcRelease": "Звільняє право запису",
+    "pcCommit": "Зберігає новий стан кімнати",
+    "pcReceipt": "Запитує результат попередньої команди"
   },
   "appsCli": {
     "title": "CLI Jubbio Apps",

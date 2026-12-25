@@ -1,12 +1,8 @@
-//! Local playback of guild soundboard files (React `soundboardPlayer.ts`).
-//!
-//! The soundboard is not a LiveKit track: every client plays the same catalog file locally and the
-//! sender only broadcasts the sound id on the room data channel (see `engine.rs`). WebAudio decodes
-//! the file; here Symphonia decodes it and cpal plays it on the default output device.
+//! Bounded soundboard decoder and local output. Only a validated sound reference crosses LiveKit.
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use cpal::{FromSample, SampleFormat, SizedSample};
 use std::sync::{
-    atomic::{AtomicUsize, Ordering},
+    atomic::{AtomicBool, AtomicU32, Ordering},
     Arc, Mutex,
 };
 use symphonia::core::{
@@ -19,46 +15,113 @@ use symphonia::core::{
     probe::Hint,
 };
 
-/// Web `MAX_VOICES`.
-const MAX_VOICES: usize = 4;
-static VOICES: AtomicUsize = AtomicUsize::new(0);
-static STOP_GENERATION: AtomicUsize = AtomicUsize::new(0);
+use super::board_wire;
+use crate::rest::types::soundboard::GuildSound;
+use std::time::{Duration, Instant};
 
-pub(super) fn stop_all() { STOP_GENERATION.fetch_add(1, Ordering::AcqRel); }
-
-/// Fetches, decodes and plays `url` at `gain` (0..=1). Silent on any failure, like the web player.
-pub fn play(url: &str, gain: f32) {
-    if !gain.is_finite() || gain <= 0.0 { return; }
-    if !url.starts_with("https://") && !url.starts_with("http://") {
-        return;
+#[derive(Default)]
+pub(super) struct Control {
+    pub started: AtomicBool,
+    pub stopped: AtomicBool,
+    pub finished: AtomicBool,
+    gain: AtomicU32,
+}
+impl Control {
+    pub fn set_gain(&self, gain: f32) {
+        self.gain.store(gain.clamp(0., 1.).to_bits(), Ordering::Relaxed);
     }
-    if VOICES.fetch_add(1, Ordering::AcqRel) >= MAX_VOICES {
-        VOICES.fetch_sub(1, Ordering::AcqRel);
-        return;
+    pub fn stop(&self) {
+        self.stopped.store(true, Ordering::Release);
     }
-    let url = url.to_owned();
-    let generation = STOP_GENERATION.load(Ordering::Acquire);
-    let spawned = std::thread::Builder::new().name("jubbio-soundboard".into()).spawn(move || {
-        let result = reqwest::blocking::get(&url)
-            .ok()
-            .filter(|response| response.status().is_success())
-            .and_then(|response| response.bytes().ok())
-            .and_then(|bytes| decode(&bytes));
-        if let Some((samples, rate, channels)) = result {
-            if generation == STOP_GENERATION.load(Ordering::Acquire) {
-                let _ = output(&samples, rate, channels, gain.clamp(0.0, 1.0), || generation != STOP_GENERATION.load(Ordering::Acquire));
-            }
-        }
-        VOICES.fetch_sub(1, Ordering::AcqRel);
-    });
-    if spawned.is_err() {
-        VOICES.fetch_sub(1, Ordering::AcqRel);
+    pub fn active(&self) -> bool {
+        self.started.load(Ordering::Acquire)
+            && !self.stopped.load(Ordering::Acquire)
+            && !self.finished.load(Ordering::Acquire)
     }
 }
 
-/// Decodes the first audio track into interleaved `f32` samples: (samples, rate, channels).
-fn decode(bytes: &[u8]) -> Option<(Vec<f32>, u32, usize)> {
-    decode_limited(bytes, None)
+type Clip = Arc<(Vec<f32>, u32, usize)>;
+
+fn load_clip(sound: &GuildSound) -> Option<Clip> {
+    use std::{collections::VecDeque, io::Read, sync::OnceLock};
+    static CACHE: Mutex<VecDeque<(String, Clip)>> = Mutex::new(VecDeque::new());
+    let key = format!("{}:{}", sound.id, sound.sound_url);
+    if let Some((_, clip)) = CACHE.lock().ok()?.iter().find(|(id, _)| id == &key) {
+        return Some(clip.clone());
+    }
+    let bytes = if let Some(data) = board_wire::bytes(&sound.id) {
+        data.to_vec()
+    } else {
+        let expected = format!("{}{}.", board_wire::CDN, sound.id);
+        if !board_wire::numeric(&sound.id)
+            || !matches!(sound.sound_url.strip_prefix(&expected), Some("mp3" | "ogg" | "wav"))
+        {
+            return None;
+        }
+        static CLIENT: OnceLock<Option<reqwest::blocking::Client>> = OnceLock::new();
+        let client = CLIENT
+            .get_or_init(|| {
+                reqwest::blocking::Client::builder()
+                    .timeout(Duration::from_secs(6))
+                    .redirect(reqwest::redirect::Policy::none())
+                    .build()
+                    .ok()
+            })
+            .as_ref()?;
+        let mut data = Vec::new();
+        client
+            .get(&sound.sound_url)
+            .send()
+            .ok()?
+            .error_for_status()
+            .ok()?
+            .take(524289)
+            .read_to_end(&mut data)
+            .ok()?;
+        if data.len() > 524288 {
+            return None;
+        }
+        data
+    };
+    let (mut samples, rate, channels) = decode_limited(&bytes, Some(6))?;
+    samples.truncate(rate as usize * channels * 5);
+    let clip = Arc::new((samples, rate, channels));
+    let mut cache = CACHE.lock().ok()?;
+    cache.retain(|(id, _)| id != &key);
+    cache.truncate(23);
+    cache.push_front((key, clip.clone()));
+    Some(clip)
+}
+
+pub(super) fn play(
+    sound: GuildSound,
+    raw: Option<Vec<u8>>,
+    control: Arc<Control>,
+    device: String,
+    after: Option<Instant>,
+) {
+    let flag = control.clone();
+    let worker = std::thread::Builder::new()
+        .name("jubbio-soundboard".into())
+        .spawn(move || {
+            let decoded = match raw {
+                Some(data) => decode_limited(&data, Some(6)).map(Arc::new),
+                None => load_clip(&sound),
+            };
+            if let Some(clip) = decoded {
+                if let Some(start) = after {
+                    std::thread::sleep(start.saturating_duration_since(Instant::now()));
+                }
+                let stopped = || flag.stopped.load(Ordering::Acquire);
+                if !stopped() {
+                    let _ = output_on(&clip.0, clip.1, clip.2, 1., stopped, Some(flag.clone()), &device);
+                }
+            }
+            flag.finished.store(true, Ordering::Release);
+        });
+    if worker.is_err() {
+        control.finished.store(true, Ordering::Release);
+    }
 }
 
 fn decode_limited(bytes: &[u8], max_seconds: Option<usize>) -> Option<(Vec<f32>, u32, usize)> {
@@ -67,7 +130,12 @@ fn decode_limited(bytes: &[u8], max_seconds: Option<usize>) -> Option<(Vec<f32>,
         MediaSourceStreamOptions::default(),
     );
     let probed = symphonia::default::get_probe()
-        .format(&Hint::new(), source, &FormatOptions::default(), &MetadataOptions::default())
+        .format(
+            &Hint::new(),
+            source,
+            &FormatOptions::default(),
+            &MetadataOptions::default(),
+        )
         .ok()?;
     let mut format = probed.format;
     let track = format.default_track()?;
@@ -92,6 +160,12 @@ fn decode_limited(bytes: &[u8], max_seconds: Option<usize>) -> Option<(Vec<f32>,
                 let spec = *decoded.spec();
                 rate = spec.rate;
                 channels = spec.channels.count().max(1);
+                if !(8000..=192000).contains(&rate)
+                    || channels > 8
+                    || samples.len() + decoded.frames() * channels > 30_000_000
+                {
+                    return None;
+                }
                 let mut buffer = SampleBuffer::<f32>::new(decoded.capacity() as u64, spec);
                 buffer.copy_interleaved_ref(decoded);
                 if max_seconds.is_some_and(|s| samples.len() + buffer.samples().len() > s * channels * rate as usize) {
@@ -106,16 +180,94 @@ fn decode_limited(bytes: &[u8], max_seconds: Option<usize>) -> Option<(Vec<f32>,
     (!samples.is_empty()).then_some((samples, rate, channels))
 }
 
-/// Upload validation only: decode locally without opening any audio device.
+/// Decoded once off the UI thread. Both preview and upload use the same cropped WAV.
+pub(super) struct Source {
+    mono: Vec<f32>,
+    rate: usize,
+    pub ms: i64,
+    pub peaks: Vec<f32>,
+}
+impl Source {
+    pub fn decode(bytes: &[u8]) -> Option<Self> {
+        let (samples, rate, channels) = decode_limited(bytes, Some(300))?;
+        let rate = rate as usize;
+        let mono = if channels == 1 {
+            samples
+        } else {
+            samples
+                .chunks_exact(channels)
+                .map(|frame| frame.iter().sum::<f32>() / channels as f32)
+                .collect()
+        };
+        let ms = (mono.len() * 1000 / rate) as i64;
+        if ms == 0 {
+            return None;
+        }
+        let peaks = mono
+            .chunks(mono.len().div_ceil(72))
+            .map(|part| part.iter().map(|x| x.abs()).fold(0., f32::max))
+            .collect();
+        Some(Self { mono, rate, ms, peaks })
+    }
+    pub fn wav(&self, start: i64, length: i64) -> Option<Vec<u8>> {
+        if start < 0 || start >= self.ms || length <= 0 {
+            return None;
+        }
+        let count = (self.ms - start).min(length).min(5000) as usize * 48;
+        let size = (count * 2) as u32;
+        let mut data = Vec::with_capacity(size as usize + 44);
+        data.extend_from_slice(b"RIFF");
+        data.extend_from_slice(&(size + 36).to_le_bytes());
+        data.extend_from_slice(b"WAVEfmt ");
+        for word in [16u32, 0x00010001, 48000, 96000, 0x00100002] {
+            data.extend_from_slice(&word.to_le_bytes());
+        }
+        data.extend_from_slice(b"data");
+        data.extend_from_slice(&size.to_le_bytes());
+        let fade = 240.min(count / 2);
+        for i in 0..count {
+            let pos = (start as usize * 48 + i) * self.rate;
+            let n = pos / 48000;
+            let f = (pos % 48000) as f32 / 48000.;
+            let a = self.mono[n];
+            let b = self.mono.get(n + 1).copied().unwrap_or(a);
+            let gain = i.min(count - 1 - i).min(fade) as f32 / fade as f32;
+            let value = ((a + (b - a) * f) * gain).clamp(-1., 1.);
+            data.extend_from_slice(&((value * 32767.).round() as i16).to_le_bytes());
+        }
+        Some(data)
+    }
+}
+
+#[cfg(test)]
 pub(super) fn duration_ms(bytes: &[u8]) -> Option<i64> {
-    let (samples, rate, channels) = decode(bytes)?;
-    (rate > 0 && channels > 0).then(|| ((samples.len() as u64 * 1000) / (u64::from(rate) * channels as u64)) as i64)
+    Source::decode(bytes).map(|s| s.ms)
 }
 
 /// Plays the buffer on the default output device and blocks until it has been consumed.
 fn output(samples: &[f32], rate: u32, channels: usize, gain: f32, stopped: impl Fn() -> bool) -> Result<(), String> {
+    output_on(samples, rate, channels, gain, stopped, None, "")
+}
+
+fn output_on(
+    samples: &[f32],
+    rate: u32,
+    channels: usize,
+    gain: f32,
+    stopped: impl Fn() -> bool,
+    control: Option<Arc<Control>>,
+    preferred: &str,
+) -> Result<(), String> {
     let host = cpal::default_host();
-    let device = host.default_output_device().ok_or("no output device")?;
+    let device = if preferred.is_empty() || preferred == "default" {
+        None
+    } else {
+        host.output_devices()
+            .ok()
+            .and_then(|mut devices| devices.find(|d| d.name().ok().as_deref() == Some(preferred)))
+    }
+    .or_else(|| host.default_output_device())
+    .ok_or("no output device")?;
     let supported = device.default_output_config().map_err(|error| error.to_string())?;
     let out_rate = supported.sample_rate().0;
     let out_channels = supported.channels() as usize;
@@ -125,18 +277,46 @@ fn output(samples: &[f32], rate: u32, channels: usize, gain: f32, stopped: impl 
     let position = Arc::new(Mutex::new(0usize));
     let config: cpal::StreamConfig = supported.clone().into();
     let stream = match supported.sample_format() {
-        SampleFormat::F32 => stream::<f32>(&device, &config, out_channels, buffer.clone(), position.clone()),
-        SampleFormat::I16 => stream::<i16>(&device, &config, out_channels, buffer.clone(), position.clone()),
-        SampleFormat::U16 => stream::<u16>(&device, &config, out_channels, buffer.clone(), position.clone()),
+        SampleFormat::F32 => stream::<f32>(
+            &device,
+            &config,
+            out_channels,
+            buffer.clone(),
+            position.clone(),
+            control.clone(),
+        ),
+        SampleFormat::I16 => stream::<i16>(
+            &device,
+            &config,
+            out_channels,
+            buffer.clone(),
+            position.clone(),
+            control.clone(),
+        ),
+        SampleFormat::U16 => stream::<u16>(
+            &device,
+            &config,
+            out_channels,
+            buffer.clone(),
+            position.clone(),
+            control.clone(),
+        ),
         other => Err(format!("unsupported sample format {other:?}")),
     }?;
+    if stopped() {
+        return Ok(());
+    }
     stream.play().map_err(|error| error.to_string())?;
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs_f64(total as f64 / f64::from(out_rate) + 5.0);
+    if let Some(c) = &control {
+        c.started.store(true, Ordering::Release);
+    }
+    let deadline =
+        std::time::Instant::now() + std::time::Duration::from_secs_f64(total as f64 / f64::from(out_rate) + 5.0);
     while *position.lock().map_err(|error| error.to_string())? < total {
         if std::time::Instant::now() > deadline || stopped() {
             break;
         }
-        std::thread::sleep(std::time::Duration::from_millis(80));
+        std::thread::sleep(std::time::Duration::from_millis(10));
     }
     Ok(())
 }
@@ -147,6 +327,7 @@ fn stream<T>(
     channels: usize,
     buffer: Arc<Vec<f32>>,
     position: Arc<Mutex<usize>>,
+    control: Option<Arc<Control>>,
 ) -> Result<cpal::Stream, String>
 where
     T: SizedSample + FromSample<f32>,
@@ -156,10 +337,13 @@ where
             config,
             move |data: &mut [T], _| {
                 let Ok(mut position) = position.lock() else { return };
+                let gain = control
+                    .as_ref()
+                    .map_or(1., |c| f32::from_bits(c.gain.load(Ordering::Relaxed)));
                 for frame in data.chunks_mut(channels.max(1)) {
-                    let sample = buffer.get(*position).copied().unwrap_or(0.0);
-                    for target in frame {
-                        *target = T::from_sample(sample);
+                    for (ch, target) in frame.iter_mut().enumerate() {
+                        let value = buffer.get(*position * channels + ch).copied().unwrap_or(0.);
+                        *target = T::from_sample(value * gain);
                     }
                     *position += 1;
                 }
@@ -201,14 +385,25 @@ mod tests {
         for milliseconds in [1000usize, 5200, 5300] {
             let size = milliseconds * 8 * 2;
             let mut wav = Vec::new();
-            wav.extend_from_slice(b"RIFF"); wav.extend_from_slice(&((size + 36) as u32).to_le_bytes());
-            wav.extend_from_slice(b"WAVEfmt "); wav.extend_from_slice(&16u32.to_le_bytes());
-            wav.extend_from_slice(&1u16.to_le_bytes()); wav.extend_from_slice(&1u16.to_le_bytes());
-            wav.extend_from_slice(&8000u32.to_le_bytes()); wav.extend_from_slice(&16000u32.to_le_bytes());
-            wav.extend_from_slice(&2u16.to_le_bytes()); wav.extend_from_slice(&16u16.to_le_bytes());
-            wav.extend_from_slice(b"data"); wav.extend_from_slice(&(size as u32).to_le_bytes());
+            wav.extend_from_slice(b"RIFF");
+            wav.extend_from_slice(&((size + 36) as u32).to_le_bytes());
+            wav.extend_from_slice(b"WAVEfmt ");
+            wav.extend_from_slice(&16u32.to_le_bytes());
+            wav.extend_from_slice(&1u16.to_le_bytes());
+            wav.extend_from_slice(&1u16.to_le_bytes());
+            wav.extend_from_slice(&8000u32.to_le_bytes());
+            wav.extend_from_slice(&16000u32.to_le_bytes());
+            wav.extend_from_slice(&2u16.to_le_bytes());
+            wav.extend_from_slice(&16u16.to_le_bytes());
+            wav.extend_from_slice(b"data");
+            wav.extend_from_slice(&(size as u32).to_le_bytes());
             wav.resize(size + 44, 0);
-            assert_eq!(super::duration_ms(&wav), Some(milliseconds as i64));
+            let source = super::Source::decode(&wav).unwrap();
+            assert_eq!(source.ms, milliseconds as i64);
+            let clip = source.wav(100, 5500).unwrap();
+            assert_eq!(super::duration_ms(&clip), Some((milliseconds as i64 - 100).min(5000)));
+            assert!(clip.len() <= 480044);
+            assert!(source.wav(source.ms, 1).is_none());
         }
         assert_eq!(super::duration_ms(b"not audio"), None);
     }

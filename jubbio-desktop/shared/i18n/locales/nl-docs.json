@@ -237,9 +237,11 @@
       "guildMember": "Serverlidstructuur",
       "message": "Berichtstructuur",
       "channel": "Kanaalstructuren",
-      "collection": "Collectiehulp"
+      "collection": "Collectiehulp",
+      "embed": "Embed"
     },
     "interSub": {
+      "progressBar": "ProgressBarInteraction",
       "base": "Basisinteractie (Gemeenschappelijk)",
       "command": "CommandInteraction (Slash)",
       "button": "ButtonInteraction (Klik)",
@@ -258,7 +260,8 @@
       "slashCommand": "SlashCommandBuilder (Opdraahtdefinitie)",
       "modal": "ModalBuilder (Formulierdialoog)",
       "textInput": "TextInputBuilder (Tekstinvoer)",
-      "componentsV2": "Components V2"
+      "componentsV2": "Components V2",
+      "progressBar": "ProgressBarBuilder"
     },
     "restSub": {
       "constructor": "Constructor & Token",
@@ -274,7 +277,8 @@
       "commands": "Slash-opdracht CRUD",
       "interactions": "Interactieantwoorden",
       "mentions": "Vermeldingssysteem & Cache",
-      "genericHttp": "Generieke HTTP-methoden"
+      "genericHttp": "Generieke HTTP-methoden",
+      "errors": "RESTError"
     },
     "voiceSub": {
       "setup": "Installatie & Vereisten",
@@ -288,7 +292,9 @@
       "createFromUrl": "createAudioResourceFromUrl (URL)",
       "probe": "probeAudioInfo (Info-query)",
       "streamType": "StreamType Enum",
-      "example": "Muziekbot voorbeeld"
+      "example": "Muziekbot voorbeeld",
+      "youtube": "YouTube",
+      "spotify": "Spotify"
     },
     "permSub": {
       "check": "Machtigingscontroles",
@@ -299,7 +305,9 @@
       "flagsMessages": "Vlaggen — Berichten (11-19)",
       "flagsVoice": "Vlaggen — Spraak (20-27)",
       "flagsVideo": "Vlaggen — Video & Scherm (28-37)",
-      "flagsAdvanced": "Vlaggen — Geavanceerd (38-43)"
+      "flagsAdvanced": "Vlaggen — Geavanceerd (38-43)",
+      "permissionsClass": "Permissions",
+      "bitFieldClass": "BitField"
     },
     "collSub": {
       "base": "Collector (Basisklasse)",
@@ -339,7 +347,8 @@
       "overwriteType": "OverwriteType",
       "shardStatus": "ShardStatus",
       "permissionFlags": "PermissionFlagsBits",
-      "voiceEnums": "@jubbio/voice Enums"
+      "voiceEnums": "@jubbio/voice Enums",
+      "componentType": "ComponentType"
     },
     "fmtSub": {
       "textFormat": "Tekstopmaak",
@@ -429,7 +438,8 @@
         "envVariables": "Omgevingsvariabelen",
         "fairnessLimits": "Eerlijkheidslimieten",
         "deployment": "Uitrol",
-        "serverExample": "Voorbeeldserver"
+        "serverExample": "Voorbeeldserver",
+        "platformClient": "PlatformClient"
       },
       "cliSub": {
         "cliSetup": "Installatie",
@@ -544,7 +554,8 @@
     "appsCardDesc": "GUI-apps voor app-kanalen",
     "guiApps": "GUI-apps",
     "guiAppsDesc": "Apps in een sandbox met realtime rooms voor games en tools",
-    "nextStep5": "GUI-apps bouwen die in kanalen draaien"
+    "nextStep5": "GUI-apps bouwen die in kanalen draaien",
+    "guiDesc": "Pakket voor het bouwen van Jubbio-apps"
   },
   "quickstart": {
     "title": "Snel starten",
@@ -732,7 +743,21 @@
     "tdBilinmeyenHata": "Onbekende fout",
     "tdBilinmeyenOpcode": "Onbekende opcode",
     "tdShardingGerekli": "Sharing vereist",
-    "calloutKaliciHatalarBody": "Voor de codes {{code4004}}, {{code4010}}, {{code4011}} en {{code4014}} wordt geen nieuwe verbinding gezocht en wordt {{login}} afgewezen."
+    "calloutKaliciHatalarBody": "Voor de codes {{code4004}}, {{code4010}}, {{code4011}} en {{code4014}} wordt geen nieuwe verbinding gezocht en wordt {{login}} afgewezen.",
+    "tdApplication": "Applicatie-ID en beheer van globale commando's",
+    "tdPing": "Laatste heartbeat-vertraging in milliseconden, -1 vóór het eerste antwoord",
+    "tdOptions": "Opties die aan de constructor zijn meegegeven",
+    "tdWarn": "Waarschuwing van de SDK, zoals een ontbrekende intent",
+    "tdGatewayClose": "Wanneer de gateway-verbinding sluit",
+    "loginTimeout": "{{login}} mislukt als {{ready}} niet binnen 30 seconden binnenkomt.",
+    "commandsTitle": "Commandobeheer",
+    "commandsDesc": "{{app}} beheert globale commando's en {{guild}} de commando's van één server. Beide accepteren builders en gewone objecten. Gebruik ze na het event {{ready}}.",
+    "cmdSet": "Vervangt de hele lijst; ontbrekende commando's worden verwijderd",
+    "cmdCreate": "Voegt één commando toe",
+    "cmdFetch": "Geeft alle commando's terug, of één als een ID is opgegeven",
+    "cmdEdit": "Werkt een commando bij",
+    "cmdDelete": "Verwijdert een commando",
+    "cmdCache": "Commando's die deze manager heeft opgehaald of opgeslagen"
   },
   "events": {
     "title": "Gebeurtenissen",
@@ -788,7 +813,7 @@
     "birKullaniciBirKanalda": "Getriggerd wanneer een gebruiker begint te typen in een kanaal.",
     "clientHatasiOlustugundaTetiklenir": "Getriggerd wanneer er een clientfout optreedt. Als u niet naar deze gebeurtenis luistert, wordt de fout gegooid.",
     "gatewayVeInternalDebug": "Gateway en interne debug info. Nuttig tijdens de ontwikkeling.",
-    "islenmemisGatewayPaketiTum": "Raw gateway pakket. Neemt de ruwe vorm van alle gebeurtenissen.",
+    "islenmemisGatewayPaketiTum": "Wordt alleen geactiveerd voor gateway-events die de SDK niet zelf verwerkt.",
     "tdbotHazirOldugunda": "Als de bot klaar is",
     "tdyeniMesajGeldiginde": "Wanneer een nieuw bericht ontvangen wordt",
     "tdmesajDuzenlendiginde": "Wanneer een bericht bewerkt wordt",
@@ -819,7 +844,7 @@
     "tdislenmemisGatewayPaketi": "Raw gateway pakket",
     "eventsTitle": "Gebeurtenissen",
     "calloutCallbackParamTitle": "Terugroepparameterse parameters",
-    "calloutCallbackParamBody": "Slechts {{ready}}, {{messageCreate}}, {{interactionCreate}}, {{guildCreate}}, {{guildUpdate}} en {{guildDelete}} gebeurtenissen terug structuur gevallen. Alle andere gebeurtenissen worden uitgezonden met ruwe gateway gegevens ({{data}} ).",
+    "calloutCallbackParamBody": "Deze events geven structuurinstanties door: {{structs}}. Ledenevents geven een {{member}} door als dat in de cache staat, anders ruwe data. Alle andere events geven ruwe gateway-data door ({{data}}).",
     "eventListesi": "Agendanotitielijst",
     "tdDebugBilgisi": "Debug-info",
     "readyDesc2": "Getriggerd wanneer het bot verbinding maakt met de gateway en alle servergegevens ontvangt. De {{client}} instantie wordt doorgegeven aan de callback.",
@@ -833,7 +858,11 @@
     "kanalEventleri": "Kanaalgebeurtenissen",
     "rolEventleri": "Rolgebeurtenissen",
     "davetEventleri": "Uitnodigingsgebeurtenissen",
-    "sesEventleri": "Spraakgebeurtenissen"
+    "sesEventleri": "Spraakgebeurtenissen",
+    "reactionTitle": "Reactie-events",
+    "tdReactionAdd": "Wanneer een reactie aan een serverbericht wordt toegevoegd",
+    "tdReactionRemove": "Wanneer een reactie van een serverbericht wordt verwijderd",
+    "tdPinsUpdate": "Wanneer een bericht wordt vastgezet of losgemaakt"
   },
   "structures": {
     "title": "Structuren",
@@ -962,7 +991,6 @@
     "tdSesDurumBilgisi": "Spraakstatus-informatie",
     "tdMentionFormati": "Vermelden in <@id> formaat",
     "calloutPermissionsBitfield": "{{permissions}} klasse is bitfield-based. Guild-eigenaren en leden met Administrator toestemming geven automatisch {{true}} terug voor alle toestemmingscontroles.",
-    "calloutPermissionsClassInfo": "{{permissions}} klasse is verschillend van {{bitField}}. {{member}} is een {{permissions}} instantie, niet {{bitField}}. Het gebruik van string toetsen voor controles wordt aanbevolen.",
     "tdMesajId": "Bericht-ID",
     "tdKanalId": "Kanaal-ID",
     "tdSunucuIdDmUndefined": "Guild ID (niet gedefinieerd in DMs)",
@@ -980,7 +1008,30 @@
     "collectionDesc": "Een hulpklasse die JavaScript-{{map}} uitbreidt. Caches voor servers, kanalen en leden gebruiken deze structuur.",
     "tdKoleksiyonuKlonlar": "Klonenverzamelingeee",
     "calloutEmojiFormatBody": "{{react}} accepteert alleen {{shortcode}}, {{custom}} en {{animated}} formaten. Unicode emoji () wordt niet ondersteund.",
-    "messageChannelDesc": "Het kanaalobject waarin het bericht is verzonden (getter). Geeft toegang tot eigenschappen en methoden zoals send(), name en type."
+    "messageChannelDesc": "Het kanaalobject waarin het bericht is verzonden (getter). Geeft toegang tot eigenschappen en methoden zoals send(), name en type.",
+    "tdEmojiString": "Emoji als tekst: {{shortcode}} of {{custom}}",
+    "messageReactionP": "{{react}} geeft een MessageReaction terug. De eigenschap emoji is een ReactionEmoji.",
+    "tdReactionMe": "Of de bot deze reactie heeft toegevoegd",
+    "tdReactionCount": "Aantal reacties; 1 bij een object uit react()",
+    "tdDefaultAvatar": "URL van de standaardavatar",
+    "tdGuildCommands": "Commandobeheer van deze server",
+    "tdGuildFetch": "Ververst de servergegevens en ledenaantallen via de API",
+    "tdMessageGuild": "Server uit de cache, of null",
+    "tdInteractionMetadata": "Het slash-commando dat het bericht heeft gemaakt",
+    "createOptionsP": "Opties voor het verzenden, beantwoorden en bewerken van berichten. {{files}} werkt bij verzenden en beantwoorden, niet bij bewerken.",
+    "tdChannelGuards": "Controleert het kanaaltype",
+    "tdEmbedLength": "Totaal aantal tekens",
+    "tdEmbedToBuilder": "Geeft een bewerkbare kopie terug als EmbedBuilder",
+    "colEnsure": "Geeft de waarde terug en maakt die aan als de sleutel ontbreekt",
+    "colPartition": "Splitst in een passende en een niet-passende collectie",
+    "colMapValues": "Zet de waarden om en behoudt de sleutels",
+    "colFindKey": "Geeft de sleutel van de eerste overeenkomst terug",
+    "colSweep": "Verwijdert passende items en geeft het aantal terug",
+    "colEach": "Voert een functie uit voor elk item en geeft de collectie terug",
+    "colKeys": "Eerste, laatste of willekeurige sleutel",
+    "colEquals": "Vergelijkt twee collecties",
+    "colSort": "Sorteert de collectie zelf op waarde of sleutel",
+    "colFrom": "Maakt een collectie van [sleutel, waarde]-paren"
   },
   "interactions": {
     "title": "Interacties",
@@ -1070,9 +1121,14 @@
     "calloutAutocompleteNoReply": "AutocompleteInteraction heeft geen antwoordmethoden zoals {{reply}}, {{editReply}}. Er wordt slechts {{respond}} gebruikt.",
     "commandOptionsDesc": "Klasse die toegang geeft tot de commandoopties. Toegang tot via {{options}} op {{commandInteraction}} en {{autocompleteInteraction}}.",
     "calloutRequiredParam": "De {{required}} parameter werkt op dezelfde manier in alle getter methoden: als {{true}} is aangenomen en de optie niet wordt gevonden, wordt een {{error}} gegooid. Indien weggelaten of {{false}} wordt {{null}} teruggegeven.",
-    "dosyaGonderimiDesc": "De {{reply}}, {{editReply}} en {{followUp}} methoden ondersteunen het verzenden van bestanden.",
+    "dosyaGonderimiDesc": "{{reply}}, {{editReply}} en {{followUp}} kunnen bestanden verzenden. Tijdelijke (ephemeral) antwoorden kunnen geen bestanden bevatten.",
     "messageUpdates": "Modals geopend vanuit berichten ondersteunen update(options) en deferUpdate(); daarna bewerkt editReply() het bronbericht. Opdrachtmodals gebruiken reply()/deferReply(). Per interactie is één eerste bevestiging toegestaan.",
-    "deferUpdateDescription": "Bevestigt zonder wachtbericht; editReply() werkt het bronbericht later bij."
+    "deferUpdateDescription": "Bevestigt zonder wachtbericht; editReply() werkt het bronbericht later bij.",
+    "tdEphemeral": "Of het antwoord alleen zichtbaar is voor de gebruiker",
+    "tdBarPosition": "Gekozen positie in hele seconden",
+    "tdBarDuration": "Totale duur in seconden",
+    "tdModalMessage": "Bronbericht als de modal vanuit een component is geopend",
+    "resolvedBody": "{{getUser}} geeft een volledig User-object terug uit de gegevens van de interactie. Een extra API-aanroep is niet nodig."
   },
   "builders": {
     "title": "Builders",
@@ -1176,7 +1232,7 @@
     "calloutAddSetComponents": "{{addComponents}} en {{setComponents}} accepteren zowel bouwer instanties als ruwe objecten. {{toJSON}} wordt automatisch genoemd:",
     "calloutLimitlerBody": "Een maximum van 5 knoppen of 1 select menu kan worden toegevoegd aan een Actie Rij. Een bericht kan maximaal 5 Actie Rijen bevatten.",
     "tdNsfwKomutu": "Is NSFW-opdracht",
-    "calloutSubcommand": "Er is geen {{fn}} methode voor het toevoegen van subcommando's. Subcommando's moeten gedefinieerd worden met ruwe opties.",
+    "calloutSubcommand": "Voeg subcommando's toe met {{sub}} en groepen met {{group}}. Lees het gekozen subcommando met {{get}}.",
     "tdAlanCustomId": "Veld-eigen ID",
     "tdAlanEtiketi": "Veldlabel",
     "calloutShowModal": "{{fn}} accepteert zowel ruwe objecten als {{builder}} gevallen. Oproepen {{toJSON}} is optioneel.",
@@ -1184,7 +1240,21 @@
     "componentsV2Intro": "Components V2 combineert markdown, media en bedieningselementen in geneste layouts. Jubbio ondersteunt daarnaast klassieke content en embeds. Het SDK voegt IsComponentsV2 (32768) automatisch toe; de vlag blijft na bewerkingen actief. Een bericht bevat maximaal 40 componenten en samen 4000 TextDisplay-tekens. Een Section bevat 1–3 TextDisplays en een knop of thumbnail. Container kan niet in Container staan. Media gebruikt HTTP(S) en attachment://bestandsnaam voor geüploade berichtbestanden.",
     "componentsV2PreviewText": "Tekst, afbeeldingen en knoppen in één Jubbio-kaart. Probeer de knop en spoiler.",
     "componentsV2Refresh": "Vernieuwen",
-    "componentsV2PreviewLabel": "Interactief voorbeeld"
+    "componentsV2PreviewLabel": "Interactief voorbeeld",
+    "progressPause": "Pauzeren",
+    "progressPlay": "Hervatten",
+    "progressReset": "Opnieuw",
+    "progressIntro": "Gebruik de live voortgangsbalk los of in een ContainerBuilder. De Jubbio-client berekent de tijd lokaal en stopt aan het einde. Regelmatig opvragen of elke seconde het bericht bewerken is niet nodig.",
+    "progressTiming": "setDuration en setPosition gebruiken seconden. De balk staat standaard op pauze. Start met setPlaying(true). De SDK voegt de tijdstempel toe. Roep voor een eerdere meting als laatste setUpdatedAt aan met een Date of Unix-tijd in milliseconden.",
+    "progressEvents": "De balk is standaard alleen-lezen. Met setSeekable(true) en een unieke setCustomId per nummer kun je op de balk klikken in de webclient en GPUI. Probeer het in het voorbeeld.",
+    "progressAccess": "Opgeslagen berichten accepteren hele seconden vanaf nul tot net voor het einde. Per gebruiker is één verzoek per seconde toegestaan. De bot moet het actieve bericht en de rechten van de luisteraar controleren.",
+    "progressHandler": "Gebruik message en onPlaybackChange uit het voorbeeld. voiceChannelId is het spraakkanaal van de bot. Je eigen functie seekAudio springt naar de gewenste tijd en geeft de werkelijke positie en afspeelstatus terug. Werk de kaart ook bij als je pauzeert of hervat.",
+    "tdClearFields": "Verwijdert alle velden",
+    "tdEmbedValidate": "Controleert de embed-limieten: geeft een fout, true/false of een lijst met fouten",
+    "tdEmbedDefaults": "Standaardkleur, footer en tijdstempel voor nieuwe embeds",
+    "tdSubcommand": "Subcommando",
+    "tdSubcommandGroup": "Subcommandogroep",
+    "subcommandOptionsNote": "{{get}} geeft de groepsnaam terug. Methoden zoals {{getString}} lezen de opties van het gekozen subcommando."
   },
   "restApi": {
     "description": "Alle REST API-methoden via client.rest. Berichten sturen, ledenbeheer, kanaaloperaties en meer.",
@@ -1262,7 +1332,7 @@
     "tdkullaniciId": "Gebruikers-ID",
     "tdislemSebebi": "Reden",
     "tdkanalAdi": "Kanaalnaam",
-    "td0Text2Voice": "0 = tekst, 2 = stem, 4 = categorie (standaard: 1)",
+    "td0Text2Voice": "0 = tekst, 2 = spraak, 4 = categorie, 22 = app, 23 = link (standaard: 0)",
     "tdustKategoriId": "Bovenliggende categorie-ID",
     "tdizinUzerineYazmalari": "Toestemming overschrijft",
     "tdyanitTipiAsagidakiTablo": "Responstype (zie onderstaande tabel)",
@@ -1288,7 +1358,6 @@
     "tdMentionVerisiBasic": "Vermeld gegevens",
     "tdDosyaEkleri": "Bestandsbijlagenee",
     "calloutContentVeyaEmbeds": "Ten minste één van de {{content}} of {{embeds}} is vereist.",
-    "calloutEmbedsComponentsYok": "{{embeds}} en {{components}} worden niet ondersteund met deze methode. Er kan slechts {{content}} + {{file}} worden verzonden.",
     "calloutDmDestek": "{{components}}, {{mentions}} en {{files}} worden niet ondersteund in DM-berichten.",
     "mesajaTepkiEkler": "Voegt een reactie toe aan een bericht.",
     "sabitleme": "Pinning",
@@ -1320,13 +1389,19 @@
     "cacheDesc": "Een cachesysteem wordt gebruikt voor gebruikersnaamresolutie tijdens automatisch verwerken. Gebruikers die niet in cache staan worden weergegeven in {{format}} formaat. Cache TTL: 5 minuten.",
     "mentionsDataTipi": "MentionsData Type",
     "tdMesajFlagleri": "Berichtvlaggen (64 = efemeral)",
-    "calloutParentIdInfo": "Zowel {{parentId}} als {{categoryId}} worden geaccepteerd. {{topic}}, {{nsfw}}, {{bitrate}}, {{userLimit}} worden niet ondersteund in deze methode.",
+    "calloutParentIdInfo": "Zowel {{parentId}} als {{categoryId}} wordt geaccepteerd. Stel {{topic}} en {{nsfw}} in met {{editChannel}} nadat je het kanaal hebt gemaakt.",
     "calloutBulkDeleteEmpty": "Lege array kan niet naar {{fn}} worden verzonden. Aanvullende beperkingen kunnen server-kant toepassen.",
     "calloutEmojiSadece": "Alleen deze formaten worden ondersteund: {{format1}}, {{format2}}, {{format3}}. Unicode emoji () wordt niet ondersteund.",
     "reactionsVePinler": "Reacties en Pins",
     "calloutDavranisBody": "Als {{files}} + {{guildIdChannelId}} wordt geleverd → wordt een bericht met bestanden aangemaakt. Als {{guildIdChannelIdInteractionId}} wordt geleverd → wordt een nieuw bericht aangemaakt (met interaction_id). Als er geen bericht is → wordt het oorspronkelijke bericht bijgewerkt via webhook PATCH.",
     "rateLimitBehavior": "JSON- en bestandsverzoeken proberen HTTP 429 maximaal 3 keer opnieuw na retry_after of Retry-After. Een globale limiet vertraagt alle routes; een routelimiet alleen die route. Andere fouten worden niet herhaald. RateLimitError.retryAfter is in milliseconden. REST-logs staan standaard uit; DEBUG_REST=1 schakelt ze in.",
-    "dmRouting": "createDMMessage(userId, data) verzendt naar de ontvanger; createDMMessageToChannel(channelId, data) naar een bestaand DM-kanaal. Bestandsvarianten nemen files als derde argument. DMChannel.send() gebruikt de kanaal-ID, ook zonder recipientId."
+    "dmRouting": "createDMMessage(userId, data) verzendt naar de ontvanger; createDMMessageToChannel(channelId, data) naar een bestaand DM-kanaal. Bestandsvarianten nemen files als derde argument. DMChannel.send() gebruikt de kanaal-ID, ook zonder recipientId.",
+    "messagesIteratorP": "Leest de kanaalgeschiedenis in batches en regelt de paginering.",
+    "tdChannelUrl": "Adres dat een linkkanaal opent",
+    "editChannelP": "Wijzigt alleen de velden die je meestuurt.",
+    "auditLogP": "Geeft items uit het auditlogboek terug. Je kunt filteren op gebruiker en actietype; {{before}} laadt oudere items.",
+    "bulkOverwriteP": "{{bulk}}-methoden vervangen de hele lijst in één verzoek en verwijderen ontbrekende commando's. {{register}}-methoden voegen alleen de opgegeven commando's toe.",
+    "tdReplyToId": "ID van het bericht waarop wordt geantwoord"
   },
   "voice": {
     "title": "Spraak",
@@ -1363,14 +1438,14 @@
     "audioPlayerinOlasiDurumlari": "Mogelijke toestanden van de audiospeler.",
     "durumDegisiklikleriOynatmaBitisi": "Luisteren naar statuswijzigingen, afspelen en fouten.",
     "dosyaYolundanVeyaUrlden": "Accepteert bestanden, HTTP(S)/HLS-media-URLs, Readable of AsyncIterable<Uint8Array>. De botmaker verwerkt platformlinks; er is geen automatische zoekactie.",
-    "urldenSesKaynagiOlusturur": "Maakt een bron van een directe HTTP(S)-media-URL. Gebruik voor platformpagina’s een eigen resolver of schakel useYtDlp expliciet in.",
-    "urlVeyaAramaSorgusundan": "Krijgt audio-informatie van een URL of zoekopdracht. Gebruikt yt-dlp.",
+    "urldenSesKaynagiOlusturur": "Maakt een bron van een directe media-URL, een YouTube-videolink of een Spotify-tracklink. yt-dlp draait alleen als useYtDlp is ingesteld.",
+    "urlVeyaAramaSorgusundan": "Haalt audio-informatie op uit een link of zoekopdracht. YouTube gebruikt youtubei.js, Spotify gebruikt spotify-url-info en andere pagina's gebruiken yt-dlp. Met ytDlpPath wordt altijd yt-dlp gebruikt.",
     "donus": "Returns:",
     "temelBirMuzikBotu": "Voorbeeldwachtrij voor directe media-URLs. De bot verwerkt platformlinks en geeft de stream of media-URL door aan createAudioResource.",
     "calloutBodyayniGuildchannelKombinasyonuIcin": "Per botclient en server wordt één verbinding bewaard. Opnieuw verbinden met dezelfde adapterCreator en guildId vervangt de vorige verbinding.",
     "calloutBodybirBaglantiyaAyniAnda": "Slechts één speler kan zich abonneren op een verbinding per keer. Als een nieuwe speler zich abonneert, wordt het abonnement van de oude speler automatisch verwijderd.",
     "calloutBodysuAnSadeceString": "De speler leest en sluit streams bij voltooiing, stop, vervanging of fouten. Maak voor elke weergave een nieuwe stream/bron. Ruwe Opus vereist één volledig pakket per item.",
-    "calloutBody30SaniyeTimeoutVar": "Er is een 30 seconden durende timeout. Er wordt een fout gegooid als deze wordt overschreden.",
+    "calloutBody30SaniyeTimeoutVar": "yt-dlp-verzoeken verlopen na 30 seconden en geven een fout.",
     "tdsesKanaliId": "Voice kanaal-ID",
     "tdgatewayAdapterOlusturucu": "Gateway-adapterschepper",
     "tdhayir": "Nee",
@@ -1411,7 +1486,7 @@
     "sesVoiceIntro": "Het aansluiten op spraakkanalen, het afspelen van audio en het beheren van audiobronnen. Het {{pkg}} pakket biedt alle hulpmiddelen die nodig zijn voor spraakbewerkingen.",
     "kurulumTitle": "Installatie",
     "gereksinimlerTitle": "Vereisten",
-    "gereksinimlerDesc": "{{livekit}} is een afhankelijkheid van {{voice}}. FFmpeg is alleen nodig voor decoderen of resamplen; stereo-PCM op 48 kHz speelt rechtstreeks af. yt-dlp is alleen nodig voor expliciet gekozen hulpfuncties.",
+    "gereksinimlerDesc": "{{livekit}} en {{ffmpeg}} worden samen met {{voice}} geïnstalleerd. Node.js 18 of nieuwer is vereist. FFmpeg wordt alleen gebruikt voor decoderen en resamplen. Zijn installatiescripts in je project uitgeschakeld, geef dan het pad op met ffmpegPath.",
     "joinVoiceDesc": "Verbindt zich met een spraakkanaal en geeft een {{conn}} terug.",
     "tdEvet": "Ja",
     "tdSunucuId": "Server-ID",
@@ -1441,7 +1516,26 @@
     "tdFfmpegPath": "Pad naar het uitvoerbare FFmpeg-bestand",
     "tdSampleRate": "Samplefrequentie van PCM-invoer",
     "tdNumChannels": "Aantal invoerkanalen",
-    "tdHeaders": "Headers voor het HTTP(S)-mediaverzoek"
+    "tdHeaders": "Headers voor het HTTP(S)-mediaverzoek",
+    "ytIntro": "Zoekt met het optionele pakket {{pkg}} openbare YouTube-video's, leest afspeellijsten en speelt de audio af (Node.js 20.3 of nieuwer). Privé-, live- en geplande video's mislukken. Het afspelen begint na ongeveer 5 seconden.",
+    "ytParse": "Bepaalt zonder netwerkverzoek of de invoer een zoekopdracht, video of afspeellijst is. Geeft TypeError bij een ongeldige link.",
+    "ytResolve": "Geeft videogegevens terug voor een zoekopdracht, videolink of afspeellijst.",
+    "ytStream": "Geeft de audio van één video terug als Readable. Het verzoek start zodra de stream wordt gelezen.",
+    "ytResource": "Maakt een afspeelbare AudioResource van een video-ID of link.",
+    "optLimit": "Maximaal aantal te lezen items, van 1 tot 500. Standaard: {{def}}",
+    "optSignal": "Annuleert het verzoek",
+    "resTracks": "Gevonden nummers",
+    "resSkipped": "Aantal items dat is overgeslagen omdat ze niet afspeelbaar of leesbaar zijn",
+    "resTruncated": "Of de lijst meer items kan bevatten dan er zijn gelezen",
+    "missingPkg": "Is het pakket niet geïnstalleerd, dan is de foutcode {{code}}. Streams en spelers melden dit via het event {{error}}.",
+    "spIntro": "Leest met het optionele pakket {{pkg}} openbare gegevens van nummers, albums en afspeellijsten. De audio komt niet van Spotify: {{stream}} speelt de overeenkomende YouTube-opname af en heeft dus ook {{yt}} nodig. Een lijst geeft maximaal 100 items terug.",
+    "spParse": "Geeft het linktype en de ID terug, of undefined als de invoer geen Spotify-link of URI is.",
+    "spResolve": "Geeft nummergegevens terug voor een track-, album- of afspeellijstlink.",
+    "spMatch": "Kiest de best passende opname op titel, artiest en duur, of geeft undefined terug.",
+    "spStream": "Geeft de audio van één tracklink terug. Album- en afspeellijstlinks geven TypeError.",
+    "playAccepts": "{{play}} accepteert ook een HTTP(S)-link of een Spotify-track-URI. Het vervangen van de huidige bron geeft geen tussentijdse Idle-status.",
+    "tdGetRoom": "LiveKit-ruimte zolang de verbinding Ready is, anders null",
+    "ffmpegResolve": "Geeft het FFmpeg-pad van de speler terug voor je eigen audioverwerking. Geeft een fout als FFmpeg ontbreekt."
   },
   "permissions": {
     "title": "Machtigingen",
@@ -1509,11 +1603,11 @@
     "tdrolleriYonet": "Rolverdelingen beherene taken",
     "tdemojileriYonet": "Emojis beheren",
     "tdoncelikliKonusmaci": "Prioriteitssprekere spreker",
-    "permissionsClassDesc": "{{className}} klasse is het type van {{memberPermissions}} eigendom. Kan worden gemaakt van een bitfield string of BigInt.",
+    "permissionsClassDesc": "{{className}} is een andere naam voor {{bitField}} en het type van {{memberPermissions}}.",
     "tdPermissionsHas": "Controleer of de opgegeven toestemming aanwezig is",
     "tdPermissionsToArray": "Geeft de namen van de rechten terug als een array",
     "tdPermissionsBits": "Ruwe BigInt bitwaarde",
-    "permissionsVsBitFieldInfo": "{{permissions}} klasse is anders dan {{bitField}}. {{member}} is een {{permissions}} instantie. Het gebruik van string toetsen voor controles wordt aanbevolen.",
+    "permissionsVsBitFieldInfo": "{{permissions}} en {{bitField}} zijn dezelfde klasse, dus alle methoden werken op beide. Geef numerieke rechten door als BigInt; strings worden gelezen als namen van rechten.",
     "permissionFlagsDesc": "Object dat alle toestemming bits exporteert als BigInt. Heeft dezelfde sleutels als PermissionFlagsBits.",
     "bitfieldTabanliIzinSistemi": "Bitfield-gebaseerde toestemmingssysteem. Leden toestemming controleren, aanmaken en manipuleren worden gedaan via de {{className}} klasse.",
     "adminBypassTitle": "Beheerder omzeilen",
@@ -1539,7 +1633,8 @@
     "useExternalStickers": "Externe stickers gebruiken",
     "tdEveryoneHereKullan": "Gebruik @iedereen/@hier",
     "tdKaliteKontrol": "Kwaliteitscontrole",
-    "tdAktiviteleriKullan": "Gebruik van activiteiten"
+    "tdAktiviteleriKullan": "Gebruik van activiteiten",
+    "bitFieldP": "Algemene klasse voor je eigen sets met flags. Breid deze uit en definieer {{flags}}."
   },
   "collectors": {
     "title": "Collectors",
@@ -1600,14 +1695,14 @@
     "tdStopOzelSebep": "Aangepaste reden via stop('custom_reason')",
     "h3Eventler": "Gebeurtenissen",
     "tdEndEvent": "Wanneer verzamelaar stopt. verzameld bevat alle verzamelde items",
-    "tdDisposeEvent": "Wanneer een verzameld item verwijderd wordt. Vereist opties.dispose = true",
+    "tdDisposeEvent": "Wanneer handleDispose(item) een verzameld item verwijdert",
     "calloutDisposeEventi": "gebeurtenis verwijdereneeeeee",
-    "calloutBodyDisposeEventi": "De divid event brandt alleen als opties.dispose = true is ingesteld. Bijvoorbeeld, het activeert wanneer een reactie wordt verwijderd of een bericht wordt verwijderd.",
+    "calloutBodyDisposeEventi": "De ingebouwde collectors volgen geen verwijderde berichten of reacties, dus dispose wordt niet vanzelf geactiveerd. Zet dispose: true en roep collector.handleDispose(item) aan vanuit je eigen listener.",
     "calloutOtomatikTemizlik": "Automatisch opruimen",
     "calloutBodyOtomatikTemizlik": "Wanneer een verzamelaar stopt, worden alle event luisteraars automatisch opgeruimd. Er is geen handleiding removeListener oproep nodig.",
     "tdMaxDesc": "Maximum aantal items dat het filter passeert. Stopt met \"limit\" reden wanneer bereikt",
     "tdMaxProcessedDesc": "Totaal aantal verwerkte goederen (al dan niet door het filter heen). Stopt met \" processedLimit\" reden wanneer bereikt",
-    "tdDisposeDesc": "Indien ingeschakeld wordt de gebeurtenis verwijderen geactiveerd wanneer een item wordt verwijderd",
+    "tdDisposeDesc": "Laat handleDispose(item) items verwijderen en dispose activeren",
     "calloutBodyMaxVsMaxProcessed": "max telt alleen items die het filter passeren. maxProcessed telt alle binnenkomende items ongeacht filter. Bijvoorbeeld, max: 5 verzamelt 5 geldige berichten, maar maxProcessed: 10 stops na 10 berichten zijn verwerkt (ongeacht hoeveel pass).",
     "calloutBodyIdleDavranisi": "De inactieve timer reset met elk verzameld item. De collector blijft draaien zolang de items blijven komen, en stopt alleen als er geen item aankomt voor de opgegeven duur.",
     "messageCollectorP": "Een verzamelaar die berichten verzamelt in een specifiek kanaal. Luistert naar het messageCreate evenement over WebSocket.",
@@ -1621,7 +1716,8 @@
     "reactionCollectorKeyP": "De sleutel in de collectie is de emoji's emoji.id (custom emoji) of emoji.name (unicode emoji) waarde.",
     "awaitMessagesP": "Op belofte gebaseerde berichtverzameling. Gebruikt MessageCollector intern, biedt kortere syntaxis.",
     "awaitReactionsP": "Op belofte gebaseerde reactie verzameling. Gebruikt ReactionCollector intern.",
-    "awaitReactionsRejectP": "Afwijzing gedrag is hetzelfde als awaitMessages. verwerpt als max is ingesteld en niet genoeg reacties worden verzameld."
+    "awaitReactionsRejectP": "Afwijzing gedrag is hetzelfde als awaitMessages. verwerpt als max is ingesteld en niet genoeg reacties worden verzameld.",
+    "awaitRejectBody": "Is {{max}} ingesteld en komen er minder items binnen, dan wordt de Promise afgewezen met een Error. Zonder {{max}} geeft die terug wat is verzameld. Gebruik {{channelAwait}} met {{errors}} om af te wijzen met de verzamelde items."
   },
   "sharding": {
     "description": "Uw bot verdelen over meerdere processen voor beter prestatiebeheer.",
@@ -1711,11 +1807,11 @@
     "shardRespawnP": "Restarts de scherf. Eerst kill() wordt genoemd, wacht op vertraging, dan paaien() wordt genoemd.",
     "calloutBodySpawnHatalari": "Gooit fout('Shard X heeft al een proces') als het proces al bestaat. Afwerpen als het niet klaar is binnen timeout. Afbreken als het proces is verbroken.",
     "calloutReadyKritik": "klaar() Kritisch",
-    "calloutBodyReadyKritik": "Als client.shard.ready() niet wordt aangeroepen, zal ShardingManager.spawn() weigeren met timeout. Moet in client.on('ready') in het bot-bestand worden aangeroepen.",
+    "calloutBodyReadyKritik": "Roep shard.ready() aan binnen client.on('ready') in het botbestand. Anders verloopt ShardingManager.spawn() en wordt het afgewezen.",
     "shardStatusEnumP": "Enum geeft de huidige status van de scherf aan. Lees via shard.status.",
     "tdGuildlerBekleniyor": "Wachten op servers",
     "tdOturumDevamEttiriliyor": "Hervatten van de zitting",
-    "shardClientUtilP": "Helper klasse die binnen het scherfproces loopt. Toegang tot client.shard. Leest harde informatie van omgevingsvariabelen.",
+    "shardClientUtilP": "Hulpklasse voor het botbestand. Maak deze met new ShardClientUtil(client). Leest de shard-ID en het aantal shards uit omgevingsvariabelen.",
     "tdShardIdEnv": "Deze scherf ID (van SHARD_ID env)",
     "tdShardCountEnv": "Totaal aantal harde schijven (vanaf SHARD_COUNT env)",
     "h2EnvVariables": "Scherpe omgevingsvariabelen",
@@ -1875,7 +1971,7 @@
     "tdSessizMesaj": "Stil bericht",
     "tdSunucudanOlayGeldi": "Gebeurtenis ontvangen van server",
     "tdOturumuDevamEttir": "Sessie hervatten",
-    "activityTypeP": "Enum met daarin de botactiviteitstypen. Gebruikt in setPresence of setActivity methoden.",
+    "activityTypeP": "Activiteitstypen in aanwezigheidsdata. De klasse Client heeft geen methode om de activiteit van de bot in te stellen.",
     "tdOynuyor": "Spelen:",
     "tdDinliyor": "Luisteren:",
     "overwriteTypeP": "Enum het specificeren van kanaal toestemming overschrijven types. Gebruikt in editChannelPermissions en createChannel permission_overwrites.",
@@ -1889,7 +1985,10 @@
     "tdTamamenYokEdildi": "Volledig vernietigd",
     "streamTypeP": "Enum met de specificatie van audiostream types. Gebruikt als inputType in createAudioResource opties.",
     "tdGenelSesStreami": "Algemene audiostream",
-    "tdHamPCMSes": "s16le-PCM met sampleRate en numChannels. Stereo op 48 kHz heeft geen FFmpeg nodig."
+    "tdHamPCMSes": "s16le-PCM met sampleRate en numChannels. Stereo op 48 kHz heeft geen FFmpeg nodig.",
+    "tdAppChannel": "App-kanaal",
+    "tdUrlChannel": "Linkkanaal",
+    "componentTypeP": "Componenttypen voor berichten en modals."
   },
   "formatting": {
     "title": "Opmaak",
@@ -1941,7 +2040,8 @@
     "h2listeler": "Lijsten",
     "listelerP": "Maakt ongeordende en bestelde lijstformaten. Neemt {{type}} als parameter.",
     "formattersP": "Alle opmaakfuncties zijn ook toegankelijk via het {{name}} namespace object. Toegevoegd voor Discord.js compatibiliteit.",
-    "formattersEndP": "Zowel {{importBold}} als {{importFormatters}} kunnen gebruikt worden. Beiden hebben dezelfde functies."
+    "formattersEndP": "Zowel {{importBold}} als {{importFormatters}} kunnen gebruikt worden. Beiden hebben dezelfde functies.",
+    "commandMentionP": "Maakt een klikbaar slash-commando. Na de commandonaam kun je maximaal twee subcommandonamen toevoegen. Geef grote ID's door als string."
   },
   "botApiChannels": {
     "kanalOlustur": "Kanaal aanmaken",
@@ -3129,7 +3229,16 @@
     "linkSecurity": "Beveiliging",
     "nextSecurity": "het sandboxmodel, grants en limieten.",
     "linkExamples": "Voorbeelden",
-    "nextExamples": "de voorbeeldapps voor schaken, Okey en lobby."
+    "nextExamples": "de voorbeeldapps voor schaken, Okey en lobby.",
+    "hostHello": "Controleert het iframe, de origin en de nonce van het eerste bericht",
+    "hostAttach": "Luistert op een MessagePort en sluit de vorige",
+    "hostEvent": "Stuurt een event naar de app",
+    "hostUpdate": "Wijzigt de context en meldt dit aan de app",
+    "hostDispose": "Sluit de verbinding en annuleert openstaande verzoeken",
+    "trStart": "Opent de WebSocket-verbinding",
+    "trReady": "Wordt vervuld zodra de verbinding gereed is (standaardlimiet: 10 seconden)",
+    "trCommand": "Stuurt een commando met een unieke requestId; er kunnen er maximaal 32 tegelijk wachten",
+    "trResume": "Verbindt opnieuw als er 20 seconden geen bericht is ontvangen"
   },
   "appsQuickstart": {
     "title": "Snelstart",
@@ -3713,7 +3822,14 @@
     "exampleTitle": "Volledig voorbeeld: boter-kaas-en-eieren-server",
     "exampleIntro": "De twee onderstaande bestanden implementeren een volledig boter-kaas-en-eieren voor twee spelers (met autoReady, spelerbijhouding en een health-endpoint). Ze gebruiken alleen de echte API die op deze pagina is beschreven.",
     "exampleClient": "Aan de GUI-kant treedt een speler zo toe en zet zo een zet (zie de pagina Client-SDK):",
-    "exampleMore": "Voor uitgebreidere voorbeelden, zie examples/chess.cjs, okey.cjs en cooperative.cjs in het pakket; cooperative toont een realtime simulatie met vluchtige invoer en tick."
+    "exampleMore": "Voor uitgebreidere voorbeelden, zie examples/chess.cjs, okey.cjs en cooperative.cjs in het pakket; cooperative toont een realtime simulatie met vluchtige invoer en tick.",
+    "pcMethodsP": "createAppServer roept deze methoden zelf aan. Je hebt ze alleen nodig als je een eigen ruimteserver schrijft.",
+    "pcIntrospect": "Controleert een ruimteticket en geeft de speler terug",
+    "pcRoom": "Geeft de ruimtegegevens en opgeslagen status terug",
+    "pcLease": "Neemt of verlengt het schrijfrecht voor de ruimte",
+    "pcRelease": "Geeft het schrijfrecht vrij",
+    "pcCommit": "Slaat een nieuwe ruimtestatus op",
+    "pcReceipt": "Zoekt het resultaat van een eerder commando op"
   },
   "appsCli": {
     "title": "Jubbio Apps-CLI",

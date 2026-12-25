@@ -188,6 +188,24 @@ fn gui_asset_upload_sends_binary_and_path_instead_of_ui_state() {
 }
 
 #[test]
+fn progress_seek_sends_one_position_with_source_ids() {
+    use super::components::app::message::message_components::*;
+    let (api, server) = mock_response(json!({"id":"interaction","token":"token"}), |request, _, body| {
+        assert!(request.starts_with("POST /api/v1/interactions/component "));
+        assert_eq!(
+            serde_json::from_slice::<Value>(&body).unwrap(),
+            json!({"custom_id":"seek","guild_id":"5","application_id":"3","channel_id":"42","message_id":"99","component_type":100,"position":0})
+        );
+    });
+    let target = ComponentTarget {
+        application_id: Some("3".into()), custom_id: "seek".into(), guild_id: Some("5".into()),
+        channel_id: "42".into(), message_id: "99".into(),
+    };
+    seek_progress(&api, &target, 0).unwrap();
+    server.join().unwrap();
+}
+
+#[test]
 fn component_buttons_send_fixed_numeric_type_and_required_identity() {
     use super::components::app::message::message_components::*;
     let (api, server) = mock_response(json!({"id":"interaction","token":"token"}), |request, _, body| {

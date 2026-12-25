@@ -230,6 +230,7 @@ impl RenderOnce for Btn {
         let k = 1.0_f32;
         let handler = self.on_click.clone();
         let button = super::Button::frame(self.id.clone())
+            .debug_selector(|| format!("submit-{}", self.id))
             .w(relative(k))
             .h(px(self.height * k))
             .flex_none()

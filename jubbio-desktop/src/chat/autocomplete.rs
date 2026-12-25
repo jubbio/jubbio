@@ -109,8 +109,8 @@ fn mention_match_rank(name: &str, username: &str, query: &str) -> u8 {
 /// React's channel type icons in the mention list.
 fn channel_icon(channel_type: &str) -> &'static str {
     match channel_type {
-        "voice" | "announcement" => "icons/solar-volume-loud-bold-duotone.svg",
-        "stage" => "icons/solar-radio-bold-duotone.svg",
+        "stage" | "announcement" => crate::server::channel_type_icon(channel_type),
+        "voice" => "icons/solar-volume-loud-bold-duotone.svg",
         "forum" => "icons/solar-chat-round-bold-duotone.svg",
         "url" => crate::url_channel::ICON,
         "rules" => "icons/solar-shield-bold-duotone.svg",
@@ -503,6 +503,7 @@ impl HomeView {
     /// interceptor: key bindings run before key listeners, so only an interceptor sees Enter before the
     /// input's own Enter action sends the message. Returns whether the key was used.
     pub(crate) fn composer_autocomplete_key(&mut self, keystroke: &gpui::Keystroke, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if self.command_suggestion_key(keystroke, window, cx) { return true; }
         if !matches!(keystroke.key.as_str(), "up" | "down" | "enter" | "tab" | "escape")
             || !gpui::Focusable::focus_handle(self.composer.read(cx), cx).is_focused(window)
         {
@@ -565,10 +566,12 @@ impl HomeView {
             // Keep the header and rows as direct scroll children so scroll_to_item
             // can reveal a single command even when its bot fills several screens.
             let bot_surface = alpha(Theme::surface_overlay(), 0.65);
+            // Resolve the tint once so the stem and rounded elbow cannot add opacity at the fork.
+            let branch = Theme::surface_raised().blend(bot_surface).blend(alpha(Theme::text_tertiary(), 0.45));
             for (index, entry) in suggestions.entries.iter().enumerate() {
                 if let Some(command) = &entry.command {
                     let bot = command.application_id.as_str();
-                    if previous_bot != Some(bot) {
+                    if bot != super::slash::BUILTIN && previous_bot != Some(bot) {
                         previous_bot = Some(bot);
                         let label = command.bot_name.as_deref().map(str::trim).filter(|name| !name.is_empty())
                             .map(str::to_owned).unwrap_or_else(|| format!("Bot {bot}"));
@@ -576,8 +579,13 @@ impl HomeView {
                             .and_then(|url| images.get(url, 18, cx));
                         rows.push(div().debug_selector(|| format!("composer-bot-{bot}"))
                             .when(index > 0, |header| header.mt(px(6.0)))
-                            .flex_none().rounded_t(px(8.0)).bg(bot_surface)
+                            .relative().flex_none().rounded_t(px(8.0)).bg(bot_surface)
                             .flex().items_center().gap(px(6.0)).h(px(28.0)).px(px(10.0))
+                            .child(div().absolute().left(px(19.0)).bottom_0().w(px(1.0)).h(px(4.0)).bg(branch))
+                            .when(avatar.is_none(), |header| header.child(
+                                div().flex_none().size(px(18.0)).rounded_full().bg(Theme::interactive_active())
+                                    .flex().items_center().justify_center().text_size(px(11.0))
+                                    .text_color(Theme::text_secondary()).child(label.chars().next().unwrap_or('/').to_string())))
                             .when_some(avatar, |header, image| header.child(
                                 crate::media::picture(image, format!("composer-bot-avatar-{bot}"))
                                     .size(px(18.0)).flex_none().object_fit(gpui::ObjectFit::Cover).rounded_full()))
@@ -601,13 +609,13 @@ impl HomeView {
                 if let Some(command) = &entry.command {
                     let parameters = command.options.as_ref().map_or(0, Vec::len);
                     let picture = command.icon_url.as_deref().map(str::trim).filter(|url| !url.is_empty())
-                        .and_then(|url| images.get(url, 16, cx));
+                        .and_then(|url| images.get_fit(url, 18, cx));
                     let has_description = !command.description.trim().is_empty();
                     let name = div().flex().items_center().gap(px(6.0)).flex_none().min_w_0()
                         .max_w(gpui::relative(if has_description { 0.65 } else { 1.0 }))
                         .when_some(picture, |line, picture| line.child(
                             crate::media::picture(picture, format!("completion-command-{index}"))
-                                .flex_none().size(px(16.0)).rounded(px(4.0)).object_fit(gpui::ObjectFit::Contain)))
+                                .flex_none().size(px(18.0)).rounded(px(5.0)).object_fit(gpui::ObjectFit::Contain)))
                         .child(div().debug_selector(|| format!("composer-command-name-{index}"))
                             .min_w_0().truncate().text_size(px(13.0)).line_height(px(16.0))
                             .font(crate::theme::inter(FontWeight::SEMIBOLD))
@@ -618,7 +626,7 @@ impl HomeView {
                                 .text_size(px(10.0)).line_height(px(12.0)).text_color(Theme::text_tertiary())
                                 .child(SharedString::from(format!("{parameters} {}", tr("chat.parameters"))))));
                     let row = row.debug_selector(|| format!("composer-command-{index}"))
-                        .h(px(28.0)).rounded(px(6.0)).pl(px(16.0)).pr(px(8.0)).gap(px(8.0))
+                        .h(px(28.0)).rounded(px(6.0)).pl(px(32.0)).pr(px(8.0)).gap(px(8.0))
                         .when(is_selected, |row| row.bg(Theme::interactive_active()))
                         .when(!is_selected, |row| row.hover(|style| style.bg(alpha(Theme::interactive_active(), 0.5))))
                         .child(name)
@@ -627,8 +635,19 @@ impl HomeView {
                                 .flex_1().min_w_0().truncate().text_right().text_size(px(11.0)).line_height(px(16.0))
                                 .text_color(if is_selected { Theme::text_secondary() } else { Theme::text_tertiary() })
                                 .child(SharedString::from(command.description.clone()))));
+                    if command.application_id == super::slash::BUILTIN {
+                        rows.push(row.flex_none().px(px(12.0)).into_any_element());
+                        continue;
+                    }
                     let last = suggestions.entries.get(index + 1).and_then(|next| next.command.as_ref())
                         .is_none_or(|next| next.application_id != command.application_id);
+                    // The avatar centre is 19px from the group edge, including 4px of row inset.
+                    let row = row.relative()
+                        .when(!last, |r| r.child(div().absolute().left(px(15.0)).top(px(7.0))
+                            .bottom_0().w(px(1.0)).bg(branch)))
+                        .child(div().debug_selector(|| format!("command-branch-{index}"))
+                            .absolute().left(px(15.0)).top_0().w(px(12.0)).h(px(15.0))
+                            .rounded_bl(px(8.0)).border_l_1().border_b_1().border_color(branch));
                     rows.push(div().flex_none().px(px(4.0)).bg(bot_surface)
                         .when(last, |group| group.pb(px(4.0)).rounded_b(px(8.0)))
                         .child(row).into_any_element());
@@ -742,9 +761,13 @@ impl HomeView {
     /// What each `<@id>` / `<@&id>` / `<#id>` token in the composer text is shown as (React's mention nodes carry the
     /// label). Only the tokens present are looked up; an unknown id stays raw.
     pub(super) fn composer_mention_labels(&self, text: &str) -> std::collections::HashMap<String, String> {
-        let mut labels = std::collections::HashMap::new();
+        self.composer_mentions(text).text
+    }
+
+    pub(super) fn composer_mentions(&self, text: &str) -> crate::input::MentionLabels {
+        let mut labels = crate::input::MentionLabels::default();
         if self.is_inline_command(text) {
-            labels.insert(text.to_owned(), text.to_owned());
+            labels.text.insert(text.to_owned(), text.to_owned());
             return labels;
         }
         if !text.contains("<@") && !text.contains("<#") { return labels; }
@@ -770,9 +793,14 @@ impl HomeView {
                 _ => guild
                     .and_then(|guild| self.known_channels(guild))
                     .and_then(|groups| groups.into_iter().flat_map(|group| group.channels).find(|channel| channel.id == id))
-                    .map(|channel| format!("#{}", channel.name)),
+                    .map(|channel| {
+                        if let Some(icon) = super::message_policy::channel_mention_icon(&channel.channel_type) {
+                            labels.icons.insert(token.to_owned(), icon);
+                        }
+                        format!("#{}", channel.name)
+                    }),
             };
-            if let Some(label) = label { labels.insert(token.to_owned(), label); }
+            if let Some(label) = label { labels.text.insert(token.to_owned(), label); }
         }
         labels
     }

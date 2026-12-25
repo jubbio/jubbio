@@ -215,7 +215,11 @@ impl HomeView {
         } else {
             String::new()
         };
-        let search = field("stickers.search", &suggestion, cx);
+        let search = cx.new(|cx| {
+            let mut input = super::super::emoji_picker::picker_input(tr("stickers.search"), cx);
+            input.set_text(&suggestion, cx);
+            input
+        });
         let scroll = gpui::ScrollHandle::new();
         let search_scroll = scroll.clone();
         cx.subscribe(&search, move |this, _, _: &Edited, cx| {

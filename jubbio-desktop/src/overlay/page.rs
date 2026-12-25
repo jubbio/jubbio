@@ -114,7 +114,7 @@ impl HomeView {
         categories
             .iter()
             .flat_map(|category| category.channels.iter())
-            .filter(|channel| channel.channel_type == "text" || channel.channel_type == "voice")
+            .filter(|channel| matches!(channel.channel_type.as_str(), "text" | "voice" | "announcement" | "stage"))
             .map(|channel| (channel.id.clone(), channel.name.clone()))
             .collect()
     }

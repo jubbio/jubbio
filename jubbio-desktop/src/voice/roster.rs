@@ -1,5 +1,5 @@
 //! Gateway membership and LiveKit room events can arrive in either order.
-use super::{engine, HomeView};
+use super::{engine, HomeView, VoiceParticipant};
 use crate::gw_stores::voice::{channel_id, is_leave, participant_sid, timestamp_ms};
 use crate::wire::id;
 use gpui::Context;
@@ -7,6 +7,28 @@ use serde_json::Value;
 use std::sync::Arc;
 
 impl HomeView {
+    /// The panel and the overlay display the same room. Speaker changes arrive
+    /// independently of gateway rows, and a mic toggle can precede its gateway echo.
+    pub(crate) fn live_voice_participants(&self, guild: &str, channel: &str, me: Option<&str>) -> Vec<VoiceParticipant> {
+        let mut people = if guild.starts_with("dm-call-") {
+            self.dm_call_people(channel)
+        } else {
+            self.voice_participants(guild, channel)
+        };
+        let voice = &self.voice;
+        for person in &mut people {
+            if me == Some(person.user_id.as_str()) {
+                person.self_mute = voice.self_mute || voice.self_deaf;
+                person.self_deaf = voice.self_deaf;
+            } else if voice.snapshot.phase == engine::Phase::Connected {
+                if let Some(open) = voice.snapshot.mics.get(&person.user_id) {
+                    person.self_mute = !open || person.self_deaf;
+                }
+            }
+        }
+        people
+    }
+
     /// The room can already show a remote participant before the gateway join arrives.
     pub(super) fn voice_joined_at_ms(&self, guild: &str, channel: &str, user: &str) -> Option<i64> {
         let row = self.stores.voice_states.get(guild).and_then(|rows| rows.get(user));

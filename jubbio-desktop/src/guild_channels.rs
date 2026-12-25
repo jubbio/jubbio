@@ -174,6 +174,9 @@ impl GuildChannels {
     pub fn apply_update(&mut self, guild: &str, channel: &str, patch: &Value) {
         let rows = self.lists.get_mut(guild).into_iter().flatten().flat_map(|group| &mut group.channels);
         for row in rows.filter(|row| row.id == channel) {
+            if let Some(kind @ ("text" | "announcement")) = patch["type"].as_str() {
+                row.channel_type = kind.to_owned();
+            }
             if let Some(name) = patch["name"].as_str() {
                 row.name = name.to_owned();
             }
@@ -271,6 +274,22 @@ mod tests {
         assert_eq!(hint("role_updated", json!({"guild_id":"1","changes":{"color":1}})), None);
         assert_eq!(hint("member_role_changed", json!({"guild_id":"1","user_id":"8"})), None);
         assert!(hint("member_role_changed", json!({"guild_id":"1","user_id":7})).is_some());
+    }
+
+    #[test]
+    fn announcement_conversion_updates_cached_kind_and_numeric_stage() {
+        let now = Instant::now();
+        let mut sync = ready(now);
+        let list: Vec<ChannelCategory> = serde_json::from_value(json!([
+            {"category_id":"0","channels":[{"id":"5","type":5},{"id":"13","type":13}]}
+        ])).unwrap();
+        assert_eq!(list[0].channels[0].channel_type, "announcement");
+        assert_eq!(list[0].channels[1].channel_type, "stage");
+        sync.finish("1", Some(list), now);
+        for kind in ["text", "announcement"] {
+            sync.apply_update("1", "5", &json!({"type":kind}));
+            assert_eq!(sync.list("1").unwrap()[0].channels[0].channel_type,kind);
+        }
     }
 
     #[test]

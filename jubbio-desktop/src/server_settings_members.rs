@@ -254,7 +254,10 @@ impl HomeView {
                             .filter(|info| info.has_prev)
                             .and_then(|info| crate::wire::id(&info.prev_cursor));
                         ms.total = page.page_info.as_ref().map_or(0, |info| info.total);
-                        let rows = page.members.unwrap_or_default();
+                        let mut rows = page.members.unwrap_or_default();
+                        let before = rows.len();
+                        rows.retain(|m| !this.stores.profiles.deleted_bots.contains(&m.user_id));
+                        ms.total = (ms.total - (before - rows.len()) as i64).max(0);
                         if initial {
                             ms.initial_members = rows.clone();
                         }
@@ -346,7 +349,10 @@ impl HomeView {
                 };
                 ms.searching = false;
                 match result {
-                    Ok(rows) => ms.members = Some(rows),
+                    Ok(mut rows) => {
+                        rows.retain(|m| !this.stores.profiles.deleted_bots.contains(&m.user_id));
+                        ms.members = Some(rows);
+                    }
                     Err(error) => {
                         ms.error = Some(error.message);
                         ms.members = Some(Vec::new());

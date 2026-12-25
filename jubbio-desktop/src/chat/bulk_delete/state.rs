@@ -23,18 +23,40 @@ pub(in crate::chat) struct MessageSelection {
     pub(super) ids: BTreeSet<String>,
     pub(super) anchor: Option<String>,
     pub(super) dialog: Dialog,
+    // /clear can include messages outside the loaded history. Keep the manual selection separate.
+    pub(super) clear: Option<ClearPreview>,
+}
+
+pub(super) struct ClearPreview {
+    pub generation: u64,
+    pub ids: BTreeSet<String>,
 }
 
 impl MessageSelection {
+    pub(in crate::chat) fn dialog_open(&self) -> bool {
+        !matches!(self.dialog, Dialog::Closed)
+    }
+
+    pub(in crate::chat) fn cancel_clear(&mut self) {
+        if self.clear.take().is_some() {
+            self.dialog = Dialog::Closed;
+        }
+    }
+
+    pub(super) fn targets(&self) -> &BTreeSet<String> {
+        self.clear.as_ref().map_or(&self.ids, |preview| &preview.ids)
+    }
+
     pub(super) fn start(&mut self) -> Option<Batch> {
-        if self.ids.is_empty() || self.ids.len() > SELECTION_LIMIT || self.running() {
+        let ids = self.targets();
+        if ids.is_empty() || ids.len() > SELECTION_LIMIT || self.running() {
             return None;
         }
         let (total, confirmed) = match self.dialog {
             Dialog::Progress { total, confirmed, .. } => (total, confirmed),
-            _ => (self.ids.len(), 0),
+            _ => (ids.len(), 0),
         };
-        let batch: Batch = self.ids.iter().cloned().collect();
+        let batch: Batch = ids.iter().cloned().collect();
         self.dialog = Dialog::Progress {
             total,
             confirmed,
@@ -61,7 +83,12 @@ impl MessageSelection {
             ..
         } = &mut self.dialog
         {
-            if self.ids.remove(id) {
+            let removed = if let Some(preview) = &mut self.clear {
+                preview.ids.remove(id)
+            } else {
+                self.ids.remove(id)
+            };
+            if removed {
                 *confirmed += 1;
                 return true;
             }

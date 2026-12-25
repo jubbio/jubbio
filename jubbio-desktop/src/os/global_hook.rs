@@ -56,6 +56,18 @@ impl Filters {
     fn deafen_combo(&self) -> Option<Combo> {
         parse_combo(self.deafen.as_deref())
     }
+    fn deafen_for_press(&self, inner: &Inner) -> Option<Combo> {
+        let deafen = self.deafen_combo()?;
+        // Key repeats can acquire modifiers after PTT starts. AltGr can
+        // also arrive with an implicit Ctrl. Until release, the same
+        // physical button must not toggle incoming audio.
+        if inner.ptt_active.load(std::sync::atomic::Ordering::SeqCst)
+            && self.ptt_combo().is_some_and(|p| p.key == deafen.key && p.mouse == deafen.mouse)
+        {
+            return None;
+        }
+        Some(deafen)
+    }
     pub fn is_empty(&self) -> bool {
         self.ptt.is_none() && self.mute.is_none() && self.deafen.is_none() && self.overlay.is_none()
     }
@@ -312,7 +324,7 @@ mod platform {
                         inner.send(Event::Mute);
                     }
                 }
-                if let Some(combo) = filters.deafen_combo() {
+                if let Some(combo) = filters.deafen_for_press(inner) {
                     if combo_matches(&combo, key, inner) {
                         inner.send(Event::Deafen);
                     }
@@ -372,7 +384,7 @@ mod platform {
             if filters.mute_combo().is_some_and(|combo| matches(&combo)) {
                 inner.send(Event::Mute);
             }
-            if filters.deafen_combo().is_some_and(|combo| matches(&combo)) {
+            if filters.deafen_for_press(inner).is_some_and(|combo| matches(&combo)) {
                 inner.send(Event::Deafen);
             }
             if filters.overlay_combo().is_some_and(|combo| matches(&combo)) {
@@ -760,7 +772,7 @@ mod rdev_hook {
             if filters.mute_combo().is_some_and(|combo| matches(&combo)) {
                 inner.send(Event::Mute);
             }
-            if filters.deafen_combo().is_some_and(|combo| matches(&combo)) {
+            if filters.deafen_for_press(inner).is_some_and(|combo| matches(&combo)) {
                 inner.send(Event::Deafen);
             }
             if filters.overlay_combo().is_some_and(|combo| matches(&combo)) {
@@ -850,6 +862,67 @@ mod tests {
         assert_eq!(events.try_recv().ok(), Some(Event::Ptt(true)));
         assert_eq!(events.try_recv().ok(), Some(Event::Ptt(false)));
         assert_eq!(events.try_recv().ok(), Some(Event::Mute));
+    }
+
+    #[test]
+    fn a_repeated_talk_key_cannot_toggle_incoming_audio() {
+        use rdev::{
+            EventType::{KeyPress, KeyRelease},
+            Key,
+        };
+        let (tx, mut events) = tokio::sync::mpsc::unbounded_channel();
+        let inner = Inner {
+            filters: Mutex::new(Filters {
+                ptt: Some("KeyV".into()),
+                deafen: Some("Ctrl+KeyV".into()),
+                ..Default::default()
+            }),
+            tx: Mutex::new(Some(tx)),
+            ctrl: Default::default(),
+            meta: Default::default(),
+            shift: Default::default(),
+            alt: Default::default(),
+            ptt_active: Default::default(),
+        };
+        for event in [
+            KeyPress(Key::KeyV),
+            KeyPress(Key::ControlLeft),
+            KeyPress(Key::KeyV),
+            KeyPress(Key::KeyV),
+            KeyRelease(Key::KeyV),
+        ] {
+            rdev_hook::handle(&inner, event);
+        }
+        assert_eq!(events.try_recv(), Ok(Event::Ptt(true)));
+        assert_eq!(events.try_recv(), Ok(Event::Ptt(false)));
+        assert!(events.try_recv().is_err());
+        // A fresh Ctrl+V is still a valid deafen shortcut.
+        rdev_hook::handle(&inner, KeyPress(Key::KeyV));
+        assert_eq!(events.try_recv(), Ok(Event::Deafen));
+        rdev_hook::handle(&inner, KeyRelease(Key::KeyV));
+
+        // Windows maps AltGr to AltRight with an extra Ctrl.
+        *inner.filters.lock().unwrap() = Filters {
+            ptt: Some("AltRight".into()), deafen: Some("Ctrl+AltRight".into()), ..Default::default()
+        };
+        rdev_hook::press(&inner, "AltRight", false, true, None);
+        rdev_hook::press(&inner, "AltRight", false, false, None);
+        assert_eq!(events.try_recv(), Ok(Event::Ptt(true)));
+        assert_eq!(events.try_recv(), Ok(Event::Ptt(false)));
+        assert!(events.try_recv().is_err());
+
+        // A separate deafen key must stay usable during a mouse press.
+        rdev_hook::handle(&inner, KeyRelease(Key::ControlLeft));
+        *inner.filters.lock().unwrap() = Filters {
+            ptt: Some("Mouse3".into()), deafen: Some("F10".into()), ..Default::default()
+        };
+        rdev_hook::press(&inner, "Mouse3", true, true, None);
+        rdev_hook::handle(&inner, KeyPress(Key::F10));
+        rdev_hook::press(&inner, "Mouse3", true, false, None);
+        assert_eq!(events.try_recv(), Ok(Event::Ptt(true)));
+        assert_eq!(events.try_recv(), Ok(Event::Deafen));
+        assert_eq!(events.try_recv(), Ok(Event::Ptt(false)));
+        assert!(events.try_recv().is_err());
     }
 
     #[test]

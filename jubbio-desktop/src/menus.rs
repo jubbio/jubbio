@@ -56,6 +56,7 @@ pub enum Owner {
     /// User settings → Server profiles: the server picker dropdown; the action carries the guild id.
     /// A voice participant tile's context menu: (user id, screen-share tile).
     VoiceTile(String, bool),
+    StageMember(String, String),
     /// User-panel microphone chevron: input/output device submenus + voice settings shortcut.
     VoiceQuick,
     /// The room's "..." button: what the voice page shows.
@@ -234,6 +235,7 @@ impl HomeView {
             Owner::DeviceMenu => self.device_menu_picked(&action, cx),
             Owner::Fuel(guild) => self.fuel_menu_picked(&guild, action, cx),
             Owner::VoiceTile(user, screen) => self.voice_tile_picked(user, screen, &action, cx),
+            Owner::StageMember(channel, user) => self.stage_member_picked(&channel, &user, &action, cx),
         }
     }
 

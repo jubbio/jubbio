@@ -740,9 +740,9 @@ impl HomeView {
 
         // Build (category_name, Vec<(channel_id, name)>) preserving category order, keeping only
         // writable text channels that pass the query.
-        let mut groups: Vec<(String, Vec<(String, String)>)> = Vec::new();
+        let mut groups: Vec<(String, Vec<(String, String, &'static str)>)> = Vec::new();
         for category in &categories {
-            let mut rows: Vec<(String, String)> = Vec::new();
+            let mut rows = Vec::new();
             for channel in &category.channels {
                 // Drop the source channel itself, and voice/stage channels.
                 if guild_id == source_guild && channel.id == source_channel {
@@ -760,7 +760,7 @@ impl HomeView {
                 if !query.is_empty() && !channel.name.to_lowercase().contains(query) {
                     continue;
                 }
-                rows.push((channel.id.clone(), channel.name.clone()));
+                rows.push((channel.id.clone(), channel.name.clone(), crate::server::channel_icon(channel)));
             }
             if rows.is_empty() {
                 continue;
@@ -782,7 +782,7 @@ impl HomeView {
         for (cat_name, rows) in groups {
             let mut section = div().flex().flex_col();
             section = section.child(self.forward_section(SharedString::from(cat_name)));
-            for (channel_id, name) in rows {
+            for (channel_id, name, kind_icon) in rows {
                 let leading = div()
                     .size(px(32.0))
                     .flex_none()
@@ -791,7 +791,7 @@ impl HomeView {
                     .justify_center()
                     .rounded(px(10.0))
                     .bg(alpha(Theme::surface_inset(), 0.5))
-                    .child(icon("icons/solar-hashtag-bold-duotone.svg", 16.0, Theme::text_tertiary()))
+                    .child(icon(kind_icon, 16.0, Theme::text_tertiary()))
                     .into_any_element();
                 let target = Target::Channel { channel_id: channel_id.clone(), guild_id: gid.clone() };
                 let row = self.forward_row(

@@ -798,6 +798,7 @@ impl HomeView {
     // -----------------------------------------------------------------------
 
     pub(crate) fn settings_voice_page(&mut self, window: &mut gpui::Window, cx: &mut Context<Self>) -> AnyElement {
+        self.ensure_board_prefs(false, cx);
         let Some(state) = self.settings.as_ref() else {
             return div().into_any_element();
         };
@@ -1653,6 +1654,11 @@ impl HomeView {
                     .child(ptt_settings),
             );
         }
+        sections = sections.child(
+            div().flex().flex_col()
+                .child(crate::ui::SectionHeader::new(trs("soundboard.title")).icon("icons/solar-soundwave-bold-duotone.svg").mb(12.0).element())
+                .child(self.board_preferences(true, cx)),
+        );
         sections = sections.child(
             div()
                 .flex()

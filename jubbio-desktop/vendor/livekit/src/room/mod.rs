@@ -212,6 +212,9 @@ pub enum RoomEvent {
         participant: Participant,
     },
     DataReceived {
+        /// Preserves transport identity when a packet precedes the participant roster.
+        sender_identity: Option<ParticipantIdentity>,
+        sender_sid: Option<ParticipantSid>,
         payload: Arc<Vec<u8>>,
         topic: Option<String>,
         kind: DataPacketKind,
@@ -1883,6 +1886,8 @@ impl RoomSession {
         }
 
         self.dispatcher.dispatch(&RoomEvent::DataReceived {
+            sender_identity: participant_identity,
+            sender_sid: participant_sid,
             payload: Arc::new(payload),
             topic,
             kind,

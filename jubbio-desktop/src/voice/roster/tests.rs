@@ -173,6 +173,114 @@ fn voice_roster_join_ack_and_partial_media_updates() {
 }
 
 #[gpui::test]
+fn sidebar_speakers_follow_the_joined_room_without_gateway_updates(cx: &mut gpui::TestAppContext) {
+    use crate::app_api::{Channel, ChannelCategory};
+    use crate::home::Fetch;
+    use gpui::{px, size};
+
+    cx.update(|cx| {
+        jubbio_ui::init(cx);
+        crate::input::bind_keys(cx);
+    });
+    let (view, cx) = cx.add_window_view(|_, cx| {
+        let mut view = HomeView::create(cx, false);
+        view.bench_start("chat-search".into(), cx);
+        view.bench = None;
+        view.message_search.search_open = false;
+        view.server.as_mut().unwrap().set_channels(Fetch::Ready(vec![ChannelCategory {
+            channels: [("a", "voice"), ("b", "voice"), ("qa-chat", "text")].into_iter()
+                .map(|(id, kind)| Channel {
+                    id: id.into(), name: id.into(), channel_type: kind.into(),
+                    effective_permissions: Some(u64::MAX), ..Default::default()
+                }).collect(),
+            ..Default::default()
+        }]));
+        view.voice_prepare_join("qa-guild".into(), "a".into(), "Voice".into());
+        view.voice.status = VoiceStatus::Joined;
+        view.stores.dispatch("READY_VOICE_STATES", &json!({"guilds":[{"id":"qa-guild","voice_states":[
+            {"user_id":"1","channel_id":"a","username":"Local"},
+            {"user_id":"7","channel_id":"a","username":"Peer","is_speaking":false},
+            {"user_id":"8","channel_id":"b","username":"Other","is_speaking":true}
+        ]}]}), None);
+        room(&mut view, cx, engine::Phase::Connected, Some("PA_live"));
+        view
+    });
+    cx.simulate_resize(size(px(1280.), px(800.)));
+    cx.update(|window, cx| window.draw(cx).clear());
+    let channel = cx.debug_bounds("sidebar-channel-a").unwrap();
+    assert!(cx.debug_bounds("sidebar-speaker-7").is_none());
+    assert!(cx.debug_bounds("sidebar-speaker-8").is_none());
+
+    view.update(cx, |view, cx| {
+        view.voice.snapshot.speaking = ["1".into(), "7".into(), "8".into()].into_iter().collect();
+        cx.notify();
+    });
+    cx.update(|window, cx| window.draw(cx).clear());
+    let ring = cx.debug_bounds("sidebar-speaker-7").unwrap();
+    assert_eq!(ring.size, size(px(28.), px(28.)));
+    assert_eq!(ring.left() - channel.left(), px(18.));
+    assert!(cx.debug_bounds("sidebar-speaker-1").is_some());
+    assert!(cx.debug_bounds("sidebar-speaker-8").is_none());
+
+    view.update(cx, |view, cx| {
+        view.voice.snapshot.speaking.remove("7");
+        cx.notify();
+    });
+    cx.update(|window, cx| window.draw(cx).clear());
+    assert!(cx.debug_bounds("sidebar-speaker-7").is_none());
+    assert!(cx.debug_bounds("sidebar-speaker-1").is_some());
+    view.update(cx, |view, cx| {
+        view.voice.snapshot.phase = engine::Phase::Reconnecting;
+        cx.notify();
+    });
+    cx.update(|window, cx| window.draw(cx).clear());
+    assert!(cx.debug_bounds("sidebar-speaker-1").is_none());
+}
+
+#[gpui::test]
+fn overlay_speakers_follow_livekit_without_gateway_updates(cx: &mut gpui::TestAppContext) {
+    let view = cx.new(|cx| HomeView::create(cx, false));
+    view.update(cx, |view, cx| {
+        view.voice_prepare_join("g".into(), "a".into(), "Voice".into());
+        view.voice.status = VoiceStatus::Joined;
+        view.stores.dispatch(
+            "READY_VOICE_STATES",
+            &json!({"guilds":[{"id":"g","voice_states":[
+                {"user_id":7,"channel_id":"a","is_speaking":false},
+                {"user_id":"8","channel_id":"a"},
+                {"user_id":"9","channel_id":"b"}
+            ]}]}),
+            None,
+        );
+        room(view, cx, engine::Phase::Connected, Some("PA_live"));
+        let speakers = |view: &HomeView| {
+            let mut ids: Vec<_> = view.overlay_participants().into_iter()
+                .filter(|person| person.speaking)
+                .map(|person| person.user_id)
+                .collect();
+            ids.sort();
+            ids
+        };
+        assert!(speakers(view).is_empty());
+        view.voice.snapshot.speaking = ["7".into(), "8".into(), "9".into()].into_iter().collect();
+        assert_eq!(speakers(view), ["7", "8"]);
+        view.voice.snapshot.speaking.remove("7");
+        assert_eq!(speakers(view), ["8"]);
+        view.voice.snapshot.mics.insert("8".into(), false);
+        assert!(speakers(view).is_empty());
+        // An unmute can be audible before the gateway clears its mute flag.
+        view.stores.voice_states.get_mut("g").unwrap().get_mut("8").unwrap()["self_mute"] = json!(true);
+        view.voice.snapshot.mics.insert("8".into(), true);
+        assert_eq!(speakers(view), ["8"]);
+        view.stores.blocked_users.insert("8".into(), json!({}));
+        assert!(speakers(view).is_empty());
+        view.stores.blocked_users.remove("8");
+        view.voice.snapshot.speaking.clear();
+        assert!(speakers(view).is_empty());
+    });
+}
+
+#[gpui::test]
 fn voice_roster_gateway_first_clears_fallback_and_allows_immediate_rejoin(cx: &mut gpui::TestAppContext) {
     let view = cx.new(|cx| HomeView::create(cx, false));
     view.update(cx, |view, cx| {

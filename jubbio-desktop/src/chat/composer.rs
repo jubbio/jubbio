@@ -488,7 +488,7 @@ impl HomeView {
                 .into_any_element(),
             None => div().size(px(36.0)).flex_none().rounded(px(12.0)).bg(Theme::surface_inset())
                 .flex().items_center().justify_center()
-                .child(icon("icons/solar-hashtag-bold.svg", 16.0, Theme::text_muted()))
+                .child(icon(self.active_guild_channel().map(crate::server::channel_icon).unwrap_or("icons/solar-hashtag-bold.svg"), 16.0, Theme::text_muted()))
                 .into_any_element(),
         };
         let header = div().absolute().top(px(16.0)).left(px(16.0)).flex().items_center().gap(px(12.0))

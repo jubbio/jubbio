@@ -115,6 +115,18 @@ pub fn find_native(native: &str) -> Option<&'static SpriteEmoji> {
         .copied()
 }
 
+/// Render the same small emoji atlas as web reactionSprite, including skin variants.
+pub(crate) fn reaction_image(native: &str, cx: &mut gpui::App) -> Option<Arc<RenderImage>> {
+    let emoji = find_native(native)?;
+    let (x, y) = if native == emoji.native {
+        (emoji.x, emoji.y)
+    } else {
+        let (_, _, x, y) = emoji.skins.iter().find(|(_, unified, _, _)| native_of(unified) == native)?;
+        (*x, *y)
+    };
+    Sheet::for_display(false, cx).cell(x, y)
+}
+
 impl SpriteEmoji {
     /// Sheet position, with the skin tone applied when the emoji has one (web `getSpritePosition`).
     pub fn position(&self, tone: &str) -> (u32, u32) {

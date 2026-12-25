@@ -678,7 +678,7 @@ impl HomeView {
                             .text_color(Theme::text_secondary())
                             .when(index > 0, |d| d.border_t_1().border_color(Theme::border_subtle()))
                             .child(icon(
-                                if matches!(channel.2.as_str(), "voice" | "stage") { "icons/solar-volume-loud-bold-duotone.svg" } else { "icons/solar-hashtag-linear.svg" },
+                                crate::server::channel_type_icon(&channel.2),
                                 16.0,
                                 Theme::text_muted(),
                             ))
@@ -1310,7 +1310,7 @@ impl HomeView {
                         }
                     }))
                     .child(icon(
-                        if channel.2 == "voice" { "icons/solar-volume-loud-bold-duotone.svg" } else { "icons/solar-hashtag-bold-duotone.svg" },
+                        crate::server::channel_type_icon(&channel.2),
                         16.0,
                         Theme::text_tertiary(),
                     ))

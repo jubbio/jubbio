@@ -1,6 +1,5 @@
 // A separate entry, sharing the web renderer and wardrobe. No dev server or remote login page.
 import { build, normalizePath } from 'vite'
-import { productionRooms } from '../../../tools/vite/productionRooms.mjs'
 import tailwind from '@tailwindcss/vite'
 import { cpSync, mkdirSync, readdirSync, statSync, writeFileSync } from 'node:fs'
 import { dirname, resolve, relative, isAbsolute } from 'node:path'
@@ -9,9 +8,7 @@ import { fileURLToPath } from 'node:url'
 const root = dirname(fileURLToPath(import.meta.url))
 const repo = resolve(root, '../../..')
 const out = resolve(process.argv[2])
-const inputs = new Set([resolve(repo, 'tools/vite/productionRooms.mjs')])
-const debug = process.argv[4] === '--debug-rooms'
-const roomPlugins = () => debug ? [] : [productionRooms()]
+const inputs = new Set()
 const native = new Map([
   ['@livekit/components-react', 'bridge.ts'],
   ['@/components/layout/PersistentVoiceConnection.shared', 'bridge.ts'],
@@ -24,17 +21,16 @@ const native = new Map([
   ['@/api/axios', 'bridge.ts'],
   ['@/api/apps', 'tables.ts'],
   ['../voice/watch/events', 'bridge.ts'],
-  ['../VoiceChatSidePanel', 'bridge.ts'],
+  ['../RoomChatSidePanel', 'bridge.ts'],
   ['./SpatialVoice', 'spatial.ts'],
   ['./bindScreenVideo', 'screen.ts'],
 ])
 const result = await build({
   root, configFile: false, publicDir: false, envFile: false,
   // The room geometry module worker can emit multiple chunks.
-  mode: debug ? 'desktop-debug' : 'production',
-  worker: { format: 'es', plugins: roomPlugins },
+  worker: { format: 'es' },
   esbuild: { jsx: 'automatic' },
-  plugins: [...roomPlugins(), {
+  plugins: [{
     name: 'native-social', enforce: 'pre',
     resolveId(id, from) {
       if (native.has(id) && (!id.startsWith('.') || from?.includes('/server/social/'))) {

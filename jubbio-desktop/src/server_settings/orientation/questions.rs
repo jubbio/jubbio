@@ -45,6 +45,7 @@ pub(super) struct AnswerDraft {
 }
 
 struct Item {
+    icon: &'static str,
     id: String,
     name: String,
     /// Role colour (`None` for a channel).
@@ -68,6 +69,7 @@ impl HomeView {
             .iter()
             .filter(|r| !r.managed && !r.is_default)
             .map(|r| Item {
+                icon: "icons/solar-hashtag-linear.svg",
                 id: r.id.clone(),
                 name: r.name.clone(),
                 color: Some(r.color),
@@ -81,7 +83,7 @@ impl HomeView {
         self.ss_orientation_channels()
             .into_iter()
             .filter(|c| !blocks.as_ref().is_some_and(|b| matches!(b.get(&c.0).map(String::as_str), Some("view" | "unknown"))))
-            .map(|c| Item { id: c.0, name: c.1, color: None, dangerous: Vec::new() })
+            .map(|c| Item { icon: crate::server::channel_type_icon(&c.2), id: c.0, name: c.1, color: None, dangerous: Vec::new() })
             .collect()
     }
 
@@ -611,7 +613,7 @@ impl HomeView {
                             .rounded_full()
                             .bg(if color != 0 { gpui::rgb(color as u32) } else { Theme::text_muted() })
                             .into_any_element(),
-                        None => icon("icons/solar-hashtag-linear.svg", 14.0, Theme::text_primary()).into_any_element(),
+                        None => icon(items.iter().find(|i| &i.id == value).map_or("icons/solar-hashtag-linear.svg", |i| i.icon), 14.0, Theme::text_primary()).into_any_element(),
                     })
                     .child(div().truncate().child(SharedString::from(name)))
                     .child(
@@ -679,7 +681,7 @@ impl HomeView {
                                 .rounded_full()
                                 .bg(if color != 0 { gpui::rgb(color as u32) } else { Theme::text_muted() })
                                 .into_any_element(),
-                            None => icon("icons/solar-hashtag-linear.svg", 16.0, Theme::text_tertiary()).into_any_element(),
+                            None => icon(item.icon, 16.0, Theme::text_tertiary()).into_any_element(),
                         })
                         .child(div().flex_1().min_w_0().truncate().child(SharedString::from(item.name.clone())))
                         .when(!item.dangerous.is_empty(), |d| {

@@ -548,7 +548,7 @@ impl HomeView {
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let app = channel.channel_type == "app";
-        let room_chat = app || channel.channel_type == "voice";
+        let room_chat = app || matches!(channel.channel_type.as_str(), "voice" | "stage");
         if !room_chat && !manage {
             return None;
         }
@@ -771,7 +771,7 @@ impl HomeView {
             let mut notification = self.channel_notification_entries(channel);
             let mute = notification.pop();
             notification.pop();
-            if matches!(kind, "voice" | "app") {
+            if matches!(kind, "voice" | "stage" | "app") {
                 let action = if kind == "app" { "open-app-chat" } else { "open-voice-chat" };
                 entries.push(MenuEntry::item(action, tr("server.openChat"))
                     .icon("icons/solar-chat-round-dots-bold-duotone.svg"));
@@ -904,7 +904,7 @@ impl HomeView {
             return;
         }
         match action {
-            "open-voice-chat" if kind == "voice" => self.open_sidebar_room_chat(id, false, cx),
+            "open-voice-chat" if matches!(kind.as_str(), "voice" | "stage") => self.open_sidebar_room_chat(id, false, cx),
             "open-app-chat" if kind == "app" => self.open_sidebar_room_chat(id, true, cx),
             "mark-read" => {
                 if self.sidebar_channel_unread(&id) {

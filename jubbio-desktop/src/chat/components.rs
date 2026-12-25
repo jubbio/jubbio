@@ -1,6 +1,7 @@
 //! MessageComponents.tsx / ComponentV2Renderer.tsx. Wire nodes stay recursive and retain fields
 //! unknown to this client. Interaction targets never depend on the currently selected channel.
 mod interaction;
+mod progress;
 mod select;
 use crate::{
     app_api::Message,
@@ -15,6 +16,7 @@ use std::{collections::{HashMap, HashSet}, rc::Rc};
 #[derive(Default)]
 pub(crate) struct State {
     pub pending: HashSet<String>,
+    last_seek: Option<std::time::Instant>,
     choices: HashMap<String, Choices>,
     pub popup: Option<select::Popup>,
     serial: u64,
@@ -59,6 +61,46 @@ fn node_key(message: &Message, path: &str) -> String {
     format!("{}:component:{path}", message.id)
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum MediaLayout {
+    Thumbnail,
+    Single { width: Option<i64>, height: Option<i64> },
+    Grid,
+}
+
+fn single_layout(media: &Value, attachment: Option<&crate::app_api::Attachment>) -> MediaLayout {
+    let positive = |v: &Value| v.as_i64().filter(|&n| n > 0);
+    let width = positive(&media["width"]);
+    let height = positive(&media["height"]);
+    let attached = attachment.and_then(|a| a.width.zip(a.height)).filter(|&(w, h)| w > 0 && h > 0);
+    if let Some((w, h)) = width.zip(height).or(attached) {
+        return MediaLayout::Single { width: Some(w), height: Some(h) };
+    }
+    MediaLayout::Single {
+        width: None,
+        height: height.or_else(|| attachment.and_then(|a| a.height).filter(|&h| h > 0)),
+    }
+}
+
+fn single_image_ratio(declared: Option<(i64, i64)>, decoded: Option<(i32, i32)>) -> f32 {
+    declared.filter(|&(w, h)| w > 0 && h > 0)
+        .or_else(|| decoded.filter(|&(w, h)| w > 0 && h > 0).map(|(w, h)| (i64::from(w), i64::from(h))))
+        .map(|(w, h)| (w as f32 / h as f32).clamp(0.05, 20.0))
+        .unwrap_or(4.0 / 3.0)
+}
+
+#[test]
+fn single_gallery_preserves_banner_ratio_before_and_after_load() {
+    assert_eq!(single_image_ratio(Some((1200, 440)), None), 1200.0 / 440.0);
+    assert_eq!(single_image_ratio(None, Some((600, 220))), 1200.0 / 440.0);
+    assert_eq!(single_image_ratio(Some((1200, 440)), Some((410, 150))), 1200.0 / 440.0);
+    assert_eq!(single_image_ratio(Some((0, 0)), None), 4.0 / 3.0);
+}
+
+fn is_attachment_reference(media: &Value) -> bool {
+    media["url"].as_str().is_some_and(|url| url.starts_with("attachment://"))
+}
+
 fn component_media_attachment(message: &Message, media: &Value) -> Option<crate::app_api::Attachment> {
     let url = media_url(media, message)?;
     let attached = message.attachments.iter().find(|attachment| {
@@ -94,7 +136,7 @@ impl HomeView {
         let nodes = message.components.as_ref().filter(|nodes| !nodes.is_empty())?;
         let layout = nodes
             .iter()
-            .any(|node| matches!(crate::wire::uint(&node["type"]), Some(9..=14 | 17)));
+            .any(|node| matches!(crate::wire::uint(&node["type"]), Some(9..=14 | 17 | 100)));
         let mut message = message.clone();
         if let Some((guild, channel)) = self.open_scope() {
             if message.channel_id.is_empty() {
@@ -112,7 +154,7 @@ impl HomeView {
                 .flex_col()
                 .gap(px(8.0))
                 .children(nodes.iter().enumerate().filter_map(|(index, node)| {
-                    self.message_component_node(&message, node, &index.to_string(), 0, layout, cx)
+                    self.message_component_node(&message, node, &index.to_string(), 0, layout, None, cx)
                 }));
         if layout {
             let key = format!("component-layout-{}", message.id);
@@ -220,6 +262,7 @@ impl HomeView {
         path: &str,
         depth: usize,
         compact: bool,
+        accent_color: Option<u32>,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         if depth > 4 {
@@ -232,7 +275,10 @@ impl HomeView {
             return Some(self.component_spoiler(key, cx).into_any_element());
         }
         match kind {
+            100 => self.message_progress_bar(message, node, key, accent_color, cx),
             1 | 9 | 17 => {
+                let accent_color = crate::wire::uint(&node["accent_color"])
+                    .filter(|color| *color <= 0xffffff).map(|color| color as u32).or(accent_color);
                 let children = node["components"]
                     .as_array()
                     .map(|children| {
@@ -246,6 +292,7 @@ impl HomeView {
                                     &format!("{path}/{index}"),
                                     depth + 1,
                                     compact,
+                                    accent_color,
                                     cx,
                                 )
                             })
@@ -259,6 +306,7 @@ impl HomeView {
                         &format!("{path}/accessory"),
                         depth + 1,
                         compact,
+                        accent_color,
                         cx,
                     );
                     return Some(
@@ -297,10 +345,7 @@ impl HomeView {
                     .when(!column, |row| row.flex_wrap())
                     .children(children);
                 if kind == 17 {
-                    let accent = crate::wire::uint(&node["accent_color"])
-                        .filter(|color| *color <= 0xffffff)
-                        .map(|color| gpui::rgb(color as u32))
-                        .unwrap_or(tw::indigo_500());
+                    let accent = accent_color.map(gpui::rgb).unwrap_or(tw::indigo_500());
                     Some(
                         div()
                             .debug_selector({ let key = key.clone(); move || format!("component-container-{key}") })
@@ -354,9 +399,12 @@ impl HomeView {
                 )
             }
             11 => {
-                let attachment = component_media_attachment(message, &node["media"])?;
-                let gallery = (!hidden).then(|| (std::rc::Rc::new(vec![attachment]), 0));
-                Some(self.message_component_media(gallery, key, true, cx))
+                let attachment = component_media_attachment(message, &node["media"]);
+                if attachment.is_none() && !is_attachment_reference(&node["media"]) {
+                    return None;
+                }
+                let gallery = attachment.filter(|_| !hidden).map(|attachment| (Rc::new(vec![attachment]), 0));
+                Some(self.message_component_media(gallery, key, MediaLayout::Thumbnail, hidden, cx))
             }
             12 => {
                 let items = node["items"].as_array()?;
@@ -366,21 +414,26 @@ impl HomeView {
                     let key = format!("{key}/media/{}/{}", index / columns, index % columns);
                     let hidden = item["spoiler"] == true && !self.revealed.contains(&key);
                     let attachment = component_media_attachment(message, &item["media"]);
-                    let valid = attachment.is_some();
+                    let layout = if columns == 1 {
+                        single_layout(&item["media"], attachment.as_ref())
+                    } else {
+                        MediaLayout::Grid
+                    };
+                    let valid = attachment.is_some() || is_attachment_reference(&item["media"]);
                     let index = attachment.filter(|_| !hidden).map(|attachment| {
                         let index = attachments.len();
                         attachments.push(attachment);
                         index
                     });
-                    (key, valid, index)
+                    (key, valid, index, layout, hidden)
                 }).collect();
                 let attachments = std::rc::Rc::new(attachments);
                 let mut gallery = div().w_full().min_w_0().flex_none().flex().flex_col().gap(px(6.0));
                 for row in tiles.chunks(columns) {
                     let mut line = div().w_full().flex_none().flex().gap(px(6.0));
-                    for (key, valid, index) in row {
+                    for (key, valid, index, layout, hidden) in row {
                         line = line.child(div().flex_1().min_w_0().children(valid.then(|| {
-                            self.message_component_media(index.map(|index| (attachments.clone(), index)), key.clone(), false, cx)
+                            self.message_component_media(index.map(|index| (attachments.clone(), index)), key.clone(), *layout, *hidden, cx)
                         })));
                     }
                     if row.len() < columns {
@@ -465,7 +518,8 @@ impl HomeView {
         &mut self,
         gallery: Option<(Rc<Vec<crate::app_api::Attachment>>, usize)>,
         key: String,
-        thumbnail: bool,
+        layout: MediaLayout,
+        hidden: bool,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let mut media = div()
@@ -475,20 +529,34 @@ impl HomeView {
             .rounded(px(6.0))
             .overflow_hidden()
             .bg(alpha(Theme::surface_inset(), 0.4));
+        let thumbnail = layout == MediaLayout::Thumbnail;
         if thumbnail {
             media = media.size(px(64.0)).flex_none();
         } else {
             media = media.w_full().max_h(px(240.0)).flex_none();
-            media.style().aspect_ratio = Some(4.0 / 3.0);
+            // The declared box also applies to the spoiler and pending attachment.
+            match layout {
+                MediaLayout::Single { width: None, height: Some(h) } => media = media.h(px(h.min(240) as f32)),
+                MediaLayout::Single { width, height } => media.style().aspect_ratio = Some(single_image_ratio(width.zip(height), None)),
+                _ => media.style().aspect_ratio = Some(4.0 / 3.0),
+            }
         }
         let Some((items, index)) = gallery else {
-            return media.child(self.component_spoiler(key, cx).absolute().inset_0().min_h_0()).into_any_element();
+            return media.when(hidden, |media| media.child(self.component_spoiler(key, cx).absolute().inset_0().min_h_0())).into_any_element();
         };
         let attachment = &items[index];
         let video = attachment.content_type.starts_with("video/");
         let picture = (!video)
             .then(|| self.images.get_fit_playing(&attachment.url, if thumbnail { 128 } else { 768 }, true, cx))
             .flatten();
+        let single = matches!(layout, MediaLayout::Single { .. }) && !video;
+        if !video && matches!(layout, MediaLayout::Single { height: None, .. }) {
+            let decoded = picture.as_ref().map(|image| {
+                let size = image.size(0);
+                (size.width.0, size.height.0)
+            });
+            media.style().aspect_ratio = Some(single_image_ratio(None, decoded));
+        }
         if let Some(picture) = picture {
             media = media.child(
                 img(picture)
@@ -496,7 +564,7 @@ impl HomeView {
                     .inset_0()
                     .size_full()
                     .rounded(px(6.0))
-                    .object_fit(gpui::ObjectFit::Cover),
+                    .object_fit(if single { gpui::ObjectFit::Contain } else { gpui::ObjectFit::Cover }),
             );
         }
         if video {

@@ -13,7 +13,7 @@ use gpui::{div, prelude::*, px, AnyElement, App, Context, Entity, FontWeight};
 use reqwest::Url;
 use std::sync::OnceLock;
 
-pub(crate) const ICON: &str = "icons/lucide-external-link.svg";
+pub(crate) const ICON: &str = "icons/solar-square-arrow-right-up-bold-duotone.svg";
 
 /// Same restrictions and canonical destination as src/utils/channelUrl.ts.
 pub(crate) fn parse(input: &str) -> Option<Url> {

@@ -39,15 +39,35 @@ impl HomeView {
         !self.message_ui.read_only && !self.message_ui.bulk.ids.is_empty()
     }
 
-    pub(crate) fn sync_message_selection(&mut self) {
-        let bulk = &self.message_ui.bulk;
-        if bulk.scope.is_none() {
+    pub(super) fn preview_clear(&mut self, scope: (String, String), ids: Vec<String>) {
+        self.sync_message_selection();
+        if self.message_ui.bulk.dialog_open() || !self.can_clear_messages(&scope.0, &scope.1) {
             return;
         }
+        let bulk = &mut self.message_ui.bulk;
+        bulk.scope = Some((Some(scope.0), scope.1));
+        bulk.clear = Some(state::ClearPreview {
+            generation: self.realtime.generation,
+            ids: ids.into_iter().collect(),
+        });
+        bulk.dialog = Dialog::Confirm;
+    }
+
+    pub(crate) fn sync_message_selection(&mut self) {
+        let bulk = &self.message_ui.bulk;
+        let Some((guild, channel)) = &bulk.scope else { return };
         if bulk.scope != self.open_scope() || !self.can_read_chat_history() {
             self.message_ui.bulk = MessageSelection::default();
             return;
         }
+        if let Some(preview) = &bulk.clear {
+            if preview.generation != self.realtime.generation
+                || !self.can_clear_messages(guild.as_deref().unwrap_or_default(), channel)
+            {
+                self.message_ui.bulk.cancel_clear();
+            }
+        }
+        let bulk = &self.message_ui.bulk;
         if !bulk.running() && !bulk.ids.is_empty() {
             let valid = self
                 .open_rows()
@@ -62,14 +82,14 @@ impl HomeView {
         if bulk.anchor.as_ref().is_some_and(|id| !bulk.ids.contains(id)) {
             bulk.anchor = None;
         }
-        if bulk.ids.is_empty() && !matches!(bulk.dialog, Dialog::Progress { .. }) {
+        if bulk.ids.is_empty() && bulk.clear.is_none() && !matches!(bulk.dialog, Dialog::Progress { .. }) {
             *bulk = MessageSelection::default();
         }
     }
 
     pub(super) fn toggle_message_selection(&mut self, id: &str, extend: bool, cx: &mut Context<Self>) {
         let bulk = &self.message_ui.bulk;
-        if !matches!(bulk.dialog, Dialog::Closed) {
+        if bulk.dialog_open() {
             return;
         }
         let Some(rows) = self.open_rows() else { return };
@@ -117,7 +137,8 @@ impl HomeView {
         if bulk.running() {
             return true;
         }
-        if !matches!(bulk.dialog, Dialog::Closed) {
+        if bulk.dialog_open() {
+            bulk.clear = None;
             bulk.dialog = Dialog::Closed;
         } else if !bulk.ids.is_empty() {
             *bulk = MessageSelection::default();
@@ -130,6 +151,7 @@ impl HomeView {
 
     fn delete_selected(&mut self, cx: &mut Context<Self>) {
         self.sync_message_selection();
+        if !self.message_ui.bulk.dialog_open() { return; }
         let Some(batch) = self.message_ui.bulk.start() else { return };
         let delay = self.message_ui.bulk.tick_delay();
         self.send_delete_batch(batch.clone(), true, cx);
@@ -161,7 +183,8 @@ impl HomeView {
             return;
         }
         let request = batch.clone();
-        self.run_in_background(move |api| api.delete_selected_messages(guild.as_deref(), &channel, &request), move |this, result, cx| {
+        let clear = self.message_ui.bulk.clear.is_some();
+        self.run_in_background(move |api| api.delete_message_batch(guild.as_deref(), &channel, &request, clear), move |this, result, cx| {
             this.sync_message_selection();
             if !this.message_ui.bulk.current(&batch) { return; }
             if let Err(error) = &result {
@@ -276,7 +299,7 @@ impl HomeView {
                     .icon(TRASH)
                     .variant(ButtonVariant::Destructive)
                     .on_click(cx.listener(|this, _, _, cx| {
-                        if matches!(this.message_ui.bulk.dialog, Dialog::Closed) {
+                        if !this.message_ui.bulk.dialog_open() {
                             this.message_ui.bulk.dialog = Dialog::Confirm;
                             cx.notify();
                         }
@@ -288,7 +311,7 @@ impl HomeView {
     pub(super) fn bulk_delete_layer(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let bulk = &self.message_ui.bulk;
         let running = bulk.running();
-        let close_only = !running && bulk.ids.is_empty();
+        let close_only = !running && bulk.targets().is_empty();
         let dialog = match &bulk.dialog {
             Dialog::Closed => return None,
             Dialog::Confirm => ConfirmDialog::new("bulk-delete", tr("chat.bulkDeleteTitle"))
@@ -297,7 +320,7 @@ impl HomeView {
                 .subtitle(tr("chat.deleteIrreversible"))
                 .description(format(
                     "chat.bulkDeleteConfirm",
-                    &[("count", &bulk.ids.len().to_string())],
+                    &[("count", &bulk.targets().len().to_string())],
                 ))
                 .confirm_label(tr("common.delete")),
             Dialog::Progress { total, shown: deleted, .. } => {
@@ -368,6 +391,50 @@ impl HomeView {
 mod tests {
     use super::*;
     use gpui::{size, ListOffset, Modifiers, TestAppContext};
+
+    #[gpui::test]
+    fn clear_uses_the_full_preview_and_retries_only_its_remaining_ids(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            jubbio_ui::init(cx);
+            crate::input::bind_keys(cx);
+        });
+        let (view, cx) = cx.add_window_view(|_, cx| {
+            let mut home = HomeView::create(cx, false);
+            home.bench_start("chat-history".into(), cx);
+            home.bench = None;
+            home
+        });
+        view.update(cx, |home, cx| {
+            let (guild, channel) = home.open_scope().unwrap();
+            let guild = guild.unwrap();
+            home.message_ui.permission_cache = Some((guild.clone(), 0, true));
+            home.toggle_message_selection("5", false, cx);
+            let ids = (1000..1100).map(|id| id.to_string()).collect();
+            home.preview_clear((guild.clone(), channel.clone()), ids);
+            home.sync_message_selection();
+            let bulk = &mut home.message_ui.bulk;
+            assert!(matches!(bulk.dialog, Dialog::Confirm));
+            let batch = bulk.start().unwrap();
+            assert_eq!(batch.len(), 100);
+            assert!(!batch.iter().any(|id| id == "5"));
+            bulk.complete(&batch, Some(&batch[..99]));
+            for _ in 0..99 { bulk.tick(&batch); }
+            let retry = bulk.start().unwrap();
+            assert_eq!(retry.as_ref(), &["1099"]);
+            assert!(bulk.clear.is_some());
+            bulk.complete(&retry, Some(&retry));
+            bulk.tick(&retry);
+            assert!(bulk.targets().is_empty());
+            home.dismiss_message_selection(cx);
+            assert!(home.message_ui.bulk.ids.contains("5"));
+            assert!(home.message_ui.bulk.clear.is_none());
+
+            home.preview_clear((guild, channel), vec!["1200".into()]);
+            home.realtime.generation += 1;
+            home.sync_message_selection();
+            assert!(home.bulk_delete_layer(cx).is_none());
+        });
+    }
 
     #[gpui::test]
     fn bulk_delete_shift_click_caps_selection_in_both_directions(cx: &mut TestAppContext) {

@@ -256,7 +256,7 @@ impl AppApi {
     }
 
     /// The response names only rows actually deleted in this channel.
-    pub(crate) fn delete_selected_messages(&self, guild: Option<&str>, channel: &str, ids: &[String]) -> Result<Vec<String>, ApiError> {
+    pub(crate) fn delete_message_batch(&self, guild: Option<&str>, channel: &str, ids: &[String], clear: bool) -> Result<Vec<String>, ApiError> {
         #[derive(serde::Deserialize)]
         struct Deleted {
             deleted_ids: Vec<String>,
@@ -265,7 +265,9 @@ impl AppApi {
             Some(guild) => format!("/api/v1/guilds/{guild}/channels/{channel}/messages/bulk-delete"),
             None => format!("/api/v1/dm/{channel}/messages/bulk-delete"),
         };
-        let response: Deleted = self.run(self.request(Method::POST, &path).json(&serde_json::json!({ "messages": ids })))?;
+        let mut payload = serde_json::json!({ "messages": ids });
+        if clear { payload["clear_count"] = serde_json::json!(ids.len()); }
+        let response: Deleted = self.run(self.request(Method::POST, &path).json(&payload))?;
         Ok(response.deleted_ids)
     }
 

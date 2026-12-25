@@ -1171,7 +1171,9 @@ impl HomeView {
                     return;
                 };
                 form.members_page = 1;
-                form.members = Some(result.map(|page| page.members.unwrap_or_default()).unwrap_or_default());
+                let mut members = result.map(|page| page.members.unwrap_or_default()).unwrap_or_default();
+                members.retain(|m| !this.stores.profiles.deleted_bots.contains(&m.user_id));
+                form.members = Some(members);
                 cx.notify();
             },
             cx,

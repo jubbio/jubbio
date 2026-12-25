@@ -22,6 +22,7 @@ const FLAG_LEAVE: i64 = 4;
 /// A text channel option for the pickers.
 #[derive(Clone)]
 pub struct ChannelOpt {
+    pub icon: &'static str,
     pub id: String,
     pub name: String,
 }
@@ -101,6 +102,7 @@ impl HomeView {
             for ch in &cat.channels {
                 match ch.channel_type.as_str() {
                     "text" | "announcement" | "" => text.push(ChannelOpt {
+                        icon: crate::server::channel_icon(ch),
                         id: ch.id.clone(),
                         name: ch.name.clone(),
                     }),
@@ -635,7 +637,7 @@ impl HomeView {
             if boost && Some(&channel.id) == cs.system_channel_id.as_ref() {
                 continue;
             }
-            select = select.option(channel.id.clone(), channel.name.clone()).option_icon("icons/solar-hashtag-bold-duotone.svg");
+            select = select.option(channel.id.clone(), channel.name.clone()).option_icon(channel.icon);
         }
         select
             .on_change(move |value, _, cx| {

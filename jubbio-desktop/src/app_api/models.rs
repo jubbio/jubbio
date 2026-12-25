@@ -239,7 +239,12 @@ pub struct GuildSummary {
 /// A numeric channel kind can also appear in a cached channel list.
 fn de_channel_type<'de, D: Deserializer<'de>>(d: D) -> Result<String, D::Error> {
     let kind = de_id(d)?;
-    Ok(if kind == "23" { "url".to_owned() } else { kind })
+    Ok(match kind.as_str() {
+        "5" | "10" => "announcement".to_owned(),
+        "13" => "stage".to_owned(),
+        "23" => "url".to_owned(),
+        _ => kind,
+    })
 }
 
 /// Channel item inside `ChannelCategory`. JSON key `type` is exposed as `channel_type`.

@@ -237,9 +237,11 @@
       "guildMember": "GuildMember Yapısı",
       "message": "Message Yapısı",
       "channel": "Channel Yapıları",
-      "collection": "Collection Yardımcısı"
+      "collection": "Collection Yardımcısı",
+      "embed": "Embed"
     },
     "interSub": {
+      "progressBar": "ProgressBarInteraction",
       "base": "Base Interaction (Ortak)",
       "command": "CommandInteraction (Slash Komut)",
       "button": "ButtonInteraction (Buton Tıklama)",
@@ -258,7 +260,8 @@
       "slashCommand": "SlashCommandBuilder (Komut Tanımı)",
       "modal": "ModalBuilder (Form Diyalogu)",
       "textInput": "TextInputBuilder (Metin Girişi)",
-      "componentsV2": "Components V2"
+      "componentsV2": "Components V2",
+      "progressBar": "ProgressBarBuilder"
     },
     "restSub": {
       "constructor": "Constructor ve Token",
@@ -274,7 +277,8 @@
       "commands": "Slash Komut CRUD",
       "interactions": "Interaction Yanıtları",
       "mentions": "Mention Sistemi ve Cache",
-      "genericHttp": "Generic HTTP Metodları"
+      "genericHttp": "Generic HTTP Metodları",
+      "errors": "RESTError"
     },
     "voiceSub": {
       "setup": "Kurulum ve Gereksinimler",
@@ -288,7 +292,9 @@
       "createFromUrl": "createAudioResourceFromUrl (URL'den)",
       "probe": "probeAudioInfo (Bilgi Sorgulama)",
       "streamType": "StreamType Enum",
-      "example": "Müzik Botu Örneği"
+      "example": "Müzik Botu Örneği",
+      "youtube": "YouTube",
+      "spotify": "Spotify"
     },
     "permSub": {
       "check": "İzin Kontrolü",
@@ -299,7 +305,9 @@
       "flagsMessages": "Flag'ler — Mesajlar (11-19)",
       "flagsVoice": "Flag'ler — Ses (20-27)",
       "flagsVideo": "Flag'ler — Video ve Ekran (28-37)",
-      "flagsAdvanced": "Flag'ler — Gelişmiş (38-43)"
+      "flagsAdvanced": "Flag'ler — Gelişmiş (38-43)",
+      "permissionsClass": "Permissions",
+      "bitFieldClass": "BitField"
     },
     "collSub": {
       "base": "Collector (Temel Sınıf)",
@@ -339,7 +347,8 @@
       "overwriteType": "OverwriteType",
       "shardStatus": "ShardStatus",
       "permissionFlags": "PermissionFlagsBits",
-      "voiceEnums": "@jubbio/voice Enum'ları"
+      "voiceEnums": "@jubbio/voice Enum'ları",
+      "componentType": "ComponentType"
     },
     "fmtSub": {
       "textFormat": "Metin Formatlama",
@@ -429,7 +438,8 @@
         "envVariables": "Ortam değişkenleri",
         "fairnessLimits": "Adil kullanım limitleri",
         "deployment": "Dağıtım",
-        "serverExample": "Örnek sunucu"
+        "serverExample": "Örnek sunucu",
+        "platformClient": "PlatformClient"
       },
       "cliSub": {
         "cliSetup": "Kurulum",
@@ -544,7 +554,8 @@
     "appsCardDesc": "Uygulama kanalları için GUI uygulamaları",
     "guiApps": "GUI uygulamaları",
     "guiAppsDesc": "Oyunlar ve araçlar için sandbox içinde çalışan, odalı ve gerçek zamanlı uygulamalar",
-    "nextStep5": "ile kanallarda çalışan GUI uygulamaları geliştir"
+    "nextStep5": "ile kanallarda çalışan GUI uygulamaları geliştir",
+    "guiDesc": "Jubbio uygulamaları geliştirme paketi"
   },
   "quickstart": {
     "title": "Hızlı Başlangıç",
@@ -732,7 +743,21 @@
     "tdBilinmeyenHata": "Bilinmeyen hata",
     "tdBilinmeyenOpcode": "Bilinmeyen opcode",
     "tdShardingGerekli": "Sharding gerekli",
-    "calloutKaliciHatalarBody": "{{code4004}}, {{code4010}}, {{code4011}} ve {{code4014}} kodlarında yeniden bağlanma denenmez, {{login}} reject olur."
+    "calloutKaliciHatalarBody": "{{code4004}}, {{code4010}}, {{code4011}} ve {{code4014}} kodlarında yeniden bağlanma denenmez, {{login}} reject olur.",
+    "tdApplication": "Uygulama ID'si ve global komut yöneticisi",
+    "tdPing": "Son heartbeat gecikmesi (ms), ilk yanıttan önce -1",
+    "tdOptions": "Constructor'a verilen seçenekler",
+    "tdWarn": "SDK uyarısı, örneğin eksik intent",
+    "tdGatewayClose": "Gateway bağlantısı kapandığında",
+    "loginTimeout": "30 saniye içinde {{ready}} gelmezse {{login}} hata verir.",
+    "commandsTitle": "Komut Yönetimi",
+    "commandsDesc": "{{app}} global komutları, {{guild}} tek bir sunucunun komutlarını yönetir. İkisi de builder ve düz nesne kabul eder. {{ready}} olayından sonra kullanın.",
+    "cmdSet": "Tüm listeyi değiştirir, listede olmayan komutlar silinir",
+    "cmdCreate": "Tek komut ekler",
+    "cmdFetch": "Tüm komutları, ID verilirse tek komutu döner",
+    "cmdEdit": "Komutu günceller",
+    "cmdDelete": "Komutu siler",
+    "cmdCache": "Yöneticinin getirdiği veya kaydettiği komutlar"
   },
   "events": {
     "title": "Olaylar (Events)",
@@ -788,7 +813,7 @@
     "birKullaniciBirKanalda": "Bir kullanıcı bir kanalda yazmaya başladığında tetiklenir.",
     "clientHatasiOlustugundaTetiklenir": "Client hatası oluştuğunda tetiklenir. Bu event'i dinlemezseniz hata fırlatılır.",
     "gatewayVeInternalDebug": "Gateway ve internal debug bilgileri. Geliştirme sırasında faydalıdır.",
-    "islenmemisGatewayPaketiTum": "İşlenmemiş gateway paketi. Tüm event'lerin ham halini yakalar.",
+    "islenmemisGatewayPaketiTum": "Yalnızca SDK'nın kendisinin işlemediği gateway olaylarında çalışır.",
     "tdbotHazirOldugunda": "Bot hazır olduğunda",
     "tdyeniMesajGeldiginde": "Yeni mesaj geldiğinde",
     "tdmesajDuzenlendiginde": "Mesaj düzenlendiğinde",
@@ -819,7 +844,7 @@
     "tdislenmemisGatewayPaketi": "İşlenmemiş gateway paketi",
     "eventsTitle": "Olaylar (Events)",
     "calloutCallbackParamTitle": "Callback Parametreleri",
-    "calloutCallbackParamBody": "Sadece {{ready}}, {{messageCreate}}, {{interactionCreate}}, {{guildCreate}}, {{guildUpdate}} ve {{guildDelete}} event'leri yapı instance'ı döner. Diğer tüm event'ler raw gateway verisi ({{data}}) ile emit edilir.",
+    "calloutCallbackParamBody": "Şu olaylar yapı nesnesi verir: {{structs}}. Üye olayları, üye cache'teyse {{member}}, değilse ham veri verir. Diğer olaylar ham gateway verisi ({{data}}) verir.",
     "eventListesi": "Event Listesi",
     "tdDebugBilgisi": "Debug bilgisi",
     "readyDesc2": "Bot gateway'e bağlanıp tüm guild verilerini aldığında tetiklenir. Callback'e {{client}} instance'ı geçilir.",
@@ -833,7 +858,11 @@
     "kanalEventleri": "Kanal Event'leri",
     "rolEventleri": "Rol Event'leri",
     "davetEventleri": "Davet Event'leri",
-    "sesEventleri": "Ses Event'leri"
+    "sesEventleri": "Ses Event'leri",
+    "reactionTitle": "Tepki Olayları",
+    "tdReactionAdd": "Sunucu mesajına tepki eklendiğinde",
+    "tdReactionRemove": "Sunucu mesajından tepki kaldırıldığında",
+    "tdPinsUpdate": "Mesaj sabitlendiğinde veya sabitlemesi kaldırıldığında"
   },
   "structures": {
     "title": "Yapılar (Structures)",
@@ -962,7 +991,6 @@
     "tdSesDurumBilgisi": "Ses durumu bilgisi",
     "tdMentionFormati": "<@id> formatında mention",
     "calloutPermissionsBitfield": "{{permissions}} sınıfı bitfield tabanlıdır. Sunucu sahibi ve Administrator iznine sahip üyeler tüm izin kontrollerinde otomatik olarak {{true}} döner.",
-    "calloutPermissionsClassInfo": "{{permissions}} sınıfı {{bitField}}'dan farklıdır. {{member}} bir {{permissions}} instance'ıdır, {{bitField}} değil. String key ile kontrol önerilir.",
     "tdMesajId": "Mesaj ID",
     "tdKanalId": "Kanal ID",
     "tdSunucuIdDmUndefined": "Sunucu ID (DM'lerde undefined)",
@@ -980,7 +1008,30 @@
     "collectionDesc": "JavaScript {{map}}'i genişleten yardımcı sınıf. Guild, kanal ve üye cache'leri bu yapıyı kullanır.",
     "tdKoleksiyonuKlonlar": "Koleksiyonu klonlar",
     "calloutEmojiFormatBody": "{{react}} sadece {{shortcode}}, {{custom}} ve {{animated}} formatlarını kabul eder. Unicode emoji (👍) desteklenmez.",
-    "messageChannelDesc": "Mesajın gönderildiği kanal nesnesi (getter). send(), name ve type gibi özellik ve metotlara erişim sağlar."
+    "messageChannelDesc": "Mesajın gönderildiği kanal nesnesi (getter). send(), name ve type gibi özellik ve metotlara erişim sağlar.",
+    "tdEmojiString": "Metin olarak emoji: {{shortcode}} veya {{custom}}",
+    "messageReactionP": "{{react}} bir MessageReaction döner. emoji özelliği ReactionEmoji tipindedir.",
+    "tdReactionMe": "Bu tepkiyi botun ekleyip eklemediği",
+    "tdReactionCount": "Tepki sayısı, react() ile dönen nesnede 1",
+    "tdDefaultAvatar": "Varsayılan avatar URL'si",
+    "tdGuildCommands": "Bu sunucunun komut yöneticisi",
+    "tdGuildFetch": "Sunucu bilgisini ve üye sayılarını API'den yeniler",
+    "tdMessageGuild": "Cache'teki sunucu veya null",
+    "tdInteractionMetadata": "Mesajı oluşturan slash komutunun bilgisi",
+    "createOptionsP": "Mesaj gönderme, yanıtlama ve düzenleme seçenekleri. {{files}} gönderme ve yanıtlamada çalışır, düzenlemede çalışmaz.",
+    "tdChannelGuards": "Kanal tipini kontrol eder",
+    "tdEmbedLength": "Toplam karakter sayısı",
+    "tdEmbedToBuilder": "Düzenlenebilir EmbedBuilder kopyası döner",
+    "colEnsure": "Değeri döner, anahtar yoksa oluşturur",
+    "colPartition": "Koşula uyan ve uymayanları iki koleksiyona ayırır",
+    "colMapValues": "Değerleri dönüştürür, anahtarları korur",
+    "colFindKey": "Koşula uyan ilk öğenin anahtarını döner",
+    "colSweep": "Koşula uyan öğeleri siler ve silinen sayıyı döner",
+    "colEach": "Her öğe için fonksiyonu çalıştırır ve koleksiyonu döner",
+    "colKeys": "İlk, son veya rastgele anahtar",
+    "colEquals": "İki koleksiyonu karşılaştırır",
+    "colSort": "Koleksiyonun kendisini değere veya anahtara göre sıralar",
+    "colFrom": "[anahtar, değer] çiftlerinden koleksiyon oluşturur"
   },
   "interactions": {
     "title": "Etkileşimler (Interactions)",
@@ -1070,9 +1121,14 @@
     "calloutAutocompleteNoReply": "AutocompleteInteraction'da {{reply}}, {{editReply}} gibi yanıt method'ları yoktur. Sadece {{respond}} kullanılır.",
     "commandOptionsDesc": "Komut seçeneklerine erişim sağlayan sınıf. {{commandInteraction}} ve {{autocompleteInteraction}} üzerinden {{options}} ile erişilir.",
     "calloutRequiredParam": "Tüm getter method'larında {{required}} parametresi aynı şekilde çalışır: {{true}} verilirse ve seçenek bulunamazsa {{error}} fırlatılır. Verilmezse veya {{false}} ise {{null}} döner.",
-    "dosyaGonderimiDesc": "{{reply}}, {{editReply}} ve {{followUp}} method'ları dosya göndermeyi destekler.",
+    "dosyaGonderimiDesc": "{{reply}}, {{editReply}} ve {{followUp}} dosya gönderebilir. Gizli (ephemeral) yanıtlar dosya içeremez.",
     "messageUpdates": "Mesajdan açılan modallar update(options) ve deferUpdate() destekler. deferUpdate() sonrasında editReply() kaynak mesajı düzenler. Komuttan açılan modallarda reply()/deferReply() kullanılır. Her etkileşim yalnızca bir ilk yanıt kabul eder.",
-    "deferUpdateDescription": "Düşünüyor mesajı göstermeden yanıtı onaylar; editReply() kaynak mesajı daha sonra günceller."
+    "deferUpdateDescription": "Düşünüyor mesajı göstermeden yanıtı onaylar; editReply() kaynak mesajı daha sonra günceller.",
+    "tdEphemeral": "Yanıtın yalnızca kullanıcıya görünüp görünmediği",
+    "tdBarPosition": "Seçilen konum (tam saniye)",
+    "tdBarDuration": "Toplam süre (saniye)",
+    "tdModalMessage": "Modal bir bileşenden açıldıysa kaynak mesaj",
+    "resolvedBody": "{{getUser}}, etkileşimle gelen verilerden tam bir User nesnesi döner. Ek API çağrısı gerekmez."
   },
   "builders": {
     "title": "Builder'lar",
@@ -1176,7 +1232,7 @@
     "calloutAddSetComponents": "{{addComponents}} ve {{setComponents}} hem builder instance hem de raw obje kabul eder. {{toJSON}} otomatik çağrılır:",
     "calloutLimitlerBody": "Bir Action Row'a maksimum 5 buton veya 1 select menu eklenebilir. Bir mesajda maksimum 5 Action Row bulunabilir.",
     "tdNsfwKomutu": "NSFW komutu mu",
-    "calloutSubcommand": "Subcommand eklemek için {{fn}} method'u yoktur. Alt komutlar raw options ile tanımlanmalıdır.",
+    "calloutSubcommand": "Alt komutları {{sub}}, grupları {{group}} ile ekleyin. Seçilen alt komutu {{get}} ile okuyun.",
     "tdAlanCustomId": "Alan custom ID",
     "tdAlanEtiketi": "Alan etiketi",
     "calloutShowModal": "{{fn}} hem raw obje hem de {{builder}} instance kabul eder. {{toJSON}} çağrısı opsiyoneldir.",
@@ -1184,7 +1240,21 @@
     "componentsV2Intro": "Components V2; markdown metinlerini, medyayı ve etkileşimli kontrolleri iç içe düzenler. Jubbio’da klasik content ve embed alanları V2 ile birlikte çalışır. SDK IsComponentsV2 (32768) bayrağını otomatik ekler; düzenlemelerde bu bayrak kaldırılamaz. Bir mesajda toplam 40 component ve TextDisplay metinlerinde toplam 4000 karakter bulunabilir. Section, 1–3 TextDisplay ve bir buton veya thumbnail aksesuarı içerir. Container içine Container eklenemez. Medya, HTTP(S) adreslerini ve mesajla yüklenen dosyalar için attachment://dosya-adı referanslarını destekler.",
     "componentsV2PreviewText": "Metin, görsel ve butonlar tek Jubbio kartında. Aşağıdaki butonu ve spoiler alanını deneyin.",
     "componentsV2Refresh": "Yenile",
-    "componentsV2PreviewLabel": "Etkileşimli önizleme"
+    "componentsV2PreviewLabel": "Etkileşimli önizleme",
+    "progressPause": "Duraklat",
+    "progressPlay": "Devam et",
+    "progressReset": "Başa dön",
+    "progressIntro": "Canlı ilerleme çubuğunu tek başına veya ContainerBuilder içinde kullanabilirsiniz. Jubbio istemcisi süreyi yerel olarak ilerletir ve sonda durur. Botun düzenli istek göndermesi veya mesajı her saniye düzenlemesi gerekmez.",
+    "progressTiming": "setDuration ve setPosition saniye alır. Çubuk varsayılan olarak duraklatılmıştır. setPlaying(true) ile başlatın. SDK ölçüm zamanını otomatik ekler. Daha önce alınmış bir ölçüm için en son setUpdatedAt çağırın ve Date veya Unix zamanını milisaniye olarak verin.",
+    "progressEvents": "Çubuk varsayılan olarak salt okunur. Web ve GPUI’de tıklayarak sarmak için setSeekable(true) ve her parçaya özel bir setCustomId değeri kullanın. Önizlemede çubuğa tıklayın.",
+    "progressAccess": "Kaydedilmiş mesajlarda istek başına bir tam saniye konumu gönderilir. Sıfır geçerlidir, toplam süreye eşit veya daha büyük değerler reddedilir. Kullanıcı başına saniyede bir istek kabul edilir. Bot, etkin mesajı ve dinleyicinin yetkisini kontrol etmelidir.",
+    "progressHandler": "Önceki örnekteki message ve onPlaybackChange işlevini kullanın. voiceChannelId botun ses kanalıdır. Kendi seekAudio işleviniz parçayı sarıp gerçek konumu ve oynatma durumunu döndürmelidir. Duraklatma ve devam olaylarında da aynı kartı güncelleyin.",
+    "tdClearFields": "Tüm alanları kaldırır",
+    "tdEmbedValidate": "Embed limitlerini denetler: sırasıyla hata fırlatır, true/false döner veya hataları listeler",
+    "tdEmbedDefaults": "Yeni embed'ler için varsayılan renk, alt bilgi ve zaman damgası",
+    "tdSubcommand": "Alt komut",
+    "tdSubcommandGroup": "Alt komut grubu",
+    "subcommandOptionsNote": "Grup adını {{get}} döndürür. {{getString}} gibi metotlar seçilen alt komutun seçeneklerini okur."
   },
   "restApi": {
     "description": "client.rest üzerinden erişilen tüm REST API metotları. Mesaj gönderme, üye yönetimi, kanal işlemleri ve daha fazlası.",
@@ -1262,7 +1332,7 @@
     "tdkullaniciId": "Kullanıcı ID",
     "tdislemSebebi": "İşlem sebebi",
     "tdkanalAdi": "Kanal adı",
-    "td0Text2Voice": "0 = text, 2 = voice, 4 = category (varsayılan: 0)",
+    "td0Text2Voice": "0 = metin, 2 = ses, 4 = kategori, 22 = uygulama, 23 = bağlantı (varsayılan: 0)",
     "tdustKategoriId": "Üst kategori ID",
     "tdizinUzerineYazmalari": "İzin üzerine yazmaları",
     "tdyanitTipiAsagidakiTablo": "Yanıt tipi (aşağıdaki tablo)",
@@ -1288,7 +1358,6 @@
     "tdMentionVerisiBasic": "Mention verisi",
     "tdDosyaEkleri": "Dosya ekleri",
     "calloutContentVeyaEmbeds": "{{content}} veya {{embeds}}'den en az biri zorunludur.",
-    "calloutEmbedsComponentsYok": "Bu metotta {{embeds}} ve {{components}} desteklenmiyor. Sadece {{content}} + {{file}} gönderilebilir.",
     "calloutDmDestek": "DM mesajlarında {{components}}, {{mentions}} ve {{files}} desteklenmiyor.",
     "mesajaTepkiEkler": "Mesaja tepki ekler.",
     "sabitleme": "Sabitleme",
@@ -1320,13 +1389,19 @@
     "cacheDesc": "Otomatik parse sırasında kullanıcı adı çözümlemesi için cache sistemi kullanılır. Cache'de olmayan kullanıcılar {{format}} formatında gösterilir. Cache TTL: 5 dakika.",
     "mentionsDataTipi": "MentionsData Tipi",
     "tdMesajFlagleri": "Mesaj flag'leri (64 = ephemeral)",
-    "calloutParentIdInfo": "{{parentId}} ve {{categoryId}} ikisi de kabul edilir. {{topic}}, {{nsfw}}, {{bitrate}}, {{userLimit}} bu metotta desteklenmiyor.",
+    "calloutParentIdInfo": "{{parentId}} ve {{categoryId}} ikisi de kabul edilir. {{topic}} ve {{nsfw}} değerlerini kanalı oluşturduktan sonra {{editChannel}} ile ayarlayın.",
     "calloutBulkDeleteEmpty": "{{fn}}'a boş array gönderilemez. Sunucu tarafında ek kısıtlamalar olabilir.",
     "calloutEmojiSadece": "Sadece şu formatlar desteklenir: {{format1}}, {{format2}}, {{format3}}. Unicode emoji (👍) desteklenmez.",
     "reactionsVePinler": "Reaksiyonlar ve Pinler",
     "calloutDavranisBody": "{{files}} + {{guildIdChannelId}} verilirse → dosyalı mesaj oluşturulur. {{guildIdChannelIdInteractionId}} verilirse → yeni mesaj oluşturulur (interaction_id ile). Hiçbiri verilmezse → webhook PATCH ile orijinal mesaj güncellenir.",
     "rateLimitBehavior": "JSON ve dosyalı isteklerde HTTP 429, retry_after veya Retry-After süresi beklenerek en fazla 3 kez yeniden denenir. Global limit tüm rotaları, rota limiti ilgili rotayı bekletir. Diğer hatalar tekrar denenmez. Sınır aşılırsa retryAfter değeri milisaniye olan RateLimitError atılır. REST logları varsayılan olarak kapalıdır; DEBUG_REST=1 ile açılır.",
-    "dmRouting": "createDMMessage(userId, data) alıcıya, createDMMessageToChannel(channelId, data) mevcut DM kanalına gönderir. Dosyalı varyantlarda files üçüncü parametredir. DMChannel.send(), recipientId bulunmasa da kanal kimliğiyle gönderir."
+    "dmRouting": "createDMMessage(userId, data) alıcıya, createDMMessageToChannel(channelId, data) mevcut DM kanalına gönderir. Dosyalı varyantlarda files üçüncü parametredir. DMChannel.send(), recipientId bulunmasa da kanal kimliğiyle gönderir.",
+    "messagesIteratorP": "Kanal geçmişini gruplar halinde okur ve sayfalamayı kendisi yönetir.",
+    "tdChannelUrl": "Bağlantı kanalının açacağı adres",
+    "editChannelP": "Yalnızca gönderdiğiniz alanları değiştirir.",
+    "auditLogP": "Denetim kaydı girdilerini döner. Kullanıcıya ve işlem tipine göre filtreleyebilirsiniz. {{before}} daha eski kayıtları getirir.",
+    "bulkOverwriteP": "{{bulk}} metotları tüm listeyi tek istekte değiştirir ve listede olmayan komutları siler. {{register}} metotları yalnızca verilen komutları ekler.",
+    "tdReplyToId": "Yanıtlanan mesajın ID'si"
   },
   "voice": {
     "title": "Ses (Voice)",
@@ -1363,14 +1438,14 @@
     "audioPlayerinOlasiDurumlari": "Audio player'ın olası durumları.",
     "durumDegisiklikleriOynatmaBitisi": "Durum değişiklikleri, oynatma bitişi ve hataları dinleme.",
     "dosyaYolundanVeyaUrlden": "Dosya, HTTP(S)/HLS medya URL’si, Readable veya AsyncIterable<Uint8Array> kabul eder. Platform bağlantısını bot geliştiricisi çözümler; oynatıcı otomatik arama yapmaz.",
-    "urldenSesKaynagiOlusturur": "Doğrudan HTTP(S) medya URL’sinden kaynak oluşturur. Platform sayfaları için kendi çözümleyicinizi kullanın veya useYtDlp seçeneğini açıkça açın.",
-    "urlVeyaAramaSorgusundan": "URL veya arama sorgusundan ses bilgisi alır. yt-dlp kullanır.",
+    "urldenSesKaynagiOlusturur": "Doğrudan medya URL'sinden, YouTube video bağlantısından veya Spotify şarkı bağlantısından kaynak oluşturur. yt-dlp yalnızca useYtDlp verildiğinde çalışır.",
+    "urlVeyaAramaSorgusundan": "Bağlantıdan veya arama sorgusundan ses bilgisi alır. YouTube için youtubei.js, Spotify için spotify-url-info, diğer sayfalar için yt-dlp kullanılır. ytDlpPath verilirse her zaman yt-dlp çalışır.",
     "donus": "Dönüş:",
     "temelBirMuzikBotu": "Doğrudan medya URL’lerini sıraya alan örnek. Platform bağlantılarını botunuz çözümler ve elde ettiği akışı veya medya URL’sini createAudioResource’a verir.",
     "calloutBodyayniGuildchannelKombinasyonuIcin": "Her bot istemcisi ve sunucu için tek bağlantı tutulur. Aynı adapterCreator ve guildId ile tekrar katılmak önceki bağlantıyı değiştirir; kanal da değişebilir.",
     "calloutBodybirBaglantiyaAyniAnda": "Bir bağlantıya aynı anda sadece bir player abone olabilir. Yeni player abone edilirse, eski player'ın aboneliği otomatik kaldırılır.",
     "calloutBodysuAnSadeceString": "Oynatıcı akışı tüketir ve bitiş, stop, değiştirme veya hata durumunda kapatır. Her oynatma için yeni akış/kaynak oluşturun. Ham Opus girdisinde her öğe tam bir paket olmalıdır.",
-    "calloutBody30SaniyeTimeoutVar": "30 saniye timeout var. Süre aşılırsa hata fırlatılır.",
+    "calloutBody30SaniyeTimeoutVar": "yt-dlp istekleri 30 saniye sonra zaman aşımına uğrar ve hata fırlatır.",
     "tdsesKanaliId": "Ses kanalı ID",
     "tdgatewayAdapterOlusturucu": "Gateway adapter oluşturucu",
     "tdhayir": "Hayır",
@@ -1411,7 +1486,7 @@
     "sesVoiceIntro": "Ses kanallarına bağlanma, ses çalma ve ses kaynağı yönetimi. {{pkg}} paketi ses işlemleri için gerekli tüm araçları sağlar.",
     "kurulumTitle": "Kurulum",
     "gereksinimlerTitle": "Gereksinimler",
-    "gereksinimlerDesc": "{{livekit}}, {{voice}} bağımlılığıdır. FFmpeg yalnızca çözme veya yeniden örnekleme için gerekir; 48 kHz stereo PCM doğrudan oynatılır. yt-dlp yalnızca açıkça seçilen yardımcılar için gerekir.",
+    "gereksinimlerDesc": "{{livekit}} ve {{ffmpeg}}, {{voice}} ile birlikte kurulur. Node.js 18 veya üzeri gerekir. FFmpeg yalnızca kod çözme ve yeniden örnekleme için kullanılır. Projenizde kurulum betikleri kapalıysa yolunu ffmpegPath ile verin.",
     "joinVoiceDesc": "Ses kanalına bağlanır ve {{conn}} döner.",
     "tdEvet": "Evet",
     "tdSunucuId": "Sunucu ID",
@@ -1441,7 +1516,26 @@
     "tdFfmpegPath": "FFmpeg çalıştırılabilir dosyasının yolu",
     "tdSampleRate": "Ham PCM girdisinin örnekleme hızı",
     "tdNumChannels": "Girdideki kanal sayısı",
-    "tdHeaders": "HTTP(S) medya isteğinin başlıkları"
+    "tdHeaders": "HTTP(S) medya isteğinin başlıkları",
+    "ytIntro": "İsteğe bağlı {{pkg}} paketiyle herkese açık YouTube videolarını arar, oynatma listelerini okur ve seslerini çalar (Node.js 20.3 veya üzeri). Gizli, canlı ve henüz yayınlanmamış videolar hata verir. Çalma yaklaşık 5 saniye gecikmeyle başlar.",
+    "ytParse": "Girdinin arama, video veya oynatma listesi olduğunu ağ isteği yapmadan belirler. Geçersiz bağlantıda TypeError fırlatır.",
+    "ytResolve": "Arama, video bağlantısı veya oynatma listesi için video bilgilerini döner.",
+    "ytStream": "Tek bir videonun sesini Readable olarak döner. İstek, akış okunmaya başlayınca yapılır.",
+    "ytResource": "Video ID'sinden veya bağlantısından çalınabilir bir AudioResource oluşturur.",
+    "optLimit": "Okunacak en fazla kayıt sayısı, 1 ile 500 arası. Varsayılan: {{def}}",
+    "optSignal": "İsteği iptal eder",
+    "resTracks": "Bulunan parçalar",
+    "resSkipped": "Çalınamadığı veya okunamadığı için atlanan kayıt sayısı",
+    "resTruncated": "Listede okunandan daha fazla kayıt olup olamayacağı",
+    "missingPkg": "Paket kurulu değilse hata kodu {{code}} olur. Akışlar ve player bunu {{error}} olayıyla bildirir.",
+    "spIntro": "İsteğe bağlı {{pkg}} paketiyle herkese açık şarkı, albüm ve liste bilgilerini okur. Ses Spotify'dan gelmez. {{stream}} eşleşen YouTube kaydını çalar, bu yüzden {{yt}} de gerekir. Bir listeden en fazla 100 kayıt döner.",
+    "spParse": "Bağlantı türünü ve ID'yi döner. Girdi Spotify bağlantısı veya URI'si değilse undefined döner.",
+    "spResolve": "Şarkı, albüm veya liste bağlantısı için şarkı bilgilerini döner.",
+    "spMatch": "Başlık, sanatçı ve süreye göre en yakın kaydı seçer. Uygun kayıt yoksa undefined döner.",
+    "spStream": "Tek bir şarkı bağlantısının sesini döner. Albüm ve liste bağlantılarında TypeError fırlatır.",
+    "playAccepts": "{{play}} HTTP(S) bağlantısını veya Spotify şarkı URI'sini de doğrudan kabul eder. Çalan kaynağı değiştirmek arada Idle durumu üretmez.",
+    "tdGetRoom": "Bağlantı Ready durumundayken LiveKit odası, değilse null",
+    "ffmpegResolve": "Kendi ses işleme hattınız için player'ın kullandığı FFmpeg yolunu döner. FFmpeg bulunamazsa hata fırlatır."
   },
   "permissions": {
     "title": "İzinler (Permissions)",
@@ -1509,11 +1603,11 @@
     "tdrolleriYonet": "Rolleri yönet",
     "tdemojileriYonet": "Emojileri yönet",
     "tdoncelikliKonusmaci": "Öncelikli konuşmacı",
-    "permissionsClassDesc": "{{className}} sınıfı, {{memberPermissions}} property'sinin tipidir. Bitfield string veya BigInt'ten oluşturulabilir.",
+    "permissionsClassDesc": "{{className}}, {{bitField}} sınıfının diğer adıdır ve {{memberPermissions}} özelliğinin tipidir.",
     "tdPermissionsHas": "Belirtilen izne sahip mi kontrol eder",
     "tdPermissionsToArray": "Sahip olunan izin isimlerini dizi olarak döner",
     "tdPermissionsBits": "Ham BigInt bit değeri",
-    "permissionsVsBitFieldInfo": "{{permissions}} sınıfı {{bitField}}'dan farklıdır. {{member}} bir {{permissions}} instance'ıdır. String key ile kontrol önerilir.",
+    "permissionsVsBitFieldInfo": "{{permissions}} ve {{bitField}} aynı sınıftır, bütün metotlar ikisinde de çalışır. Sayısal izinleri BigInt olarak verin. String değerler izin adı olarak okunur.",
     "permissionFlagsDesc": "Tüm izin bitlerini BigInt olarak export eden obje. PermissionFlagsBits ile aynı key'lere sahiptir.",
     "bitfieldTabanliIzinSistemi": "Bitfield tabanlı izin sistemi. Üye izinlerini kontrol etme, oluşturma ve manipüle etme işlemleri {{className}} sınıfı üzerinden yapılır.",
     "adminBypassTitle": "Admin Bypass",
@@ -1539,7 +1633,8 @@
     "useExternalStickers": "Harici çıkartma kullan",
     "tdEveryoneHereKullan": "@everyone/@here kullan",
     "tdKaliteKontrol": "Kalite kontrol",
-    "tdAktiviteleriKullan": "Aktiviteleri kullan"
+    "tdAktiviteleriKullan": "Aktiviteleri kullan",
+    "bitFieldP": "Kendi bayrak kümeleriniz için genel sınıf. Bu sınıftan türetin ve {{flags}} tanımlayın."
   },
   "collectors": {
     "title": "Toplayıcılar (Collectors)",
@@ -1600,14 +1695,14 @@
     "tdStopOzelSebep": "stop('custom_reason') ile özel sebep",
     "h3Eventler": "Event'ler",
     "tdEndEvent": "Collector durduğunda. collected tüm toplanan öğeler",
-    "tdDisposeEvent": "Toplanan bir öğe kaldırıldığında. options.dispose = true gerektirir",
+    "tdDisposeEvent": "handleDispose(item) toplanan bir öğeyi kaldırdığında",
     "calloutDisposeEventi": "dispose Event'i",
-    "calloutBodyDisposeEventi": "dispose event'i yalnızca options.dispose = true ayarlandığında çalışır. Örneğin bir tepki kaldırıldığında veya bir mesaj silindiğinde tetiklenir.",
+    "calloutBodyDisposeEventi": "Hazır collector'lar silinen mesajları veya kaldırılan tepkileri izlemez, bu yüzden dispose kendiliğinden çalışmaz. Kullanmak için dispose: true verin ve kendi olay dinleyicinizden collector.handleDispose(item) çağırın.",
     "calloutOtomatikTemizlik": "Otomatik Temizlik",
     "calloutBodyOtomatikTemizlik": "Collector durduğunda tüm event listener'ları otomatik olarak temizlenir. Manuel removeListener çağrısına gerek yoktur.",
     "tdMaxDesc": "Filtreden geçen maksimum öğe sayısı. Ulaşılınca 'limit' sebebiyle durur",
     "tdMaxProcessedDesc": "İşlenen toplam öğe sayısı (filtreden geçsin geçmesin). Ulaşılınca 'processedLimit' sebebiyle durur",
-    "tdDisposeDesc": "true ise öğe kaldırıldığında dispose event'i tetiklenir",
+    "tdDisposeDesc": "handleDispose(item) çağrısının öğeyi kaldırıp dispose olayını üretmesini sağlar",
     "calloutBodyMaxVsMaxProcessed": "max yalnızca filtreden geçen öğeleri sayar. maxProcessed ise filtreden geçsin geçmesin tüm gelen öğeleri sayar. Örneğin max: 5 ile 5 geçerli mesaj toplanır, ama maxProcessed: 10 ile 10 mesaj işlendikten sonra (kaçı geçerse geçsin) durur.",
     "calloutBodyIdleDavranisi": "idle zamanlayıcısı her toplanan öğede sıfırlanır. Yani sürekli öğe geldikçe collector çalışmaya devam eder, yalnızca belirtilen süre boyunca hiç öğe gelmezse durur.",
     "messageCollectorP": "Belirli bir kanalda mesaj toplayan collector. WebSocket üzerinden gelen messageCreate event'ini dinler.",
@@ -1621,7 +1716,8 @@
     "reactionCollectorKeyP": "Koleksiyondaki key, emoji'nin emoji.id (özel emoji) veya emoji.name (unicode emoji) değeridir.",
     "awaitMessagesP": "Promise tabanlı mesaj toplama. Dahili olarak MessageCollector kullanır, daha kısa sözdizimi sunar.",
     "awaitReactionsP": "Promise tabanlı tepki toplama. Dahili olarak ReactionCollector kullanır.",
-    "awaitReactionsRejectP": "Reject davranışı awaitMessages ile aynıdır — max ayarlıysa ve yeterli tepki toplanmazsa reject eder."
+    "awaitReactionsRejectP": "Reject davranışı awaitMessages ile aynıdır — max ayarlıysa ve yeterli tepki toplanmazsa reject eder.",
+    "awaitRejectBody": "{{max}} ayarlıysa ve daha az öğe gelirse Promise bir Error ile reddedilir. {{max}} yoksa toplananlarla tamamlanır. Toplanan öğelerle reddetmek için {{channelAwait}} içinde {{errors}} kullanın."
   },
   "sharding": {
     "description": "Birden fazla işlem gerektiren büyük botlar için sharding desteği.",
@@ -1711,11 +1807,11 @@
     "shardRespawnP": "Shard'ı yeniden başlatır. Önce kill() çağrılır, delay kadar beklenir, sonra spawn() çağrılır.",
     "calloutBodySpawnHatalari": "Zaten process varsa Error('Shard X already has a process') fırlatır. Timeout içinde ready olmazsa reject eder. Ready olmadan disconnect olursa reject eder.",
     "calloutReadyKritik": "ready() Kritik",
-    "calloutBodyReadyKritik": "client.shard.ready() çağrılmazsa ShardingManager.spawn() timeout ile reject olur. Bot dosyasında client.on('ready') içinde mutlaka çağrılmalıdır.",
+    "calloutBodyReadyKritik": "Bot dosyasında client.on('ready') içinde shard.ready() çağırın. Aksi halde ShardingManager.spawn() zaman aşımına uğrar ve hata verir.",
     "shardStatusEnumP": "Shard'ın mevcut durumunu belirten enum. shard.status üzerinden okunur.",
     "tdGuildlerBekleniyor": "Guild'ler bekleniyor",
     "tdOturumDevamEttiriliyor": "Oturum devam ettiriliyor",
-    "shardClientUtilP": "Shard process'i içinde çalışan yardımcı sınıf. client.shard üzerinden erişilir. Environment variable'lardan shard bilgilerini okur.",
+    "shardClientUtilP": "Bot dosyasında kullanılan yardımcı sınıf. new ShardClientUtil(client) ile oluşturun. Shard ID'sini ve sayısını ortam değişkenlerinden okur.",
     "tdShardIdEnv": "Bu shard'ın ID'si (SHARD_ID env'den)",
     "tdShardCountEnv": "Toplam shard sayısı (SHARD_COUNT env'den)",
     "h2EnvVariables": "Shard Environment Variables",
@@ -1875,7 +1971,7 @@
     "tdSessizMesaj": "Sessiz mesaj",
     "tdSunucudanOlayGeldi": "Sunucudan olay geldi",
     "tdOturumuDevamEttir": "Oturumu devam ettir",
-    "activityTypeP": "Bot durum tiplerini belirten enum. setPresence veya setActivity metotlarında kullanılır.",
+    "activityTypeP": "Durum verisindeki etkinlik tipleri. Client sınıfında botun etkinliğini ayarlayan bir metot yoktur.",
     "tdOynuyor": "Oynuyor: ...",
     "tdDinliyor": "Dinliyor: ...",
     "overwriteTypeP": "Kanal izin üzerine yazma tiplerini belirten enum. editChannelPermissions ve createChannel permission_overwrites'da kullanılır.",
@@ -1889,7 +1985,10 @@
     "tdTamamenYokEdildi": "Tamamen yok edildi",
     "streamTypeP": "Ses stream tiplerini belirten enum. createAudioResource opsiyonlarında inputType olarak kullanılır.",
     "tdGenelSesStreami": "Genel ses stream'i",
-    "tdHamPCMSes": "s16le PCM; sampleRate ve numChannels ile tanımlanır. 48 kHz stereo için FFmpeg gerekmez."
+    "tdHamPCMSes": "s16le PCM; sampleRate ve numChannels ile tanımlanır. 48 kHz stereo için FFmpeg gerekmez.",
+    "tdAppChannel": "Uygulama kanalı",
+    "tdUrlChannel": "Bağlantı kanalı",
+    "componentTypeP": "Mesajlarda ve modallarda kullanılan bileşen tipleri."
   },
   "formatting": {
     "title": "Formatlama Yardımcıları",
@@ -1941,7 +2040,8 @@
     "h2listeler": "Listeler",
     "listelerP": "Sırasız ve sıralı liste formatı oluşturur. Parametre olarak {{type}} alır.",
     "formattersP": "Tüm formatlama fonksiyonları {{name}} namespace objesi üzerinden de erişilebilir. Discord.js uyumluluğu için eklenmiştir.",
-    "formattersEndP": "Hem {{importBold}} hem {{importFormatters}} ile kullanılabilir. İkisi de aynı fonksiyonlara erişir."
+    "formattersEndP": "Hem {{importBold}} hem {{importFormatters}} ile kullanılabilir. İkisi de aynı fonksiyonlara erişir.",
+    "commandMentionP": "Tıklanabilir slash komutu oluşturur. Komut adından sonra en fazla iki alt komut adı ekleyebilirsiniz. Büyük ID'leri string olarak verin."
   },
   "botApiChannels": {
     "kanalOlustur": "Kanal Oluştur",
@@ -3129,7 +3229,16 @@
     "linkSecurity": "Güvenlik",
     "nextSecurity": "sandbox modeli, grant'ler ve sınırlar.",
     "linkExamples": "Örnekler",
-    "nextExamples": "satranç, Okey ve lobi örnek uygulamaları."
+    "nextExamples": "satranç, Okey ve lobi örnek uygulamaları.",
+    "hostHello": "İlk mesajın iframe'ini, origin'ini ve nonce'unu doğrular",
+    "hostAttach": "MessagePort'u dinlemeye başlar ve öncekini kapatır",
+    "hostEvent": "Uygulamaya olay gönderir",
+    "hostUpdate": "Context'i değiştirir ve uygulamaya bildirir",
+    "hostDispose": "Bağlantıyı kapatır ve bekleyen istekleri iptal eder",
+    "trStart": "WebSocket bağlantısını açar",
+    "trReady": "Bağlantı hazır olunca tamamlanır (varsayılan sınır: 10 saniye)",
+    "trCommand": "Benzersiz requestId ile komut gönderir, aynı anda en fazla 32 komut bekleyebilir",
+    "trResume": "20 saniyedir mesaj gelmediyse yeniden bağlanır"
   },
   "appsQuickstart": {
     "title": "Hızlı Başlangıç",
@@ -3713,7 +3822,14 @@
     "exampleTitle": "Tam örnek: XOX sunucusu",
     "exampleIntro": "Aşağıdaki iki dosya, iki oyunculu bir XOX oyununu (autoReady, oyuncu takibi ve sağlık uç noktasıyla) baştan sona uygular. Yalnızca bu sayfada anlatılan gerçek API'yi kullanır.",
     "exampleClient": "GUI tarafında oyuncu şöyle katılır ve hamle yapar (bkz. İstemci SDK'sı sayfası):",
-    "exampleMore": "Daha kapsamlı örnekler için paketteki examples/chess.cjs, okey.cjs ve cooperative.cjs dosyalarına bak; cooperative, ephemeral girdi ve tick ile gerçek zamanlı bir simülasyon gösterir."
+    "exampleMore": "Daha kapsamlı örnekler için paketteki examples/chess.cjs, okey.cjs ve cooperative.cjs dosyalarına bak; cooperative, ephemeral girdi ve tick ile gerçek zamanlı bir simülasyon gösterir.",
+    "pcMethodsP": "createAppServer bu metotları kendisi çağırır. Yalnızca kendi oda sunucunuzu yazıyorsanız gerekir.",
+    "pcIntrospect": "Oda biletini doğrular ve oyuncuyu döner",
+    "pcRoom": "Oda bilgisini ve kayıtlı durumu döner",
+    "pcLease": "Odaya yazma hakkını alır veya yeniler",
+    "pcRelease": "Yazma hakkını bırakır",
+    "pcCommit": "Yeni oda durumunu kaydeder",
+    "pcReceipt": "Önceki bir komutun sonucunu sorgular"
   },
   "appsCli": {
     "title": "Jubbio Apps CLI",

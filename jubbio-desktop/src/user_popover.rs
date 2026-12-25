@@ -318,7 +318,8 @@ impl HomeView {
             );
 
         // ---- name + handle + the friend buttons ----
-        let buttons = (!is_self && !is_bot).then(|| self.pm_action_buttons(&person, &palette.at(0.35), &friend, true, cx));
+        let buttons = (!is_self && !(is_bot && friend.is_blocked))
+            .then(|| self.pm_action_buttons(&person, &palette.at(0.35), &friend, true, cx));
         let ink_palette = palette.at(0.3);
         // React puts the name row `mt-3` below the avatar row; without it the avatar and the
         // display name touch (the 28px spacer row already ends at the avatar's bottom edge).
@@ -658,6 +659,7 @@ impl HomeView {
             .child(banner)
             .child(div().relative().min_h(px(28.0)).flex_none().child(avatar).children(status))
             .child(name_block)
+            .children(self.bot_profile_panel(&person, guild.clone(), "popover", &palette.at(0.5), cx))
             .children(badge_row)
             .children(mutual_row)
             .children(roles_row)

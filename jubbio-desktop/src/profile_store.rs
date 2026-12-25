@@ -109,6 +109,7 @@ pub(crate) enum Section {
     Connections,
     Note,
     MemberDetails(String),
+    Bot(Option<String>),
 }
 
 pub(crate) enum Update {
@@ -118,6 +119,16 @@ pub(crate) enum Update {
     Connections(Vec<UserConnection>),
     Note(Option<String>),
     MemberDetail(String, Box<crate::rest::guilds::GuildMemberDetail>),
+    Bot(Option<String>, BotProfile),
+}
+
+#[derive(serde::Deserialize)]
+pub(crate) struct BotProfile {
+    pub commands: Vec<crate::rest::developer::SlashCommand>,
+    pub guild_id: Option<String>,
+    pub client_id: Option<String>,
+    #[serde(default)]
+    pub install_guild_ids: Vec<String>,
 }
 
 #[derive(Default, Clone, serde::Serialize, serde::Deserialize)]
@@ -131,11 +142,16 @@ pub(crate) struct Profile {
     pub dates: HashMap<String, (Option<String>, Option<String>)>,
     pub member_details: HashMap<String, serde_json::Value>,
     pub group_member_details: HashMap<String, serde_json::Value>,
+    // Viewer-specific installation rights must never be restored from disk.
+    #[serde(skip)]
+    pub bots: HashMap<Option<String>, std::sync::Arc<BotProfile>>,
 }
 
 #[derive(Default, Clone, serde::Serialize, serde::Deserialize)]
 pub(crate) struct ProfileStore {
     pub users: HashMap<i64, Profile>,
+    #[serde(skip)]
+    pub deleted_bots: std::collections::HashSet<i64>,
     #[serde(skip)]
     pending: HashMap<(i64, Section), u64>,
     #[serde(skip)]
@@ -144,8 +160,25 @@ pub(crate) struct ProfileStore {
 }
 
 impl ProfileStore {
+    pub(crate) fn bot_deleted(&mut self, user: i64) {
+        self.deleted_bots.insert(user);
+        self.pending.retain(|(id, section), _| *id != user || !matches!(section, Section::Bot(_)));
+        self.updated.retain(|(id, section), _| *id != user || !matches!(section, Section::Bot(_)));
+        if let Some(profile) = self.users.get_mut(&user) {
+            profile.bots.clear();
+        }
+    }
+
     pub fn cancel_pending(&mut self) {
         self.pending.clear();
+    }
+
+    pub(crate) fn invalidate_bot_installs(&mut self) {
+        self.pending.retain(|(_, s), _| !matches!(s, Section::Bot(_)));
+        self.updated.retain(|(_, s), _| !matches!(s, Section::Bot(_)));
+        for profile in self.users.values_mut() {
+            profile.bots.clear();
+        }
     }
     pub fn invalidate_member(&mut self, user: i64, guild: &str) {
         let key = (user, Section::MemberDetails(guild.to_owned()));
@@ -187,12 +220,16 @@ impl ProfileStore {
     }
 
     pub fn reserve(&mut self, user: i64, section: Section) -> Option<u64> {
+        if matches!(&section, Section::Bot(_)) && self.deleted_bots.contains(&user) {
+            return None;
+        }
+        let ttl = if matches!(&section, Section::Bot(_)) { 15 } else { 300 };
         let key = (user, section);
         if self.pending.contains_key(&key)
             || self
                 .updated
                 .get(&key)
-                .is_some_and(|time| time.elapsed() < Duration::from_secs(300))
+                .is_some_and(|time| time.elapsed() < Duration::from_secs(ttl))
         {
             return None;
         }
@@ -207,6 +244,11 @@ impl ProfileStore {
             return;
         }
         self.pending.remove(&key);
+        if let Section::Bot(scope) = &key.1 {
+            if let Some(profile) = self.users.get_mut(&user) {
+                profile.bots.remove(scope);
+            }
+        }
         let Some(update) = update else {
             return;
         };
@@ -220,6 +262,9 @@ impl ProfileStore {
             }
             Update::Guilds(rows, count) => profile.guilds = Some((rows, count)),
             Update::Connections(rows) => profile.connections = Some(rows),
+            Update::Bot(scope, profile_data) => {
+                profile.bots.insert(scope, std::sync::Arc::new(profile_data));
+            }
             Update::Note(note) => {
                 profile.note = Some(note);
                 profile.note_revision = revision;

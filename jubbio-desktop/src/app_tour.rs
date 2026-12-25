@@ -169,6 +169,8 @@ impl HomeView {
             && !self.changelog_open()
             && self.member_journey.is_none()
             && self.invite_modal.is_none()
+            && !self.oauth_consent_open()
+            && self.create_server.is_none()
             && self.quick.is_none()
             && !self.shortcuts_open
             && !self.menu_open

@@ -63,6 +63,12 @@ fn take_out(lines: &mut Vec<Line>, at: usize) {
     }
 }
 
+pub(crate) fn remove_member(lines: &mut Vec<Line>, user: i64) {
+    while let Some(at) = lines.iter().position(|line| matches!(line, Line::Member(member) if member.user_id == user)) {
+        take_out(lines, at);
+    }
+}
+
 /// Puts `member` at the end of the group with `key`, whose count goes up.
 fn put_in(lines: &mut Vec<Line>, key: &str, member: Member) -> bool {
     let Some(header) = lines.iter().position(|line| header_key(line) == Some(key)) else { return false };

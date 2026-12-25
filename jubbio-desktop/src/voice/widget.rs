@@ -491,7 +491,7 @@ impl HomeView {
         }
         let mut row = div().flex().items_center();
         for (index, person) in people.iter().take(5).enumerate() {
-            let speaking = self.voice.snapshot.speaking.contains(&person.user_id) || person.speaking;
+            let speaking = self.voice.is_speaking(&person.user_id) || person.speaking;
             let face = match person.avatar_url.as_deref().filter(|url| !url.is_empty()) {
                 Some(url) => self.avatar_shaped(Some(url), &person.name, 36.0, 12.0, Some(18.0), cx),
                 None => div()

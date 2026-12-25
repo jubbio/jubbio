@@ -117,6 +117,8 @@ impl HomeView {
                 return true;
             }
             state.perms.picker_open = false;
+        } else if state.general.confirm_to_text {
+            state.general.confirm_to_text = false;
         } else if state.confirm_delete {
             state.confirm_delete = false;
         } else if state.webhooks.confirm_delete.is_some() {
