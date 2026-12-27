@@ -95,7 +95,7 @@ fn sorted_list(stores: &crate::gw_stores::GatewayStores, ids: &[String]) -> Vec<
             .iter()
             .filter(|setting| setting.2.as_deref() == Some(folder_id.as_str()))
             .collect();
-        children.sort_by(|a, b| a.1.cmp(&b.1));
+        children.sort_by(|a, b| a.1.cmp(&b.1).then_with(|| a.0.cmp(&b.0)));
         entries.push(Entry {
             folder: Some(folder_id.clone()),
             guild: None,
@@ -113,7 +113,13 @@ fn sorted_list(stores: &crate::gw_stores::GatewayStores, ids: &[String]) -> Vec<
             });
         }
     }
-    entries.sort_by(|a, b| a.position.cmp(&b.position));
+    entries.sort_by(|a, b| {
+        a.position
+            .cmp(&b.position)
+            .then_with(|| a.folder.is_none().cmp(&b.folder.is_none()))
+            .then_with(|| a.folder.cmp(&b.folder))
+            .then_with(|| a.guild.cmp(&b.guild))
+    });
     let mut shown: HashSet<String> = entries
         .iter()
         .flat_map(|entry| {
@@ -934,7 +940,7 @@ impl HomeView {
             matches!(&open.owner, crate::menus::Owner::Folder(owner) if owner == id)
         });
         div()
-            .id(ElementId::Integer(slot as u64))
+            .id(ElementId::Name(format!("rail-folder-tile-{id}").into()))
             .relative()
             .w(px(52.0))
             .h(px(if horizontal { 64.0 } else { 44.0 }))
@@ -1001,6 +1007,35 @@ impl HomeView {
             ))
             .on_click(cx.listener(move |this, _, _, cx| this.toggle_folder(&folder, cx)))
             .into_any_element()
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn sorted_list_order_is_deterministic_when_positions_tie() {
+    let mut stores = crate::gw_stores::GatewayStores::default();
+    stores.guild_folders.insert("folder-b".into(), serde_json::json!({ "id": "folder-b", "name": "B", "position": "" }));
+    stores.guild_folders.insert("folder-a".into(), serde_json::json!({ "id": "folder-a", "name": "A", "position": "" }));
+    stores.guild_positions.insert("2".into(), serde_json::json!({ "guild_id": "2", "folder_id": "folder-a", "position": "" }));
+    stores.guild_positions.insert("1".into(), serde_json::json!({ "guild_id": "1", "folder_id": "folder-a", "position": "" }));
+    stores.guild_positions.insert("4".into(), serde_json::json!({ "guild_id": "4", "folder_id": "folder-b", "position": "" }));
+    stores.guild_positions.insert("3".into(), serde_json::json!({ "guild_id": "3", "folder_id": "folder-b", "position": "" }));
+    stores.guild_positions.insert("6".into(), serde_json::json!({ "guild_id": "6", "position": "" }));
+    stores.guild_positions.insert("5".into(), serde_json::json!({ "guild_id": "5", "position": "" }));
+
+    let ids: Vec<String> = ["1", "2", "3", "4", "5", "6"].into_iter().map(str::to_owned).collect();
+    let expected = vec![
+        (Some("folder-a".to_owned()), None, vec!["1".to_owned(), "2".to_owned()]),
+        (Some("folder-b".to_owned()), None, vec!["3".to_owned(), "4".to_owned()]),
+        (None, Some("5".to_owned()), Vec::new()),
+        (None, Some("6".to_owned()), Vec::new()),
+    ];
+    for _ in 0..50 {
+        let actual: Vec<_> = sorted_list(&stores, &ids)
+            .into_iter()
+            .map(|entry| (entry.folder, entry.guild, entry.children))
+            .collect();
+        assert_eq!(actual, expected);
     }
 }
 

@@ -199,6 +199,7 @@ impl HomeView {
                             entry["position"] = json!(item.position);
                         }
                         this.folder_modal = None;
+                        this.refresh_rail(cx);
                     }
                     Err(error) => {
                         if let Some(modal) = this.folder_modal.as_mut() {
@@ -230,6 +231,7 @@ impl HomeView {
                 match result {
                     Ok(()) => {
                         this.stores.guild_folders.remove(&folder);
+                        this.expanded.remove(&folder);
                         // the folder's servers return to the ungrouped list
                         for row in this.stores.guild_positions.values_mut() {
                             if row["folder_id"].as_str() == Some(folder.as_str()) {
@@ -237,6 +239,7 @@ impl HomeView {
                             }
                         }
                         this.folder_modal = None;
+                        this.refresh_rail(cx);
                     }
                     Err(error) => {
                         if from_modal {
