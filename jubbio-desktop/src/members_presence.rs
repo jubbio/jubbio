@@ -103,17 +103,19 @@ pub(crate) fn apply(lines: &mut Vec<Line>, event: &Value, hide_offline: bool) ->
 
     let source_key = header_above(lines, at).and_then(|header| header_key(&lines[header]).map(str::to_owned)).unwrap_or_default();
     if online {
-        // an online member stays in its role; one that was offline comes to the role of the event, else to the default group
-        let target = if source_key.starts_with("online:") {
-            source_key.clone()
-        } else {
-            match event["roleGroup"].as_object().filter(|group| group.get("type").and_then(Value::as_str) == Some("role")) {
-                Some(group) => match group.get("roleId").and_then(crate::wire::id).filter(|id| !id.is_empty()) {
-                    Some(id) => format!("online:{id}"),
-                    None => return PresenceChange::Reload,
-                },
-                None => "online:all".to_owned(),
-            }
+        // An online member changing between online states (online/idle/dnd/...) stays in its
+        // exact role group and position; tearing out and reinserting would reorder the group or
+        // destroy a 1-member role header.
+        if !source_key.is_empty() && !source_key.starts_with("offline:") {
+            lines[at] = Line::Member(member);
+            return PresenceChange::Applied;
+        }
+        let target = match event["roleGroup"].as_object().filter(|group| group.get("type").and_then(Value::as_str) == Some("role")) {
+            Some(group) => match group.get("roleId").and_then(crate::wire::id).filter(|id| !id.is_empty()) {
+                Some(id) => format!("online:{id}"),
+                None => return PresenceChange::Reload,
+            },
+            None => "online:all".to_owned(),
         };
         let exists = lines.iter().any(|line| header_key(line) == Some(target.as_str()));
         if !exists && target != "online:all" {
@@ -238,10 +240,25 @@ mod tests {
     }
 
     #[test]
-    fn a_change_between_online_states_keeps_the_role_and_a_hidden_offline_group_stays_hidden() {
+    fn a_change_between_online_states_keeps_the_role_order_and_single_member_header() {
         let mut lines = list();
         assert_eq!(apply(&mut lines, &json!({"userId": "1", "state": "idle"}), false), PresenceChange::Applied);
-        assert_eq!(shape(&lines)[..3], ["#online:7:Mod — 2", "2:idle", "1:idle"]);
+        assert_eq!(shape(&lines)[..3], ["#online:7:Mod — 2", "1:idle", "2:idle"]);
+
+        let mut single_role = vec![
+            Line::Header("Asistan — 1".into(), "online:42".into()),
+            Line::Member(member(10, "online")),
+            Line::Header("Üye — 1".into(), "online:all".into()),
+            Line::Member(member(11, "online")),
+            Line::Header("Çevrimdışı — 1".into(), "offline:flat".into()),
+            Line::Member(member(12, "offline")),
+        ];
+        assert_eq!(apply(&mut single_role, &json!({"userId": "10", "state": "dnd"}), false), PresenceChange::Applied);
+        assert_eq!(
+            shape(&single_role),
+            ["#online:42:Asistan — 1", "10:dnd", "#online:all:Üye — 1", "11:online", "#offline:flat:Çevrimdışı — 1", "12:offline"]
+        );
+
         let mut lines = list();
         assert_eq!(apply(&mut lines, &json!({"userId": "2", "state": "invisible"}), true), PresenceChange::Applied);
         assert!(!shape(&lines).iter().any(|row| row.starts_with("2:")));
