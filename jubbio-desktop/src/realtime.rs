@@ -909,7 +909,8 @@ impl HomeView {
                         .as_ref()
                         .and_then(|state| self.data().and_then(|d| d.guilds.get(state.guild)).map(|guild| (state.guild, guild.id.clone())));
                     if let Some((index, open)) = open_guild {
-                        if update.guild_id.as_deref() == Some(open.as_str()) && self.apply_presence_to_members(&update.raw, index, cx) {
+                        let matches_open = update.guild_id.is_none() || update.guild_id.as_deref() == Some(open.as_str());
+                        if matches_open && self.apply_presence_to_members(&update.raw, index, cx) {
                             changed = true;
                         }
                     }

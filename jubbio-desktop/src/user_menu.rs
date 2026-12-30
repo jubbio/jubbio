@@ -522,6 +522,32 @@ impl HomeView {
         cx.notify();
         true
     }
+    fn apply_own_presence_locally(&mut self, value: i64, cx: &mut Context<Self>) {
+        let Some((_, state, ..)) = STATUSES.iter().find(|s| s.0 == value) else {
+            return;
+        };
+        let Some(me_id) = self.data().map(|d| d.me.id) else {
+            return;
+        };
+        let user_key = me_id.to_string();
+        let epoch = self
+            .stores
+            .presence
+            .get(&user_key)
+            .and_then(|row| crate::wire::uint(&row["epoch"]))
+            .unwrap_or_default();
+        let event = json!({
+            "userId": user_key,
+            "state": state,
+            "epoch": epoch,
+        });
+        self.stores.set_presence(&user_key, &event);
+        if let Some(guild) = self.server.as_ref().map(|server| server.guild) {
+            self.apply_presence_to_members(&event, guild, cx);
+        }
+        self.rebuild_group_members(cx);
+    }
+
     pub(super) fn set_status(&mut self, value: i64, cx: &mut Context<Self>) {
         if !self.guard_moderation(crate::moderation_ui::Action::ProfileEdit, None, cx) {
             return;
@@ -540,6 +566,7 @@ impl HomeView {
         if let Some(d) = self.data_mut() {
             d.me.presence_status = json!(value);
         }
+        self.apply_own_presence_locally(value, cx);
         let generation = self.realtime.generation;
         let work = cx.background_spawn(async move {
             AppApi::for_session(session, 0).and_then(|api| crate::rest::user::update_presence_status(&api, value))
@@ -556,6 +583,7 @@ impl HomeView {
                     if let Some(d) = this.data_mut() {
                         d.me.presence_status = json!(previous);
                     }
+                    this.apply_own_presence_locally(previous, cx);
                 } else if result.is_ok() {
                     if let Some(gateway) = &this.gateway {
                         if let Some((_, name, ..)) = STATUSES.iter().find(|s| s.0 == value) {
