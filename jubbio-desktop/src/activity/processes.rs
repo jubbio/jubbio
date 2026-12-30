@@ -69,10 +69,10 @@ mod tests {
 
 #[cfg(windows)]
 mod windows {
-    use super::super::policy::Facts;
+    use super::super::policy::{self, Facts};
     use std::collections::{HashMap, HashSet};
     use std::time::{Duration, Instant, SystemTime};
-    use windows_sys::Win32::Foundation::{CloseHandle, FILETIME, HWND, INVALID_HANDLE_VALUE, LPARAM};
+    use windows_sys::Win32::Foundation::{CloseHandle, FILETIME, HWND, INVALID_HANDLE_VALUE, LPARAM, RECT};
     use windows_sys::Win32::Storage::FileSystem::{GetFileVersionInfoSizeW, GetFileVersionInfoW, VerQueryValueW};
     use windows_sys::Win32::System::Diagnostics::ToolHelp::{
         CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W, TH32CS_SNAPPROCESS,
@@ -81,7 +81,8 @@ mod windows {
         GetProcessTimes, OpenProcess, QueryFullProcessImageNameW, PROCESS_QUERY_LIMITED_INFORMATION,
     };
     use windows_sys::Win32::UI::WindowsAndMessaging::{
-        EnumWindows, GetWindow, GetWindowThreadProcessId, IsWindowVisible, GW_OWNER,
+        EnumWindows, GetForegroundWindow, GetWindow, GetWindowLongW, GetWindowRect, GetWindowThreadProcessId,
+        IsIconic, IsWindowVisible, GWL_EXSTYLE, GW_OWNER, WS_EX_TOOLWINDOW,
     };
 
     const METADATA_TTL: Duration = Duration::from_secs(300);
@@ -114,6 +115,7 @@ mod windows {
 
     pub(in super::super) struct Verified {
         pub instance_key: String,
+        pub foreground: bool,
     }
 
     impl Inspector {
@@ -144,28 +146,47 @@ mod windows {
             Ok(processes)
         }
 
-        /// The first of these processes that passes `accept` and has shown a window.
+        fn inspect(&mut self, pid: u32) -> Option<(Instance, &Facts)> {
+            let (instance, path) = identify(pid)?;
+            let modified = std::fs::metadata(&path).and_then(|meta| meta.modified()).ok();
+            let now = Instant::now();
+            let fresh = self.cache.get(&instance).is_some_and(|entry| entry.expires > now && entry.modified == modified);
+            if !fresh {
+                if self.inspected >= INSPECTIONS_PER_PASS {
+                    return None;
+                }
+                self.inspected += 1;
+                // a network path is never read
+                let facts = (!path.starts_with(r"\\")).then(|| facts(&path));
+                let ttl = if facts.is_some() { METADATA_TTL } else { UNREADABLE_TTL };
+                if self.cache.len() >= MAX_ENTRIES {
+                    self.cache.clear();
+                }
+                self.cache.insert(instance, Entry { facts, modified, expires: now + ttl });
+            }
+            let facts = self.cache.get(&instance).and_then(|entry| entry.facts.as_ref())?;
+            Some((instance, facts))
+        }
+
+        /// Best-effort game name hint for a catalogued process name, using the same metadata cache.
+        pub fn hint_for(&mut self, processes: &[&Process]) -> Option<String> {
+            for process in processes {
+                let Some((_, facts)) = self.inspect(process.pid) else { continue };
+                if let Some(hint) = policy::hint_name(facts) {
+                    return Some(hint);
+                }
+            }
+            None
+        }
+
+        /// The first of these processes that passes `accept` and has shown a window, preferring the foreground one.
         pub fn verify(&mut self, processes: &[&Process], accept: impl Fn(&Facts) -> bool) -> Option<Verified> {
             let mut windowed = None;
+            let fg = foreground_pid();
+            let mut fallback = None;
             for process in processes {
-                let Some((instance, path)) = identify(process.pid) else { continue };
-                let modified = std::fs::metadata(&path).and_then(|meta| meta.modified()).ok();
-                let now = Instant::now();
-                let fresh = self.cache.get(&instance).is_some_and(|entry| entry.expires > now && entry.modified == modified);
-                if !fresh {
-                    if self.inspected >= INSPECTIONS_PER_PASS {
-                        continue;
-                    }
-                    self.inspected += 1;
-                    // a network path is never read
-                    let facts = (!path.starts_with(r"\\")).then(|| facts(&path));
-                    let ttl = if facts.is_some() { METADATA_TTL } else { UNREADABLE_TTL };
-                    if self.cache.len() >= MAX_ENTRIES {
-                        self.cache.clear();
-                    }
-                    self.cache.insert(instance, Entry { facts, modified, expires: now + ttl });
-                }
-                if !self.cache.get(&instance).and_then(|entry| entry.facts.as_ref()).is_some_and(&accept) {
+                let Some((instance, facts)) = self.inspect(process.pid) else { continue };
+                if !accept(facts) {
                     continue;
                 }
                 // background tools in a game library pass the file checks too: a game has a window
@@ -175,9 +196,19 @@ mod windows {
                     }
                     self.window_seen.insert(instance);
                 }
-                return Some(Verified { instance_key: format!("{}:{}", instance.0, instance.1) });
+                let is_foreground = fg == Some(instance.0);
+                let verified = Verified {
+                    instance_key: format!("{}:{}", instance.0, instance.1),
+                    foreground: is_foreground,
+                };
+                if is_foreground {
+                    return Some(verified);
+                }
+                if fallback.is_none() {
+                    fallback = Some(verified);
+                }
             }
-            None
+            fallback
         }
     }
 
@@ -236,10 +267,11 @@ mod windows {
         let text = |field: &str| {
             languages
                 .iter()
-                .find_map(|language| query(&format!(r"\StringFileInfo\{language}\{field}")))
-                .map(|(value, units)| {
+                .find_map(|language| {
+                    let (value, units) = query(&format!(r"\StringFileInfo\{language}\{field}"))?;
                     let units = unsafe { std::slice::from_raw_parts(value, units) };
-                    String::from_utf16_lossy(units).trim_end_matches('\0').to_owned()
+                    let text = String::from_utf16_lossy(units).trim_end_matches('\0').trim().to_owned();
+                    (!text.is_empty()).then_some(text)
                 })
                 .unwrap_or_default()
         };
@@ -249,13 +281,35 @@ mod windows {
         facts
     }
 
-    /// The processes that own a visible top-level window (.NET's `MainWindowHandle`).
+    fn foreground_pid() -> Option<u32> {
+        let hwnd = unsafe { GetForegroundWindow() };
+        if hwnd.is_null() {
+            return None;
+        }
+        let mut pid = 0u32;
+        unsafe { GetWindowThreadProcessId(hwnd, &mut pid) };
+        (pid != 0).then_some(pid)
+    }
+
+    /// The processes that own a visible top-level non-tool window with non-trivial dimensions.
     fn windowed_processes() -> HashSet<u32> {
         unsafe extern "system" fn collect(window: HWND, found: LPARAM) -> i32 {
             if IsWindowVisible(window) != 0 && GetWindow(window, GW_OWNER).is_null() {
-                let mut pid = 0;
-                GetWindowThreadProcessId(window, &mut pid);
-                (*(found as *mut HashSet<u32>)).insert(pid);
+                let ex_style = GetWindowLongW(window, GWL_EXSTYLE) as u32;
+                if (ex_style & WS_EX_TOOLWINDOW) == 0 {
+                    let iconic = IsIconic(window) != 0;
+                    let mut rect = RECT { left: 0, top: 0, right: 0, bottom: 0 };
+                    let sized = GetWindowRect(window, &mut rect) != 0
+                        && (rect.right - rect.left) >= 64
+                        && (rect.bottom - rect.top) >= 64;
+                    if iconic || sized {
+                        let mut pid = 0;
+                        GetWindowThreadProcessId(window, &mut pid);
+                        if pid != 0 {
+                            (*(found as *mut HashSet<u32>)).insert(pid);
+                        }
+                    }
+                }
             }
             1
         }

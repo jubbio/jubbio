@@ -6,27 +6,48 @@ use std::collections::HashSet;
 use std::sync::OnceLock;
 
 #[derive(serde::Deserialize)]
+struct RawLists {
+    blocked_names: HashSet<String>,
+    runtime_names: HashSet<String>,
+    helper_names: HashSet<String>,
+    legacy_non_windows_names: HashSet<String>,
+    #[serde(default)]
+    blocked_publishers: Vec<String>,
+}
+
 struct Lists {
     blocked_names: HashSet<String>,
     runtime_names: HashSet<String>,
     helper_names: HashSet<String>,
     legacy_non_windows_names: HashSet<String>,
+    blocked_publishers: Vec<String>,
 }
 
 fn lists() -> &'static Lists {
     static LISTS: OnceLock<Lists> = OnceLock::new();
     LISTS.get_or_init(|| {
-        serde_json::from_str(include_str!("../../assets/game-process-policy.json")).expect("game process policy")
+        let raw: RawLists =
+            serde_json::from_str(include_str!("../../assets/game-process-policy.json")).expect("game process policy");
+        let blocked_publishers = raw
+            .blocked_publishers
+            .iter()
+            .map(|name| normalize(name))
+            .filter(|name| !name.is_empty())
+            .collect();
+        Lists {
+            blocked_names: raw.blocked_names,
+            runtime_names: raw.runtime_names,
+            helper_names: raw.helper_names,
+            legacy_non_windows_names: raw.legacy_non_windows_names,
+            blocked_publishers,
+        }
     })
 }
 
 /// Process names that are never games and never looked up.
-pub(super) fn excluded(platform: &str, name: &str) -> bool {
-    if platform == "windows" {
-        lists().blocked_names.contains(name)
-    } else {
-        lists().legacy_non_windows_names.contains(name)
-    }
+pub(super) fn excluded(_platform: &str, name: &str) -> bool {
+    let lists = lists();
+    lists.blocked_names.contains(name) || lists.legacy_non_windows_names.contains(name)
 }
 
 /// What the file of a process says about it.
@@ -114,24 +135,173 @@ fn rules(value: &Value) -> Option<Rules<'_>> {
 }
 
 /// The folder a game library keeps this executable's game in.
+/// Specific store/launcher libraries take priority over generic folder names so paths like
+/// `D:/Games/SteamLibrary/steamapps/common/Hades/hades.exe` resolve to `hades`, not `steamlibrary`.
 fn library_folder(path: &str) -> Option<&str> {
-    const LIBRARIES: [&str; 7] = [
+    const SPECIFIC_LIBRARIES: [&str; 15] = [
         "steamapps/common",
         "epic games",
         "riot games",
         "ea games",
+        "origin games",
         "gog games",
         "ubisoft game launcher/games",
-        "games",
+        "rockstar games",
+        "xboxgames",
+        "battle.net",
+        "blizzard",
+        "amazon games/library",
+        "itch/apps",
+        "hoyoverse",
+        "mihoyo",
     ];
-    path.match_indices('/').find_map(|(at, _)| {
-        let rest = &path[at + 1..];
-        LIBRARIES.iter().find_map(|library| {
-            let inside = rest.strip_prefix(library)?.strip_prefix('/')?;
-            let (folder, _) = inside.split_once('/')?;
-            (!folder.is_empty()).then_some(folder)
+    const GENERIC_LIBRARIES: [&str; 3] = ["games", "pc games", "oyunlar"];
+
+    let find_in = |libraries: &[&str]| {
+        path.rmatch_indices('/').find_map(|(at, _)| {
+            let rest = &path[at + 1..];
+            libraries.iter().find_map(|library| {
+                let inside = rest.strip_prefix(library)?.strip_prefix('/')?;
+                let (folder, _) = inside.split_once('/')?;
+                (!folder.is_empty()).then_some(folder)
+            })
         })
-    })
+    };
+    find_in(&SPECIFIC_LIBRARIES).or_else(|| find_in(&GENERIC_LIBRARIES))
+}
+
+fn is_non_game_path(path: &str) -> bool {
+    let system = ["windows", "winnt"].iter().any(|root| {
+        ["system32", "syswow64", "winsxs", "servicing"].iter().any(|folder| path.contains(&format!("/{root}/{folder}/")))
+    });
+    if system {
+        return true;
+    }
+    const NON_GAME_DIRS: [&str; 22] = [
+        "/program files/windows defender/",
+        "/program files/common files/",
+        "/program files/google/",
+        "/program files (x86)/google/",
+        "/program files/mozilla firefox/",
+        "/program files/adobe/",
+        "/program files/jetbrains/",
+        "/program files/microsoft office/",
+        "/program files (x86)/microsoft/edge/",
+        "/program files/docker/",
+        "/program files/nodejs/",
+        "/program files/git/",
+        "/appdata/local/programs/",
+        "/appdata/local/google/",
+        "/appdata/local/microsoft/",
+        "/appdata/local/discord/",
+        "/appdata/local/slack/",
+        "/appdata/local/githubdesktop/",
+        "/appdata/local/postman/",
+        "/appdata/local/figma/",
+        "/appdata/local/anthropicclaude/",
+        "/appdata/local/openai/",
+    ];
+    const NON_GAME_ROAMING: [&str; 3] = [
+        "/appdata/roaming/spotify/",
+        "/appdata/roaming/zoom/",
+        "/appdata/roaming/telegram desktop/",
+    ];
+    NON_GAME_DIRS.iter().chain(&NON_GAME_ROAMING).any(|dir| path.contains(dir))
+}
+
+fn is_blocked_publisher(company_norm: &str) -> bool {
+    !company_norm.is_empty() && lists().blocked_publishers.iter().any(|blocked| company_norm.contains(blocked))
+}
+
+fn tokens(value: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut current = String::new();
+    for ch in decompose(value).chars() {
+        if ('\u{300}'..='\u{36f}').contains(&ch) {
+            continue;
+        }
+        if ch.is_alphanumeric() {
+            current.extend(ch.to_lowercase());
+        } else if !current.is_empty() {
+            out.push(std::mem::take(&mut current));
+        }
+    }
+    if !current.is_empty() {
+        out.push(current);
+    }
+    out
+}
+
+fn is_sequel_token(token: &str) -> bool {
+    matches!(
+        token,
+        "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" | "10" | "ii" | "iii" | "iv" | "v" | "vi" | "vii" | "viii" | "ix" | "x"
+    )
+}
+
+/// Matches a game title against a folder/product/description, allowing edition or subtitle suffixes
+/// (e.g. `The Witcher 3` vs `The Witcher 3: Wild Hunt`) without confusing sequels (`Portal` vs `Portal 2`).
+fn title_matches(candidate: &str, title: &str) -> bool {
+    let cand_norm = normalize(candidate);
+    let title_norm = normalize(title);
+    if cand_norm.is_empty() || title_norm.is_empty() {
+        return false;
+    }
+    if cand_norm == title_norm {
+        return true;
+    }
+    let cand_tokens = tokens(candidate);
+    let title_tokens = tokens(title);
+    let (short, long) = if cand_tokens.len() <= title_tokens.len() {
+        (&cand_tokens, &title_tokens)
+    } else {
+        (&title_tokens, &cand_tokens)
+    };
+    let short_chars: usize = short.iter().map(|t| t.chars().count()).sum();
+    if short.len() < 2 || short_chars < 6 || long.len() == short.len() {
+        return false;
+    }
+    long.starts_with(short) && !is_sequel_token(&long[short.len()])
+}
+
+/// Best-effort game name hint from an executable's metadata or game library folder, sent to `detect_batch`.
+pub(super) fn hint_name(facts: &Facts) -> Option<String> {
+    if facts.path.is_empty() {
+        return None;
+    }
+    let path = slashed(&facts.path);
+    if path.starts_with("//") || is_non_game_path(&path) {
+        return None;
+    }
+    let company = normalize(&facts.company);
+    if is_blocked_publisher(&company) {
+        return None;
+    }
+    const GENERIC_PRODUCTS: [&str; 6] = [
+        "unrealengine",
+        "unityplayer",
+        "godotengine",
+        "microsoftwindowsoperatingsystem",
+        "bootstrap",
+        "launcher",
+    ];
+    let usable = |raw: &str| {
+        let trimmed = raw.trim();
+        let norm = normalize(trimmed);
+        norm.chars().count() >= 3 && !GENERIC_PRODUCTS.contains(&norm.as_str())
+    };
+    if usable(&facts.product) {
+        return Some(facts.product.trim().to_owned());
+    }
+    if let Some(folder) = library_folder(&path) {
+        if normalize(folder).chars().count() >= 3 {
+            return Some(folder.to_owned());
+        }
+    }
+    if usable(&facts.description) {
+        return Some(facts.description.trim().to_owned());
+    }
+    None
 }
 
 pub(super) fn approved(facts: &Facts, process_name: &str, title: &str, verification: Option<&Value>) -> bool {
@@ -141,20 +311,14 @@ pub(super) fn approved(facts: &Facts, process_name: &str, title: &str, verificat
     let path = slashed(&facts.path);
     let exe = path.rsplit('/').next().unwrap_or_default();
     let lists = lists();
-    if lists.blocked_names.contains(exe) || exe != process_name.to_lowercase() {
+    if excluded("windows", exe) || exe != process_name.to_lowercase() {
         return false;
     }
-    let system = ["windows", "winnt"].iter().any(|root| {
-        ["system32", "syswow64", "winsxs", "servicing"].iter().any(|folder| path.contains(&format!("/{root}/{folder}/")))
-    });
-    if path.starts_with("//") || system {
+    if path.starts_with("//") || is_non_game_path(&path) {
         return false;
     }
     let (company, product, description) = (normalize(&facts.company), normalize(&facts.product), normalize(&facts.description));
-    // Codex the application and Codex the game may share the file name, never the publisher or product.
-    if (company.contains("openai") && (exe == "codex.exe" || product.contains("codex")))
-        || product == "microsoftwindowsoperatingsystem"
-    {
+    if product == "microsoftwindowsoperatingsystem" || is_blocked_publisher(&company) {
         return false;
     }
     let ambiguous = lists.runtime_names.contains(exe) || lists.helper_names.contains(exe);
@@ -169,11 +333,13 @@ pub(super) fn approved(facts: &Facts, process_name: &str, title: &str, verificat
     if ambiguous || HELPERS.iter().any(|helper| product.contains(helper) || description.contains(helper)) {
         return false;
     }
-    let title = normalize(title);
-    if title.chars().count() < 3 {
+    let title_norm = normalize(title);
+    if title_norm.chars().count() < 3 {
         return false;
     }
-    library_folder(&path).is_some_and(|folder| product == title || description == title || normalize(folder) == title)
+    library_folder(&path).is_some_and(|folder| {
+        title_matches(&facts.product, title) || title_matches(&facts.description, title) || title_matches(folder, title)
+    })
 }
 
 #[cfg(test)]
@@ -209,5 +375,69 @@ mod tests {
         ] {
             assert!(!approved(&game, "foo.exe", "Foo", Some(&bad)), "{bad}");
         }
+    }
+
+    #[test]
+    fn non_game_apps_publishers_and_paths_are_rejected() {
+        assert!(excluded("windows", "cursor.exe"));
+        assert!(excluded("windows", "arc.exe"));
+        assert!(excluded("windows", "discord.exe"));
+        assert!(excluded("windows", "steam.exe"));
+
+        let mut browser = facts(r"C:\Users\me\AppData\Local\Arc\Arc.exe");
+        browser.company = "The Browser Company".into();
+        browser.product = "Arc".into();
+        let loose_rules = json!({"product_names": ["Arc"], "path_suffixes": ["Arc/Arc.exe"]});
+        assert!(!approved(&browser, "arc.exe", "Arc", Some(&loose_rules)));
+
+        let mut unknown_app = facts(r"C:\Users\me\AppData\Local\Programs\Nova\nova.exe");
+        unknown_app.product = "Nova".into();
+        let nova_rules = json!({"product_names": ["Nova"], "path_suffixes": ["Nova/nova.exe"]});
+        assert!(!approved(&unknown_app, "nova.exe", "Nova", Some(&nova_rules)));
+
+        let mut claude = facts(r"C:\Tools\Notes\notes.exe");
+        claude.company = "Anthropic PBC".into();
+        claude.product = "Notes".into();
+        let notes_rules = json!({"product_names": ["Notes"], "path_suffixes": ["Notes/notes.exe"]});
+        assert!(!approved(&claude, "notes.exe", "Notes", Some(&notes_rules)));
+    }
+
+    #[test]
+    fn nested_and_additional_game_libraries_resolve_correctly() {
+        let nested_steam = facts(r"D:\Games\SteamLibrary\steamapps\common\Hades\hades.exe");
+        assert!(approved(&nested_steam, "hades.exe", "Hades", None));
+
+        let xbox = facts(r"C:\XboxGames\Forza Horizon 5\Content\forzahorizon5.exe");
+        assert!(approved(&xbox, "forzahorizon5.exe", "Forza Horizon 5", None));
+
+        let turkish_dir = facts(r"D:\Oyunlar\Hades\hades.exe");
+        assert!(approved(&turkish_dir, "hades.exe", "Hades", None));
+    }
+
+    #[test]
+    fn subtitle_and_edition_match_without_confusing_sequels() {
+        let witcher = facts(r"D:\SteamLibrary\steamapps\common\The Witcher 3\bin\x64\witcher3.exe");
+        assert!(approved(&witcher, "witcher3.exe", "The Witcher 3: Wild Hunt", None));
+
+        let gta = facts(r"D:\SteamLibrary\steamapps\common\Grand Theft Auto V Enhanced\gta5.exe");
+        assert!(approved(&gta, "gta5.exe", "Grand Theft Auto V", None));
+
+        let portal2 = facts(r"D:\SteamLibrary\steamapps\common\Portal 2\portal2.exe");
+        assert!(!approved(&portal2, "portal2.exe", "Portal", None));
+
+        let hades2 = facts(r"D:\SteamLibrary\steamapps\common\Hades II\hades2.exe");
+        assert!(!approved(&hades2, "hades2.exe", "Hades", None));
+    }
+
+    #[test]
+    fn hint_name_uses_folder_when_product_is_generic_and_skips_non_games() {
+        let mut unreal_game = facts(r"D:\SteamLibrary\steamapps\common\Palworld\Pal\Binaries\Win64\Palworld.exe");
+        unreal_game.product = "UnrealEngine".into();
+        assert_eq!(hint_name(&unreal_game).as_deref(), Some("palworld"));
+
+        let mut app = facts(r"C:\Users\me\AppData\Local\Programs\Cursor\Cursor.exe");
+        app.company = "Anysphere".into();
+        app.product = "Cursor".into();
+        assert_eq!(hint_name(&app), None);
     }
 }

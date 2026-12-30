@@ -45,6 +45,7 @@ struct Approved {
     name: String,
     process: String,
     cover_url: Option<String>,
+    foreground: bool,
 }
 
 #[derive(Default)]
@@ -115,10 +116,26 @@ impl Scanner {
             .cloned()
             .collect();
         for batch in missing.chunks(100) {
-            let mut result =
-                crate::rest::game_activity::detect_batch(api, batch, Some(PLATFORM), None).map_err(|_| ())?;
+            #[cfg(windows)]
+            let hints: HashMap<String, String> = batch
+                .iter()
+                .filter_map(|name| {
+                    let running: Vec<_> = processes.iter().filter(|process| &process.name == name).collect();
+                    self.inspector.hint_for(&running).map(|hint| (name.clone(), hint))
+                })
+                .collect();
+            #[cfg(not(windows))]
+            let hints: HashMap<String, String> = HashMap::new();
+            let game_names = (!hints.is_empty()).then_some(&hints);
+            let result =
+                crate::rest::game_activity::detect_batch(api, batch, Some(PLATFORM), game_names).map_err(|_| ())?;
+            let mut detected: HashMap<String, DetectedGame> = result
+                .detected
+                .into_iter()
+                .map(|(key, game)| (key.trim().to_lowercase(), game))
+                .collect();
             for name in batch {
-                self.lookups.insert(name.clone(), (result.detected.remove(name), now + LOOKUP_TTL));
+                self.lookups.insert(name.clone(), (detected.remove(name), now + LOOKUP_TTL));
             }
         }
         let mut candidates: Vec<(&String, &DetectedGame)> = names
@@ -136,23 +153,24 @@ impl Scanner {
         let mut approved = Vec::new();
         for (name, game) in candidates {
             #[cfg(windows)]
-            let instance = {
+            let (instance, foreground) = {
                 let running: Vec<_> = processes.iter().filter(|process| &process.name == name).collect();
                 let rules = game.verification_rules.as_ref();
                 match self.inspector.verify(&running, |facts| policy::approved(facts, name, &game.name, rules)) {
-                    Some(verified) => verified.instance_key,
+                    Some(verified) => (verified.instance_key, verified.foreground),
                     None => continue,
                 }
             };
             // executable verification is Windows only
             #[cfg(not(windows))]
-            let instance = format!("{PLATFORM}:{name}");
+            let (instance, foreground) = (format!("{PLATFORM}:{name}"), false);
             approved.push(Approved {
                 key: format!("{name}:{}:{instance}", game.id),
                 game_id: game.id,
                 name: game.name.clone(),
                 process: name.clone(),
                 cover_url: game.cover_url.clone(),
+                foreground,
             });
         }
         Ok(approved)
@@ -175,10 +193,14 @@ impl Scanner {
         // whatever was shown before this scanner started is stale
         let playing = if first_pass { None } else { playing };
         eligible.sort_by(|a, b| (a.0, &a.1.process).cmp(&(b.0, &b.1.process)));
+        let foreground = eligible.iter().position(|(_, item)| item.foreground);
         let current = eligible.iter().position(|(_, item)| Some(&item.key) == self.active.as_ref());
-        if let Some(at) = current {
+        let chosen = foreground.or(current);
+        if let Some(at) = chosen {
             let item = &eligible[at].1;
-            if playing.is_some_and(|playing| playing.game_id == item.game_id && playing.process == item.process) {
+            if Some(&item.key) == self.active.as_ref()
+                && playing.is_some_and(|playing| playing.game_id == item.game_id && playing.process == item.process)
+            {
                 return Change::Keep;
             }
         }
@@ -186,7 +208,7 @@ impl Scanner {
             self.active = None;
             return if first_pass || playing.is_some() { Change::Clear } else { Change::Keep };
         }
-        let (since, next) = eligible.swap_remove(current.unwrap_or(0));
+        let (since, next) = eligible.swap_remove(chosen.unwrap_or(0));
         self.active = Some(next.key);
         let Approved { game_id, name, process, cover_url, .. } = next;
         Change::Set(Playing { game_id, name, process, cover_url, since })
@@ -212,8 +234,12 @@ mod tests {
     use super::*;
 
     fn seen(process: &str, id: i64) -> Approved {
+        seen_with_focus(process, id, false)
+    }
+
+    fn seen_with_focus(process: &str, id: i64, foreground: bool) -> Approved {
         let key = format!("{process}:{id}:1");
-        Approved { key, game_id: id, name: process.into(), process: process.into(), cover_url: None }
+        Approved { key, game_id: id, name: process.into(), process: process.into(), cover_url: None, foreground }
     }
 
     #[test]
@@ -228,5 +254,25 @@ mod tests {
         assert_eq!(scanner.failed(Some(&playing)), Change::Keep);
         assert_eq!(scanner.failed(Some(&playing)), Change::Clear);
         assert_eq!(scanner.confirm(vec![], Some(&playing), 50), Change::Clear);
+    }
+
+    #[test]
+    fn foreground_game_takes_over_from_background_game() {
+        let mut scanner = Scanner::default();
+        scanner.confirm(vec![seen("bg.exe", 1)], None, 10);
+        let Change::Set(bg) = scanner.confirm(vec![seen("bg.exe", 1)], None, 20) else { panic!("bg not shown") };
+        assert_eq!(bg.game_id, 1);
+
+        // fg.exe needs two passes to be confirmed
+        assert_eq!(
+            scanner.confirm(vec![seen("bg.exe", 1), seen_with_focus("fg.exe", 2, true)], Some(&bg), 30),
+            Change::Keep
+        );
+        let Change::Set(fg) =
+            scanner.confirm(vec![seen("bg.exe", 1), seen_with_focus("fg.exe", 2, true)], Some(&bg), 40)
+        else {
+            panic!("fg did not take over")
+        };
+        assert_eq!((fg.game_id, fg.since), (2, 30));
     }
 }
