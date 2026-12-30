@@ -72,13 +72,14 @@ impl HomeView {
             crate::navigation::Route::Guild(guild, _) | crate::navigation::Route::GuildOrientation(guild, _) => Some(guild),
             _ => None,
         };
+        let is_bot = person.as_ref().is_some_and(|p| p.is_bot == Some(true));
         self.close_status_emoji_picker(true, cx);
         self.user_popover = Some(UserPopoverState {
             user_id,
             is_self,
             member_guild: guild.clone(),
             anchor,
-            badges_loading: !is_self,
+            badges_loading: !is_bot,
             badges: Vec::new(),
             mutual_loading: is_friend && !is_self,
             mutual: Vec::new(),
@@ -88,15 +89,19 @@ impl HomeView {
             status_editor: None,
         });
         cx.notify();
+        let mut sections = Vec::new();
+        if !is_bot {
+            sections.push(crate::profile_store::Section::Badges);
+        }
         if let Some(guild) = guild {
-            self.ensure_profile_sections(user_id, vec![crate::profile_store::Section::MemberDetails(guild)], cx);
+            sections.push(crate::profile_store::Section::MemberDetails(guild));
         }
-        if is_self {
-            return;
+        if !is_self && is_friend {
+            sections.push(crate::profile_store::Section::Friends);
         }
-        let mut sections = vec![crate::profile_store::Section::Badges];
-        if is_friend { sections.push(crate::profile_store::Section::Friends); }
-        self.ensure_profile_sections(user_id, sections, cx);
+        if !sections.is_empty() {
+            self.ensure_profile_sections(user_id, sections, cx);
+        }
     }
 
     pub(crate) fn close_user_popover(&mut self, cx: &mut Context<Self>) {
@@ -327,7 +332,7 @@ impl HomeView {
             .debug_selector(|| "user-popover-name-row".into())
             .px(px(16.0))
             .pt(px(12.0))
-            .pb(px(if !is_self && !is_bot && (badges_loading || !badges.is_empty()) { 4.0 } else { 12.0 }))
+            .pb(px(if !is_bot && (badges_loading || !badges.is_empty()) { 4.0 } else { 12.0 }))
             .flex()
             .items_start()
             .gap(px(8.0))
@@ -399,7 +404,7 @@ impl HomeView {
             .children(buttons);
 
         // ---- badges ----
-        let badge_row = (!is_self && !is_bot && (badges_loading || !badges.is_empty())).then(|| {
+        let badge_row = (!is_bot && (badges_loading || !badges.is_empty())).then(|| {
             div().px(px(16.0)).pt(px(4.0)).pb(px(6.0)).child(
                 crate::ui::UserBadges::new("user-details-popover", user_id, badges.clone(), badges_loading)
                     .skeleton_color(alpha(palette.inset, 0.5))
