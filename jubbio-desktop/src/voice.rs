@@ -1487,6 +1487,8 @@ impl HomeView {
         if !self.voice_moderation_allowed("voice.speak", guild.as_deref()) { return; }
         if self.voice.status != VoiceStatus::Joined
             || !self.voice.ptt_mode()
+            || self.voice.self_deaf
+            || !self.voice.can_speak
             || self.voice.snapshot.server_muted
         {
             return;

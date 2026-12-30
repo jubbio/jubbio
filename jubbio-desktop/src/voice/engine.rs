@@ -445,6 +445,7 @@ async fn run(
 struct AudioGuard(PlatformAudio, LocalAudioTrack);
 impl Drop for AudioGuard {
     fn drop(&mut self) {
+        self.1.disable();
         self.1.mute();
         let _ = self.0.stop_recording();
     }
@@ -916,7 +917,8 @@ async fn session(
         config.muted = true;
         state.send_modify(|s| { s.error = Some("voice.micTestFailed"); s.forced_mute = true; });
     }
-    apply_audio(audio.as_ref(), mic.as_ref(), config, state).await;
+    let mut server_muted = parse_restrictions(&room.local_participant().metadata()).0;
+    apply_audio(audio.as_ref(), mic.as_ref(), config, server_muted, state).await;
     apply_capture_processing(config);
     let mut watched: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
     // per-participant volumes: what the user saved, and the received audio tracks they apply to (identity, stream) -> (track id, sid)
@@ -1005,14 +1007,14 @@ async fn session(
                         // An unmute drops the lock of an earlier failure at once: the UI follows `forced_mute` back to muted
                         // on every snapshot, and publishing the microphone below takes long enough for it to undo the click.
                         state.send_modify(|s| { s.error = None; if !muted { s.forced_mute = false; } });
-                        if config.speak && !mic_published {
+                        if !muted && !deaf && config.speak && !server_muted && !mic_published {
                             mic_published = publish_microphone(&room, mic.as_ref(), mic_bitrate).await;
                             if !mic_published {
                                 config.muted = true;
                                 state.send_modify(|s| s.error = Some("voice.micTestFailed"));
                             }
                         }
-                        apply_audio(audio.as_ref(), mic.as_ref(), config, state).await;
+                        apply_audio(audio.as_ref(), mic.as_ref(), config, server_muted, state).await;
                         for participant in room.remote_participants().values() {
                             for publication in participant.track_publications().values() {
                                 if let Some(RemoteTrack::Audio(track)) = publication.track() {
@@ -1023,16 +1025,16 @@ async fn session(
                     }
                     Command::PushToTalk(active) => {
                         config.ptt_active = active;
-                        if config.speak && !mic_published {
+                        if active && config.speak && !config.deaf && !server_muted && !mic_published {
                             mic_published = publish_microphone(&room, mic.as_ref(), mic_bitrate).await;
                         }
-                        apply_audio(audio.as_ref(), mic.as_ref(), config, state).await;
+                        apply_audio(audio.as_ref(), mic.as_ref(), config, server_muted, state).await;
                     }
                     Command::InputMode { push_to_talk } => {
                         config.push_to_talk = push_to_talk;
                         apply_capture_processing(config);
                         config.ptt_active = false;
-                        apply_audio(audio.as_ref(), mic.as_ref(), config, state).await;
+                        apply_audio(audio.as_ref(), mic.as_ref(), config, server_muted, state).await;
                     }
                     Command::Devices { input, output } => {
                         config.input_device = input.clone();
@@ -1053,7 +1055,7 @@ async fn session(
                         }
                         if config.speak && !mic_published { mic_published = publish_microphone(&room, mic.as_ref(), mic_bitrate).await; }
                         // SDK hot-swap can restart an initialized microphone.
-                        apply_audio(audio.as_ref(), mic.as_ref(), config, state).await;
+                        apply_audio(audio.as_ref(), mic.as_ref(), config, server_muted, state).await;
                     }
                     Command::Processing { noise_suppression, input_volume, auto_gain, input_sensitivity } => {
                         config.auto_gain = auto_gain; config.input_sensitivity = input_sensitivity; config.noise_suppression = noise_suppression;
@@ -1113,7 +1115,7 @@ async fn session(
                         config.speak = speak; config.video = video; config.stream = stream;
                         state.send_modify(|s| { s.can_speak = speak; s.can_video = video; s.can_stream = stream; });
                         if speak && !mic_published { mic_published = publish_microphone(&room, mic.as_ref(), mic_bitrate).await; }
-                        apply_audio(audio.as_ref(), mic.as_ref(), config, state).await;
+                        apply_audio(audio.as_ref(), mic.as_ref(), config, server_muted, state).await;
                         if !video { stop_video(&room, &mut camera, false, config, state).await; }
                         if !stream { stop_video(&room, &mut screen, true, config, state).await; }
                     }
@@ -1227,6 +1229,11 @@ async fn session(
                     }
                     RoomEvent::ParticipantMetadataChanged { participant: Participant::Local(_), .. } => {
                         sync_restrictions(&room, state);
+                        let next_server_muted = parse_restrictions(&room.local_participant().metadata()).0;
+                        if next_server_muted != server_muted {
+                            server_muted = next_server_muted;
+                            apply_audio(audio.as_ref(), mic.as_ref(), config, server_muted, state).await;
+                        }
                         let next = metadata_microphone_bitrate(&room);
                         if next.is_some() && next != last_metadata_bitrate {
                             config.audio_bitrate = next;
@@ -1266,7 +1273,7 @@ async fn session(
                             config.stream = permission.can_publish && (permission.can_publish_sources.is_empty() || permission.can_publish_sources.contains(&3));
                             state.send_modify(|s| { s.can_speak = config.speak; s.can_video = config.video; s.can_stream = config.stream; });
                             if config.speak && !mic_published { mic_published = publish_microphone(&room, mic.as_ref(), mic_bitrate).await; }
-                            apply_audio(audio.as_ref(), mic.as_ref(), config, state).await;
+                            apply_audio(audio.as_ref(), mic.as_ref(), config, server_muted, state).await;
                             if !config.video { stop_video(&room, &mut camera, false, config, state).await; }
                             if !config.stream { stop_video(&room, &mut screen, true, config, state).await; }
                         }
@@ -1274,6 +1281,7 @@ async fn session(
                     RoomEvent::Reconnecting => state.send_modify(|s| s.phase = Phase::Reconnecting),
                     RoomEvent::Reconnected => {
                         apply_microphone_bitrate(mic.as_ref(), mic_bitrate, mic_published);
+                        apply_audio(audio.as_ref(), mic.as_ref(), config, server_muted, state).await;
                         apply_subscriptions(&room, viewing, &watched);
                         if let Some(exchange) = &exchange { exchange.hello(&room, None).await; }
                         sync_participants(&room, state);
@@ -1338,7 +1346,10 @@ async fn session(
     }
     drop(camera);
     drop(screen);
-    if let Some(mic) = &mic { mic.mute(); }
+    if let Some(mic) = &mic {
+        mic.disable();
+        mic.mute();
+    }
     if let Some(audio) = &audio { let _ = audio.stop_recording(); }
     drop(readers);
     let _ = tokio::time::timeout(Duration::from_secs(5), room.close()).await;
@@ -1583,19 +1594,46 @@ async fn start_capture(audio: &PlatformAudio) -> Result<(), String> {
     Err(format!("capture start: {last}"))
 }
 
-async fn apply_audio(audio: Option<&PlatformAudio>, mic: Option<&LocalAudioTrack>, config: &Config, state: &watch::Sender<Snapshot>) {
+fn should_mute_microphone(
+    muted: bool,
+    deaf: bool,
+    speak: bool,
+    push_to_talk: bool,
+    ptt_active: bool,
+    server_muted: bool,
+) -> bool {
+    // PTT is a local gate on the same track, not a mute: the gateway state and the web stay unchanged.
+    // With push-to-talk the held key decides, not the self-mute choice (React `setMicrophoneEnabledPTT`).
+    let gated = if push_to_talk { !ptt_active } else { muted };
+    gated || deaf || !speak || server_muted
+}
+
+async fn apply_audio(
+    audio: Option<&PlatformAudio>,
+    mic: Option<&LocalAudioTrack>,
+    config: &Config,
+    server_muted: bool,
+    state: &watch::Sender<Snapshot>,
+) {
     let (Some(audio), Some(mic)) = (audio, mic) else {
         state.send_modify(|s| { s.muted = true; s.forced_mute = true; s.error = Some("voice.micTestFailed"); });
         return;
     };
     configure_audio_processing(audio, config);
     // APM is configured separately so changing AGC does not restart capture.
-    // PTT is a local gate on the same track, not a mute: the gateway state and the web stay unchanged.
-    // With push-to-talk the held key decides, not the self-mute choice (React `setMicrophoneEnabledPTT`).
-    let gated = if config.push_to_talk { !config.ptt_active } else { config.muted };
-    let muted = gated || config.deaf || !config.speak;
+    let muted = should_mute_microphone(
+        config.muted,
+        config.deaf,
+        config.speak,
+        config.push_to_talk,
+        config.ptt_active,
+        server_muted,
+    );
     let mut capture_failed = false;
     if muted {
+        // `LocalAudioTrack::mute()` returns early when `info.muted` is already true without disabling
+        // the underlying WebRTC track, so always gate the native track directly as well.
+        mic.disable();
         mic.mute();
         let _ = audio.stop_recording();
     } else {
@@ -1611,6 +1649,7 @@ async fn apply_audio(audio: Option<&PlatformAudio>, mic: Option<&LocalAudioTrack
             Err(error) => {
                 eprintln!("voice: start_recording failed: {error:?}");
                 crate::diagnostics::record(&format!("voice: microphone capture start failed: {error}"));
+                mic.disable();
                 mic.mute();
                 let _ = audio.stop_recording();
                 capture_failed = true;
@@ -1619,7 +1658,7 @@ async fn apply_audio(audio: Option<&PlatformAudio>, mic: Option<&LocalAudioTrack
         }
     }
     state.send_modify(|s| {
-        s.muted = config.muted || config.deaf || !config.speak || capture_failed;
+        s.muted = config.muted || config.deaf || !config.speak || server_muted || capture_failed;
         s.forced_mute = !config.speak || capture_failed
             || matches!(s.error, Some("voice.micTestFailed" | "voice.deviceApplyFailed"));
     });
@@ -2050,5 +2089,42 @@ mod runtime_tests {
             (true, true, true)
         );
         assert_eq!(parse_restrictions(r#"{"can_video":true}"#), (false, false, false));
+    }
+
+    #[test]
+    fn microphone_mute_enforces_self_deaf_permissions_server_mute_and_ptt() {
+        assert!(!should_mute_microphone(false, false, true, false, false, false));
+        assert!(should_mute_microphone(true, false, true, false, false, false));
+        assert!(should_mute_microphone(false, true, true, false, false, false));
+        assert!(should_mute_microphone(false, false, false, false, false, false));
+        assert!(should_mute_microphone(false, false, true, false, false, true));
+        // Push-to-talk still respects deafen, speak permission and server mute.
+        assert!(!should_mute_microphone(false, false, true, true, true, false));
+        assert!(should_mute_microphone(false, false, true, true, true, true));
+        assert!(should_mute_microphone(false, true, true, true, true, false));
+        assert!(should_mute_microphone(false, false, false, true, true, false));
+        assert!(should_mute_microphone(false, false, true, true, false, false));
+    }
+
+    #[test]
+    fn disabling_already_muted_local_audio_track_gates_native_rtc_track() {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let local = runtime.block_on(async {
+            let source = NativeAudioSource::new(AudioSourceOptions::default(), 48000, 1, 100);
+            LocalAudioTrack::create_audio_track("mute-regression", RtcAudioSource::Native(source))
+        });
+        local.mute();
+        assert!(local.is_muted());
+        // Simulate a desync where the underlying RTC track was re-enabled while `info.muted` stayed true.
+        local.enable();
+        assert!(local.is_enabled());
+        // `mute()` alone returns early when `info.muted` is already true; `disable()` must gate it.
+        local.disable();
+        local.mute();
+        assert!(!local.is_enabled());
+        assert!(local.is_muted());
     }
 }
