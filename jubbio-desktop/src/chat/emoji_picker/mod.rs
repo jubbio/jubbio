@@ -73,11 +73,12 @@ pub(crate) fn picker_input(placeholder: &'static str, cx: &mut Context<crate::in
 }
 
 pub(crate) fn picker_header() -> gpui::Div {
+    // Stretch across the picker column. A percentage width can resolve to the
+    // controls' intrinsic width while the anchored popover is being measured.
     div()
         .flex_none()
         .flex()
         .items_center()
-        .w_full()
         .h(px(48.0))
         .gap(px(4.0))
         .pr(px(8.0))

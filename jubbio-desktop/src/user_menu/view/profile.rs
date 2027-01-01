@@ -71,8 +71,9 @@ impl HomeView {
             2 => tw::red_500(),
             _ => palette.raised,
         };
-        let face = self.avatar_animated(me.avatar_url.as_deref(), &name, 60.0, 18.0, cx);
         let effects = crate::profile_effects::visible(me.id);
+        let decorated = effects.0[1].is_some();
+        let face = self.avatar_animated(me.avatar_url.as_deref(), &name, if decorated { 68. } else { 60. }, 18.0, cx);
         let avatar = div()
             .id("self-menu-avatar")
             .relative()
@@ -80,17 +81,18 @@ impl HomeView {
             .flex_none()
             .p(px(4.0))
             .rounded_full()
-            .bg(ring)
+            .when(!decorated, |d| d.bg(ring))
             .cursor_pointer()
             .child(
                 div()
                     .size(px(68.0))
-                    .p(px(4.0))
+                    .relative()
+                    .when(!decorated, |d| d.p(px(4.0)))
                     .rounded_full()
                     .bg(palette.raised)
-                    .child(face),
+                    .child(face)
+                    .children(crate::profile_effects::frame(effects, 68., true)),
             )
-            .relative().children(crate::profile_effects::frame(effects, 76.0, true))
             .child(
                 div()
                     .absolute()

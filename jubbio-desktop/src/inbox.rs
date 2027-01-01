@@ -20,6 +20,9 @@ pub(crate) fn prepare_mentions(archive: &mut crate::chat::message_tools::Mention
 pub(crate) struct InboxUi {
     pub(crate) mentions: crate::chat::message_tools::Mentions,
     pub open: bool,
+    pub count: Option<usize>,
+    count_only: bool,
+    legacy: bool,
     pub bookmarks: bool,
     pub filter: &'static str,
     pub rows: Vec<Item>,
@@ -42,7 +45,6 @@ pub(crate) struct InboxUi {
     deleted_messages: std::collections::HashSet<String>,
     /// Full messages fetched for the previews (`None`: gone or no longer readable), by "channel:message".
     previews: std::collections::HashMap<String, Option<crate::app_api::Message>>,
-    previews_requested: std::collections::HashSet<String>,
     /// The pending quiet refresh after a change (replaced, hence debounced, by the next change).
     background_refresh: Option<gpui::Task<()>>,
 }
@@ -50,6 +52,9 @@ impl Default for InboxUi {
     fn default() -> Self {
         Self {
             open: false,
+            count: None,
+            count_only: false,
+            legacy: false,
             bookmarks: false,
             filter: "mention",
             mentions: Default::default(),
@@ -72,7 +77,6 @@ impl Default for InboxUi {
             changed_channels: Default::default(),
             deleted_messages: Default::default(),
             previews: Default::default(),
-            previews_requested: Default::default(),
             background_refresh: None,
         }
     }
@@ -132,6 +136,10 @@ impl HomeView {
         if mention && self.inbox.open && self.inbox.filter=="mention" {
             self.inbox.mentions.rows.push(row.clone());
             prepare_mentions(&mut self.inbox.mentions, &self.inbox.markers);
+        }
+        let replacing = !mention && self.unread.channel(row.channel.as_deref().unwrap_or_default()).unread > 1;
+        if !replacing {
+            if let Some(count) = &mut self.inbox.count { *count += 1; }
         }
         self.inbox.rows.push(row);
         apply_markers(&mut self.inbox.rows, &self.inbox.markers);
@@ -212,238 +220,120 @@ impl HomeView {
         self.inbox.bookmarks_rows.retain(|row| !matches(row));
     }
 
+    /// Realtime pushes update lists locally. Coalesce bursts and only request
+    /// a badge while the popover is closed, never histories or previews.
     pub(crate) fn inbox_invalidate(&mut self, cx: &mut Context<Self>) {
-        self.load_mention_history(false,cx);
         self.inbox.fetched = None;
-        if self.inbox.open {
-            self.refresh_inbox(true, cx);
-        } else {
-            // closed: bring it up to date quietly, a moment after the last change, so it opens complete
-            self.inbox.background_refresh = Some(cx.spawn(async move |this, cx| {
-                cx.background_executor().timer(Duration::from_secs(3)).await;
-                let _ = this.update(cx, |this, cx| {
-                    if !this.inbox.open && this.inbox.fetched.is_none() {
-                        this.refresh_inbox(true, cx);
-                    }
-                });
-            }));
-        }
+        self.inbox.background_refresh = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(Duration::from_secs(2)).await;
+            let _ = this.update(cx, |this, cx| {
+                if this.inbox.fetched.is_none() {
+                    this.refresh_inbox(true, cx);
+                }
+            });
+        }));
     }
 
-    /// Loads the full messages of the first rows before the popover is opened.
-    fn inbox_prefetch_previews(&mut self, cx: &mut Context<Self>) {
-        const AHEAD: usize = 20;
-        let items: Vec<Item> = self.inbox.rows.iter().take(AHEAD).cloned().collect();
-        for item in &items {
-            self.inbox_request_preview(item, cx);
-        }
+    pub(crate) fn inbox_unread_mentions(&mut self) {
+        let archive = &mut self.inbox.mentions;
+        archive.invalidate();
+        archive.all = false;
+        archive.rows = self.inbox.rows.iter().filter(|row| row.kind == "mention" && !row.read).cloned().collect();
     }
 
     pub(crate) fn toggle_inbox(&mut self, cx: &mut Context<Self>) {
         self.inbox.open = !self.inbox.open;
         if self.inbox.open {
+            self.inbox.background_refresh = None;
             self.inbox.reset_list();
             self.inbox.bookmarks = false;
             self.inbox.filter = "mention";
-            self.inbox.mentions.all = false;
-            self.load_mention_history(false, cx);
-            // the list is kept current in the background (see `inbox_invalidate`): open it as it is
+            self.inbox_unread_mentions();
             self.refresh_inbox(false, cx);
         } else {
             self.inbox.mentions.invalidate();
         }
         cx.notify();
     }
+
     pub(crate) fn refresh_inbox(&mut self, force: bool, cx: &mut Context<Self>) {
-        if self.inbox.loading {
+        if self.inbox.loading && self.inbox.count_only == !self.inbox.open {
             self.inbox.pending_refresh |= force;
             return;
         }
-        if !force
-            && self
-                .inbox
-                .fetched
-                .is_some_and(|at| at.elapsed() < Duration::from_secs(60))
-        {
+        if !force && self.inbox.open && self.inbox.fetched.is_some_and(|at| at.elapsed() < Duration::from_secs(60)) {
             return;
         }
-        self.fetch_inbox_page(false, force, cx);
+        self.fetch_inbox_page(false, cx);
     }
+
     pub(crate) fn inbox_more(&mut self, cx: &mut Context<Self>) {
-        if !self.inbox.loading && !self.inbox.cursors.is_empty() {
-            self.fetch_inbox_page(true, false, cx);
+        if self.inbox.open && !self.inbox.loading && !self.inbox.cursors.is_empty() {
+            self.fetch_inbox_page(true, cx);
         }
     }
-    fn fetch_inbox_page(&mut self, more: bool, force: bool, cx: &mut Context<Self>) {
-        let Some(session) = self.data().map(|d| d.session.clone()) else {
-            return;
-        };
-        let full = more
-            || self.inbox.fetched.is_none()
-            || self
-                .inbox
-                .fetched
-                .is_some_and(|at| at.elapsed() >= Duration::from_secs(60));
+
+    fn fetch_inbox_page(&mut self, more: bool, cx: &mut Context<Self>) {
+        let Some(session) = self.data().map(|d| d.session.clone()) else { return };
+        let count_only = !self.inbox.open;
         let channels = self.unread.unread_channels();
-        let friends = self.stores.incoming_requests.values().cloned().collect::<Vec<_>>();
+        let friends = self.stores.incoming_requests.values().cloned()
+            .map(|raw| normalize("friend", raw))
+            .map(|row| serde_json::json!({"id": row.id.trim_start_matches("friend:"), "created_ms": row.created}))
+            .collect::<Vec<_>>();
+        let fallback_count = channels.len() + friends.len();
+        let legacy = self.inbox.legacy;
+        if count_only && legacy {
+            self.inbox.count = Some(fallback_count);
+            return;
+        }
+        let cursor = if more { self.inbox.cursors.clone() } else { Default::default() };
         let account = self.realtime.generation;
-        self.inbox.generation = self.inbox.generation.wrapping_add(1);
-        let request = self.inbox.generation;
+        let request = crate::navigation::next_request_epoch();
+        self.inbox.generation = request;
         let revision = self.inbox.revision;
-        let cached = self.inbox.rows.clone();
-        let markers = self.inbox.markers.clone();
-        let mut cursors = self.inbox.cursors.clone();
         self.inbox.loading = true;
+        self.inbox.count_only = count_only;
+        self.inbox.pending_refresh = false;
         self.inbox.changed_channels.clear();
         self.inbox.deleted_messages.clear();
         self.inbox.error = false;
         let work = cx.background_spawn(async move {
             let api = AppApi::for_session(session, 0)?;
-            let mut rows = cached;
-            let mut failed = false;
-            let mut markers = markers;
-            if full && !more {
-                match crate::rest::startup::inbox_bootstrap(&api) {
-                    Ok(response) => {
-                        for (name, kind, key) in [
-                            ("state", "state", ""),
-                            ("mention", "mention", "mentions"),
-                            ("invite", "invite", "invites"),
-                            ("inviteHistory", "message", "messages"),
-                        ] {
-                            if let Some(section) =
-                                response.sections.get(name).filter(|s| (200..300).contains(&s.status))
-                            {
-                                if kind == "state" {
-                                    markers = section.data.clone();
-                                } else {
-                                    if name != "inviteHistory" {
-                                        rows.retain(|row| {
-                                            if kind == "invite" {
-                                                row.kind != "invite" || row.message.is_some()
-                                            } else {
-                                                row.kind != kind
-                                            }
-                                        });
-                                    }
-                                    if let Some(list) = section.data[key].as_array() {
-                                        for raw in list {
-                                            let row = normalize(kind, raw.clone());
-                                            if name != "inviteHistory" || row.kind == "invite" {
-                                                rows.push(row);
-                                            }
-                                        }
-                                    }
-                                    set_cursor(&mut cursors, name, &section.data);
-                                }
-                            } else {
-                                failed = true;
-                            }
-                        }
-                    }
-                    Err(error) if matches!(error.status, Some(404 | 405)) => {
-                        markers = api.inbox_state()?;
-                        for source in ["mention", "invite", "inviteHistory"] {
-                            match inbox_source(&api, source, None) {
-                                Ok(value) => {
-                                    append_source(&mut rows, source, &value, false);
-                                    set_cursor(&mut cursors, source, &value);
-                                }
-                                Err(_) => failed = true,
-                            }
-                        }
-                    }
-                    Err(_) => failed = true,
-                }
-                rows.retain(|row| row.kind != "friend");
-                rows.extend(friends.into_iter().map(|raw| normalize("friend", raw)));
-                match api.application_inbox(None) {
-                    Ok(value) => {
-                        let value = value.get("data").unwrap_or(&value);
-                        append_source(&mut rows, "app", value, false);
-                        set_cursor(&mut cursors, "app", value);
-                    }
-                    Err(_) => failed = true,
-                }
-            } else if more {
-                let pages = cursors.clone();
-                for (source, cursor) in pages {
-                    match inbox_source(&api, &source, Some(&cursor)) {
-                        Ok(value) => {
-                            let value = value.get("data").unwrap_or(&value);
-                            append_source(&mut rows, &source, value, true);
-                            set_cursor(&mut cursors, &source, value);
-                        }
-                        Err(_) => failed = true,
-                    }
+            if !legacy {
+                let body = serde_json::json!({"count_only":count_only, "channel_ids":channels, "friends":friends, "cursor":cursor});
+                match api.silent_json::<InboxPage>(reqwest::Method::POST, "/api/v1/users/@me/inbox", Some(&body)) {
+                    Ok(page) => return Ok((page, false)),
+                    Err(error) if matches!(error.status, Some(404 | 405)) => {}
+                    Err(error) => return Err(error),
                 }
             }
-            if !more && (force || full) {
-                rows.retain(|row| !row.id.starts_with("message:"));
-                for batch in channels.chunks(50) {
-                    match crate::rest::inbox::get_unread_messages(&api, batch, None) {
-                        Ok(response) => rows.extend(
-                            response
-                                .unreads
-                                .into_iter()
-                                .filter_map(|row| serde_json::to_value(row).ok())
-                                .map(|raw| normalize("message", raw)),
-                        ),
-                        Err(_) => failed = true,
-                    }
-                }
+            // Older clusters have no badge endpoint. READY is enough until
+            // explicit opening. Never fall back on 429, timeouts or 5xx.
+            if count_only {
+                return Ok((InboxPage {count:fallback_count, ..Default::default()}, true));
             }
-            Ok::<_, crate::app_api::ApiError>((rows, markers, cursors, failed))
+            legacy_page(&api, &channels, cursor).map(|page| (page, true))
         });
         cx.spawn(async move |this, cx| {
             let result = work.await;
             let _ = this.update(cx, |this, cx| {
-                if this.realtime.generation != account || this.inbox.generation != request {
-                    return;
-                }
+                if this.realtime.generation != account || this.inbox.generation != request { return; }
                 this.inbox.loading = false;
-                if !this.inbox.pending_refresh {
-                    this.inbox.fetched = Some(Instant::now());
-                }
                 match result {
-                    Ok((mut rows, markers, cursors, failed)) => {
-                        if this.inbox.revision == revision {
-                            this.inbox.markers = markers;
+                    Ok((page, legacy)) => {
+                        this.inbox.legacy = legacy;
+                        if this.inbox.revision == revision && !this.inbox.pending_refresh {
+                            this.inbox.count = Some(page.count);
                         }
-                        let changed_channels = std::mem::take(&mut this.inbox.changed_channels);
-                        let deleted_messages = std::mem::take(&mut this.inbox.deleted_messages);
-                        let is_live_preview =
-                            |row: &Item| matches!(row.kind, "message" | "mention") || row.id.starts_with("message:");
-                        rows.retain(|row| {
-                            !row.message.as_ref().is_some_and(|id| deleted_messages.contains(id))
-                                && !(is_live_preview(row)
-                                    && row
-                                        .channel
-                                        .as_ref()
-                                        .is_some_and(|channel| changed_channels.contains(channel)))
-                        });
-                        rows.extend(
-                            this.inbox
-                                .rows
-                                .iter()
-                                .filter(|row| {
-                                    is_live_preview(row)
-                                        && row
-                                            .channel
-                                            .as_ref()
-                                            .is_some_and(|channel| changed_channels.contains(channel))
-                                })
-                                .cloned(),
-                        );
-                        apply_markers(&mut rows, &this.inbox.markers);
-                        crate::startup::reconcile(&mut this.inbox.rows, rows, |item| item.id.clone());
-                        prepare_mentions(&mut this.inbox.mentions, &this.inbox.markers);
-                        this.inbox_sync_friends();
-                        this.inbox_prefetch_previews(cx);
-                        this.inbox.cursors = cursors;
-                        this.inbox.error = failed;
-                        this.schedule_startup_save(cx);
+                        if !count_only && this.inbox.open {
+                            this.install_inbox_page(page, more, revision);
+                            if !this.inbox.pending_refresh && !this.inbox.error {
+                                this.inbox.fetched = Some(Instant::now());
+                            }
+                        }
                     }
+                    Err(_) if count_only => { this.inbox.count.get_or_insert(fallback_count); }
                     Err(_) => this.inbox.error = true,
                 }
                 if std::mem::take(&mut this.inbox.pending_refresh) {
@@ -451,8 +341,46 @@ impl HomeView {
                 }
                 cx.notify();
             });
-        })
-        .detach();
+        }).detach();
+    }
+
+    fn install_inbox_page(&mut self, page: InboxPage, more: bool, revision: u64) {
+        if self.inbox.revision == revision && !page.markers.is_null() {
+            self.inbox.markers = page.markers;
+        }
+        let changed = std::mem::take(&mut self.inbox.changed_channels);
+        let deleted = std::mem::take(&mut self.inbox.deleted_messages);
+        if !more {
+            self.inbox.rows.retain(|row| row.channel.as_ref().is_some_and(|id| changed.contains(id)));
+            self.inbox.previews.clear();
+        }
+        for entry in page.items {
+            let kind = match entry.kind.as_str() {
+                "mention" => "mention", "message" => "message", "invite" => "invite", "app" => "app", _ => continue,
+            };
+            let mut row = normalize(kind, entry.raw);
+            if row.message.as_ref().is_some_and(|id| deleted.contains(id))
+                || row.channel.as_ref().is_some_and(|id| changed.contains(id)) {continue}
+            if let (Some(channel), Some(id)) = (&row.channel, &row.message) {
+                row.raw["unread_count"] = self.unread.channel(channel).unread.into();
+                if !self.inbox.legacy {
+                    if let Ok(message) = serde_json::from_value::<crate::app_api::Message>(row.raw.clone()) {
+                        if message.id != *id || message.channel_id != *channel || message.deleted_at.is_some() {continue}
+                        self.inbox.previews.insert(format!("{channel}:{id}"), Some(message));
+                    }
+                }
+            }
+            self.inbox.rows.push(row);
+        }
+        self.inbox_sync_friends();
+        self.inbox.cursors = page.cursors;
+        if !self.inbox.mentions.all {
+            self.inbox_unread_mentions();
+        }
+        self.inbox.error = page.partial;
+        if self.inbox.legacy {
+            self.inbox.count = Some(self.inbox.rows.iter().filter(|r| !r.read).count());
+        }
     }
     pub(crate) fn inbox_operate(&mut self, action: &'static str, ids: Vec<String>, cx: &mut Context<Self>) {
         if self.inbox.updating {
@@ -527,8 +455,14 @@ impl HomeView {
                         }
                         this.inbox.revision = this.inbox.revision.wrapping_add(1);
                         this.inbox.markers = markers;
+                        let previous = this.inbox.rows.iter().filter(|row| !row.read).count();
                         apply_markers(&mut this.inbox.rows, &this.inbox.markers);
                         prepare_mentions(&mut this.inbox.mentions, &this.inbox.markers);
+                        let remaining = this.inbox.rows.iter().filter(|row| !row.read).count();
+                        if let Some(count) = &mut this.inbox.count {
+                            *count = if matches!(action, "view_all" | "dismiss_all") {remaining}
+                                else {count.saturating_sub(previous.saturating_sub(remaining))};
+                        }
                         this.inbox.error = failed;
                     }
                     Err(_) => {
@@ -610,6 +544,74 @@ impl HomeView {
         }
         cx.notify();
     }
+}
+
+#[derive(Default, serde::Deserialize)]
+struct InboxPage {
+    count: usize,
+    #[serde(default)]
+    items: Vec<InboxEntry>,
+    #[serde(default)]
+    markers: Value,
+    #[serde(default)]
+    cursors: std::collections::HashMap<String, String>,
+    #[serde(default)]
+    partial: bool,
+}
+
+#[derive(serde::Deserialize)]
+struct InboxEntry {
+    kind: String,
+    raw: Value,
+}
+
+// Compatibility with gateways predating the combined endpoint. This runs
+// only on explicit open and never fetches individual message histories.
+fn legacy_page(api: &AppApi, channels: &[String], cursor: std::collections::HashMap<String,String>) -> Result<InboxPage,crate::app_api::ApiError> {
+    let mut page = InboxPage::default();
+    let mut rows = Vec::new();
+    if cursor.is_empty() {
+        let response = crate::rest::startup::inbox_bootstrap(api)?;
+        for source in ["state", "mention", "invite", "inviteHistory"] {
+            let Some(section) = response.sections.get(source).filter(|s| (200..300).contains(&s.status)) else {
+                page.partial = true;
+                continue;
+            };
+            if source == "state" {
+                page.markers = section.data.clone();
+            } else {
+                append_source(&mut rows, source, &section.data, true);
+                set_cursor(&mut page.cursors, source, &section.data);
+            }
+        }
+        match api.application_inbox(None) {
+            Ok(value) => {
+                let value = value.get("data").unwrap_or(&value);
+                append_source(&mut rows, "app", value, true);
+                set_cursor(&mut page.cursors, "app", value);
+            }
+            Err(_) => page.partial = true,
+        }
+        for batch in channels.chunks(50) {
+            match crate::rest::inbox::get_unread_messages(api, batch, None) {
+                Ok(response) => rows.extend(response.unreads.into_iter()
+                    .filter_map(|row| serde_json::to_value(row).ok()).map(|raw| normalize("message",raw))),
+                Err(_) => {page.partial = true; break;}
+            }
+        }
+    } else {
+        for (source, token) in cursor {
+            let value = inbox_source(api, &source, Some(&token))?;
+            let value = value.get("data").unwrap_or(&value);
+            append_source(&mut rows, &source, value, true);
+            set_cursor(&mut page.cursors, &source, value);
+        }
+    }
+    page.items = rows.into_iter().map(|row| InboxEntry{
+        kind: if row.id.starts_with("message:") || row.id.starts_with("invite:message:") {"message"} else {row.kind}.to_owned(),
+        raw: row.raw,
+    }).collect();
+    Ok(page)
 }
 
 fn set_cursor(cursors: &mut std::collections::HashMap<String, String>, source: &str, value: &Value) {

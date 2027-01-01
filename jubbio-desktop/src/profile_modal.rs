@@ -1164,6 +1164,11 @@ impl HomeView {
             b.hover(move |s| s.bg(palette.hover_from(fill)))
         };
 
+        let own_card = popover_style && self.data().is_some_and(|data| data.me.id == id);
+        let own_guild = self.user_popover.as_ref()
+            .filter(|card| own_card && card.user_id == id)
+            .and_then(|card| card.member_guild.clone());
+        let has_menu = !own_card || own_guild.is_some() || self.message_developer_mode();
         let is_bot = person.is_bot == Some(true);
         let menu_friend = friend.clone();
         let more = crate::ui::anchor::anchored(
@@ -1185,8 +1190,36 @@ impl HomeView {
                     point((p.x - px(crate::ui::Menu::WIDTH)).max(px(8.0)), p.y + px(8.0))
                 }
             };
+            if own_card {
+                let mut rows = Vec::new();
+                if own_guild.is_some() {
+                    rows.push(MenuEntry::item("edit", crate::i18n::tr("server.editServerProfile"))
+                        .icon("icons/lucide-pencil.svg"));
+                }
+                if this.message_developer_mode() {
+                    if !rows.is_empty() { rows.push(MenuEntry::separator()); }
+                    rows.push(MenuEntry::item("copy-id", crate::i18n::tr("server.copyUserId"))
+                        .icon("icons/lucide-copy.svg"));
+                }
+                if !rows.is_empty() {
+                    let owner = Owner::SidebarMember(crate::members_sidebar::MemberSurface::Server, id, own_guild.clone());
+                    this.show_menu(owner, rows, Vec::new(), at, window, cx);
+                }
+                return;
+            }
             this.pm_open_more_menu(id, &menu_friend, is_bot, at, window, cx);
         }));
+        if own_card {
+            let edit = button("pm-fa-edit", None, "icons/solar-pen-bold-duotone.svg", 16.0,
+                palette.overlay, palette.ink, Some(palette.line), 6.0, if has_menu { 0.0 } else { 6.0 })
+                .simple_tooltip("pm-fa-edit-tip", crate::i18n::tr("profileModal.editProfile"))
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.close_user_popover(cx);
+                    this.open_settings(cx);
+                }));
+            return div().flex().flex_none().items_center().child(edit).when(has_menu, |row| row.child(more))
+                .into_any_element();
+        }
         if is_bot {
             return more.into_any_element();
         }

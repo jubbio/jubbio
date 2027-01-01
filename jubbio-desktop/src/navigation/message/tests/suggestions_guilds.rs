@@ -271,7 +271,7 @@ fn age_approval_does_not_grant_history_to_view_only_members(cx: &mut TestAppCont
         let row = crate::inbox::mention_item(json!({
             "guild_id":SID, "channel_id":AGE, "message_id":"900", "content":"Sample"
         }));
-        view.inbox_request_preview(&row, cx);
+        assert!(view.inbox_message_preview(&row, cx).is_none());
     });
     settle_ui(cx);
     assert!(room_reads(&server, AGE).is_empty());
@@ -555,14 +555,14 @@ fn previews_do_not_fetch_restricted_messages_or_stream_thumbnails(cx: &mut TestA
             let row = crate::inbox::mention_item(json!({
                 "guild_id":SID,"channel_id":id,"message_id":"900","content":"Sample"
             }));
-            view.inbox_request_preview(&row, cx);
+            assert_eq!(view.inbox_message_preview(&row, cx).is_some(), id == LOBBY);
         }
         view.sidebar_preview_hover(SID, VOICE, "101", true, cx);
         assert!(view.voice.sidebar_preview_active.is_none());
         assert!(view.sidebar_preview_card(SID, VOICE, "101", "Guest", cx).is_empty());
     });
     settle_ui(cx);
-    assert!(messages(&server, LOBBY));
+    assert!(!room_reads(&server, LOBBY).iter().any(|path| path.contains("around=900")));
     assert!(room_reads(&server, AGE).is_empty());
     assert!(room_reads(&server, LOCKED).is_empty());
     assert!(!server.requests.lock().unwrap().iter().any(|p| p.contains("stream-preview")));
@@ -759,22 +759,22 @@ fn inbox_previews_wait_for_updated_access_without_hiding_other_guilds(cx: &mut T
         assert_eq!(view.channel_sidebar_guild().as_deref(), Some(SID));
         assert!(view.protected_rooms(OTHER).is_none());
         assert!(view.room_history_preview_allowed(Some(OTHER), ROOM));
-        view.inbox_request_preview(&item("900"), cx);
+        assert!(view.inbox_message_preview(&item("900"), cx).is_some());
     });
     settle_ui(cx);
     let permitted = room_reads(&server, ROOM);
-    assert!(permitted.iter().any(|p| p.contains("around=900")));
+    assert!(!permitted.iter().any(|p| p.contains("around=900")));
     view.update(cx, |view, cx| {
         assert!(view.channel_sync.begin(OTHER));
         assert!(!view.room_history_preview_allowed(Some(OTHER), ROOM));
-        view.inbox_request_preview(&item("901"), cx);
+        assert!(view.inbox_message_preview(&item("901"), cx).is_none());
         view.channel_sync.finish(OTHER, Some(list()), std::time::Instant::now());
         assert!(view.room_history_preview_allowed(Some(OTHER), ROOM));
         let me = view.data().unwrap().me.id;
         assert!(view.guild_permission_event("member_role_changed", &json!({"guild_id":OTHER,"user_id":me}), cx));
         assert!(view.history_permissions_pending(OTHER));
         assert!(!view.room_history_preview_allowed(Some(OTHER), ROOM));
-        view.inbox_request_preview(&item("902"), cx);
+        assert!(view.inbox_message_preview(&item("902"), cx).is_none());
         assert!(view.room_history_preview_allowed(Some(SID), LOBBY));
         assert!(view.guild_permission_event("permissions_updated", &json!({"guild_id":OTHER,"permissions":"1024"}), cx));
         assert!(!view.history_permissions_pending(OTHER));
@@ -790,7 +790,7 @@ fn inbox_previews_wait_for_updated_access_without_hiding_other_guilds(cx: &mut T
         assert!(view.channel_sync.begin(OTHER));
         view.channel_sync.finish(OTHER, None, std::time::Instant::now());
         assert!(!view.room_history_preview_allowed(Some(OTHER), ROOM));
-        view.inbox_request_preview(&item("905"), cx);
+        assert!(view.inbox_message_preview(&item("905"), cx).is_none());
         view.channel_sync.finish(OTHER, Some(list()), std::time::Instant::now());
         assert!(view.room_history_preview_allowed(Some(OTHER), ROOM));
         // A pass from a previously selected guild is not a permanent pass.
@@ -800,14 +800,14 @@ fn inbox_previews_wait_for_updated_access_without_hiding_other_guilds(cx: &mut T
         assert!(view.room_history_preview_allowed(Some(OTHER), ROOM));
         view.guild_admin_changed("guild_tools_changed", &json!({"guild_id":OTHER}), cx);
         assert!(!view.room_history_preview_allowed(Some(OTHER), ROOM));
-        view.inbox_request_preview(&item("904"), cx);
+        assert!(view.inbox_message_preview(&item("904"), cx).is_none());
         assert!(view.room_history_preview_allowed(Some(SID), LOBBY));
         view.remember_preview_locks(OTHER.into(), Some(Default::default()));
         assert!(view.room_history_preview_allowed(Some(OTHER), ROOM));
         // A cached channel alone must not restore a previous membership.
         view.data_mut().unwrap().guilds.retain(|g| g.id != OTHER);
         assert!(!view.room_history_preview_allowed(Some(OTHER), ROOM));
-        view.inbox_request_preview(&item("903"), cx);
+        assert!(view.inbox_message_preview(&item("903"), cx).is_none());
         // The synthetic account's first DM is 100. Omitted guild
         // metadata must never turn a restricted guild room into a DM.
         assert!(view.room_history_preview_allowed(None, "100"));
@@ -818,7 +818,7 @@ fn inbox_previews_wait_for_updated_access_without_hiding_other_guilds(cx: &mut T
 }
 
 #[gpui::test]
-fn inbox_forward_checks_the_source_before_prefetch_and_after_fetch(cx: &mut TestAppContext) {
+fn inbox_forward_checks_the_summary_and_batched_source(cx: &mut TestAppContext) {
     let server = MockServer::with_response(base);
     let (view, cx) = setup(cx, &server, false);
     let before = allowed_lobby_reads(&server);
@@ -836,7 +836,7 @@ fn inbox_forward_checks_the_source_before_prefetch_and_after_fetch(cx: &mut Test
             assert!(!view.inbox_history_allowed(&item, Some(&loaded)));
             item.raw["forwarded_from"] = forward;
             assert!(!view.inbox_history_allowed(&item, None));
-            view.inbox_request_preview(&item, cx);
+            assert!(view.inbox_message_preview(&item, cx).is_none());
             item.raw["forwarded_from"] = Value::Null;
         }
         loaded.forwarded_from = None;

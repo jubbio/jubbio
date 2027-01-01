@@ -135,7 +135,7 @@ impl HomeView {
 
     /// `useForumUnreadSync`: once per connection, every forum the user can see has its unread topics asked for.
     pub(crate) fn forum_unread_discover(&mut self, cx: &mut Context<Self>) {
-        if self.gateway.is_none() {
+        if self.gateway.is_none() || !self.realtime.snapshot_ready {
             return;
         }
         let generation = self.realtime.generation;
@@ -197,10 +197,9 @@ impl HomeView {
                         }
                         cx.notify();
                     }
-                    // a failed forum is asked for again on the next pass
-                    Err(_) => {
-                        this.forum_unread.synced.remove(&(guild, forum));
-                    }
+                    // Discovery runs during rendering. Keep the failed key until
+                    // reconnect so a repaint cannot turn a 429 into a retry loop.
+                    Err(_) => {}
                 }
             },
             cx,

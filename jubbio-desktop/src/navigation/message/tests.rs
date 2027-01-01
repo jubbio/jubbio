@@ -1391,6 +1391,81 @@ fn inbox_filter_accepts_clicks_below_the_panel(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn inbox_badge_then_open_has_one_request_per_phase_and_no_history_fanout(cx: &mut TestAppContext) {
+    let calls = Arc::new(Mutex::new(Vec::new()));
+    let phases = calls.clone();
+    let server = MockServer::with_request(move |path, body| {
+        if path != "/api/v1/users/@me/inbox" {return response(path)}
+        let count_only = body["count_only"].as_bool().expect("inbox mode");
+        phases.lock().unwrap().push(count_only);
+        if count_only {return ("200 OK", json!({"count": 20}))}
+        let items = (1..=20).map(|n| json!({"kind":"mention","raw":{
+            "id":n.to_string(),"message_id":n.to_string(),"channel_id":"100",
+            "content":"Sample", "created_at":chrono::Utc::now().to_rfc3339()
+        }})).collect::<Vec<_>>();
+        ("200 OK",json!({"count":20,"items":items,"markers":{},"cursors":{}}))
+    });
+    let (view, cx) = fixture(cx, &server);
+    let paint = |cx: &mut VisualTestContext| {
+        cx.run_until_parked();
+        cx.update(|window, app| {window.refresh(); window.draw(app).clear();});
+    };
+    view.update(cx, |view, cx| {
+        view.refresh_inbox(false, cx);
+        view.refresh_inbox(false, cx);
+    });
+    paint(cx);
+    assert_eq!(*calls.lock().unwrap(), [true]);
+    view.update(cx, |view, cx| {
+        assert_eq!(view.inbox.count, Some(20));
+        assert!(view.inbox.rows.is_empty() && view.inbox.mentions.rows.is_empty());
+        view.toggle_inbox(cx);
+    });
+    paint(cx);
+    view.update(cx, |view, cx| {
+        assert_eq!(view.inbox.mentions.rows.len(), 20);
+        assert!(!view.inbox.error);
+        view.inbox_menu_picked("filter:all", cx);
+        view.inbox_menu_picked("filter:mention", cx);
+        view.toggle_inbox(cx);
+        view.toggle_inbox(cx);
+    });
+    paint(cx);
+    assert_eq!(*calls.lock().unwrap(), [true,false]);
+    let requests = server.requests.lock().unwrap();
+    assert!(!requests.iter().any(|p| ["around=", "/unreads?", "/mentions?", "/inbox-bootstrap", "/apps/inbox"].iter().any(|part| p.contains(part))), "{requests:?}");
+}
+
+#[gpui::test]
+fn inbox_ignores_late_badge_and_does_not_retry_a_rate_limit_on_render(cx: &mut TestAppContext) {
+    let server = MockServer::with_request(move |path, body| {
+        if path != "/api/v1/users/@me/inbox" {return response(path)}
+        if body["count_only"] == true {
+            ("200 OK", json!({"count":77}))
+        } else {
+            ("429 Too Many Requests", json!({"error":"rate limited"}))
+        }
+    });
+    let (view, cx) = fixture(cx, &server);
+    view.update(cx, |view, cx| {
+        view.inbox.count = Some(3);
+        view.refresh_inbox(false, cx);
+        view.toggle_inbox(cx);
+    });
+    for _ in 0..4 {
+        cx.run_until_parked();
+        cx.update(|window, app| {window.refresh(); window.draw(app).clear();});
+    }
+    view.update(cx, |view, _| {
+        assert!(view.inbox.open && view.inbox.error && !view.inbox.loading);
+        assert_eq!(view.inbox.count, Some(3));
+    });
+    let requests = server.requests.lock().unwrap();
+    assert_eq!(requests.iter().filter(|p| *p == "/api/v1/users/@me/inbox").count(), 2);
+    assert!(!requests.iter().any(|p| p.contains("inbox-bootstrap") || p.contains("around=")));
+}
+
+#[gpui::test]
 fn inbox_mention_archive_controls_switch_history_without_changing_the_badge(cx: &mut TestAppContext) {
     let server = MockServer::with_response(|path| {
         if path.starts_with("/api/v1/users/@me/mentions?") {
@@ -1411,14 +1486,14 @@ fn inbox_mention_archive_controls_switch_history_without_changing_the_badge(cx: 
         cx.update(|window, app| { window.refresh(); window.draw(app).clear(); });
     };
     paint(cx);
-    let initial = view.update(cx, |view, cx| {
+    let initial = view.update(cx, |view, _| {
         view.inbox.open = true;
         view.inbox.filter = "mention";
         view.inbox.rows.push(crate::inbox::mention_item(json!({
             "guild_id":"qa-guild", "channel_id":"qa-chat", "message_id":"901",
             "read":false, "created_at":chrono::Utc::now().timestamp_millis()
         })));
-        view.load_mention_history(false, cx);
+        view.inbox_unread_mentions();
         view.display_inbox().iter().filter(|item| !item.read).count()
     });
     assert!(initial > 0);
@@ -1431,14 +1506,14 @@ fn inbox_mention_archive_controls_switch_history_without_changing_the_badge(cx: 
             let archive = &view.inbox.mentions;
             assert!(view.inbox.open && !archive.busy && !archive.failed);
             assert_eq!(archive.all, all);
-            assert_eq!(archive.rows.len(), usize::from(all));
-            assert!(archive.rows.iter().all(|item| item.read));
+            assert_eq!(archive.rows.len(), 1);
+            assert!(archive.rows.iter().all(|item| item.read == all));
             assert_eq!(view.display_inbox().iter().filter(|item| !item.read).count(), initial);
         });
     }
     let requests = server.requests.lock().unwrap();
     assert_eq!(requests.iter().filter(|path| path.contains("/mentions?") && path.contains("filter=all")).count(), 1);
-    assert_eq!(requests.iter().filter(|path| path.contains("/mentions?") && path.contains("filter=unread")).count(), 2);
+    assert_eq!(requests.iter().filter(|path| path.contains("/mentions?") && path.contains("filter=unread")).count(), 0);
 }
 
 #[gpui::test]

@@ -147,26 +147,26 @@ impl RenderOnce for Art {
                 .get_or_init(|| crate::embedded_asset(asset.still).and_then(crate::media::local_still))
                 .clone()
         });
-        div()
-            .absolute()
-            .inset_0()
-            .overflow_hidden()
-            .children(image.map(|picture| {
-                let size = picture.size(0);
-                let mut art = img(picture).id(key).absolute().left_0().w_full();
-                if pin == Pin::Fill {
-                    art = art.top_0().h_full();
-                } else {
-                    // As wide as the card, at its own height.
-                    art.style().aspect_ratio = Some(size.width.0 as f32 / size.height.0.max(1) as f32);
-                    art = if pin == Pin::Top { art.top_0() } else { art.bottom_0() };
-                }
-                art.rounded_tl(corners.top_left)
-                    .rounded_tr(corners.top_right)
-                    .rounded_bl(corners.bottom_left)
-                    .rounded_br(corners.bottom_right)
-                    .object_fit(fit(slot))
-            }))
+        let Some(picture) = image else { return div().absolute() };
+        // GPUI resolves an auto-height image with a percentage width to its
+        // intrinsic pixel height. Let layout size the frame from the card
+        // width first, so the portrait mask and the skyline scale together.
+        let mut frame = div().absolute().left_0().w_full().overflow_hidden();
+        if pin == Pin::Fill {
+            frame = frame.top_0().h_full();
+        } else {
+            let size = picture.size(0);
+            frame.style().aspect_ratio = Some(size.width.0 as f32 / size.height.0.max(1) as f32);
+            frame = if pin == Pin::Top { frame.top_0() } else { frame.bottom_0() };
+        }
+        frame.child(
+            img(picture).id(key).absolute().inset_0().size_full()
+                .rounded_tl(corners.top_left)
+                .rounded_tr(corners.top_right)
+                .rounded_bl(corners.bottom_left)
+                .rounded_br(corners.bottom_right)
+                .object_fit(fit(slot)),
+        )
     }
 }
 

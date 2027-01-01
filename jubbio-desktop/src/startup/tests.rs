@@ -157,8 +157,10 @@ fn check_cached_home(cx: &mut gpui::TestAppContext, subscribed: bool) {
     let viewport = size(px(1280.), px(800.));
     let before = Instant::now();
     visual.simulate_resize(viewport);
-    eprintln!("cached friends GPUI test layout: {:?}", before.elapsed());
-    let page = visual.debug_bounds("friends-page").unwrap();
+    eprintln!("cached home GPUI test layout: {:?}", before.elapsed());
+    let page = visual.debug_bounds("dashboard-page").unwrap();
+    assert!(visual.debug_bounds("friends-page").is_none());
+    assert_eq!(view.read_with(visual, |v, _| v.active_route()), crate::navigation::Route::Home);
     let row = visual.debug_bounds("dm-card-42-preview").unwrap();
     let inbox = visual.debug_bounds("inbox-button").unwrap();
     let body = visual.debug_bounds("startup-cache").unwrap();
@@ -187,6 +189,7 @@ fn check_cached_home(cx: &mut gpui::TestAppContext, subscribed: bool) {
         data.me.settings = view.display_me().unwrap().settings.clone();
         view.adopt_cached_state(&mut data);
         view.load = Load::Ready(data);
+        view.open_initial_home(cx);
         cx.notify();
     });
     visual.simulate_resize(size(px(1281.), px(801.)));
@@ -198,7 +201,8 @@ fn check_cached_home(cx: &mut gpui::TestAppContext, subscribed: bool) {
     });
     visual.simulate_resize(viewport);
     assert_eq!(visual.debug_bounds("app-title-bar"), Some(title));
-    assert_eq!(visual.debug_bounds("friends-page"), Some(page));
+    assert_eq!(visual.debug_bounds("dashboard-page"), Some(page));
+    assert!(visual.debug_bounds("friends-page").is_none());
     assert_eq!(visual.debug_bounds("dm-card-42-preview"), Some(row));
     assert_eq!(visual.debug_bounds("inbox-button"), Some(inbox));
     assert!(!view.read_with(visual, |view, _| view.startup_shell()));

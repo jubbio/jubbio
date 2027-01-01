@@ -1396,7 +1396,7 @@ impl HomeView {
             .line_height(px(16.0))
             .font(crate::theme::inter(FontWeight::SEMIBOLD))
             .text_color(Theme::text_secondary())
-            .child(crate::name_style::name(author["id"].as_i64(), name));
+            .child(crate::name_style::name_without_tag(author["id"].as_i64(), name));
         let name_el = if let Some(author_id) = author["id"].as_i64() {
             name_el
                 .id(ElementId::Name(format!("reply-name-{author_id}").into()))

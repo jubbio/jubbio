@@ -50,9 +50,8 @@ pub(super) struct Snapshot {
     pub stores: GatewayStores,
     pub unread: Unread,
     pub guild_rows: HashMap<String, Value>,
-    pub inbox: Vec<crate::inbox::Item>,
-    pub markers: Value,
-    pub bookmarks: Vec<crate::inbox::Item>,
+    #[serde(default)]
+    pub inbox_count: Option<usize>,
     pub sidebar: crate::sidebar::CachedSidebar,
 }
 
@@ -68,9 +67,7 @@ impl Snapshot {
             stores: view.stores.clone(),
             unread: view.unread.clone(),
             guild_rows: view.guild_rows.clone(),
-            inbox: view.inbox.rows.clone(),
-            markers: view.inbox.markers.clone(),
-            bookmarks: view.inbox.bookmarks_rows.clone(),
+            inbox_count: view.inbox.count,
             sidebar: view.home_sidebar.cached(),
         })
     }
@@ -97,9 +94,7 @@ impl Snapshot {
         view.stores.stale_emojis = view.stores.guild_emojis.keys().cloned().collect();
         view.unread = self.unread;
         view.guild_rows = self.guild_rows;
-        view.inbox.rows = self.inbox;
-        view.inbox.markers = self.markers;
-        view.inbox.bookmarks_rows = self.bookmarks;
+        view.inbox.count = self.inbox_count;
         view.home_sidebar = crate::sidebar::State::restore(owner, self.sidebar);
     }
 
@@ -144,8 +139,6 @@ impl Snapshot {
             self.stores.guild_emojis.clear();
             self.stores.guild_roles.clear();
             self.stores.bookmarks.clear();
-            self.inbox.clear();
-            self.bookmarks.clear();
             serde_json::to_writer(Bounded(&mut bytes), &self).ok()?;
         }
         let json = std::str::from_utf8(&bytes[start..]).ok()?;
@@ -284,19 +277,7 @@ mod tests {
             .insert("100".into(), json!({"name":"wave"}));
         s.stores.profiles.users.entry(22).or_default().note = Some(Some("note".into()));
         s.stores.channel_notification_pending.insert("15".into());
-        s.inbox.push(crate::inbox::Item {
-            id: "m1".into(),
-            kind: "mention",
-            title: "item".into(),
-            body: String::new(),
-            avatar: None,
-            channel: Some("15".into()),
-            guild: Some("10".into()),
-            message: None,
-            created: 1,
-            read: false,
-            raw: json!({}),
-        });
+        s.inbox_count = Some(4);
         s.unread.message("15", Some("10"), true);
         s
     }
@@ -324,7 +305,7 @@ mod tests {
         assert_eq!(s.guild_rows["10"]["channels"][0]["id"], "15");
         assert!(s.guild_rows["10"].get("voice_states").is_none());
         assert_eq!(s.stores.guild_emojis["10"]["100"]["name"], "wave");
-        assert_eq!(s.inbox[0].kind, "mention");
+        assert_eq!(s.inbox_count, Some(4));
         assert_eq!(s.friends[0].friend_id, 22);
         assert_eq!(s.stores.profiles.users[&22].note, Some(Some("note".into())));
         assert_eq!(s.unread.channel("15").mentions, 1);

@@ -504,9 +504,18 @@ impl HomeView {
             message.id, self.auth.window_active, self.open_scope(), if notification_event { "notification" } else { "message_created" });
         if add_unread {
             self.unread.message(channel, guild.as_deref(), mention);
-            self.inbox_receive_message(raw.clone(), mention);
+            if self.inbox.open {
+                self.inbox_receive_message(raw.clone(), mention);
+            } else {
+                let read = self.unread.channel(channel);
+                if read.unread == 1 || mention && read.mentions > 1 {
+                    if let Some(count) = &mut self.inbox.count { *count += 1; }
+                }
+                self.inbox_invalidate(cx);
+            }
         } else if add_mention {
             self.unread.add_message_mention(channel);
+            self.inbox_invalidate(cx);
             // Upgrade the inbox entry without incrementing its unread count again.
             if let Some(row) = self.inbox.rows.iter_mut().find(|row| row.message.as_deref() == Some(message.id.as_str())) {
                 row.kind = "mention";
@@ -545,7 +554,7 @@ impl HomeView {
 
     /// Reads the open channel up to `message`: locally, and on the server so other devices follow.
     pub fn acknowledge(&mut self, guild: Option<String>, channel: String, message: String, cx: &mut Context<Self>) {
-        self.unread.clear(&channel);
+        if self.unread.clear(&channel) { self.inbox_invalidate(cx); }
         self.inbox_clear_channel(&channel);
         self.realtime.message_receipts.mark_read(&channel);
         // The unread divider of the next visit starts here; the gateway's echo of our own ACK may be late or missing.
@@ -969,7 +978,10 @@ impl HomeView {
                     changed |= self.message_thread_source_deleted(&deleted.channel_id, &deleted.message_id, cx);
                     changed |= self.overlay.direct.remove(&deleted.channel_id, &deleted.message_id);
                     changed |= self.record_selected_delete(&deleted.channel_id, &deleted.message_id);
-                    changed |= self.inbox_delete_message(&deleted.message_id);
+                    if self.inbox_delete_message(&deleted.message_id) || self.unread.channel(&deleted.channel_id).unread > 0 {
+                        changed = true;
+                        self.inbox_invalidate(cx);
+                    }
                     if let Some(rows) = self.open_messages(&deleted.channel_id) {
                         if rows.iter().any(|row| row.id == deleted.message_id) {
                             rows.edit().retain(|row| row.id != deleted.message_id);
@@ -1065,6 +1077,7 @@ impl HomeView {
                     {
                         if self.account_snapshot(&data, &Default::default(), cx) {
                             self.seed_account_stores(&data);
+                            self.refresh_inbox(false,cx);
                             self.startup_ready(cx);
                         }
                     }
@@ -1074,7 +1087,6 @@ impl HomeView {
                     if !self.account_snapshot(&core, &parts, cx) {
                         continue;
                     }
-                    self.app_notifications_sync(cx);
                     let me = self.data().map(|data| data.me.id.to_string());
                     self.seed_account_stores(&core);
                     self.refresh_inbox(false,cx);
@@ -1400,7 +1412,10 @@ impl HomeView {
                     self.group_members_event(&kind, &data, cx);
                     self.sidebar_socket_event(&kind, &data);
                     if kind.starts_with("friend") || kind.contains("block") { self.refresh_profile_relations(cx); }
-                    if kind.starts_with("friend_request_") { self.inbox_sync_friends(); }
+                    if kind.starts_with("friend_request_") {
+                        if self.inbox.open { self.inbox_sync_friends(); }
+                        self.inbox_invalidate(cx);
+                    }
                     if kind == "app_notification" {
                         self.app_notification(&data, cx);
                     }
@@ -1445,7 +1460,10 @@ impl HomeView {
                     {
                         if let Some(channel) = data["channel_id"].as_str() {
                             self.inbox_clear_channel(channel);
-                            changed |= self.unread.clear(channel);
+                            if self.unread.clear(channel) {
+                                changed = true;
+                                self.inbox_invalidate(cx);
+                            }
                             self.stores.set_read(channel, &data);
                         }
                     }

@@ -4502,7 +4502,7 @@ dependencies = [
 
 [[package]]
 name = "jubbio-gpui"
-version = "4.3.5"
+version = "4.3.6"
 dependencies = [
  "aes-gcm",
  "ashpd 0.11.1",

@@ -112,7 +112,8 @@ fn pill(
 
 impl HomeView {
     pub(crate) fn year_banner(&self, board_width: f32, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let owner = self.account_owner()?;
+        let owner = self.account_owner();
+        let id = self.display_me()?.id;
         let w = (board_width - if board_width > 576. { 40. } else { 24. }).max(1.);
         // The web's `cqw` is the board, not the banner.
         let c = board_width;
@@ -184,7 +185,7 @@ impl HomeView {
                             .opacity(if compact { 0.74 } else if stacked { 0.85 } else { 1. })
                             .child(
                                 gpui::paint_motion(
-                                    gpui::img(art::banner_art(owner.id as u32, true))
+                                    gpui::img(art::banner_art(id as u32, true))
                                         .absolute()
                                         .left(px(trail * (1. - poster::CALM_ROOM) / 2.))
                                         .top(px(trail * (1. - poster::CALM_ROOM) / 2.))
@@ -270,7 +271,7 @@ impl HomeView {
                 )))
                 .simple_tooltip("year-watch-guide", tr("profileYear.guide"))
                 .on_click(cx.listener(move |this, _, window, cx| {
-                    if this.account_owner() == Some(owner) {
+                    if owner.is_some() && this.account_owner() == owner {
                         this.open_year_story(window, cx);
                     }
                 }))

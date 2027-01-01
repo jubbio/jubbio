@@ -47,7 +47,6 @@ impl HomeView {
                 "content":content, "created_at":created, "read":read
             }));
             let key = format!("{channel_id}:{message}");
-            inbox.previews_requested.insert(key.clone());
             inbox.previews.insert(
                 key,
                 Some(Message {

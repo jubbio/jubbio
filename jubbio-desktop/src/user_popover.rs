@@ -11,7 +11,7 @@ use crate::rest::badge::UserBadge;
 use crate::rest::friends::MutualFriendItem;
 use crate::theme::{alpha, tw, Theme};
 use crate::ui::icon;
-use crate::ui::presence::presence_badge;
+use crate::ui::presence::centered_presence_badge;
 use crate::ui::{GifHover, SimpleTooltip};
 use gpui::{
     div, img, point, prelude::*, px, AnyElement, Bounds, Context, Entity, FontWeight, ObjectFit,
@@ -79,7 +79,7 @@ impl HomeView {
             is_self,
             member_guild: guild.clone(),
             anchor,
-            badges_loading: !is_self,
+            badges_loading: true,
             badges: Vec::new(),
             mutual_loading: is_friend && !is_self,
             mutual: Vec::new(),
@@ -89,6 +89,7 @@ impl HomeView {
             status_editor: None,
         });
         cx.notify();
+        let mut sections = vec![crate::profile_store::Section::Badges];
         if let Some(guild) = guild {
             // A freshly loaded sidebar may include changes missed while disconnected.
             // A mismatch asks the server for a fresh card, never overwrites one with a row.
@@ -98,13 +99,9 @@ impl HomeView {
                     self.stores.profiles.recheck_member(user_id, &guild);
                 }
             }
-            self.ensure_profile_sections(user_id, vec![crate::profile_store::Section::MemberDetails(guild)], cx);
+            sections.push(crate::profile_store::Section::MemberDetails(guild));
         }
-        if is_self {
-            return;
-        }
-        let mut sections = vec![crate::profile_store::Section::Badges];
-        if is_friend { sections.push(crate::profile_store::Section::Friends); }
+        if is_friend && !is_self { sections.push(crate::profile_store::Section::Friends); }
         self.ensure_profile_sections(user_id, sections, cx);
     }
 
@@ -273,7 +270,7 @@ impl HomeView {
         };
         let mobile = person.presence.as_ref().is_some_and(|p| p.mobile_online == Some(true));
         let themed = palette.themed;
-        let frame_width = if themed { 3.0 } else { 1.0 };
+        let frame_width = 3.0;
         let inner_radius = CARD_RADIUS - frame_width;
         let inner_width = CARD_WIDTH - frame_width * 2.0;
         let banner_height = inner_width * 6.0 / 16.0;
@@ -307,12 +304,15 @@ impl HomeView {
         };
         let effects = crate::profile_effects::visible(if friend.is_blocked || person.is_bot == Some(true) { 0 } else { user_id });
         let decorated = effects.0[1].is_some();
-        let face_size = if decorated { 68. } else { 60. };
+        let face_size = if themed || decorated { 68. } else { 60. };
         let face = self.avatar_animated(person.avatar_url.as_deref(), &name, face_size, 16.0, cx);
         let avatar = div()
             .absolute()
             .left(px(if decorated { 20. } else { 16. }))
             .top(px(-40.0))
+            .when(!decorated, |avatar| {
+                avatar.child(div().absolute().left(px(-4.)).top(px(-4.)).size(px(76.)).rounded_full().bg(ring_color))
+            })
             .child(
                 div()
                     .id("user-popover-avatar")
@@ -321,7 +321,7 @@ impl HomeView {
                     .items_center()
                     .justify_center()
                     .rounded_full()
-                    .bg(if decorated { palette.raised } else { ring_color })
+                    .bg(if themed { palette.raised } else { Theme::border_subtle() })
                     .cursor_pointer()
                     .child(
                         div()
@@ -342,28 +342,46 @@ impl HomeView {
             .child(
                 div()
                     .absolute()
-                    .left(px(46.0))
-                    .top(px(48.0))
-                    .size(px(22.0))
+                    .left(px(48.0))
+                    .top(px(if mobile { 46.0 } else { 50.0 }))
+                    .size(px(if mobile { 26.0 } else { 22.0 }))
                     .flex()
                     .items_center()
                     .justify_center()
-                    // The ring-disc only exists behind a visible dot; offline leaves no notch.
-                    .when(matches!(presence, 1..=3), |d| d.rounded_full().bg(palette.raised))
-                    .child(presence_badge(presence, mobile, 16.0, 1.0, palette.raised)),
+                    .when(!mobile && matches!(presence, 1..=3), |d| d.rounded_full().bg(palette.raised))
+                    .child(centered_presence_badge(presence, mobile, if mobile { 20. } else { 16. }, 1.0, palette.raised)),
             );
 
         // ---- name + handle + the friend buttons ----
-        let buttons = (!is_self && !(is_bot && friend.is_blocked))
+        let buttons = (!(is_bot && friend.is_blocked))
             .then(|| self.pm_action_buttons(&person, &palette.at(0.35), &friend, true, cx));
         let ink_palette = palette.at(0.3);
+        let show_badges = !is_bot && (badges_loading || !badges.is_empty());
+        let booster = guild.as_deref().and_then(|guild| {
+            let detail = self.stores.profiles.users.get(&user_id).and_then(|p| p.member_details.get(guild));
+            let boosting = detail.and_then(|d| d["is_booster"].as_bool())
+                .unwrap_or_else(|| self.visible_member(guild, user_id).is_some_and(|m| m.booster));
+            if !boosting { return None; }
+            let title = crate::i18n::tr("userDetailsPopover.serverBooster");
+            let since = detail.and_then(|d| d["boosted_since"].as_str())
+                .and_then(Self::profile_account_date)
+                .map(|date| crate::i18n::format("userDetailsPopover.boosterSince", &[("date", &date)]))
+                .unwrap_or_default();
+            let glyph = "icons/solar-gas-station-bold-duotone.svg";
+            let label = crate::ui::user_badges::icon_label(
+                glyph, Theme::accent_primary(), SharedString::from(title), SharedString::from(since),
+            );
+            Some(div().id("popover-booster").size(px(16.)).flex_none()
+                .child(icon(glyph, 16., ink_palette.ink))
+                .rich_tooltip("popover-booster-tip", title, crate::ui::Side::Top, label))
+        });
         // React puts the name row `mt-3` below the avatar row; without it the avatar and the
         // display name touch (the 28px spacer row already ends at the avatar's bottom edge).
         let name_block = div()
             .debug_selector(|| "user-popover-name-row".into())
             .px(px(16.0))
             .pt(px(12.0))
-            .pb(px(if !is_self && !is_bot && (badges_loading || !badges.is_empty()) { 4.0 } else { 12.0 }))
+            .pb(px(if show_badges { 4.0 } else { 12.0 }))
             .flex()
             .items_start()
             .gap(px(8.0))
@@ -402,6 +420,7 @@ impl HomeView {
                                         .simple_tooltip_at("popover-server-owner-tip", [SharedString::from(crate::i18n::tr("userDetailsPopover.serverOwner"))], crate::ui::Side::Top),
                                 )
                             })
+                            .children(booster)
                             .when(is_bot, |row| {
                                 row.child(
                                     div()
@@ -438,7 +457,7 @@ impl HomeView {
             .children(buttons);
 
         // ---- badges ----
-        let badge_row = (!is_self && !is_bot && (badges_loading || !badges.is_empty())).then(|| {
+        let badge_row = show_badges.then(|| {
             div().px(px(16.0)).pt(px(4.0)).pb(px(6.0)).child(
                 crate::ui::UserBadges::new("user-details-popover", user_id, badges.clone(), badges_loading)
                     .skeleton_color(alpha(palette.inset, 0.5))

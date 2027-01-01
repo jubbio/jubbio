@@ -6,7 +6,7 @@ use crate::{
 use gpui::{div, px, AnyElement, FontWeight, SharedString, Window};
 impl HomeView {
     pub(crate) fn inbox_badge(&self) -> Option<AnyElement> {
-        let count = self.display_inbox().iter().filter(|row| !row.read).count();
+        let count = self.display_inbox_count().unwrap_or_else(|| self.display_inbox().iter().filter(|row| !row.read).count());
         if count == 0 {
             return None;
         }
@@ -38,8 +38,7 @@ impl HomeView {
                 "app" => "app",
                 _ => "all",
             };
-            self.inbox.mentions.invalidate();
-            self.load_mention_history(false,cx);
+            self.inbox_unread_mentions();
             cx.notify();
         } else if matches!(action, "view_all" | "dismiss_all") {
             self.inbox_operate(
@@ -61,12 +60,12 @@ impl HomeView {
         let width = (f32::from(window.viewport_size().width) - 24.).clamp(1., 380.);
         let bookmarks = self.inbox.bookmarks;
         let mentions = !bookmarks && self.inbox.filter=="mention";
-        let loading = if mentions { self.inbox.mentions.busy } else if bookmarks {
+        let loading = if mentions { self.inbox.mentions.busy || self.inbox.loading } else if bookmarks {
             self.inbox.bookmarks_loading
         } else {
             self.inbox.loading
         };
-        let failed = if mentions { self.inbox.mentions.failed } else { self.inbox.error };
+        let failed = if mentions { self.inbox.mentions.failed || (!self.inbox.mentions.all && self.inbox.error) } else { self.inbox.error };
         let header_button = |id: &'static str, path: &'static str| {
             div()
                 .id(id)
@@ -95,7 +94,7 @@ impl HomeView {
                 header_button("inbox-back", "icons/lucide-arrow-left.svg").on_click(cx.listener(|this, _, _, cx| {
                     this.inbox.bookmarks = false;
                     this.inbox.mentions.all = false;
-                    this.load_mention_history(false,cx);
+                    this.inbox_unread_mentions();
                     this.inbox.reset_list();
                     cx.notify();
                 })),
@@ -290,7 +289,7 @@ impl HomeView {
                             .icon("icons/solar-refresh-bold-duotone.svg")
                             .height(32.)
                             .on_click(cx.listener(move |this, _, _, cx| {
-                                if mentions {
+                                if mentions && this.inbox.mentions.all {
                                     this.load_mention_history(false, cx)
                                 } else if this.inbox.bookmarks {
                                     this.inbox_bookmarks(false, cx)
@@ -302,7 +301,7 @@ impl HomeView {
             );
         }
         if !loading && !failed
-            && (if mentions {self.inbox.mentions.cursor.is_some()} else if bookmarks {
+            && (if mentions && self.inbox.mentions.all {self.inbox.mentions.cursor.is_some()} else if mentions {self.inbox.cursors.contains_key("mention")} else if bookmarks {
                 self.inbox.more
             } else {
                 !self.inbox.cursors.is_empty()
@@ -319,7 +318,7 @@ impl HomeView {
                     .cursor_pointer()
                     .child(crate::i18n::tr("inbox.loadMore"))
                     .on_click(cx.listener(move |this, _, _, cx| {
-                        if mentions {
+                        if mentions && this.inbox.mentions.all {
                             this.load_mention_history(true, cx)
                         } else if this.inbox.bookmarks {
                             this.inbox_bookmarks(true, cx)
@@ -368,64 +367,14 @@ impl HomeView {
                 .into_any_element(),
         )
     }
-    /// Fetches the full message of an inbox row once (replies, media and embeds are not in the summary). It is called for
-    /// the first rows as soon as the inbox is loaded, so the popover opens with them already complete.
-    pub(crate) fn inbox_request_preview(&mut self, item: &Item, cx: &mut Context<Self>) {
-        let (Some(message_id), Some(channel)) = (item.message.clone(), item.channel.clone()) else { return };
-        if !self.inbox_history_allowed(item, None) { return; }
-        let key = format!("{channel}:{message_id}");
-        if !self.inbox.previews_requested.insert(key.clone()) {
-            return;
-        }
-        let preview_item = item.clone();
-        let (guild, request_channel, target) = (item.guild.clone(), channel.clone(), message_id.clone());
-        self.run_in_background(
-            move |api| {
-                let query = crate::app_api::MessageQuery { around: Some(target.clone()), limit: Some(1), ..Default::default() };
-                let page = match &guild {
-                    Some(guild) => api.list_messages(guild, &request_channel, &query)?,
-                    None => api.list_dm_messages(&request_channel, &query)?,
-                };
-                Ok(page.messages.into_iter().find(|message| message.id == target))
-            },
-            move |this, result: Result<Option<crate::app_api::Message>, crate::api::ApiError>, cx| {
-                if !this.inbox_history_allowed(&preview_item, None) {
-                    this.inbox.previews_requested.remove(&key);
-                    this.inbox.previews.remove(&key);
-                    return;
-                }
-                match result {
-                    Ok(message) => {
-                        let message = message.filter(|message| message.deleted_at.is_none());
-                        if let Some(message) = message.as_ref().filter(|m| this.inbox_history_allowed(&preview_item, Some(*m))) {
-                            // building the body asks for its pictures (embeds, attachments, avatars) now, not when the
-                            // popover is opened
-                            drop(this.message_body(message, cx));
-                        }
-                        this.inbox.previews.insert(key, message);
-                    }
-                    // never keep a preview after an authorization / deletion failure
-                    Err(error) if matches!(error.status, Some(401 | 403 | 404)) => {
-                        this.inbox.previews.insert(key, None);
-                    }
-                    // any other failure keeps the summary and is not retried while the row is drawn
-                    Err(_) => {}
-                }
-                cx.notify();
-            },
-            cx,
-        );
-    }
-
-    /// The message of an inbox row as the chat shows it. The summary's own fields draw it at once; the full message
-    /// (replies, media and embeds are not in the summary) is fetched once and replaces it.
-    fn inbox_message_preview(&mut self, item: &Item, cx: &mut Context<Self>) -> Option<AnyElement> {
+    /// Rendering must never start a history request. Verify access again
+    /// before using a batched message or a bookmark/history summary.
+    pub(crate) fn inbox_message_preview(&mut self, item: &Item, cx: &mut Context<Self>) -> Option<AnyElement> {
         let (Some(message_id), Some(channel)) = (item.message.clone(), item.channel.clone()) else {
             return None;
         };
         if !self.inbox_history_allowed(item, None) { return None; }
         let key = format!("{channel}:{message_id}");
-        self.inbox_request_preview(item, cx);
         let message = match self.inbox.previews.get(&key) {
             Some(Some(message)) => message.clone(),
             Some(None) => {

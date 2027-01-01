@@ -762,6 +762,7 @@ impl HomeView {
             }
             Err(RestoreError::NoSession) => {
                 self.startup.reset();
+                self.home_dash = None;
                 self.invalidate_home_panes(cx);
                 self.show_login(cx);
                 Load::SignedOut
@@ -772,7 +773,7 @@ impl HomeView {
         self.merge_dm_notifications(cx);
         if matches!(self.load, Load::Ready(_)) {
             self.nav = crate::navigation::History::starting_at(crate::navigation::Route::Home);
-            self.open_home(cx);
+            self.open_initial_home(cx);
         }
         if let Load::Ready(data) = &self.load {
             self.app_tour.enabled = true;
@@ -3223,7 +3224,6 @@ impl HomeView {
                     this.moderation_refresh_on_focus(cx);
                     this.refresh_guild_events_on_focus(cx);
                     this.refresh_open_family(cx);
-                    this.app_notifications_sync(cx);
                     if let Some(gateway) = &this.gateway {
                         gateway.probe();
                     }

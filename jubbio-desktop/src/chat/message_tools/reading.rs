@@ -232,6 +232,7 @@ impl HomeView {
                     if view.unread.channel(&channel).unread == 0 {
                         view.stores.clear_new_message_marker(&channel);
                         view.inbox_clear_channel(&channel);
+                        view.inbox_invalidate(cx);
                     }
                     view.toast(crate::auth::ToastKind::Success, tr("messageTools.marked"), "", cx);
                 } else {
@@ -268,7 +269,11 @@ impl HomeView {
                     .on_click(cx.listener(move |view, _, _, cx| {
                         if view.inbox.mentions.all != all {
                             view.inbox.mentions.all = all;
-                            view.load_mention_history(false, cx);
+                            if view.inbox.mentions.all {
+                                view.load_mention_history(false, cx);
+                            } else {
+                                view.inbox_unread_mentions();
+                            }
                         }
                     })),
             );

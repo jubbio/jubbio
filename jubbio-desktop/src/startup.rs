@@ -170,6 +170,7 @@ impl HomeView {
                     .is_some_and(|s| s.me.id != account.user_id)
                 {
                     self.startup.preview = None;
+                    self.home_dash = None;
                     self.startup.selection = None;
                     self.invalidate_home_panes(cx);
                     cx.notify();
@@ -215,6 +216,7 @@ impl HomeView {
                     crate::theme::system_is_light(cx.window_appearance()),
                 );
                 self.startup.preview = Some(snapshot);
+                self.preview_initial_home(cx);
                 self.invalidate_home_panes(cx);
                 self.startup.trace("cache");
                 cx.notify();

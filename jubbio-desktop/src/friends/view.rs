@@ -113,7 +113,7 @@ fn circle_button(id: (&'static str, u64)) -> gpui::Stateful<gpui::Div> {
 }
 
 impl HomeView {
-    /// The 44px avatar of the cards: `border-4 border-border-default` around a 32px picture.
+    /// The undecorated 40px portrait, before the optional 2px presence ring.
     fn card_avatar(&mut self, row: &str, url: Option<&str>, name: &str, dimmed: bool, cx: &mut Context<Self>) -> AnyElement {
         let face = self.avatar_in_row(row, url, name, 32.0, 14.0, None, cx);
         div()
@@ -140,32 +140,33 @@ impl HomeView {
         let row_key = format!("friend-card-{id}");
         let forced = self.friends_ui.menu_friend == Some(id);
 
-        // avatar + presence ring
-        let ring = if matches!(card.presence, 1..=3) { status_color(card.presence, Theme::surface_inset()) } else { gpui::Rgba { r: 0.0, g: 0.0, b: 0.0, a: 0.0 } };
-        let face = self.card_avatar(&row_key, card.avatar.as_deref(), &card.name, false, cx);
-        let face = crate::profile_effects::avatar(id, 40., face, crate::ui::gif::hovered(&row_key));
+        // Like UserCard, use the decoration in place of both portrait borders.
+        // The presence badge keeps its own position above either portrait.
+        let effects = crate::profile_effects::visible(if card.blocked_me { 0 } else { id });
+        let presence = if card.blocked_me { 0 } else { card.presence };
+        let portrait = div().relative().size(px(44.)).flex().items_center().justify_center();
+        let portrait = if let Some(frame) = crate::profile_effects::frame(effects, 44., crate::ui::gif::hovered(&row_key)) {
+            let face = self.avatar_in_row(&row_key, card.avatar.as_deref(), &card.name, 44., 14., None, cx);
+            portrait.child(gpui::uniform_scale(face, crate::profile_effects::portrait_scale(effects))).child(frame)
+        } else {
+            portrait
+                .rounded_full()
+                .border_2()
+                .border_color(status_color(presence, gpui::transparent_black().into()))
+                .child(self.card_avatar(&row_key, card.avatar.as_deref(), &card.name, false, cx))
+        };
         let avatar = div()
             .absolute()
             .left(px(12.0))
             .top(px(8.0))
             .size(px(44.0))
-            .child(
-                div()
-                    .size(px(44.0))
-                    .rounded_full()
-                    .border_2()
-                    .border_color(ring)
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .child(face),
-            )
+            .child(portrait)
             .child(
                 div()
                     .absolute()
                     .left(px(28.0))
                     .top(px(28.0))
-                    .child(presence_badge(card.presence, card.mobile_online, 16.0, 4.0, Theme::surface_raised())),
+                    .child(presence_badge(presence, card.mobile_online, 16.0, 4.0, Theme::surface_raised())),
             );
 
         // The "@username" row that replaces the status on hover. Stacked at top 0 on top of the

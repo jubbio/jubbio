@@ -55,7 +55,7 @@ impl HomeView {
         if self.nexus_page_open() {
             return Route::Nexus;
         }
-        if self.dashboard_is_open() {
+        if self.dashboard_is_open() || self.startup_shell() {
             return Route::Home;
         }
         if let Some(dm) = self

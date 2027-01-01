@@ -567,6 +567,38 @@ impl HomeView {
         self.home_dash = Some(state);
     }
 
+    /// Only paint the public layout while the saved session is unverified.
+    /// Keep cards with private content behind the normal loading placeholders.
+    pub(crate) fn preview_initial_home(&mut self, cx: &mut Context<Self>) {
+        let mut state = DashboardState::new(cx);
+        if let Some(me) = self.display_me() {
+            let settings = parse_settings(&me.settings);
+            if settings.widgets.is_empty() {
+                state.settings = Fetch::Ready(settings);
+            }
+        }
+        self.home_dash = Some(state);
+    }
+
+    /// Session restore already fetched /auth/me. Use that authoritative document
+    /// for the first frame. Later visits still refresh edits from other clients.
+    pub(crate) fn open_initial_home(&mut self, cx: &mut Context<Self>) {
+        self.prepare_route(&crate::navigation::Route::Home, cx);
+        let Some(me) = self.data().map(|data| &data.me) else { return };
+        let settings = parse_settings(&me.settings);
+        let mut state = self.home_dash.take().filter(|s| !s.loaded_on_open)
+            .unwrap_or_else(|| DashboardState::new(cx));
+        state.loaded_on_open = true;
+        state.note_saved = settings.notes.clone();
+        state.note_input.update(cx, |input, cx| input.set_text(&settings.notes, cx));
+        state.settings = Fetch::Ready(settings);
+        self.home_dash = Some(state);
+        self.dashboard_load_extra(cx);
+        self.load_scheduled_cards(cx);
+        self.sync_gateway_subscriptions();
+        cx.notify();
+    }
+
     /// Opens the dashboard page and loads it if not already loaded.
     pub fn open_home(&mut self, cx: &mut Context<Self>) {
         self.prepare_route(&crate::navigation::Route::Home, cx);
@@ -633,6 +665,10 @@ impl HomeView {
             },
             cx,
         );
+        self.load_scheduled_cards(cx);
+    }
+
+    fn load_scheduled_cards(&mut self, cx: &mut Context<Self>) {
         self.dashboard_request(
             |api| crate::rest::scheduled_messages::list_scheduled_messages(&api),
             |this, result, cx| {
@@ -798,6 +834,7 @@ impl HomeView {
             .unwrap_or_default();
         let column = div()
             .id("dashboard-scroll")
+            .debug_selector(|| "dashboard-page".into())
             .absolute()
             .inset_0()
             .overflow_y_scroll()

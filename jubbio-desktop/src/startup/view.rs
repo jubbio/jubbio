@@ -56,7 +56,11 @@ impl HomeView {
     }
 
     pub(crate) fn display_inbox(&self) -> &[crate::inbox::Item] {
-        self.preview().map_or(&self.inbox.rows, |s| &s.inbox)
+        &self.inbox.rows
+    }
+
+    pub(crate) fn display_inbox_count(&self) -> Option<usize> {
+        self.preview().and_then(|s| s.inbox_count).or(self.inbox.count)
     }
 
     pub(crate) fn display_sidebar(&self) -> Option<&crate::sidebar::CachedSidebar> {
@@ -166,7 +170,7 @@ impl HomeView {
             .text_color(Theme::text_primary());
         if cached {
             let sidebar = self.panes(cx).dm_sidebar();
-            let content = self.friends_page(window, cx);
+            let content = self.dashboard_page(window, cx);
             root = root
                 .child(self.compose_shell(sidebar, content, None, false, window, cx))
                 .child(div().absolute().inset_0().block_mouse_except_scroll());

@@ -15,7 +15,6 @@ pub(crate) struct AppNotifications {
     seen_order: VecDeque<String>,
     /// Per `application:channel`: when the last desktop popup went out.
     popups: HashMap<String, Instant>,
-    synced: Option<Instant>,
 }
 
 #[derive(Debug, PartialEq)]
@@ -110,36 +109,6 @@ impl HomeView {
         self.run_in_background(
             move |api| crate::rest::hooks::use_app_notifications::acknowledge_notification(&api, Some(&ack)),
             |_, _, _| {},
-            cx,
-        );
-    }
-
-    /// What arrived while we were away. As in the web, only where the application platform is switched on.
-    pub(crate) fn app_notifications_sync(&mut self, cx: &mut Context<Self>) {
-        if !std::env::var("JUBBIO_APP_PLATFORM_ENABLED").is_ok_and(|value| value == "true") {
-            return;
-        }
-        let Some(state) = self.app_notification_state() else { return };
-        if state.synced.is_some_and(|at| at.elapsed() < Duration::from_secs(10)) {
-            return;
-        }
-        state.synced = Some(Instant::now());
-        self.run_in_background(
-            |api| crate::rest::hooks::use_app_notifications::sync_inbox(&api),
-            |this, result, cx| {
-                let Ok(response) = result else { return };
-                let rows = response
-                    .data
-                    .iter()
-                    .filter_map(|row| serde_json::to_value(row).ok())
-                    .filter(|row| row["displayed_at"].is_null())
-                    .filter(|row| !row["id"].as_str().is_some_and(|id| this.realtime.app_notifications.seen.contains(id)))
-                    .take(5)
-                    .collect::<Vec<_>>();
-                for row in rows {
-                    this.app_notification(&row, cx);
-                }
-            },
             cx,
         );
     }

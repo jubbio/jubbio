@@ -451,7 +451,7 @@ impl HomeView {
                 if b.access.manage && b.access.write {
                     out = out.child(command(
                         "roomActivities.clear",
-                        "icons/solar-trash-bin-minimalistic-bold-duotone.svg",
+                        Tool::Eraser.icon(),
                         page(Operation::Clear),
                         p.busy() || b.objects.is_empty(),
                         cx,
@@ -507,7 +507,7 @@ impl HomeView {
                         cells = cells.child(
                             button_key(
                                 kind.label(),
-                                kind.label(),
+                                Tool::Draw(kind).icon(),
                                 Action::Tool(Tool::Draw(kind)),
                                 p.tool == Tool::Draw(kind),
                                 false,

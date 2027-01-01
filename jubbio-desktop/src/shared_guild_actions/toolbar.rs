@@ -1,14 +1,14 @@
 use super::board::Action;
 use super::*;
-use gpui::{point, SharedString};
+use gpui::SharedString;
 
 pub(super) const PALETTE_ICON: &str = "icons/solar-palette-bold-duotone.svg";
-pub(super) const EDIT_ICON: &str = "icons/solar-pen-bold-duotone.svg";
-pub(super) const REMOVE_ICON: &str = "icons/solar-trash-bin-trash-bold-duotone.svg";
-pub(super) const COPY_ICON: &str = "icons/solar-copy-bold-duotone.svg";
+pub(super) const EDIT_ICON: &str = "icons/solar-pen-bold.svg";
+pub(super) const REMOVE_ICON: &str = "icons/solar-trash-bin-trash-bold.svg";
+pub(super) const COPY_ICON: &str = "icons/solar-copy-bold.svg";
 pub(super) const CLOSE_ICON: &str = "icons/lucide-x.svg";
 pub(super) const CHECK_ICON: &str = "icons/lucide-check.svg";
-pub(super) const PLUS_ICON: &str = "icons/lucide-plus.svg";
+pub(super) const PLUS_ICON: &str = "icons/lucide-plus-2px.svg";
 
 pub(super) fn strip() -> gpui::Div {
     div()
@@ -26,112 +26,30 @@ pub(super) fn centered() -> gpui::Div {
     div().absolute().left_0().right_0().flex().justify_center().px(px(8.))
 }
 
-// Small vector icons missing from the bundled Lucide subset. The same shape
-// geometry is used for both the picker preview and the actual drawing.
-fn symbol(key: &'static str, ink: gpui::Rgba, side: f32) -> AnyElement {
-    use art::Segment::{Close as Z, Cubic as C, Line as L, Start as M};
-    let path = match key {
-        "tuval.select" => vec![M((4., 3.)), L((21., 10.)), L((13., 13.)), L((10., 21.)), Z],
-        "tuval.hand" => vec![
-            M((7., 12.)),
-            L((7., 5.)),
-            C((7., 3.), (10., 3.), (10., 5.)),
-            L((10., 11.)),
-            L((10., 3.)),
-            C((10., 1.), (13., 1.), (13., 3.)),
-            L((13., 11.)),
-            L((13., 4.)),
-            C((13., 2.), (16., 2.), (16., 4.)),
-            L((16., 12.)),
-            L((16., 7.)),
-            C((16., 5.), (19., 5.), (19., 7.)),
-            L((19., 15.)),
-            C((19., 23.), (10., 24.), (7., 19.)),
-            L((3., 13.)),
-            C((2., 11.), (4., 10.), (5., 11.)),
-            L((7., 13.)),
-        ],
-        "tuval.eraser" => vec![
-            M((3., 13.)),
-            L((13., 3.)),
-            L((21., 11.)),
-            L((11., 21.)),
-            L((8., 21.)),
-            L((3., 16.)),
-            Z,
-            M((7., 10.)),
-            L((15., 18.)),
-            M((10., 21.)),
-            L((22., 21.)),
-        ],
-        "tuval.marker" => vec![
-            M((8., 12.)),
-            L((17., 3.)),
-            L((22., 8.)),
-            L((13., 17.)),
-            Z,
-            M((9., 13.)),
-            L((5., 17.)),
-            L((9., 20.)),
-            L((12., 16.)),
-            M((2., 22.)),
-            L((11., 22.)),
-        ],
-        "tuval.shapes" => vec![
-            M((12., 2.)),
-            L((18., 11.)),
-            L((6., 11.)),
-            Z,
-            M((3., 14.)),
-            L((10., 14.)),
-            L((10., 21.)),
-            L((3., 21.)),
-            Z,
-            M((18., 14.)),
-            C((12., 14.), (12., 22.), (18., 22.)),
-            C((23., 22.), (23., 14.), (18., 14.)),
-        ],
-        "tuval.undo" | "tuval.redo" => vec![
-            M((9., 4.)),
-            L((3., 10.)),
-            L((9., 16.)),
-            M((3., 10.)),
-            L((14., 10.)),
-            C((18., 10.), (21., 12.), (21., 16.)),
-            L((21., 20.)),
-        ],
-        other => {
-            let Some(kind) = Kind::SHAPES.into_iter().find(|kind| kind.label() == other) else {
-                return icon(key, side, ink).into_any_element();
-            };
-            let item = Item {
-                kind,
-                x: 3,
-                y: 3,
-                w: 18,
-                h: 18,
-                size: 2,
-                points: vec![Point::at(0, 1000), Point::at(1000, 0)],
-                ..Default::default()
-            };
-            art::shape(&item)
+// The toolbar and shape menu use the same glyphs as the web board.
+impl Tool {
+    pub(super) fn icon(self) -> &'static str {
+        match self {
+            Self::Select => "icons/lucide-mouse-pointer-2.svg",
+            Self::Hand => "icons/lucide-hand.svg",
+            Self::Eraser => "icons/solar-eraser-bold-duotone.svg",
+            Self::Draw(kind) => match kind {
+                Kind::Pen => "icons/lucide-pen-line.svg",
+                Kind::Marker => "icons/lucide-highlighter.svg",
+                Kind::Text => "icons/solar-text-bold-duotone.svg",
+                Kind::Note => "icons/solar-notes-bold-duotone.svg",
+                Kind::Image => "icons/solar-gallery-bold-duotone.svg",
+                Kind::Rect => "icons/lucide-square.svg",
+                Kind::Ellipse => "icons/lucide-circle.svg",
+                Kind::Triangle => "icons/lucide-triangle.svg",
+                Kind::Diamond => "icons/lucide-diamond.svg",
+                Kind::Star => "icons/lucide-star-2px.svg",
+                Kind::Heart => "icons/lucide-heart-2px.svg",
+                Kind::Line => "icons/lucide-minus.svg",
+                Kind::Arrow => "icons/lucide-arrow-up-right.svg",
+            },
         }
-    };
-    gpui::canvas(
-        |_, _, _| (),
-        move |bounds, _, window, _| {
-            let scale = side / 24.;
-            let project = |(x, y)| {
-                point(
-                    bounds.origin.x + px(if key == "tuval.redo" { 24. - x } else { x } * scale),
-                    bounds.origin.y + px(y * scale),
-                )
-            };
-            art::paint_path(window, &path, &project, Some((side / 10.5).max(1.4)), ink);
-        },
-    )
-    .size(px(side))
-    .into_any_element()
+    }
 }
 
 pub(super) fn key(
@@ -147,7 +65,8 @@ pub(super) fn key(
     let ink = if active { rgb(0x192006) } else { Theme::text_secondary() };
     let id = SharedString::from(format!("tuval-key-{label}"));
     div()
-        .id(id)
+        .id(id.clone())
+        .group(id.clone())
         .debug_selector(move || format!("tuval-key-{label}"))
         .flex_none()
         .size(px(side))
@@ -162,17 +81,21 @@ pub(super) fn key(
                 .when(!active, |d| d.hover(|s| s.bg(Theme::surface_overlay())))
                 .on_click(cx.listener(move |this, _, window, cx| this.tuval_action(action, window, cx)))
         })
-        .when(!glyph.is_empty(), |d| d.child(symbol(glyph, ink, size)))
+        .when(!glyph.is_empty(), |d| {
+            d.child(icon(glyph, size, ink).when(!active && !disabled, |svg| {
+                svg.group_hover(id, |s| s.text_color(Theme::text_primary()))
+            }))
+        })
         .simple_tooltip(format!("tuval-tip-{label}"), tr(label))
 }
 
-fn divider() -> gpui::Div {
+fn divider(narrow: bool) -> gpui::Div {
     div()
         .flex_none()
         .w(px(1.))
         .h(px(22.))
-        .mx(px(3.))
-        .bg(Theme::border_default())
+        .mx(px(if narrow { 2. } else { 4. }))
+        .bg(Theme::border_strong())
 }
 
 pub(super) fn page_label(page: &Page) -> String {
@@ -205,7 +128,7 @@ fn top_bar(p: &Panel, b: &Board, cx: &mut Context<HomeView>) -> AnyElement {
                 .font(crate::theme::inter(FontWeight::SEMIBOLD))
                 .child(page_label(&b.page)),
         )
-        .child(icon("icons/lucide-chevron-down.svg", 16., Theme::text_secondary()))
+        .child(icon("icons/lucide-chevron-down-2px.svg", 16., Theme::text_primary()))
         .simple_tooltip("tuval-title-tip", tr("tuval.boards"))
         .on_click(cx.listener(|this, _, window, cx| this.tuval_action(Action::Menu(Menu::Boards), window, cx)));
     strip()
@@ -225,7 +148,7 @@ fn top_bar(p: &Panel, b: &Board, cx: &mut Context<HomeView>) -> AnyElement {
         .when(b.access.write, |bar| {
             bar.child(key(
                 "tuval.undo",
-                "tuval.undo",
+                "icons/lucide-undo-2.svg",
                 Action::Undo,
                 false,
                 p.busy() || p.history.undo.is_empty(),
@@ -234,7 +157,7 @@ fn top_bar(p: &Panel, b: &Board, cx: &mut Context<HomeView>) -> AnyElement {
             ))
             .child(key(
                 "tuval.redo",
-                "tuval.redo",
+                "icons/lucide-redo-2.svg",
                 Action::Redo,
                 false,
                 p.busy() || p.history.redo.is_empty(),
@@ -254,9 +177,12 @@ fn top_bar(p: &Panel, b: &Board, cx: &mut Context<HomeView>) -> AnyElement {
         .into_any_element()
 }
 fn tools(p: &Panel, b: &Board, narrow: bool, media_open: bool, cx: &mut Context<HomeView>) -> AnyElement {
-    let side = if narrow { 31. } else { 36. };
-    let tool = |tool: Tool, glyph, cx: &mut Context<HomeView>| {
-        key(tool.label(), glyph, Action::Tool(tool), p.tool == tool, false, side, cx)
+    // In narrow windows only the button width changes. The glyph stays 19px.
+    let button = |label, glyph, action, active, cx: &mut Context<HomeView>| {
+        key(label, glyph, action, active, false, 36., cx).when(narrow, |d| d.w(px(31.)))
+    };
+    let tool = |tool: Tool, cx: &mut Context<HomeView>| {
+        button(tool.label(), tool.icon(), Action::Tool(tool), p.tool == tool, cx)
     };
     let mut row = strip()
         .shadow_md()
@@ -264,77 +190,50 @@ fn tools(p: &Panel, b: &Board, narrow: bool, media_open: bool, cx: &mut Context<
         .debug_selector(|| "tuval-tools".into())
         .max_w_full()
         .overflow_x_scroll()
+        .p(px(6.))
         .gap(px(if narrow { 1. } else { 3. }))
-        .child(tool(Tool::Select, "tuval.select", cx))
-        .child(tool(Tool::Hand, "tuval.hand", cx));
+        .child(tool(Tool::Select, cx))
+        .child(tool(Tool::Hand, cx));
     if b.access.write {
-        let shape = match p.tool {
-            Tool::Draw(k) if k.shape() => Some(k),
-            _ => None,
-        };
+        let shape = matches!(p.tool, Tool::Draw(k) if k.shape());
         let color = if p.tool == Tool::Draw(Kind::Note) {
             p.options.paper
         } else {
             p.options.color
         };
         row = row
-            .child(divider())
-            .child(tool(Tool::Draw(Kind::Pen), "icons/lucide-pencil.svg", cx))
-            .child(tool(Tool::Draw(Kind::Marker), "tuval.marker", cx))
-            .child(tool(Tool::Eraser, "tuval.eraser", cx))
-            .child(key(
+            .child(divider(narrow))
+            .child(tool(Tool::Draw(Kind::Pen), cx))
+            .child(tool(Tool::Draw(Kind::Marker), cx))
+            .child(tool(Tool::Eraser, cx))
+            .child(button(
                 "tuval.shapes",
-                shape.map_or("tuval.shapes", Kind::label),
+                if shape { p.tool.icon() } else { "icons/lucide-shapes.svg" },
                 Action::Menu(Menu::Shapes),
-                shape.is_some() || p.menu == Some(Menu::Shapes),
-                false,
-                side,
+                shape || p.menu == Some(Menu::Shapes),
                 cx,
             ))
-            .child(tool(Tool::Draw(Kind::Text), "icons/solar-text-bold-duotone.svg", cx))
-            .child(tool(Tool::Draw(Kind::Note), "icons/solar-notes-bold-duotone.svg", cx))
-            .child(divider())
+            .child(tool(Tool::Draw(Kind::Text), cx))
+            .child(tool(Tool::Draw(Kind::Note), cx))
+            .child(divider(narrow))
             .child(
-                key(
-                    "tuval.ink",
-                    "",
-                    Action::Menu(Menu::Ink),
-                    p.menu == Some(Menu::Ink),
-                    false,
-                    side,
-                    cx,
-                )
-                .child(
+                button("tuval.ink", "", Action::Menu(Menu::Ink), p.menu == Some(Menu::Ink), cx).child(
                     div()
-                        .size(px(19.))
+                        .size(px(26.))
                         .rounded_full()
-                        .border_1()
-                        .border_color(alpha(rgb(0x83838d), 0.55))
-                        .bg(rgb(color)),
+                        .border_2()
+                        .border_color(Theme::text_secondary())
+                        .bg(Theme::surface_raised())
+                        .p(px(2.))
+                        .child(div().size_full().rounded_full().bg(rgb(color))),
                 ),
             );
         if b.access.attach {
             row = row
-                .child(key(
-                    "tuval.image",
-                    "icons/solar-gallery-bold-duotone.svg",
-                    Action::Upload,
-                    false,
-                    false,
-                    side,
-                    cx,
-                ))
+                .child(button("tuval.image", Tool::Draw(Kind::Image).icon(), Action::Upload, false, cx))
                 .child(
-                    key(
-                        "tuval.media",
-                        "icons/icon-gif.svg",
-                        Action::Media,
-                        media_open,
-                        false,
-                        side,
-                        cx,
-                    )
-                    .child(crate::ui::anchor::probe("tuval-media")),
+                    button("tuval.media", "icons/icon-gif.svg", Action::Media, media_open, cx)
+                        .child(crate::ui::anchor::probe("tuval-media")),
                 );
         }
     } else {
@@ -377,7 +276,7 @@ fn zoom(p: &Panel, compact: bool, cx: &mut Context<HomeView>) -> AnyElement {
         .child(key("tuval.plus", PLUS_ICON, Action::Zoom(1.25), false, false, 31., cx))
         .child(key(
             "tuval.fit",
-            "icons/solar-full-screen-bold-duotone.svg",
+            "icons/lucide-maximize.svg",
             Action::Fit,
             false,
             false,
@@ -386,7 +285,7 @@ fn zoom(p: &Panel, compact: bool, cx: &mut Context<HomeView>) -> AnyElement {
         ))
         .child(key(
             "tuval.keys",
-            "icons/solar-keyboard-bold-duotone.svg",
+            "icons/lucide-keyboard.svg",
             Action::Menu(Menu::Keys),
             p.menu == Some(Menu::Keys),
             false,
