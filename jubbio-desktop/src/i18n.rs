@@ -21,7 +21,42 @@ const CATALOGS: &[(&str, &[u8])] = &[
     ("fr", catalog!("fr")),
     ("pt", catalog!("pt")),
     ("uk", catalog!("uk")),
+    ("ar", catalog!("ar")),
 ];
+
+pub(crate) fn rtl() -> bool {
+    language() == "ar"
+}
+
+/// Keep URLs, Latin names and numeric codes left aligned in the Arabic UI.
+/// Only change placement. The stored and copied string stays in logical order.
+fn paragraph_rtl(value: &str) -> bool {
+    use unicode_bidi::{bidi_class, BidiClass};
+    let mut number = false;
+    for ch in value.chars() {
+        match bidi_class(ch) {
+            BidiClass::AL | BidiClass::R => return true,
+            BidiClass::L => return false,
+            BidiClass::EN | BidiClass::AN => number = true,
+            _ => {}
+        }
+    }
+    !number
+}
+
+pub(crate) fn content_rtl(value: &str) -> bool {
+    rtl() && paragraph_rtl(value)
+}
+
+#[test]
+fn arabic_paragraphs_distinguish_mixed_text_from_links_and_codes() {
+    for value in ["🎉 مرحبًا Jubbio!", "2026 · مسابقة", "شكراً @test", ""] {
+        assert!(paragraph_rtl(value), "{value}");
+    }
+    for value in ["https://jubbio.com/عربي", "user_42", "123456", "١٢٣٤٥٦", "/help مرحبا"] {
+        assert!(!paragraph_rtl(value), "{value}");
+    }
+}
 
 fn supported(locale: &str) -> Option<&'static str> {
     let primary = locale.split(['-', '_', '.', '@']).next()?;
@@ -69,7 +104,7 @@ fn system_language() -> Option<&'static str> {
 
 static LANGUAGE: RwLock<Option<&'static str>> = RwLock::new(None);
 
-fn default_language() -> &'static str {
+pub(crate) fn default_language() -> &'static str {
     static DEFAULT: OnceLock<&str> = OnceLock::new();
     DEFAULT.get_or_init(|| {
         std::env::var("JUBBIO_LANGUAGE")
@@ -150,6 +185,10 @@ pub(crate) fn tr_dynamic(key: &str) -> &'static str {
 fn plural_suffix(language: &str, count: i64) -> &'static str {
     let n = count.unsigned_abs();
     match language {
+        "ar" if n == 0 => "zero",
+        "ar" if n == 2 => "two",
+        "ar" if (3..=10).contains(&(n % 100)) => "few",
+        "ar" if (11..=99).contains(&(n % 100)) => "many",
         _ if n == 1 => "one",
         "fr" | "pt" if n == 0 => "one",
         "es" | "fr" | "pt" if n > 0 && n % 1_000_000 == 0 => "many",
@@ -180,6 +219,19 @@ fn integer_plural_categories_match_web() {
     assert_eq!(plural_suffix("en", -1), "one");
 }
 
+#[test]
+fn arabic_catalog_and_number_categories() {
+    assert_eq!(supported("ar_EG.UTF-8"), Some("ar"));
+    assert_eq!(supported("AR-SA"), Some("ar"));
+    assert_eq!(get(catalog!("ar"), "common.save"), Some("حفظ"));
+    for (n, suffix) in [
+        (0, "zero"), (1, "one"), (2, "two"), (3, "few"), (10, "few"), (11, "many"),
+        (99, "many"), (100, "other"), (102, "other"), (103, "few"), (-112, "many"),
+    ] {
+        assert_eq!(plural_suffix("ar", n), suffix);
+    }
+}
+
 pub(crate) fn format(key: &str, arguments: &[(&str, &str)]) -> String {
     let plural = arguments
         .iter()
@@ -188,7 +240,7 @@ pub(crate) fn format(key: &str, arguments: &[(&str, &str)]) -> String {
         .and_then(|count| {
             let suffix = plural_suffix(language(), count);
             let localized = lookup(&format!("{key}_{suffix}"));
-            if localized.is_none() && matches!(suffix, "few" | "many") {
+            if localized.is_none() && matches!(suffix, "zero" | "two" | "few" | "many") {
                 lookup(&format!("{key}_other"))
             } else {
                 localized

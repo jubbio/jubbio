@@ -545,7 +545,7 @@ impl HomeView {
                         .flex()
                         .items_center()
                         .gap(px(12.0))
-                        .child(self.avatar(m.avatar_url.as_deref(), &name, 32.0, 12.0, cx))
+                        .child(crate::profile_effects::avatar(m.user_id, 32., self.avatar(m.avatar_url.as_deref(), &name, 32.0, 12.0, cx), false))
                         .child(
                             div()
                                 .flex()

@@ -1,5 +1,35 @@
 use super::*;
 
+fn account_item(id: impl Into<SharedString>, focused: bool, busy: bool) -> gpui::Stateful<gpui::Div> {
+    div()
+        .id(id.into())
+        .w_full()
+        .flex_none()
+        .flex()
+        .when(crate::i18n::rtl(), |d| d.flex_row_reverse())
+        .items_center()
+        .gap(px(8.0))
+        .px(px(12.0))
+        .py(px(10.0))
+        .rounded(px(4.0))
+        .text_size(px(14.0))
+        .line_height(px(20.0))
+        .font(crate::theme::inter(FontWeight::MEDIUM))
+        .text_color(Theme::text_secondary())
+        .when(focused, |d| d.bg(Theme::interactive_muted()))
+        .when(busy, |d| d.opacity(0.5).cursor_not_allowed())
+        .when(!busy, |d| d.cursor_pointer().hover(|s| s.bg(Theme::interactive_muted())))
+}
+
+fn account_chevron() -> impl IntoElement {
+    let path = if crate::i18n::rtl() {
+        "icons/lucide-chevron-left.svg"
+    } else {
+        "icons/lucide-chevron-right.svg"
+    };
+    icon(path, 16.0, Theme::text_tertiary())
+}
+
 impl HomeView {
     pub(super) fn user_menu_submenu(
         &mut self,
@@ -34,7 +64,7 @@ impl HomeView {
             .p(px(6.0))
             .flex()
             .flex_col()
-            .gap(px(2.0));
+            .when(sub != Submenu::Accounts, |d| d.gap(px(2.0)));
         let height;
         match sub {
             Submenu::Status => {
@@ -47,8 +77,8 @@ impl HomeView {
                             Some(tr(hint)),
                             sub_style,
                         )
-                        .pl(px(52.0))
-                        .pr(px(32.0))
+                        .when(crate::i18n::rtl(), |d| d.pr(px(52.0)).pl(px(32.0)))
+                        .when(!crate::i18n::rtl(), |d| d.pl(px(52.0)).pr(px(32.0)))
                         .min_h(px(60.0))
                         .bg(
                             if self.status == value
@@ -62,7 +92,8 @@ impl HomeView {
                         .child(
                             div()
                                 .absolute()
-                                .left(px(12.0))
+                                .when(crate::i18n::rtl(), |d| d.right(px(12.0)))
+                                .when(!crate::i18n::rtl(), |d| d.left(px(12.0)))
                                 .top(px(16.0))
                                 .child(status_image(value, 28.0)),
                         )
@@ -81,7 +112,10 @@ impl HomeView {
                     .filter(|a| a.user_id != me)
                     .cloned()
                     .collect();
-                height = (accounts.len().max(1) as f32 * 60.0 + 64.0 + 12.0).min(360.0);
+                let count = accounts.len();
+                let busy = self.user_menu_state.account_busy;
+                let focus = self.user_menu_state.keyboard.then_some(self.user_menu_state.sub_focus);
+                height = if count == 0 { 176.0 } else { (count as f32 * 56.0 + 77.0).min(360.0) };
                 if accounts.is_empty() {
                     list = list.child(
                         div()
@@ -93,6 +127,7 @@ impl HomeView {
                             .gap(px(8.0))
                             .text_center()
                             .text_size(px(12.0))
+                            .line_height(px(16.0))
                             .whitespace_normal()
                             .text_color(Theme::text_tertiary())
                             .child(
@@ -104,7 +139,7 @@ impl HomeView {
                                     .justify_center()
                                     .rounded_full()
                                     .bg(alpha(Theme::surface_inset(), 0.4))
-                                    .child(icon("icons/lucide-user-plus.svg", 16.0, Theme::text_muted())),
+                                    .child(icon("icons/solar-user-plus-bold-duotone.svg", 16.0, Theme::text_muted())),
                             )
                             .child(tr("userProfileMenu.noOtherAccounts")),
                     );
@@ -112,29 +147,56 @@ impl HomeView {
                 for (index, account) in accounts.into_iter().enumerate() {
                     let id = account.user_id;
                     let group: SharedString = format!("self-account-group-{id}").into();
-                    let face = self.avatar(account.avatar_url.as_deref(), &account.title(), 32.0, 12.0, cx);
-                    let mut item = row(
-                        format!("self-account-{id}"),
-                        account.title().into(),
-                        Some(SharedString::from(format!("@{}", account.username))),
-                        sub_style,
-                    )
-                    .min_h(px(60.0))
-                    .group(group.clone())
-                    .when(
-                        self.user_menu_state.keyboard && self.user_menu_state.sub_focus == index,
-                        |r| r.bg(Theme::interactive_hover()),
-                    )
-                    .pl(px(52.0))
-                    .child(div().absolute().left(px(12.0)).top(px(14.0)).child(face));
-                    if self.user_menu_state.removing == Some(id) {
+                    let focused = focus == Some(index);
+                    let face = self.account_avatar(&account, false, cx);
+                    let title = account.title();
+                    let mut item = account_item(format!("self-account-{id}"), focused, busy)
+                        .group(group.clone())
+                        .debug_selector(move || format!("self-account-{id}"))
+                        .child(face)
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .when(crate::i18n::rtl(), |d| d.mr(px(4.0)).text_right())
+                                .when(!crate::i18n::rtl(), |d| d.ml(px(4.0)))
+                                .flex()
+                                .flex_col()
+                                .child(
+                                    div()
+                                        .truncate()
+                                        .when(crate::i18n::content_rtl(&title), |d| d.text_right())
+                                        .child(crate::name_style::name(id, title)),
+                                )
+                                .child(
+                                    div()
+                                        .text_size(px(12.0))
+                                        .line_height(px(16.0))
+                                        .text_color(Theme::text_tertiary())
+                                        .truncate()
+                                        .child(format!("@{}", account.username)),
+                                ),
+                        );
+                    if busy {
+                        item = item.child(jubbio_ui::spinning(
+                            format!("account-switching-{id}"),
+                            "icons/solar-refresh-bold-duotone.svg",
+                            16.0,
+                            Theme::text_tertiary(),
+                        ));
+                    } else if self.user_menu_state.removing == Some(id) {
                         item = item
                             .child(
                                 icon_button(
                                     format!("account-remove-yes-{id}"),
-                                    "icons/lucide-check.svg",
+                                    "icons/solar-check-bold-duotone.svg",
+                                    12.0,
                                     tw::red_400(),
                                 )
+                                .size(px(24.0))
+                                .bg(alpha(tw::red_500(), 0.2))
+                                .hover(|s| s.bg(alpha(tw::red_500(), 0.3)))
+                                .simple_tooltip(format!("account-remove-yes-tip-{id}"), tr("userProfileMenu.yesRemove"))
                                 .on_click(cx.listener(move |this, _, _, cx| {
                                     cx.stop_propagation();
                                     this.remove_menu_account(id, cx);
@@ -144,8 +206,15 @@ impl HomeView {
                                 icon_button(
                                     format!("account-remove-no-{id}"),
                                     "icons/lucide-x.svg",
-                                    Theme::text_secondary(),
+                                    12.0,
+                                    Theme::text_tertiary(),
                                 )
+                                .size(px(24.0))
+                                .when(crate::i18n::rtl(), |d| d.mr(px(-4.0)))
+                                .when(!crate::i18n::rtl(), |d| d.ml(px(-4.0)))
+                                .bg(alpha(Theme::surface_inset(), 0.5))
+                                .hover(|s| s.bg(alpha(Theme::surface_inset(), 0.8)))
+                                .simple_tooltip(format!("account-remove-no-tip-{id}"), tr("userProfileMenu.cancel"))
                                 .on_click(cx.listener(|this, _, _, cx| {
                                     cx.stop_propagation();
                                     this.user_menu_state.removing = None;
@@ -158,10 +227,12 @@ impl HomeView {
                             .child(
                                 icon_button(
                                     format!("account-remove-{id}"),
-                                    "icons/lucide-trash-2.svg",
-                                    Theme::text_tertiary(),
+                                    "icons/solar-trash-bin-trash-bold-duotone.svg",
+                                    18.0,
+                                    Theme::text_secondary(),
                                 )
-                                .opacity(0.0)
+                                .opacity(if focused { 1.0 } else { 0.0 })
+                                .hover(|s| s.bg(alpha(tw::red_500(), 0.15)))
                                 .group_hover(group, |s| s.opacity(1.0))
                                 .simple_tooltip(format!("account-remove-tip-{id}"), tr("userProfileMenu.removeAccount"))
                                 .on_click(cx.listener(move |this, _, _, cx| {
@@ -170,21 +241,35 @@ impl HomeView {
                                     cx.notify();
                                 })),
                             )
-                            .child(icon("icons/lucide-chevron-right.svg", 16.0, Theme::text_tertiary()));
+                            .when_some(self.menu_account_count(id), |row, (count, label)| {
+                                row.child(account_badge(format!("account-unread-{id}"), count, label))
+                            })
+                            .child(account_chevron());
                     }
                     list = list.child(item);
                 }
-                list = list.child(separator(Theme::border_subtle())).child(
-                    row(
-                        "self-add-account",
-                        tr("userProfileMenu.addAccount"),
-                        None,
-                        sub_style,
-                    )
-                    .child(icon("icons/lucide-user-plus.svg", 20.0, Theme::text_secondary()))
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.open_add_account_login(cx);
-                    })),
+                if count != 0 {
+                    list = list.child(separator(Theme::border_subtle()).my(px(6.0)).mx(px(-6.0)));
+                }
+                list = list.child(
+                    account_item("self-add-account", focus == Some(count), busy)
+                        .debug_selector(|| "self-add-account".into())
+                        .gap(px(12.0))
+                        .child(
+                            div()
+                                .size(px(32.0))
+                                .flex_none()
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .rounded(px(8.0))
+                                .bg(alpha(Theme::accent_primary(), 0.2))
+                                .child(icon("icons/solar-user-plus-bold-duotone.svg", 16.0, Theme::accent_primary_text())),
+                        )
+                        .child(div().flex_1().min_w_0().truncate()
+                            .when(crate::i18n::rtl(), |d| d.text_right()).child(tr("userProfileMenu.addAccount")))
+                        .child(account_chevron())
+                        .on_click(cx.listener(|this, _, _, cx| this.open_add_account_login(cx))),
                 );
             }
             Submenu::Emoji => {
@@ -201,7 +286,7 @@ impl HomeView {
         list = list.child(
             canvas(
                 move |bounds, window, cx| {
-                    let height = f32::from(bounds.size.height) + 2.0;
+                    let height = f32::from(bounds.size.height) + if sub == Submenu::Accounts { 0.0 } else { 2.0 };
                     let changed = weak.update(cx, |this, cx| {
                         if this.user_menu_state.sub == Some(sub)
                             && this
@@ -234,6 +319,7 @@ impl HomeView {
             f32::from(trigger.top()),
             measured.unwrap_or(height),
             (vw, vh),
+            crate::i18n::rtl(),
         );
         Some(
             deferred(
@@ -242,11 +328,11 @@ impl HomeView {
                         .id("self-submenu-panel")
                         .w(px(width))
                         .opacity(if measured.is_some() { 1.0 } else { 0.0 })
-                        .rounded(px(8.0))
-                        .border_1()
-                        .border_color(Theme::border_default())
-                        .bg(Theme::surface_raised())
-                        .shadow_lg()
+                        .when(sub == Submenu::Accounts, |d| d.rounded(px(6.0)).bg(crate::theme::popup_surface()))
+                        .when(sub != Submenu::Accounts, |d| {
+                            d.rounded(px(8.0)).border_1().border_color(Theme::border_default())
+                                .bg(Theme::surface_raised()).shadow_lg()
+                        })
                         .occlude()
                         .on_hover(cx.listener(|this, over, _, cx| this.submenu_hover(None, *over, cx)))
                         .on_mouse_move(cx.listener(|this, event: &gpui::MouseMoveEvent, _, cx| {
@@ -356,4 +442,55 @@ impl HomeView {
             .child(grid)
             .into_any_element()
     }
+}
+
+#[cfg(test)]
+#[gpui::test]
+fn account_switcher_keeps_badges_in_rows_and_hides_them_during_switch(cx: &mut gpui::TestAppContext) {
+    use crate::navigation::{suggestion_fixture, suggestion_response, SuggestionServer};
+    let server = SuggestionServer::with_response(|path| match path {
+        "/api/v1/auth/accounts/unread/desktop" => ("200 OK", serde_json::json!({"counts":{"42":19,"43":104}})),
+        _ => suggestion_response(path),
+    });
+    let (view, cx) = suggestion_fixture(cx, &server);
+    let paint = |cx: &mut gpui::VisualTestContext| {
+        for _ in 0..2 {
+            cx.run_until_parked();
+            cx.update(|window, cx| {
+                window.refresh();
+                window.draw(cx).clear();
+            });
+        }
+    };
+    view.update(cx, |home, cx| {
+        home.bench_account_switcher(cx);
+        home.user_menu_state.accounts[1].display_name = Some("Merve ".repeat(16));
+        home.user_menu_state.removing = Some(42);
+        cx.notify();
+    });
+    paint(cx);
+    assert!(cx.debug_bounds("account-unread-total").is_some());
+    assert!(cx.debug_bounds("account-unread-42").is_none());
+    let row = cx.debug_bounds("self-account-43").unwrap();
+    let badge = cx.debug_bounds("account-unread-43").unwrap();
+    assert!(badge.left() >= row.left() && badge.right() <= row.right());
+    assert!(badge.top() >= row.top() && badge.bottom() <= row.bottom());
+    assert!(cx.debug_bounds("self-add-account").unwrap().top() >= row.bottom());
+    view.update(cx, |home, cx| {
+        home.user_menu_state.removing = None;
+        home.user_menu_state.account_busy = true;
+        cx.notify();
+    });
+    paint(cx);
+    assert!(cx.debug_bounds("self-account-43").is_some());
+    for key in ["account-unread-total", "account-unread-42", "account-unread-43"] {
+        assert!(cx.debug_bounds(key).is_none());
+    }
+    view.update(cx, |home, cx| {
+        home.user_menu_state.account_busy = false;
+        cx.notify();
+    });
+    paint(cx);
+    assert!(cx.debug_bounds("account-unread-42").is_some());
+    assert!(cx.debug_bounds("account-unread-43").is_some());
 }

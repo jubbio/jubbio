@@ -65,6 +65,7 @@ pub struct CreateServerState {
     pub invite_text: String,
     pub joining: bool,
     pub join_error: Option<String>,
+    join_requirements: Option<crate::rest::guilds::JoinRequirements>,
 
     // ── Template step ──
     pub template_source: TemplateSource,
@@ -195,6 +196,7 @@ impl CreateServerState {
             if let Some(state) = this.create_server.as_mut() {
                 state.invite_text = value;
                 state.join_error = None;
+                state.join_requirements = None;
                 cx.notify();
             }
         })
@@ -224,6 +226,7 @@ impl CreateServerState {
             invite_text: String::new(),
             joining: false,
             join_error: None,
+            join_requirements: None,
             template_source: TemplateSource::Jubbio,
             code,
             code_text: String::new(),
@@ -340,47 +343,54 @@ impl HomeView {
             self.open_invite_modal(code, cx);
             return;
         }
-        let Some(session) = self.data().map(|d| d.session.clone()) else {
+        if self.data().is_none() {
             return;
-        };
-
-        if let Some(state) = self.create_server.as_mut() {
-            state.joining = true;
-            state.join_error = None;
         }
+        let Some(state) = self.create_server.as_mut() else { return };
+        state.joining = true;
+        state.join_error = None;
+        state.join_requirements = None;
+        let invite = state.invite.entity_id();
         cx.notify();
 
-        let work = cx.background_spawn(async move {
-            let api = AppApi::for_session(session, 0)?;
-            join_guild_by_invite_code(&api, &code)
-        });
-        cx.spawn(async move |this, cx| {
-            let result = work.await;
-            let _ = this.update(cx, |this, cx| match result {
-                Ok(resp) => {
-                    let guild_id = resp
-                        .guild_id
-                        .clone()
-                        .or_else(|| resp.member.as_ref().map(|m| m.guild_id.clone()))
-                        .unwrap_or_default();
-                    if let Some(gateway) = this.gateway.as_ref() {
-                        gateway.fresh_snapshot();
-                    }
-                    this.close_create_server(cx);
-                    if !guild_id.is_empty() {
-                        this.navigate_to_joined_guild(guild_id, 0, cx);
-                    }
-                }
-                Err(_) => {
-                    if let Some(state) = this.create_server.as_mut() {
-                        state.joining = false;
-                        state.join_error = Some(crate::i18n::tr("server.joinModal.inviteInvalid").to_owned());
-                    }
+        let request = code.clone();
+        self.run_in_background(
+            move |api| join_guild_by_invite_code(&api, &request),
+            move |this, result, cx| {
+                let Some(state) = this.create_server.as_mut().filter(|s| s.invite.entity_id() == invite) else {
+                    return;
+                };
+                state.joining = false;
+                if extract_invite_code(&state.invite_text) != code || state.step != CreateServerStep::Join {
                     cx.notify();
+                    return;
                 }
-            });
-        })
-        .detach();
+                match result {
+                    Ok(resp) if resp.application_required == Some(true) => {
+                        this.close_create_server(cx);
+                        this.open_invite_result(code, Some(resp), cx);
+                    }
+                    Ok(resp) => {
+                        let guild_id = resp.guild_id.or_else(|| resp.member.map(|m| m.guild_id)).unwrap_or_default();
+                        if let Some(gateway) = this.gateway.as_ref() {
+                            gateway.fresh_snapshot();
+                        }
+                        this.close_create_server(cx);
+                        if !guild_id.is_empty() {
+                            this.navigate_to_joined_guild(guild_id, 0, cx);
+                        }
+                    }
+                    Err(error) => {
+                        state.join_requirements = crate::rest::guilds::JoinRequirements::from_error(&error);
+                        if state.join_requirements.is_none() {
+                            state.join_error = Some(crate::i18n::tr("server.joinModal.inviteInvalid").to_owned());
+                        }
+                        cx.notify();
+                    }
+                }
+            },
+            cx,
+        );
     }
 
     // ── Template step ──
@@ -520,6 +530,9 @@ impl HomeView {
 
     /// The add-server dialog overlay: `None` when closed.
     pub(crate) fn create_server_layer(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if self.settings_open() {
+            return None;
+        }
         let step = self.create_server.as_ref()?.step;
         let this = cx.entity();
 
@@ -1040,6 +1053,7 @@ impl HomeView {
         let invite_input = self.create_server.as_ref().map(|s| s.invite.clone());
         let focus_invite = invite_input.clone();
         let error = self.create_server.as_ref().and_then(|s| s.join_error.clone());
+        let notice = self.create_server.as_ref().and_then(|s| s.join_requirements.as_ref());
         let empty = self
             .create_server
             .as_ref()
@@ -1057,14 +1071,15 @@ impl HomeView {
                     })
                     .children(invite_input),
             )
-            .child(match error {
-                Some(msg) => div()
+            .child(match (notice, error) {
+                (Some(notice), _) => notice.panel(cx).into_any_element(),
+                (_, Some(msg)) => div()
                     .text_size(px(11.0))
                     .font(crate::theme::inter(FontWeight::MEDIUM))
                     .text_color(tw::red_400())
                     .child(SharedString::from(msg))
                     .into_any_element(),
-                None => div()
+                _ => div()
                     .text_size(px(11.0))
                     .text_color(alpha(Theme::text_muted(), 0.6))
                     .child(crate::i18n::tr("server.joinModal.inviteHint"))

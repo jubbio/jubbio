@@ -1,5 +1,4 @@
-//! The pick-one groups of the Appearance and Language & time pages, drawn with the kit's `ChoiceGroup` (tiles that
-//! show what each option looks like). Behaviour (what a pick changes, how the theme is applied) is the web's.
+//! Appearance choices, language selection and local clock preview.
 use super::*;
 use crate::ui::{Choice, ChoiceArt, ChoiceGroup, ChoiceStyle};
 use gpui::rgb;
@@ -23,6 +22,7 @@ const LANGUAGE_OPTIONS: &[(&str, &str, &str)] = &[
     ("fr", "Français", "flags/fr.png"),
     ("pt", "Português (Brasil)", "flags/pt.png"),
     ("uk", "Українська", "flags/uk.png"),
+    ("ar", "العربية", "flags/ar.png"),
 ];
 
 impl HomeView {
@@ -40,11 +40,10 @@ impl HomeView {
             .columns(columns)
             .style(match id {
                 "font" => ChoiceStyle::Segmented,
-                "theme" | "nav" | "density" | "language" | "clock" => ChoiceStyle::Tiles,
+                "theme" | "nav" | "density" => ChoiceStyle::Tiles,
                 _ => ChoiceStyle::current(),
             })
-            .compact(matches!(id, "nav" | "density" | "clock"))
-            .list(id == "language")
+            .compact(matches!(id, "nav" | "density"))
             .on_select(move |value, _, cx| {
                 let value = value.to_owned();
                 view.update(cx, |this, cx| {
@@ -173,49 +172,113 @@ impl HomeView {
     }
 
     pub(super) fn language_group(&mut self, cx: &mut Context<Self>) -> AnyElement {
-        let selected = self.settings.as_ref().unwrap().language_time.language.clone();
+        use jubbio_ui::{Select, SelectLeading};
+        let state = self.settings.as_ref().unwrap();
+        let rtl = crate::i18n::rtl();
+        let selected = SharedString::from(state.language_time.language.clone());
         let detected_language = LANGUAGE_OPTIONS.iter()
-            .find(|(code, _, _)| *code == crate::i18n::language())
+            .find(|(code, _, _)| *code == crate::i18n::default_language())
             .map(|(_, label, _)| *label).unwrap_or("English");
         let automatic = crate::i18n::format("languageTime.automatic", &[("language", detected_language)]);
-        let mut choices = vec![
-            Choice::new("auto", automatic, ChoiceArt::Icon("icons/solar-global-bold-duotone.svg")),
-        ];
-        choices.extend(LANGUAGE_OPTIONS.iter().map(|&(code, label, flag)| {
-            Choice::new(code, label, ChoiceArt::Image(flag))
-        }));
-        self.choice_group(
-            "language",
-            choices,
-            selected,
-            3,
-            |this, value, _| {
-                if let Some(state) = this.settings.as_mut() {
-                    state.language_time.language = value.to_owned();
+        let mut select = Select::new("settings-language", Some(selected))
+            .full_width()
+            .roomy_list()
+            .rtl(rtl)
+            .height(52.)
+            .disabled(state.saving)
+            .surface(alpha(Theme::surface_inset(), 0.4), Theme::border_subtle())
+            .option("auto", automatic)
+            .option_visual(SelectLeading::Asset("icons/solar-global-bold-duotone.svg"));
+        for &(code, label, flag) in LANGUAGE_OPTIONS {
+            select = select.option(code, label).option_visual(SelectLeading::Asset(flag));
+        }
+        div().w_full().min_w_0().flex().flex_col().gap(px(8.))
+            .child(select.on_change(cx.listener(|this, value: &SharedString, _, cx| {
+                let Some(state) = this.settings.as_mut() else { return };
+                if state.saving || state.active != Tab::LanguageTime { return; }
+                state.language_time.language = value.to_string();
+                if crate::i18n::set_language(value.as_ref()) {
+                    this.thaw_shell();
+                    cx.refresh_windows();
                 }
-            },
-            cx,
-        )
+                this.settings_recompute_dirty();
+                cx.notify();
+            })))
+            .child(
+                div().w_full().min_w_0().flex().flex_wrap().gap_x(px(3.))
+                    .when(rtl, |row| row.flex_row_reverse().text_right())
+                    .text_size(px(11.)).line_height(px(18.)).text_color(Theme::text_muted())
+                    .child(div().min_w_0().child(t("languageTime.translationNotice")))
+                    .child(
+                        div().id("language-mail").cursor_pointer().text_color(Theme::accent_primary_text())
+                            .hover(|s| s.underline())
+                            .on_click(|_, _, cx| cx.open_url("mailto:language@jubbio.com"))
+                            .child("language@jubbio.com"),
+                    ),
+            ).into_any_element()
     }
 
     pub(super) fn clock_group(&mut self, cx: &mut Context<Self>) -> AnyElement {
-        let selected = self.settings.as_ref().unwrap().language_time.clock_format.clone();
-        let time = |text: &str| ChoiceArt::Sample { text: text.to_owned().into(), size: 24.0 };
-        let choices = vec![
-            Choice::new("24h", t("languageTime.clock24"), time("14:30")).desc(t("languageTime.clock24Desc")),
-            Choice::new("12h", t("languageTime.clock12"), time("2:30 PM")).desc(t("languageTime.clock12Desc")),
+        let state = self.settings.as_ref().unwrap();
+        let selected = &state.language_time.clock_format;
+        let rtl = crate::i18n::rtl();
+        let now = chrono::Local::now();
+        let preview = now.format(if selected == "12h" { "%-I:%M %p" } else { "%H:%M" }).to_string();
+        let options = [
+            ("24h", "languageTime.clock24", "languageTime.clock24Desc"),
+            ("12h", "languageTime.clock12", "languageTime.clock12Desc"),
         ];
-        self.choice_group(
-            "clock",
-            choices,
-            selected,
-            2,
-            |this, value, _| {
-                if let Some(state) = this.settings.as_mut() {
-                    state.language_time.clock_format = value.to_owned();
-                }
-            },
-            cx,
-        )
+        let rows = options.into_iter().map(|(value, label, desc)| {
+            let active = selected == value;
+            div().id(value).w_full().flex().items_center().gap(px(12.)).px(px(16.)).py(px(12.))
+                .when(rtl, |row| row.flex_row_reverse().text_right())
+                .when(value == "12h", |row| row.border_t_1().border_color(Theme::border_default()))
+                .when(active, |row| row.bg(Theme::accent_subtle()))
+                .when(!state.saving, |row| row.cursor_pointer()
+                    .when(!active, |row| row.hover(|s| s.bg(Theme::interactive_hover())))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        let Some(state) = this.settings.as_mut() else { return };
+                        if state.saving || state.active != Tab::LanguageTime { return; }
+                        state.language_time.clock_format = value.to_owned();
+                        this.settings_recompute_dirty();
+                        cx.notify();
+                    })))
+                .child(
+                    div().size(px(16.)).flex_none().flex().items_center().justify_center()
+                        .rounded_full().border_2().border_color(Theme::border_strong())
+                        .when(active, |radio| radio.border_color(Theme::accent_primary()).bg(Theme::accent_primary())
+                            .child(div().size(px(6.)).rounded_full().bg(Theme::surface_raised()))),
+                )
+                .child(
+                    div().flex_1().min_w_0().flex().flex_col().gap(px(4.))
+                        .child(
+                            div().flex().items_center().flex_wrap().gap_x(px(8.)).min_h(px(18.))
+                                .when(rtl, |title| title.flex_row_reverse())
+                                .text_size(px(14.)).line_height(px(16.)).font_weight(FontWeight::MEDIUM)
+                                .text_color(if active { Theme::accent_primary_text() } else { Theme::text_secondary() })
+                                .child(t(label))
+                                .when(value == "24h", |title| title.child(
+                                    div().px(px(6.)).py(px(2.)).rounded(px(4.))
+                                        .text_size(px(10.)).line_height(px(14.)).text_color(Theme::text_muted())
+                                        .bg(alpha(Theme::surface_overlay(), 0.8)).child(t("appearance.default")),
+                                )),
+                        )
+                        .child(div().text_size(px(11.)).line_height(px(15.)).text_color(Theme::text_muted()).child(t(desc))),
+                )
+        });
+        div().w_full().flex().flex_wrap().gap(px(16.)).items_start()
+            .when(rtl, |row| row.flex_row_reverse())
+            .child(
+                div().min_w_0().flex_basis(px(240.)).map(|mut col| { col.style().flex_grow = Some(7.); col }).rounded(px(12.)).overflow_hidden()
+                    .bg(alpha(Theme::surface_raised(), 0.5)).border_1().border_color(Theme::border_default())
+                    .children(rows),
+            )
+            .child(
+                div().min_w_0().flex_basis(px(112.)).map(|mut col| { col.style().flex_grow = Some(3.); col }).h(px(125.)).flex().items_center().justify_center()
+                    .rounded(px(8.)).bg(Theme::surface_base()).border_1().border_color(Theme::border_default())
+                    .text_size(px(if self.viewport_w < 1080. && selected == "12h" { 23. } else { 30. })).font_family("Consolas").font_weight(FontWeight::SEMIBOLD)
+                    .text_color(Theme::text_secondary()).child(preview),
+            )
+            .into_any_element()
     }
 }

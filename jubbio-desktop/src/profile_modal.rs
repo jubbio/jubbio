@@ -16,6 +16,7 @@
 //! fetched into `ProfileModalState` when the modal opens, so it always belongs to the opened user
 //! rather than to the open conversation.
 mod note_state;
+mod layout;
 mod bot;
 mod store;
 mod note;
@@ -33,7 +34,7 @@ use crate::theme::{alpha, tw, Theme};
 use crate::ui::icon;
 use crate::ui::menu::Quick;
 use crate::ui::presence::centered_presence_badge;
-use crate::ui::{MenuEntry, SimpleTooltip};
+use crate::ui::{GifHover, MenuEntry, SimpleTooltip};
 use crate::menus::Owner;
 use gpui::{
     div, img, point, prelude::*, px, AnyElement, Context,
@@ -49,6 +50,7 @@ pub struct ProfileModalState {
     /// Mutual tab: `true` = friends, `false` = servers.
     pub friends_tab: bool,
     pub bio_expanded: bool,
+    pub history_expanded: bool,
     /// True until the connections fetch resolves; the right column shows skeleton rows meanwhile.
     pub connections_loading: bool,
     pub connections: Vec<UserConnection>,
@@ -203,6 +205,7 @@ impl HomeView {
             is_bot,
             friends_tab: !is_bot,
             bio_expanded: false,
+            history_expanded: false,
             connections_loading: !blocked,
             connections: Vec::new(),
             guilds_loading: want_data,
@@ -240,6 +243,7 @@ impl HomeView {
 
     /// Closes the profile modal.
     pub(crate) fn close_profile_modal(&mut self, cx: &mut Context<Self>) {
+        if let Some(id) = self.profile_modal.as_ref().map(|s| s.user_id) { self.forget_profile_card(id); }
         if self.profile_modal.is_some() {
             self.profile_modal = None;
             cx.notify();
@@ -473,6 +477,7 @@ impl HomeView {
         let owner = server_owner || self.data().is_some_and(|data| data.dms.iter().any(|dm| !dm.is_group && dm.participant.as_ref().is_some_and(|p| p.user_id == user_id) && dm.owner_id == Some(user_id)));
         let palette = Palette::new(person.profile_theme.as_deref());
         let friend = self.dm_friend_state(&person);
+        let effects = crate::profile_effects::visible(if friend.is_blocked || person.is_bot == Some(true) { 0 } else { user_id });
 
         // Slint `Dialog` (non plain): a 1px gradient ring around a 15px translucent surface; the
         // left column is the themed frame (3px pad, 12px inner corner) or plain, the right column
@@ -482,11 +487,26 @@ impl HomeView {
         let themed = palette.themed;
         let pad = if themed { 3.0 } else { 0.0 };
         let banner_radius = if themed { 12.0 } else { 15.0 };
-        let left_width = 445.0 - pad * 2.0;
-        let banner = self.pm_banner(&person, &palette, is_self, &friend, banner_radius, left_width, cx);
+        let layout = layout::ProfileLayout::fit(f32::from(window.viewport_size().width));
+        let left_width = (layout.column - pad * 2.0).max(1.0);
+        let sections = self.profile_sections(
+            &person,
+            &palette.at(0.60),
+            crate::profile_suggestions::ProfileSurface::Modal,
+            cx,
+        );
+        let banner = self.pm_banner(&person, &palette, is_self, &friend, banner_radius, left_width, layout.stacked, sections.last_seen, cx);
         let name_block = self.pm_name_block(&person, &palette.at(0.38), owner, is_self, &friend, cx);
         let badges = self.pm_badges(&palette.at(0.52), cx);
-        let activity = self.activity_of(person.user_id).map(|activity| {
+        let sharing_allowed = self.profile_card_allowed(&person);
+        let trophies = (sharing_allowed && person.is_bot != Some(true))
+            .then(|| self.member_trophies(bot_scope.as_deref(), person.user_id, "modal", &palette.at(0.55)))
+            .flatten().map(|row| div().px(px(20.)).pb(px(12.)).child(row));
+        let voice_app = bot_scope.as_deref()
+            .filter(|_| sharing_allowed && person.is_bot != Some(true))
+            .and_then(|guild| self.voice_profile_app(guild, &person.user_id.to_string(), cx))
+            .map(|row| div().px(px(20.0)).pb(px(12.0)).child(row));
+        let activity = self.activity_of(person.user_id).filter(|_| sharing_allowed).map(|activity| {
             div().px(px(20.0)).pb(px(12.0)).child(self.activity_card("profile-modal", &activity, cx))
         });
         let bio = person
@@ -497,46 +517,44 @@ impl HomeView {
         // Sample the note editor / dates at their own gradient position (React's ProfileThemeSurface
         // recolours each element from the colour behind it).
         let note = self.pm_note_editor(&palette.at(0.72), window, cx);
-        let dates = self.pm_dates(&palette.at(0.78));
+        let dates = self.pm_dates(&palette.at(0.78), sections.created);
         let tabs = (!is_self).then(|| self.pm_mutual_tabs(&palette.at(0.82), cx));
 
         let left_handle = self.profile_modal.as_ref().map(|s| s.left_scroll.clone()).unwrap_or_default();
-        // React hides this column's scrollbar (`scrollbar-none`); only the wheel/trackpad scrolls.
-        let left_scroll = div()
-            .flex_1()
-            .min_h_0()
-            .flex()
-            .flex_col()
-            .child(
-                div()
-                    .id("pm-left-scroll")
-                    .flex_1()
-                    .min_h_0()
-                    .overflow_y_scroll()
-                    .track_scroll(&left_handle)
-                    // Percentage widths inside the scrollport resolve to auto (the note box/actions
-                    // shrank to their content), so the column is sized explicitly.
-                    .child(div().w(px(left_width)).flex_none().flex().flex_col()
-                    .child(banner)
-                    .child(name_block)
-                    .children(self.bot_profile_panel(&person, bot_scope, "modal", &palette.at(0.5), cx))
-                    .children(badges)
-                    .children(activity)
-                    .children(bio.map(|b| div().px(px(20.0)).pb(px(12.0)).child(b)))
-                    .children(note)
-                    .children(dates)
-                    .children(tabs)),
-            );
+        // Give the scrollport an explicit content width. Narrow windows scroll
+        // the profile and the linked accounts together, as on the web.
+        let content = div().w(px(left_width)).flex_none().flex().flex_col()
+            .child(banner)
+            .child(name_block)
+            .children(self.bot_profile_panel(&person, bot_scope, "modal", &palette.at(0.5), cx))
+            .children(badges)
+            .children(trophies)
+            .children(voice_app)
+            .children(activity)
+            .children(sections.showcase.map(|card| div().px(px(20.0)).pb(px(12.0)).child(card)))
+            .children(bio.map(|b| div().px(px(20.0)).pb(px(12.0)).child(b)))
+            .children(note)
+            .children(dates)
+            .children(tabs);
+        let left_scroll = if layout.stacked {
+            content.into_any_element()
+        } else {
+            div().flex_1().min_h_0().flex().flex_col()
+                .child(div().id("pm-left-scroll").flex_1().min_h_0().overflow_y_scroll()
+                    .track_scroll(&left_handle).child(content))
+                .into_any_element()
+        };
 
         let inner_radius = if themed { 12.0 } else { 15.0 };
         let left_inner = div()
-            .flex_1()
-            .min_h_0()
+            .when(layout.stacked, |d| d.flex_none())
+            .when(!layout.stacked, |d| d.flex_1().min_h_0())
             .flex()
             .flex_col()
             .overflow_hidden()
             .rounded_tl(px(inner_radius))
-            .rounded_bl(px(inner_radius))
+            .when(layout.stacked, |d| d.rounded_tr(px(inner_radius)))
+            .when(!layout.stacked, |d| d.rounded_bl(px(inner_radius)))
             .when(themed, |d| {
                 d.bg(gpui::linear_gradient(
                     180.0,
@@ -546,13 +564,14 @@ impl HomeView {
             })
             .child(left_scroll);
         let left = div()
-            .w(px(445.0))
+            .w(px(layout.column))
             .flex_none()
             .flex()
             .flex_col()
             .p(px(pad))
             .rounded_tl(px(15.0))
-            .rounded_bl(px(15.0))
+            .when(layout.stacked, |d| d.rounded_tr(px(15.)))
+            .when(!layout.stacked, |d| d.rounded_bl(px(15.)))
             .when(themed, |d| {
                 d.bg(gpui::linear_gradient(
                     180.0,
@@ -560,17 +579,33 @@ impl HomeView {
                     gpui::linear_color_stop(palette.bottom, 1.0),
                 ))
             })
-            .child(left_inner);
+            .child(left_inner)
+            .relative()
+            .children(crate::profile_effects::opening(
+                effects, user_id, "modal", 0,
+                gpui::Corners {
+                    top_left: px(inner_radius),
+                    top_right: px(if layout.stacked { inner_radius } else { 0. }),
+                    bottom_left: px(if layout.stacked { 0. } else { inner_radius }),
+                    bottom_right: px(0.),
+                },
+            ));
 
         // Right column (activity / connections). Its own root rounds the two right corners.
-        let right = self.pm_right_column(&person, cx);
+        let right = self.pm_right_column(sections.sites, layout, cx);
 
         // The shared `Dialog` (gradient ring, surface, close button, scrim). It dismisses on a
         // whole click: opening the modal from a menu item must not close it with that same press.
-        let row = div().relative().w_full().max_h(max_h).flex().child(left).child(right);
+        let row = div().relative().w_full().max_h(max_h).flex();
+        let row = if layout.stacked {
+            row.id("pm-left-scroll").flex_col().overflow_y_scroll().track_scroll(&left_handle)
+                .child(left).child(right).into_any_element()
+        } else {
+            row.child(left).child(right).into_any_element()
+        };
         Some(
             crate::ui::dialog::Dialog::new("profile-modal")
-                .max_width(736.0)
+                .max_width(layout.outer)
                 .priority(200)
                 .dismiss_on_click()
                 .on_dismiss({
@@ -582,58 +617,55 @@ impl HomeView {
         )
     }
 
-    /// Join date / account creation row (React `ProfileModal` 1046-1070). Only rendered when the
-    /// server context supplied the member detail, exactly like React's optional props.
-    fn pm_dates(&self, palette: &Palette) -> Option<AnyElement> {
+    /// A member's account date takes precedence over the public profile card.
+    fn pm_dates(&self, palette: &Palette, card_date: Option<String>) -> Option<AnyElement> {
         let state = self.profile_modal.as_ref()?;
-        let joined = state.guild_joined_at.as_deref().and_then(short_date);
-        let created = state.account_created_at.as_deref().and_then(short_date);
+        if self.profile_blocked(state.user_id) {
+            return None;
+        }
+        let (joined, created) = if state.guild_id.is_some() {
+            (
+                state.guild_joined_at.as_deref().and_then(short_date),
+                state.account_created_at.as_deref().and_then(Self::profile_account_date).or(card_date),
+            )
+        } else {
+            (None, card_date)
+        };
         if joined.is_none() && created.is_none() {
             return None;
         }
-        let both = joined.is_some() && created.is_some();
-        let mut row = div()
-            .px(px(20.0))
-            .pb(px(12.0))
-            .flex()
-            .items_center()
-            .gap(px(12.0))
-            .text_size(px(11.0))
-            .text_color(palette.soft_body());
-        if let Some(date) = joined {
-            row = row.child(
-                div()
-                    .id("pm-join-date")
-                    .flex()
-                    .items_center()
-                    .gap(px(6.0))
-                    .simple_tooltip(
-                        "pm-join-date-tip",
-                        crate::i18n::tr("profileModal.serverJoin"),
-                    )
-                    .child(icon("icons/solar-exit-bold-duotone.svg", 16.0, palette.soft))
-                    .child(SharedString::from(date)),
-            );
-        }
-        if both {
-            row = row.child(div().text_color(Theme::text_muted()).child("•"));
-        }
-        if let Some(date) = created {
-            row = row.child(
-                div()
-                    .id("pm-created-date")
-                    .flex()
-                    .items_center()
-                    .gap(px(6.0))
-                    .simple_tooltip(
-                        "pm-created-date-tip",
-                        crate::i18n::tr("userDetailsPopover.accountCreation"),
-                    )
-                    .child(icon("icons/jubbio-logo.svg", 16.0, palette.soft))
-                    .child(SharedString::from(date)),
-            );
-        }
-        Some(row.into_any_element())
+        let paired = joined.is_some() && created.is_some();
+        let entry = |id: &'static str, label: &'static str, date: String| {
+            div()
+                .id(id)
+                .debug_selector(move || id.into())
+                .flex_1()
+                .min_w_0()
+                .flex()
+                .when(paired, |d| d.flex_col().gap(px(4.0)))
+                .when(!paired, |d| d.flex_wrap().items_center().justify_between().gap_x(px(12.0)).gap_y(px(4.0)))
+                .child(div().min_w_0().whitespace_normal().text_color(palette.tertiary()).child(crate::i18n::tr(label)))
+                .child(div().flex_none().text_color(palette.secondary())
+                    .font(crate::theme::tabular(crate::theme::inter(FontWeight::MEDIUM))).child(date))
+        };
+        Some(
+            div()
+                .mx(px(20.0))
+                .pb(px(12.0))
+                .pt(px(12.0))
+                .border_t_1()
+                .border_color(palette.line_soft)
+                .flex_none()
+                .flex()
+                .items_end()
+                .gap(px(16.0))
+                .text_size(px(12.0))
+                .line_height(px(16.0))
+                .font(crate::theme::inter(FontWeight::MEDIUM))
+                .children(joined.map(|date| entry("pm-join-date", "profileModal.serverJoin", date)))
+                .children(created.map(|date| entry("pm-created-date", "profileModal.accountCreation", date)))
+                .into_any_element(),
+        )
     }
 
     /// Banner (16:6) + the top-left action buttons + the overlapping 120px avatar + custom status.
@@ -645,6 +677,8 @@ impl HomeView {
         friend: &FriendState,
         radius: f32,
         width: f32,
+        stacked: bool,
+        last_seen: Option<&'static str>,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let name = if person.display_name.is_empty() { person.username.clone() } else { person.display_name.clone() };
@@ -674,13 +708,15 @@ impl HomeView {
         // `w_full`: the banner children are all absolutely positioned, so it must be given a width
         // explicitly or it collapses (the panel's narrow-banner bug applies here too).
         // Top-left corner follows the card's 16px radius (the banner is the card's top-left edge).
-        let mut strip = div().relative().w_full().h(px(width * 6.0 / 16.0)).flex_none().overflow_hidden().rounded_tl(px(radius));
+        let mut strip = div().relative().w_full().h(px(width * 6.0 / 16.0)).flex_none().overflow_hidden().rounded_tl(px(radius))
+            .when(stacked, |d| d.rounded_tr(px(radius)));
         strip = match banner_image {
             // Round the image's own top-left corner too: GPUI's parent `overflow_hidden` does not
             // reliably clip an absolutely-positioned `img` to the corner radius, so the banner
             // image showed a square top-left corner past the card's 16px radius (user report).
             Some(picture) => strip.child(
-                crate::media::picture(picture, "profile-modal-banner").absolute().inset_0().size_full().object_fit(ObjectFit::Cover).rounded_tl(px(radius)),
+                crate::media::picture(picture, "profile-modal-banner").absolute().inset_0().size_full().object_fit(ObjectFit::Cover).rounded_tl(px(radius))
+                    .when(stacked, |d| d.rounded_tr(px(radius))),
             ),
             None => {
                 let (from, to) = banner_value
@@ -695,7 +731,8 @@ impl HomeView {
         };
         // The darkening overlay is also absolutely positioned, so it must round its own top-left
         // corner too or it paints a square corner over the rounded banner image.
-        strip = strip.child(div().absolute().inset_0().rounded_tl(px(radius)).bg(gpui::linear_gradient(
+        strip = strip.child(div().absolute().inset_0().rounded_tl(px(radius))
+            .when(stacked, |d| d.rounded_tr(px(radius))).bg(gpui::linear_gradient(
             180.0,
             gpui::linear_color_stop(alpha(tw::black(), 0.1), 0.0),
             gpui::linear_color_stop(alpha(tw::black(), 0.0), 1.0),
@@ -760,7 +797,9 @@ impl HomeView {
         // `border-subtle` frame on themed surfaces, so the image fills the disc there; unthemed
         // avatars keep the 100px image + border. The old 100px image on a themed avatar left a
         // white `surface-raised` ring between the image and the presence ring (user report).
-        let face_size = if palette.themed { 112.0 } else { 100.0 };
+        let effects = crate::profile_effects::visible(if friend.is_blocked || person.is_bot == Some(true) { 0 } else { person.user_id });
+        let decorated = effects.0[1].is_some();
+        let face_size = if palette.themed || decorated { 112.0 } else { 100.0 };
         let face = self.avatar_animated(person.avatar_url.as_deref(), &name, face_size, 24.0, cx);
         let ring = match presence {
             1 => tw::green_500(),
@@ -768,17 +807,17 @@ impl HomeView {
             3 => tw::red_500(),
             _ => alpha(palette.raised, 0.95),
         };
-        let avatar = div().relative().min_h(px(72.0)).flex_none().child(
+        let avatar = div().relative().min_h(px(if decorated { 80. } else { 72. })).flex_none().child(
             div()
                 .absolute()
-                .left(px(16.0))
+                .left(px(if decorated { 32. } else { 16. }))
                 .top(px(-60.0))
                 .size(px(120.0))
                 .flex()
                 .items_center()
                 .justify_center()
                 .rounded_full()
-                .bg(ring)
+                .bg(if decorated { palette.raised } else { ring })
                 .shadow(vec![gpui::BoxShadow {
                     color: alpha(tw::black(), 0.3).into(),
                     offset: point(px(0.0), px(10.0)),
@@ -795,6 +834,10 @@ impl HomeView {
                         .bg(if palette.themed { palette.raised } else { Theme::border_subtle() })
                         .child(div().size(px(face_size)).rounded_full().overflow_hidden().flex().items_center().justify_center().bg(palette.raised).child(face)),
                 )
+                .when(decorated, |slot| slot.child(
+                    div().absolute().left(px(4.)).top(px(4.)).size(px(112.))
+                        .children(crate::profile_effects::frame(effects, 112., true))
+                ))
                 .when(!friend.is_blocked, |d| {
                     d.child(
                         // The badge frame: for the DOT it is a `surface`-coloured ring-disc the dot
@@ -816,12 +859,12 @@ impl HomeView {
                 }),
         );
 
-        let bubble = crate::profile_store::has_status_text(person.custom_status.as_ref()).then(|| {
-            let status = self.profile_status_bubble(
-                crate::user_settings_profile_preview::StatusSurface::ReadOnly,
-                person.custom_status.as_ref(), None, palette.status_background(), palette.themed, cx,
-            );
-            div().ml(px(156.0)).mr(px(16.0)).max_w(px(240.0)).mt(px(-24.0)).child(status)
+        let offline = !is_self && matches!(status.as_deref(), None | Some("offline" | "invisible"));
+        let bubble = self.profile_header_status(person, offline, last_seen, palette, cx).map(|status| {
+            div().min_w_0().mr(px(16.0)).max_w(px(240.0))
+                .when(width < 350., |d| d.ml(px(16.)).pt(px(if decorated { 80. } else { 68. })))
+                .when(width >= 350., |d| d.ml(px(if decorated { 172. } else { 156. })).mt(px(-24.)))
+                .child(status)
         });
         div().relative().flex_none().child(strip).child(avatar.children(bubble)).into_any_element()
     }
@@ -853,6 +896,9 @@ impl HomeView {
                 .text_color(palette.ink)
                 .child(crate::name_style::name(person.user_id, name)),
         );
+        if is_bot && !friend.is_blocked && self.stores.profiles.verified_bot(person.user_id) {
+            name_row = name_row.child(crate::ui::user_badges::verified_bot_mark("profile", 14.0));
+        }
         if owner {
             name_row = name_row.child(icon("icons/solar-crown-bold.svg", 16.0, tw::amber_400()));
         }
@@ -1288,7 +1334,7 @@ impl HomeView {
         let expanded = self.profile_modal.as_ref().is_some_and(|s| s.bio_expanded);
         let lines = bio.lines().count() + bio.chars().count() / 50;
         let long = lines > 3 || bio.chars().count() > 150;
-        let body = crate::chat::text::pre_line(self, cx, "pm-bio", bio, crate::chat::text::Style { size: 13.0, color: palette.soft_body(), link_color: Some(palette.link), link_hover: Some(palette.link_hover), flat_headers: true, ..crate::chat::text::Style::body() }, LINE_HEIGHT);
+        let body = crate::chat::text::pre_line(self, cx, "pm-bio", bio, crate::chat::text::Style { size: 13.0, color: palette.soft_body(), link_color: Some(palette.link), link_hover: Some(palette.link_hover), ..crate::chat::text::Style::bio() }, LINE_HEIGHT);
         // Expanded text flows naturally into the modal's outer scrollport.
         let bio_box = div()
             .w_full()
@@ -1481,8 +1527,11 @@ impl HomeView {
                 .unwrap_or_default();
             let handle = meta.map(|m| m.username.clone()).or_else(|| friend.username.clone()).unwrap_or_default();
             let avatar = friend.avatar_url.clone().or_else(|| meta.and_then(|m| m.avatar_url.clone()));
-            let face = self.avatar(avatar.as_deref(), &name, 32.0, 12.0, cx);
-            list = list.child(self.pm_mutual_row(face, name, Some(handle), false, palette));
+            let key = format!("pm-mutual-friend-{}", friend.friend_id);
+            let face = self.avatar_in_row(&key, avatar.as_deref(), &name, 32., 12., None, cx);
+            let face = crate::profile_effects::avatar(friend.friend_id, 32., face, crate::ui::gif::hovered(&key));
+            list = list.child(div().id(SharedString::from(key.clone())).gif_hover(key)
+                .child(self.pm_mutual_row(face, name, Some(handle), false, palette)));
         }
         list.into_any_element()
     }
@@ -1566,7 +1615,7 @@ impl HomeView {
                     .justify_center()
                     .rounded(if is_guild { px(14.0) } else { px(18.0) })
                     .bg(palette.line_soft)
-                    .overflow_hidden()
+                    .when(is_guild, |avatar| avatar.overflow_hidden())
                     .child(face),
             )
             .child(text_col)
@@ -1576,14 +1625,16 @@ impl HomeView {
 
     /// The right column: the connections tab (activity is not modelled for a DM participant, so the
     /// column shows only the connections tab) with the connections list or the empty state.
-    fn pm_right_column(&mut self, _person: &DMParticipant, cx: &mut Context<Self>) -> AnyElement {
+    fn pm_right_column(&mut self, sites: Vec<crate::profile_suggestions::PublicSite>, layout: layout::ProfileLayout, cx: &mut Context<Self>) -> AnyElement {
         let connections = self
             .profile_modal
             .as_ref()
-            .map(|s| s.connections.clone())
+            .map(|s| s.connections.iter().filter(|row| row.is_visible).cloned().collect::<Vec<_>>())
             .unwrap_or_default();
+        let links = self.public_site_rows(sites, &connections, None, cx);
         let connections_loading = self.profile_modal.as_ref().is_some_and(|s| s.connections_loading);
 
+        let account_height = layout::ProfileLayout::accounts_height(connections.len() + links.len(), connections_loading);
         let header = div()
             .h(px(41.0))
             .flex_none()
@@ -1600,7 +1651,7 @@ impl HomeView {
                     .child(div().absolute().bottom_0().left_0().right_0().h(px(2.0))
                         .rounded(px(1.0)).bg(Theme::accent_primary())),
             );
-        let body: AnyElement = if connections_loading {
+        let body: AnyElement = if connections_loading && links.is_empty() {
             // Content-matching skeleton rows while the connections fetch is in flight.
             let mut list = div()
                 .flex_1()
@@ -1614,7 +1665,7 @@ impl HomeView {
                 list = list.child(self.pm_connection_skeleton_row(i));
             }
             list.into_any_element()
-        } else if connections.is_empty() {
+        } else if connections.is_empty() && links.is_empty() {
             div()
                 .flex_1()
                 .flex()
@@ -1648,6 +1699,7 @@ impl HomeView {
             for conn in &connections {
                 list = list.child(self.pm_connection_row(conn, cx));
             }
+            list = list.children(links);
             div()
                 .relative()
                 .flex_1()
@@ -1660,13 +1712,12 @@ impl HomeView {
         };
 
         div()
-            .w(px(289.0))
+            .when(layout.stacked, |d| d.w(px(layout.column)).h(px(account_height)).rounded_bl(px(15.)).border_t_1())
+            .when(!layout.stacked, |d| d.w(px(289.)).rounded_tr(px(15.)).border_l_1())
             .flex_none()
             .flex()
             .flex_col()
-            .rounded_tr(px(15.0))
             .rounded_br(px(15.0))
-            .border_l_1()
             .border_color(Theme::border_subtle())
             .bg(alpha(Theme::surface_base(), 0.3))
             .child(header)

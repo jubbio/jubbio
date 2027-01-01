@@ -445,6 +445,18 @@ impl HomeView {
     }
 
     fn send_sticker_selection(&mut self, items: Vec<Sticker>, cx: &mut Context<Self>) {
+        if let Some(picker) = self.message_ui.emoji_picker.as_ref() {
+            if let crate::chat::emoji_picker::Source::Tuval(token) = picker.source {
+                let external = items.iter().any(|item| item.external_to(picker.guild.as_deref()));
+                if (1..=3).contains(&items.len()) && self.tuval_stickers_allowed(external) {
+                    if let Some(data) = self.data() {
+                        prefs::remember_stickers(data.me.id, items.iter().map(|s| s.id.clone()).collect());
+                    }
+                    self.tuval_stickers(token, items, cx);
+                }
+                return;
+            }
+        }
         if items.len() > 3
             || items.is_empty()
             || self.editing.is_some()
@@ -570,7 +582,11 @@ impl HomeView {
         let collapsed = panel.collapsed.clone();
         let folded = |key: &str| collapsed.contains(key);
         let mut groups: Vec<(String, String, Vec<&Sticker>, Option<&UserPack>)> = vec![];
-        let external = guild.is_none() || self.message_channel_permission(crate::permissions::USE_EXTERNAL_STICKERS);
+        let external = if self.message_ui.emoji_picker.as_ref().is_some_and(|picker| matches!(picker.source, crate::chat::emoji_picker::Source::Tuval(_))) {
+            self.tuval_stickers_allowed(true)
+        } else {
+            guild.is_none() || self.message_channel_permission(crate::permissions::USE_EXTERNAL_STICKERS)
+        };
         let matches = |s: &&Sticker| {
             if !external && s.external_to(guild.as_deref()) {
                 return false;

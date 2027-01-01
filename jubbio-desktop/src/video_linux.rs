@@ -52,6 +52,7 @@ enum Cmd {
     Hide,
     HideWatch,
     App(super::app_host::AppCmd),
+    Audio(super::audio::Command),
 }
 
 static COMMANDS: OnceLock<Sender<Cmd>> = OnceLock::new();
@@ -126,6 +127,13 @@ pub(super) fn send_app(command: super::app_host::AppCmd) {
     let _ = host().send(Cmd::App(command));
 }
 
+/// The sound of voice messages. Closing must not start the GTK thread.
+pub(super) fn send_audio(command: super::audio::Command) {
+    if !matches!(command, super::audio::Command::Close) || COMMANDS.get().is_some() {
+        let _ = host().send(Cmd::Audio(command));
+    }
+}
+
 pub(super) fn close_app() {
     if let Some(sender) = COMMANDS.get() {
         let _ = sender.send(Cmd::App(super::app_host::AppCmd::Close));
@@ -155,6 +163,7 @@ fn run_host(commands: Receiver<Cmd>) {
             Ok(Cmd::Hide) => hide_now(&PLAYER),
             Ok(Cmd::HideWatch) => hide_now(&WATCH_PLAYER),
             Ok(Cmd::App(command)) => super::app_host::linux::run(command),
+            Ok(Cmd::Audio(command)) => super::audio::apply(command),
             Err(RecvTimeoutError::Timeout) => {}
             Err(RecvTimeoutError::Disconnected) => break,
         }

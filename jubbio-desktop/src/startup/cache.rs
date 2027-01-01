@@ -201,6 +201,7 @@ impl Snapshot {
         if snapshot.me.id != account.user_id {
             return None;
         }
+        snapshot.dms.retain_mut(|dm| dm.resolve_peer(account.user_id));
         snapshot.expanded = crate::rail::load_expanded(account.user_id);
         Some(snapshot)
     }

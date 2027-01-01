@@ -106,6 +106,26 @@ fn mention_match_rank(name: &str, username: &str, query: &str) -> u8 {
     }
 }
 
+fn order_completions(entries: &mut Vec<Completion>, kind: char, query: &str, group_dm: bool) {
+    if kind == '#' {
+        // Match useChannelMentionAutocomplete: shortcuts first, then channels in server order.
+        entries.truncate(15);
+        return;
+    }
+    entries.sort_by_cached_key(|entry| {
+        let rank = if kind == '@' && entry.group == Group::Users && !query.is_empty() {
+            mention_match_rank(&entry.text, &entry.search, query)
+        } else {
+            0
+        };
+        (entry.group, rank, entry.text.to_lowercase())
+    });
+    // A group has a local roster. Keep every participant and the trailing @here choice reachable.
+    if kind != '@' || !group_dm {
+        entries.truncate(12);
+    }
+}
+
 /// React's channel type icons in the mention list.
 fn channel_icon(channel_type: &str) -> &'static str {
     match channel_type {
@@ -114,13 +134,30 @@ fn channel_icon(channel_type: &str) -> &'static str {
         "forum" => "icons/solar-chat-round-bold-duotone.svg",
         "url" => crate::url_channel::ICON,
         "rules" => "icons/solar-shield-bold-duotone.svg",
-        _ => "icons/solar-hashtag-bold-duotone.svg",
+        _ => "icons/lucide-hash.svg",
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{mention_match_rank, trigger};
+    use super::{mention_match_rank, order_completions, trigger, Completion, Group};
+
+    #[test]
+    fn channel_mentions_keep_shortcuts_and_server_order_within_the_web_limit() {
+        let mut entries: Vec<_> = ["Sunucu rehberi", "Kanal seçimi", "Katılım soruları"]
+            .into_iter()
+            .map(String::from)
+            .chain((1..=16).rev().map(|n| format!("kanal-{n}")))
+            .map(|text| Completion { text, group: Group::Channels, ..Default::default() })
+            .collect();
+
+        order_completions(&mut entries, '#', "", false);
+
+        let labels: Vec<_> = entries.iter().map(|entry| entry.text.as_str()).collect();
+        assert_eq!(labels.len(), 15);
+        assert_eq!(&labels[..4], &["Sunucu rehberi", "Kanal seçimi", "Katılım soruları", "kanal-16"]);
+        assert_eq!(labels[14], "kanal-5");
+    }
 
     #[test]
     fn completion_keeps_text_after_the_active_token() {
@@ -249,6 +286,7 @@ impl HomeView {
         let query = query.to_owned();
         let request_guild = guild.clone();
         let request_query = query.clone();
+        let pane = self.open_scope().map(|(_, channel)| channel);
         let task = cx.spawn(async move |this, cx| {
             cx.background_executor().timer(Duration::from_millis(180)).await;
             let users = cx.background_spawn(async move {
@@ -257,7 +295,7 @@ impl HomeView {
                     .map(|response| response.users)
                     .unwrap_or_default()
             }).await;
-            let _ = this.update(cx, |this, cx| {
+            let _ = this.update(cx, |this, cx| this.in_pane(pane.as_deref(), |this| {
                 if this.realtime.generation != generation { return; }
                 let state = &mut this.message_ui.autocomplete;
                 if let Some(search) = state.member_search.as_mut() {
@@ -265,7 +303,7 @@ impl HomeView {
                     state.selected = 0;
                     cx.notify();
                 }
-            });
+            }));
         });
         let state = &mut self.message_ui.autocomplete;
         state.selected = 0;
@@ -274,7 +312,9 @@ impl HomeView {
 
     fn composer_suggestions(&self, cx: &Context<Self>) -> Option<Suggestions> {
         let (range, kind, raw_query) = self.active_composer_completion(cx)?;
-        let (guild, _) = self.open_scope()?;
+        let (guild, channel) = self.open_scope()?;
+        let group = self.dm.as_ref().and_then(|dm| dm.group_members.as_ref())
+            .filter(|group| guild.is_none() && group.channel == channel);
         let query = raw_query.to_lowercase();
         if kind == '/' {
             let (loading, commands) = self.composer_commands(&query)?;
@@ -310,12 +350,26 @@ impl HomeView {
             .filter_map(|member| {
                 let username = member.username.as_deref().unwrap_or_default();
                 let name = member.display_name.as_deref().filter(|name| !name.is_empty()).unwrap_or(username);
+                let cached = self.mention_user_name(member.id,false).filter(|s|s!=username&&!s.trim().is_empty());
+                let name = cached.as_deref().unwrap_or(name);
                 (member.id > 0 && !name.is_empty()).then(|| user(member.id, name, username, member.avatar_url.clone()))
             })
             .collect();
         let mut seen: HashSet<_> = entries.iter().map(|entry| entry.insert.clone()).collect();
+        let local_query = (kind == '@' && group.is_some()).then(|| super::conversation_tools::group_search_key(&query));
         let mut add = |entry: Completion| {
-            if !entry.text.is_empty() && (entry.text.to_lowercase().contains(&query) || entry.search.to_lowercase().contains(&query))
+            let found = if let Some(local) = local_query.as_ref() {
+                if entry.group == Group::Special {
+                    entry.search.starts_with(&query)
+                } else {
+                    super::conversation_tools::group_search_key(&entry.text).contains(local)
+                        || super::conversation_tools::group_search_key(&entry.search).contains(local)
+                }
+            } else {
+                entry.text.to_lowercase().contains(&query) || entry.search.to_lowercase().contains(&query)
+            };
+            // Locked emojis have no insert text, so de-duplication must not merge them.
+            if !entry.text.is_empty() && found
                 && (entry.insert.is_empty() || seen.insert(entry.insert.clone()))
             {
                 entries.push(entry);
@@ -323,7 +377,16 @@ impl HomeView {
         };
         let empty = match kind {
             '@' => {
-                if let Some(Fetch::Ready(members)) = self.server.as_ref().map(|state| &state.members) {
+                if let Some(group) = group {
+                    let me = self.data()?.me.id;
+                    for member in &group.users {
+                        if member.user_id <= 0 || member.user_id == me { continue; }
+                        let name = if member.display_name.trim().is_empty() { &member.username } else { &member.display_name };
+                        add(user(member.user_id, name, &member.username, member.avatar_url.clone()));
+                    }
+                    add(Completion { text: "@here".into(), search: "here".into(), insert: "@here".into(), group: Group::Special,
+                        detail: Some(tr("groupAccess.mention").to_owned()), ..Default::default() });
+                } else if let Some(Fetch::Ready(members)) = self.server.as_ref().map(|state| &state.members) {
                     for line in members {
                         if let crate::server::Line::Member(member) = line {
                             if member.user_id > 0 {
@@ -366,11 +429,20 @@ impl HomeView {
             }
             '#' => {
                 let guild = guild.as_deref()?;
+                for (id,key) in self.special_destinations(guild) {
+                    add(Completion {
+                        text: tr(key).to_owned(), search: id.to_owned(), insert: format!("<#{id}>"),
+                        group: Group::Channels, icon: Some("icons/solar-book-bookmark-bold-duotone.svg"),
+                        ..Default::default()
+                    });
+                }
                 for channel in self.known_channels(guild).into_iter().flatten().flat_map(|group| group.channels) {
-                    if super::message_policy::channel_has_permission(channel.effective_permissions, super::message_policy::VIEW_CHANNEL) {
+                    if super::message_tools::channel_mentionable(&channel.channel_type)
+                        && super::message_policy::channel_has_permission(channel.effective_permissions, super::message_policy::VIEW_CHANNEL)
+                    {
                         add(Completion {
                             text: channel.name.clone(),
-                            search: channel.name.clone(),
+                            search: if channel.channel_type=="rules" { format!("rules {}", tr("messageTools.rules")) } else {channel.name.clone()},
                             insert: format!("<#{}>", channel.id),
                             group: Group::Channels,
                             icon: Some(channel_icon(&channel.channel_type)),
@@ -420,16 +492,7 @@ impl HomeView {
             }
             _ => return None,
         };
-        // locked emojis have no insert text, so the de-duplication above must not merge them
-        entries.sort_by_cached_key(|entry| {
-            let rank = if kind == '@' && entry.group == Group::Users && !query.is_empty() {
-                mention_match_rank(&entry.text, &entry.search, &query)
-            } else {
-                0
-            };
-            (entry.group, rank, entry.text.to_lowercase())
-        });
-        entries.truncate(12);
+        order_completions(&mut entries, kind, &query, group.is_some());
         let loading_label = member_search.is_some_and(|search| search.users.is_none()).then(|| tr("chat.loadingSuggestions"));
         Some(Suggestions { range, entries, empty, loading_label, query })
     }
@@ -471,7 +534,7 @@ impl HomeView {
     }
 
     /// Resolve against the same roles as autocomplete without cloning the whole list on each render.
-    fn composer_role_name(&self, guild: &str, id: &str) -> Option<&str> {
+    pub(super) fn composer_role_name(&self, guild: &str, id: &str) -> Option<&str> {
         self.guild_role_definitions(guild).unwrap_or_default().iter()
             .find(|role| match role["id"].as_str() {
                 Some(role_id) => role_id == id,
@@ -509,7 +572,7 @@ impl HomeView {
         {
             return false;
         }
-        let Some(suggestions) = self.composer_suggestions(cx) else { return false };
+        let Some(suggestions) = self.composer_suggestions(cx) else { return self.edit_last_authored(keystroke,window,cx) };
         let count = suggestions.entries.len();
         let state = &mut self.message_ui.autocomplete;
         match keystroke.key.as_str() {
@@ -678,7 +741,7 @@ impl HomeView {
                                 .into_any_element()
                         }
                         Group::Channels => div().flex().items_center().gap(px(10.0)).min_w_0()
-                            .child(icon(entry.icon.unwrap_or("icons/solar-hashtag-bold-duotone.svg"), 16.0,
+                            .child(icon(entry.icon.unwrap_or("icons/lucide-hash.svg"), 16.0,
                                 if is_selected { Theme::accent_primary_text() } else { Theme::text_muted() }))
                             .child(div().truncate().text_size(px(14.0)).text_color(ink).child(SharedString::from(entry.text.clone())))
                             .into_any_element(),
@@ -779,6 +842,14 @@ impl HomeView {
         for (at, _) in text.match_indices('<') {
             let rest = &text[at..];
             let (kind, skip) = if rest.starts_with("<@&") { ('&', 3) } else if rest.starts_with("<@") { ('@', 2) } else if rest.starts_with("<#") { ('#', 2) } else { continue };
+            if kind=='#' {
+                if let Some((id,_))=rest[skip..].split_once('>') {
+                    if let Some((_,key))=self.guild_destination(id){
+                        labels.text.insert(format!("<#{id}>"),format!("#{}",tr(key)));
+                        continue;
+                    }
+                }
+            }
             let digits = rest[skip..].bytes().take_while(u8::is_ascii_digit).count();
             if digits == 0 || rest.as_bytes().get(skip + digits) != Some(&b'>') { continue; }
             let token = &rest[..skip + digits + 1];

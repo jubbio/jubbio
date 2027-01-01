@@ -79,6 +79,12 @@ pub(crate) fn channels_with_permissions(guild: &Value, user: &str, (base,owner):
             continue;
         }
         let mut data = row.clone();
+        // READY's parent_id denotes a category, unlike the REST Channel
+        // parent_id for a thread. Preserve thread parents, normalize rooms.
+        if kind != "thread" && (category.is_some() || parent == "0") {
+            data["category_id"] = json!(&parent);
+            data["parent_id"] = Value::Null;
+        }
         data["type"] = json!(kind);
         data["effective_permissions"] = json!(permissions);
         data["fractional_position"] = json!(id(&row["fractional_position"])

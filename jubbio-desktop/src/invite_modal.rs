@@ -6,7 +6,8 @@
 //! invite join response carries the questions); React keeps that form inside the invite card.
 use crate::app_api::{ApiError, AppApi};
 use crate::home::HomeView;
-use crate::rest::invites::{GetInviteByCodeResponse, InviteWithGuildGuild};
+use crate::rest::guilds::JoinRequirements;
+use crate::rest::invites::{GetInviteByCodeResponse, InviteWithGuildGuild, JoinGuildByInviteCodeResponse};
 use crate::rest::types::discovery::DiscoveryGuild;
 use crate::theme::{alpha, tw, Theme};
 use crate::ui::icon;
@@ -20,6 +21,7 @@ pub struct InviteModalState {
     pub error: Option<String>,
     pub joining: bool,
     pub join_error: Option<String>,
+    requirements: Option<JoinRequirements>,
     pub epoch: u64,
 }
 
@@ -91,10 +93,22 @@ fn gradient() -> gpui::Background {
 impl HomeView {
     /// Opens the invite dialog for a code (the global link handler / `openInviteModal`).
     pub(crate) fn open_invite_modal(&mut self, code: String, cx: &mut Context<Self>) {
+        self.open_invite_result(code, None, cx);
+    }
+
+    // A message card or a pasted invite can already have a join reply. Fetch only
+    // the missing display metadata, then continue without posting a second join.
+    pub(crate) fn open_invite_result(
+        &mut self,
+        code: String,
+        application: Option<JoinGuildByInviteCodeResponse>,
+        cx: &mut Context<Self>,
+    ) {
         let Some(session) = self.data().map(|data| data.session.clone()) else {
             return;
         };
-        let epoch = self.invite_modal.as_ref().map(|state| state.epoch).unwrap_or(0) + 1;
+        let epoch = crate::navigation::next_request_epoch();
+        let generation = self.realtime.generation;
         self.invite_modal = Some(InviteModalState {
             code: code.clone(),
             loading: true,
@@ -102,6 +116,7 @@ impl HomeView {
             error: None,
             joining: false,
             join_error: None,
+            requirements: None,
             epoch,
         });
         cx.notify();
@@ -113,13 +128,26 @@ impl HomeView {
         cx.spawn(async move |this, cx| {
             let result = work.await;
             let _ = this.update(cx, |this, cx| {
+                if this.realtime.generation != generation {
+                    return;
+                }
                 let Some(state) = this.invite_modal.as_mut().filter(|state| state.epoch == epoch) else {
                     return;
                 };
                 state.loading = false;
                 match result {
                     Ok(data) => match data.guild.as_ref() {
-                        Some(guild) if !guild.id.is_empty() => state.data = Some(data),
+                        Some(guild) if !guild.id.is_empty() => {
+                            if let Some(reply) = application {
+                                if reply.guild_id.as_deref().is_some_and(|id| !id.is_empty() && id != guild.id) {
+                                    state.error = Some(tr("invite.modal.inviteCodeInvalid"));
+                                } else {
+                                    this.open_guild_application(discovery_guild(guild), reply, cx);
+                                }
+                            } else {
+                                state.data = Some(data);
+                            }
+                        }
                         Some(_) => state.error = Some(tr("invite.modal.serverInfoMissing")),
                         None => state.error = Some(tr("invite.modal.serverInfoNotFound")),
                     },
@@ -151,6 +179,7 @@ impl HomeView {
         };
         let code = state.code.clone();
         let epoch = state.epoch;
+        let generation = self.realtime.generation;
         if !self.guard_moderation(crate::moderation_ui::Action::GuildJoin, Some(&guild.id), cx) { return; }
         let Some(session) = self.data().map(|data| data.session.clone()) else {
             return;
@@ -158,6 +187,7 @@ impl HomeView {
         if let Some(state) = self.invite_modal.as_mut() {
             state.joining = true;
             state.join_error = None;
+            state.requirements = None;
         }
         cx.notify();
 
@@ -168,24 +198,13 @@ impl HomeView {
         cx.spawn(async move |this, cx| {
             let result = work.await;
             let _ = this.update(cx, |this, cx| {
-                if this.invite_modal.as_ref().map(|state| state.epoch) != Some(epoch) {
+                if this.realtime.generation != generation || this.invite_modal.as_ref().map(|state| state.epoch) != Some(epoch) {
                     return;
                 }
                 match result {
                     Ok(response) => {
                         if response.application_required == Some(true) {
-                            let questions = response.questions.unwrap_or_default();
-                            this.invite_modal = None;
-                            if questions.is_empty() {
-                                this.toast(
-                                    crate::auth::ToastKind::Error,
-                                    &tr("invite.modal.applicationPendingTitle"),
-                                    &tr("invite.modal.applicationPendingDesc"),
-                                    cx,
-                                );
-                            } else {
-                                this.open_guild_application(discovery_guild(&guild), questions, cx);
-                            }
+                            this.open_guild_application(discovery_guild(&guild), response, cx);
                             cx.notify();
                             return;
                         }
@@ -195,6 +214,14 @@ impl HomeView {
                         cx.notify();
                     }
                     Err(error) => {
+                        if let Some(notice) = JoinRequirements::from_error(&error) {
+                            if let Some(state) = this.invite_modal.as_mut() {
+                                state.joining = false;
+                                state.requirements = Some(notice);
+                            }
+                            cx.notify();
+                            return;
+                        }
                         let already = {
                             let message = error.message.to_lowercase();
                             message.contains(&crate::i18n::tr("discover.alreadyMember").to_lowercase()) || message.contains("already a member")
@@ -219,6 +246,9 @@ impl HomeView {
     }
 
     pub(crate) fn invite_modal_layer(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if self.settings_open() {
+            return None;
+        }
         let (loading, error, data, joining, join_error) = {
             let state = self.invite_modal.as_ref()?;
             (
@@ -617,7 +647,8 @@ impl HomeView {
                 } else {
                     tr("invite.modal.joinServer")
                 }));
-                info = info.child(join);
+                let notice = self.invite_modal.as_ref().and_then(|state| state.requirements.as_ref());
+                info = info.children(notice.map(|n| n.panel(cx).mt(px(12.)))).child(join);
                 if let Some(error) = join_error {
                     info = info.child(
                         div()
@@ -630,6 +661,9 @@ impl HomeView {
             }
 
             let inner = div()
+                .id("invite-info")
+                .max_h(max_h - px(48.))
+                .overflow_y_scroll()
                 .w(px(320.0))
                 .rounded(px(24.0))
                 .p(px(1.0))

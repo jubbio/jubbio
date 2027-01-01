@@ -83,6 +83,13 @@ pub fn categories() -> &'static [SpriteCategory] {
                 keywords: fields[6].split(',').map(str::to_owned).collect(),
             });
         }
+        categories.insert(0, SpriteCategory {
+            key: "jubbio", label: ":jubik_wink:", name: "Jubbio",
+            emojis: crate::chat::character_emoji::PACK.iter().map(|item| SpriteEmoji {
+                name: item.name.to_owned(), native: item.token.to_owned(), x: 0, y: 0,
+                skins: Vec::new(), keywords: item.keywords(),
+            }).collect(),
+        });
         categories
     })
 }
@@ -117,6 +124,14 @@ pub fn find_native(native: &str) -> Option<&'static SpriteEmoji> {
 
 /// Render the same small emoji atlas as web reactionSprite, including skin variants.
 pub(crate) fn reaction_image(native: &str, cx: &mut gpui::App) -> Option<Arc<RenderImage>> {
+    sprite_image(native, false, cx)
+}
+
+/// Use the larger sheet for scalable canvas items while sharing reaction glyph selection.
+pub(crate) fn sprite_image(native: &str, hidpi: bool, cx: &mut gpui::App) -> Option<Arc<RenderImage>> {
+    if let Some(item) = crate::chat::character_emoji::by_token(native) {
+        return crate::chat::character_emoji::Drawings::for_app(cx).get(item.name);
+    }
     let emoji = find_native(native)?;
     let (x, y) = if native == emoji.native {
         (emoji.x, emoji.y)
@@ -124,7 +139,7 @@ pub(crate) fn reaction_image(native: &str, cx: &mut gpui::App) -> Option<Arc<Ren
         let (_, _, x, y) = emoji.skins.iter().find(|(_, unified, _, _)| native_of(unified) == native)?;
         (*x, *y)
     };
-    Sheet::for_display(false, cx).cell(x, y)
+    Sheet::for_display(hidpi, cx).cell(x, y)
 }
 
 impl SpriteEmoji {
@@ -238,9 +253,12 @@ mod tests {
     #[test]
     fn categories_follow_the_web_order() {
         let categories = super::categories();
-        assert_eq!(categories.len(), 9);
-        assert_eq!(categories[0].key, "smileys");
-        assert_eq!(categories[0].emojis[0].name, "grinning");
+        assert_eq!(categories.len(), 10);
+        assert_eq!(categories[0].key, "jubbio");
+        assert_eq!(categories[0].emojis.len(), 9);
+        assert_eq!(super::search("jubik").len(), 3);
+        assert_eq!(categories[1].key, "smileys");
+        assert_eq!(categories[1].emojis[0].name, "grinning");
         assert!(super::search("wave").iter().any(|emoji| emoji.native == "👋"));
         assert!(super::find_native("👋").is_some());
     }

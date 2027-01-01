@@ -172,6 +172,21 @@ impl HomeView {
             .description(tr("voice.lowLatencyVideoHint"))
             .checked(quality_prefs::low_latency_video()).keep_open());
         entries.push(MenuEntry::separator());
+        if self.voice.snapshot.screen {
+            use super::pen::Mode;
+            let pen = &self.voice.snapshot.pen;
+            entries.push(MenuEntry::heading(tr("screenPen.title")));
+            if !self.voice.guild_id.as_deref().is_some_and(|g| g.starts_with("dm-call-")) {
+                entries.push(MenuEntry::item("pen-room", tr(if pen.room { "screenPen.roomOn" } else { "screenPen.roomOff" }))
+                    .selected(pen.mode == Some(Mode::Room)).disabled(pen.pending));
+            }
+            entries.push(MenuEntry::item("pen-allow", tr("screenPen.allow")).description(tr("screenPen.hint"))
+                .selected(pen.mode == Some(Mode::Allow)).disabled(pen.pending));
+            entries.push(MenuEntry::item("pen-off", tr("screenPen.off"))
+                .selected(pen.mode == Some(Mode::Off) || pen.mode == Some(Mode::Room) && !pen.room
+                    && self.voice.guild_id.as_deref().is_some_and(|g| g.starts_with("dm-call-"))).disabled(pen.pending));
+            entries.push(MenuEntry::separator());
+        }
         entries.push(MenuEntry::item("stream-settings", tr("voice.screenShareSettings")).icon("icons/solar-settings-bold.svg"));
         entries
     }
@@ -188,6 +203,17 @@ impl HomeView {
                 "stream-audio" => quality_prefs::set_desktop_audio(!quality_prefs::desktop_audio()),
                 #[cfg(windows)]
                 "stream-low-latency" => quality_prefs::set_low_latency_video(!quality_prefs::low_latency_video()),
+                "pen-room" | "pen-allow" | "pen-off" => {
+                    let mode = match action {
+                        "pen-room" => super::pen::Mode::Room,
+                        "pen-allow" => super::pen::Mode::Allow,
+                        _ => super::pen::Mode::Off,
+                    };
+                    if let Some(engine) = &self.voice.engine {
+                        engine.send(engine::Command::Pen(super::pen::Command::Set(mode)));
+                    }
+                    return;
+                }
                 "stream-hidepreview" => self.toggle_own_screen_preview(),
                 _ => return,
             }

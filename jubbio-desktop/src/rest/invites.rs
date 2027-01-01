@@ -306,28 +306,15 @@ pub struct MemberMetadata {
     pub avatar_url: Option<String>,
 }
 
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
-#[serde(default)]
-pub struct JoinInviteResponseQuestions {
-    #[serde(deserialize_with = "crate::rest::lenient::string")]
-    pub id: String,
-    #[serde(deserialize_with = "crate::rest::lenient::string")]
-    pub question: String,
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "crate::rest::lenient::opt_string"
-    )]
-    pub placeholder: Option<String>,
-    #[serde(deserialize_with = "crate::rest::lenient::bool")]
-    pub required: bool,
-    #[serde(deserialize_with = "crate::rest::lenient::int")]
-    pub position: i64,
-}
+pub type JoinInviteResponseQuestions = crate::rest::guilds::JoinGuildResponseQuestions;
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct JoinGuildByInviteCodeResponse {
+    #[serde(skip_serializing_if = "Option::is_none", deserialize_with = "crate::rest::lenient::or_default")]
+    pub join_requirements: Option<crate::rest::guilds::JoinRequirements>,
+    #[serde(skip_serializing_if = "Option::is_none", deserialize_with = "crate::rest::lenient::opt_bool")]
+    pub application_pending: Option<bool>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",

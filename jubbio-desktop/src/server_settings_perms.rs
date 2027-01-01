@@ -141,3 +141,27 @@ pub fn label(p: &Perm) -> String {
 pub fn desc(p: &Perm) -> String {
     crate::i18n::tr_dynamic(&format!("roles.permDesc.{}", p.key)).to_owned()
 }
+
+#[cfg(test)]
+#[test]
+fn request_to_speak_has_one_role_switch_and_translations_in_all_catalogs() {
+    const KEY: &str = "REQUEST_TO_SPEAK";
+    assert_eq!(find(KEY).unwrap().bit, 1u64 << 32);
+    let groups: Vec<_> = CATEGORIES.iter().filter(|g| g.perms.contains(&KEY)).map(|g| g.key).collect();
+    assert_eq!(groups, vec!["voice"]);
+    let dir = std::path::Path::new(env!("JUBBIO_SHARED_SRC")).join("i18n/locales");
+    let mut checked = 0;
+    for entry in std::fs::read_dir(dir).unwrap() {
+        let path = entry.unwrap().path();
+        if path.extension().is_none_or(|ext| ext != "json") || path.file_stem().is_none_or(|name| name.len() != 2) {
+            continue;
+        }
+        let locale: serde_json::Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        for section in ["permLabel", "permDesc", "channelPermDesc", "categoryPermDesc"] {
+            let text = locale["roles"][section][KEY].as_str().unwrap_or_default().trim();
+            assert!(!text.is_empty() && !text.contains(KEY), "{path:?} {section}");
+        }
+        checked += 1;
+    }
+    assert!(checked >= 14);
+}

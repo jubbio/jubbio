@@ -126,12 +126,14 @@ impl GatewayStores {
         if channel_id(row).as_deref() != Some(channel) || participant_sid(row) != Some(old) {
             return;
         }
+        row["voice_app"] = json!("");
         row["joined_at"] = json!(if joined_at_ms > 0 { joined_at_ms / 1000 } else { chrono::Utc::now().timestamp() });
         if row["metadata"]["participant_sid"].is_string() {
             row["metadata"]["participant_sid"] = Value::String(new.into());
         } else {
             row["participant_sid"] = Value::String(new.into());
         }
+        self.voice_revision += 1;
     }
 
     pub(crate) fn remove_voice_user(&mut self, guild: &str, user: &str, channel: Option<&str>, sid: Option<&str>) {
@@ -223,6 +225,18 @@ impl GatewayStores {
         let current = self.voice_states.get(&guild).and_then(|voices| voices.get(&user));
         let previous = current.and_then(channel_id);
         let previous_sid = current.and_then(participant_sid);
+        if kind == "voice_app_update" {
+            // A delayed presence update never admits anyone or alters their channel or media.
+            let Some(app) = data["voice_app"].as_str().filter(|id| matches!(*id, "" | "seyir" | "tuval" | "social-room")) else { return };
+            if source.is_none() || source != previous || sid.zip(previous_sid).is_some_and(|(a,b)| a != b) { return; }
+            if let Some(row) = self.voice_states.get_mut(&guild).and_then(|rows| rows.get_mut(&user)) {
+                if row["voice_app"] != app {
+                    row["voice_app"] = json!(app);
+                    self.voice_revision += 1;
+                }
+            }
+            return;
+        }
         let destination = if moving {
             id(&data["target_channel_id"])
                 .or_else(|| id(&data["new_channel_id"]))
@@ -263,6 +277,7 @@ impl GatewayStores {
         let row = voices.entry(user.clone()).or_insert_with(|| json!({}));
         if new_session && moving {
             if let Some(fields) = row.as_object_mut() {
+                fields.remove("voice_app");
                 fields.remove("participant_sid");
                 fields.remove("metadata");
             }

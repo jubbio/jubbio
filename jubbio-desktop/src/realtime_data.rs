@@ -114,7 +114,8 @@ pub(crate) fn is_group_row(row: &Value, me: i64) -> bool {
         .filter(|person| crate::wire::id(&person["user_id"]).or_else(|| crate::wire::id(&person["id"])).and_then(|id| id.parse::<i64>().ok()) != Some(me))
         .count();
     let owned = crate::wire::id(&row["owner_id"]).and_then(|id| id.parse::<i64>().ok()).is_some_and(|id| id > 0);
-    owned || others > 1
+    // An old direct channel can carry an owner but no other recipient.
+    (owned && (others > 0 || flag.is_none() && row.get("type").is_none())) || others > 1
 }
 
 fn recipient(row: &Value) -> Result<DMParticipant, String> {

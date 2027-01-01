@@ -284,7 +284,7 @@ impl HomeView {
     }
 
     fn preview_is_sending(&self) -> bool {
-        self.message_ui.attachment_preview.as_ref()
+        self.private_preview_busy() || self.message_ui.attachment_preview.as_ref()
             .is_some_and(|(channel, _)| self.message_ui.composer_sending.contains_key(channel))
     }
 
@@ -326,6 +326,7 @@ impl HomeView {
                 cx.background_executor().timer(std::time::Duration::from_millis(200)).await;
                 let _ = this.update(cx, |this, cx| {
                     if this.message_ui.attachment_preview_closing.take().is_some() {
+                        this.discard_private_preview();
                         if let Some((channel, _)) = this.message_ui.attachment_preview.take() {
                             if let Some(files) = this.composer_attachments.remove(&channel) {
                                 for path in &files {
@@ -344,6 +345,7 @@ impl HomeView {
     }
 
     pub(crate) fn dismiss_attachment_preview(&mut self, cx: &mut Context<Self>) -> bool {
+        self.discard_private_preview();
         self.message_ui.attachment_preview_closing = None;
         self.message_ui.crop = None;
         let dismissed = self.message_ui.attachment_preview.take().is_some();
@@ -376,7 +378,7 @@ impl HomeView {
         if kind != AttachmentKind::Video || closing { crate::video::hide_local_preview(); }
         let (title, avatar, direct, group) = self.attachment_preview_header();
         let close = cx.entity();
-        let sending = self.message_ui.composer_sending.contains_key(&channel);
+        let sending = closing || self.preview_is_sending();
         let delete_channel = channel.clone();
         let delete_path = path.clone();
         let rename_channel = channel.clone();
@@ -389,10 +391,11 @@ impl HomeView {
                 // keep its natural size and cover the page. `Contain` fits it into the box.
                 let viewport = window.viewport_size();
                 let box_w = (f32::from(viewport.width) - 32.0).max(160.0);
-                let box_h = (f32::from(viewport.height) - 40.0 - 32.0 - 110.0).max(120.0);
+                let footer = if self.private_preview_selected(&channel) { 82.0 } else { 110.0 };
+                let box_h = (f32::from(viewport.height) - 40.0 - 32.0 - footer).max(120.0);
                 div().flex_1().w_full().min_h_0().flex().items_center().justify_center().overflow_hidden()
                     .child(div().relative().w(px(box_w)).h(px(box_h)).flex_none().overflow_hidden()
-                        .child(gpui::img(path.clone()).absolute().top_0().left_0().w_full().h_full()
+                        .child(gpui::img(path.clone()).absolute().top_0().left_0().w_full().h_full().rounded(px(16.0))
                             .object_fit(gpui::ObjectFit::Contain)))
                     .into_any_element()
             }
@@ -488,23 +491,23 @@ impl HomeView {
                 .into_any_element(),
             None => div().size(px(36.0)).flex_none().rounded(px(12.0)).bg(Theme::surface_inset())
                 .flex().items_center().justify_center()
-                .child(icon(self.active_guild_channel().map(crate::server::channel_icon).unwrap_or("icons/solar-hashtag-bold.svg"), 16.0, Theme::text_muted()))
+                .child(icon(self.active_guild_channel().map(crate::server::channel_icon).unwrap_or("icons/lucide-hash.svg"), 16.0, Theme::text_muted()))
                 .into_any_element(),
         };
         let header = div().absolute().top(px(16.0)).left(px(16.0)).flex().items_center().gap(px(12.0))
-            .child(round("attachment-preview-back", "icons/lucide-arrow-left.svg", 20.0, alpha(tw::white(), 0.1))
+            .child(round("attachment-preview-back", "icons/lucide-arrow-left.svg", 20.0, alpha(tw::black(), 0.5))
                 .when(sending, |button| button.opacity(0.4))
-                .when(!sending, |button| button.hover(|style| style.bg(alpha(tw::white(), 0.2)))
+                .when(!sending, |button| button.hover(|style| style.bg(alpha(tw::black(), 0.7)))
                     .on_click(move |_, _, cx| { close.update(cx, |this, cx| { this.close_attachment_preview(cx); }); })))
             .when(!title.is_empty(), |header| header.child(
-                div().flex().items_center().gap(px(10.0)).child(face)
+                div().flex().items_center().gap(px(8.0)).pr(px(12.0)).rounded_full().bg(alpha(tw::black(), 0.6)).child(face)
                     .child(div().max_w(px(200.0)).truncate().text_size(px(14.0)).line_height(px(20.0))
                         .font(crate::theme::inter(gpui::FontWeight::MEDIUM)).text_color(tw::white()).child(title.clone()))));
 
         // ---- actions (top right): crop, rename and delete ----
         let actions = div().absolute().top(px(16.0)).right(px(16.0)).flex().items_center().gap(px(8.0))
             .when(kind == AttachmentKind::Image, |bar| bar.child(
-                round("attachment-preview-crop", "icons/lucide-scissors.svg", 20.0, alpha(tw::black(), 0.5))
+                round("attachment-preview-crop", "icons/solar-crop-bold-duotone.svg", 20.0, alpha(tw::black(), 0.5))
                     .when(sending, |button| button.opacity(0.4))
                     .when(!sending, |button| button.hover(|style| style.bg(alpha(tw::black(), 0.7)))
                         .on_click(cx.listener(|this, _, _, cx| this.start_attachment_crop(cx))))))
@@ -523,6 +526,10 @@ impl HomeView {
                 .on_click(cx.listener(move |this, _, _, cx| {
                     let channel = delete_channel.clone();
                     let path = delete_path.clone();
+                    if this.private_preview_selected(&channel) {
+                        this.dismiss_attachment_preview(cx);
+                        return;
+                    }
                     if let Some(files) = this.composer_attachments.get_mut(&channel) {
                         files.retain(|file| file != &path);
                         if files.is_empty() {
@@ -573,7 +580,7 @@ impl HomeView {
                 }))
         });
 
-        let (editor, _) = self.composer_box(None, None, cx);
+        let caption = self.attachment_caption(&channel, sending, cx);
         // Below the app title bar (which stays usable, like React's header above the overlay).
         // React: `transition-all duration-200 ease-out` between opacity 0 / scale-95 and 1 / scale-100.
         // The overlay is drawn in its own deferred layer, outside the chat tree, so it must set the app font itself
@@ -586,8 +593,7 @@ impl HomeView {
                 div().flex_none().p(px(16.0)).pt(px(0.0))
                     .child(div().max_w(px(768.0)).mx_auto().w_full().flex().items_center().gap(px(12.0))
                         .children(strip)
-                        // a column like the chat's: in a plain block the box grew to the text's unwrapped width
-                        .child(div().flex_1().min_w_0().flex().flex_col().rounded(px(12.0)).bg(Theme::surface_overlay()).child(editor)))
+                        .child(caption))
             );
         let motion = || gpui::Animation::new(std::time::Duration::from_millis(200)).with_easing(gpui::ease_out_quint());
         let scaled = gpui::AnimationExt::with_animation(
@@ -767,6 +773,7 @@ impl HomeView {
                         if let Some(files) = this.composer_attachments.get_mut(&channel) {
                             if files.get(index) == Some(&old_path) {
                                 files[index] = new_path.clone();
+                                this.private_preview_cropped(&channel, &old_path, &new_path);
                                 this.message_ui.attachment_names.remove(&(channel.clone(), old_path.clone()));
                                 this.message_ui.attachment_names.insert((channel.clone(), new_path.clone()), name);
                                 this.message_ui.crop = None;
@@ -898,7 +905,7 @@ impl HomeView {
 
     fn restore_failed_send(&mut self, id: u64, cx: &mut Context<Self>) -> bool {
         let Some((guild, channel)) = self.open_scope() else { return false };
-        if self.editing.is_some() || self.composer_is_restricted()
+        if self.private_preview_selected(&channel) || self.editing.is_some() || self.composer_is_restricted()
             || self.message_ui.composer_sending.contains_key(&channel)
             || self.message_ui.retrying_failed_sends.contains(&id) { return false; }
         let Some(draft) = self.message_ui.failed_sends.get(&channel)
@@ -1219,12 +1226,12 @@ impl HomeView {
         if self.can_create_poll() {
             entries.push(MenuEntry::item("poll", crate::i18n::tr("poll.createTitle"))
                 .description(crate::i18n::tr("poll.createDescription"))
-                .icon("icons/lucide-bar-chart-3.svg")
+                .icon(crate::ui::action_icons::POLL)
                 .icon_tile(tw::purple_400(), alpha(tw::purple_500(), 0.1)));
         }
         entries.push(MenuEntry::item("schedule", crate::i18n::tr("dashboard.scheduleMessage"))
             .description(crate::i18n::tr("dashboard.widgets.scheduled.description"))
-            .icon("icons/solar-calendar-date-bold-duotone.svg")
+            .icon(crate::ui::action_icons::EVENT)
             .icon_tile(Theme::status_warning(), Theme::status_warning_subtle()));
         self.show_menu(
             crate::menus::Owner::Composer,
@@ -1298,7 +1305,7 @@ impl HomeView {
 
     pub(crate) fn add_composer_paths(&mut self, channel: String, paths: Vec<std::path::PathBuf>, cx: &mut Context<Self>) {
         use crate::i18n::format;
-        if self.editing.is_some() || self.composer_is_restricted()
+        if self.private_preview_selected(&channel) || self.editing.is_some() || self.composer_is_restricted()
             || !self.message_channel_permission(32768)
             || !self.open_scope().is_some_and(|(_, current)| current == channel)
         {
@@ -1459,7 +1466,7 @@ fn crop_image(
 
 /// The clipboard's `CF_DIB` (Windows synthesizes it from `CF_BITMAP`/`CF_DIBV5`) as a BMP file.
 #[cfg(windows)]
-fn windows_clipboard_bitmap() -> Option<Vec<u8>> {
+pub(crate) fn windows_clipboard_bitmap() -> Option<Vec<u8>> {
     use windows_sys::Win32::System::{
         DataExchange::{CloseClipboard, GetClipboardData, IsClipboardFormatAvailable, OpenClipboard},
         Memory::{GlobalLock, GlobalSize, GlobalUnlock},

@@ -24,6 +24,8 @@ use crate::theme::{alpha, Theme};
 use crate::ui::{icon, ScrollMetrics};
 use gpui::{div, prelude::*, px, AnyElement, Context, Entity, FontWeight, ScrollHandle, SharedString, Window};
 
+mod guest;
+pub(crate) use guest::Guest;
 mod layout;
 #[cfg(test)]
 mod tests;
@@ -43,6 +45,9 @@ pub(crate) enum Scope {
 /// Open state of the discover page.
 pub struct DiscoverState {
     instance: u64,
+    guest: Option<guest::Guest>,
+    checking_guest: bool,
+    review: Option<guest::Review>,
     /// The category list (left of the filter bar). Loaded once.
     pub categories: Fetch<Vec<DiscoveryCategory>>,
     /// Featured guilds (hero right side); either may be absent.
@@ -92,6 +97,9 @@ fn format_count(count: i64) -> String {
 /// A category's display label (React `getCategoryLabel`: name, else key). Falls back to the
 /// localized `discover.categoryKeys.<KEY>` when only the locale-independent key is present.
 fn category_label(cat: &DiscoveryCategory) -> String {
+    if matches!(cat.key.as_str(), "HISTORY" | "STUDENTS") {
+        return crate::i18n::tr_dynamic(&format!("guildTools.{}", cat.key)).to_owned();
+    }
     if let Some(name) = cat.name.as_ref().filter(|n| !n.is_empty()) {
         return name.clone();
     }
@@ -108,12 +116,16 @@ impl HomeView {
     /// body pages (clears `server`/`dm`/`tasks`/`feed`/`home_dash`), matching `open_feed`.
     pub fn open_discover(&mut self, cx: &mut Context<Self>) {
         self.prepare_route(&crate::navigation::Route::Discover, cx);
+        self.drop_discovery_guest();
         if self.discover.is_none() {
             let search = cx.new(|cx| TextInput::new(crate::i18n::tr("discover.searchPlaceholder"), false, cx));
             cx.subscribe(&search, |this, _, _: &Submit, cx| this.discover_submit_search(cx))
                 .detach();
             self.discover = Some(DiscoverState {
                 instance: crate::navigation::next_request_epoch(),
+                guest: None,
+                checking_guest: false,
+                review: None,
                 categories: Fetch::Loading,
                 featured_official: None,
                 featured_developer: None,
@@ -292,6 +304,32 @@ impl HomeView {
         .detach();
     }
 
+    #[cfg(debug_assertions)]
+    pub(crate) fn bench_navigation_categories(&mut self, cx: &mut Context<Self>) {
+        self.server = None;
+        self.dm = None;
+        let categories = [("HISTORY", 12), ("STUDENTS", 32)].into_iter().enumerate()
+            .map(|(index, (key, count))| DiscoveryCategory {
+                id: 81 + index as i64, key: key.into(), guild_count: Some(count), ..Default::default()
+            }).collect();
+        let guilds = [
+            ("Tarih atölyesi", "Arşiv belgeleri ve haritalar üzerine haftalık sohbetler.", 1850),
+            ("Kent belleği", "Yerel tarihi birlikte araştırıyoruz.", 946),
+            ("Arkeoloji kulübü", "Yeni bulgular, sergiler ve okuma grupları.", 635),
+        ].into_iter().enumerate().map(|(index,(name, description, count))| DiscoveryGuild {
+            id: (970 + index).to_string(), name: name.into(), description: Some(description.into()),
+            member_count: count, ..Default::default()
+        }).collect();
+        self.discover = Some(DiscoverState {
+            instance: crate::navigation::next_request_epoch(), guest: None, checking_guest: false, review: None,
+            categories: Fetch::Ready(categories), featured_official: None, featured_developer: None,
+            guilds: Fetch::Ready(guilds), next_cursor: None, has_more: false, loading_more: false,
+            scope: Scope::Category("81".into()), query: String::new(),
+            search: cx.new(|cx| crate::input::TextInput::new("", false, cx)),
+            search_expanded: false, search_closing: false, scroll: ScrollHandle::new(), epoch: 0, cat_bar_width: 0.,
+        });
+    }
+
     fn discover_select_category(&mut self, category: Option<String>, cx: &mut Context<Self>) {
         {
             let Some(state) = self.discover.as_mut() else { return };
@@ -386,9 +424,8 @@ impl HomeView {
         self.load_discover_guilds(cx);
     }
 
-    /// Opens the guild's server when the user is a member; otherwise opens the guild-preview /
-    /// join-flow dialog (React `handleCardClick`: member → navigate, else → `GuildPreviewModal`).
-    fn discover_open_guild(&mut self, guild_id: String, cx: &mut Context<Self>) {
+    /// Members navigate normally. Visitors stay in Discover's read-only channel browser.
+    pub(crate) fn discover_open_guild(&mut self, guild_id: String, cx: &mut Context<Self>) {
         if let Some(position) = self
             .data()
             .and_then(|data| data.guilds.iter().position(|g| g.id == guild_id))
@@ -396,7 +433,6 @@ impl HomeView {
             self.select_by_user(Some(position), cx);
             return;
         }
-        // Non-member: open the preview modal for the guild (found in the current discover list).
         let guild = self
             .discover
             .as_ref()
@@ -406,7 +442,7 @@ impl HomeView {
             })
             .or_else(|| {
                 // Featured cards are not in the paged list; fall back to building a preview guild
-                // from the featured entry so the hero's featured cards also open the modal.
+                // from the featured entry so both types of cards use the same browser.
                 let feat = self.discover.as_ref().and_then(|state| {
                     [state.featured_official.as_ref(), state.featured_developer.as_ref()]
                         .into_iter()
@@ -434,7 +470,7 @@ impl HomeView {
                 })
             });
         if let Some(guild) = guild {
-            self.open_guild_preview(guild, cx);
+            self.open_discovery_guest(guild, cx);
         }
     }
 
@@ -442,6 +478,12 @@ impl HomeView {
 
     /// The whole discover page content region (fills the space right of the home sidebar).
     pub fn discover_page(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        if let Some(page) = self.discovery_appeal_page(cx) {
+            return page;
+        }
+        if let Some(page) = self.discovery_access_page(cx) {
+            return page;
+        }
         if let Some(state) = self.discover.as_ref() {
             crate::scroll_cull::page::begin(&state.scroll, "discover");
         }
@@ -760,6 +802,7 @@ impl HomeView {
             Some(
                 div()
                     .id("discover-tab-more")
+                    .debug_selector(|| "discover-tab-more".into())
                     .flex_none()
                     .flex()
                     .items_center()
@@ -1388,6 +1431,7 @@ impl HomeView {
                     ),
             )
             .child(crate::ui::raised_edge(12.0))
+            .debug_selector(|| format!("discover-card-{guild_id}"))
             .on_click(cx.listener(move |this, _, _, cx| this.discover_open_guild(guild_id.clone(), cx)))
             .into_any_element()
     }

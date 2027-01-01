@@ -1,3 +1,4 @@
+use super::bidi::BidiRow;
 use crate::{
     App, Bounds, Half, Hsla, LineLayout, Pixels, Point, Result, SharedString, StrikethroughStyle,
     TextAlign, UnderlineStyle, Window, WrapBoundary, WrappedLineLayout, black, fill, point, px,
@@ -55,6 +56,7 @@ impl ShapedLine {
             descent: layout.descent,
             runs: layout.runs.clone(),
             len,
+            bidi: layout.bidi.clone(),
         });
         self
     }
@@ -118,6 +120,34 @@ pub struct WrappedLine {
 }
 
 impl WrappedLine {
+    /// Horizontal displacement applied to a visual line by the painter.
+    /// Reuse the same wrap boundaries when mapping carets and pointer events.
+    pub(crate) fn alignment_offset(
+        &self,
+        y: Pixels,
+        line_height: Pixels,
+        width: Pixels,
+        alignment: TextAlign,
+    ) -> Pixels {
+        if matches!(alignment, TextAlign::Left) || line_height <= px(0.) {
+            return px(0.);
+        }
+        let row = ((y / line_height) as usize).min(self.wrap_boundaries.len());
+        let layout = &self.unwrapped_layout;
+        let start = row.checked_sub(1).map_or(px(0.), |index| {
+            let boundary = self.wrap_boundaries[index];
+            layout.runs[boundary.run_ix].glyphs[boundary.glyph_ix].position.x
+        });
+        aligned_origin_x(
+            point(px(0.), px(0.)),
+            width,
+            start,
+            &alignment,
+            layout,
+            self.wrap_boundaries.get(row).as_ref(),
+        )
+    }
+
     /// The length of the underlying, unwrapped layout, in utf-8 bytes.
     #[allow(clippy::len_without_is_empty)]
     pub fn len(&self) -> usize {
@@ -204,6 +234,11 @@ fn paint_line(
         ),
     );
     window.paint_layer(line_bounds, |window| {
+        if let Some(rows) = layout.bidi_rows(wrap_boundaries) {
+            return paint_bidi_rows(
+                rows, false, origin, layout, line_height, align, align_width, decoration_runs, window,
+            );
+        }
         let padding_top = (line_height - layout.ascent - layout.descent) / 2.;
         let baseline_offset = point(px(0.), padding_top + layout.ascent);
         let mut decoration_runs = decoration_runs.iter();
@@ -441,6 +476,11 @@ fn paint_line_background(
         ),
     );
     window.paint_layer(line_bounds, |window| {
+        if let Some(rows) = layout.bidi_rows(wrap_boundaries) {
+            return paint_bidi_rows(
+                rows, true, origin, layout, line_height, align, align_width, decoration_runs, window,
+            );
+        }
         let mut decoration_runs = decoration_runs.iter();
         let mut wraps = wrap_boundaries.iter().peekable();
         let mut run_end = 0;
@@ -565,6 +605,104 @@ fn paint_line_background(
 
         Ok(())
     })
+}
+
+/// Paints the rows of a line with right-to-left text, either the backgrounds or the glyphs with their lines.
+fn paint_bidi_rows(
+    rows: Vec<BidiRow>,
+    background: bool,
+    origin: Point<Pixels>,
+    layout: &LineLayout,
+    line_height: Pixels,
+    align: TextAlign,
+    align_width: Option<Pixels>,
+    decoration_runs: &[DecorationRun],
+    window: &mut Window,
+) -> Result<()> {
+    // The decoration of each glyph, in the order of the text.
+    let mut styles = Vec::new();
+    let mut runs = decoration_runs.iter();
+    let mut run = runs.next();
+    let mut run_end = run.map_or(0, |run| run.len as usize);
+    let glyphs: Vec<_> = layout.runs.iter()
+        .flat_map(|run| run.glyphs.iter().map(move |glyph| (run.font_id, glyph)))
+        .collect();
+    for (_, glyph) in &glyphs {
+        while run.is_some() && glyph.index >= run_end {
+            run = runs.next();
+            run_end += run.map_or(0, |run| run.len as usize);
+        }
+        styles.push(run);
+    }
+
+    let baseline = (line_height - layout.ascent - layout.descent) / 2. + layout.ascent;
+    let width = align_width.unwrap_or(layout.width);
+    for (row_ix, row) in rows.iter().enumerate() {
+        let left = match align {
+            TextAlign::Left => origin.x,
+            TextAlign::Center => origin.x + (width - row.width) / 2.,
+            TextAlign::Right => origin.x + width - row.width,
+        };
+        let top = origin.y + line_height * row_ix as f32;
+
+        // Neighbours on screen that share a decoration are painted as one piece.
+        let mut segments: Vec<(Pixels, Pixels, &DecorationRun)> = Vec::new();
+        for (at, glyph) in row.order.iter().enumerate() {
+            let Some(style) = styles[*glyph] else { continue };
+            let start = left + row.left(*glyph);
+            let end = left + row.order.get(at + 1).map_or(row.width, |next| row.left(*next));
+            match segments.last_mut() {
+                Some((_, last, previous)) if *last == start
+                    && previous.background_color == style.background_color
+                    && previous.underline == style.underline
+                    && previous.strikethrough == style.strikethrough
+                    && previous.color == style.color => *last = end,
+                _ => segments.push((start, end, style)),
+            }
+        }
+        for (start, end, style) in segments {
+            if background {
+                if let Some(color) = style.background_color {
+                    let bounds = Bounds::new(point(start, top), size(end - start, line_height));
+                    window.paint_quad(fill(bounds, color));
+                }
+                continue;
+            }
+            if let Some(underline) = &style.underline {
+                window.paint_underline(
+                    point(start, top + baseline + layout.descent * 0.618),
+                    end - start,
+                    &UnderlineStyle { color: Some(underline.color.unwrap_or(style.color)), ..*underline },
+                );
+            }
+            if let Some(strikethrough) = &style.strikethrough {
+                window.paint_strikethrough(
+                    point(start, top + (layout.ascent * 0.5 + baseline) * 0.5),
+                    end - start,
+                    &StrikethroughStyle { color: Some(strikethrough.color.unwrap_or(style.color)), ..*strikethrough },
+                );
+            }
+        }
+        if background {
+            continue;
+        }
+
+        let visible = window.content_mask().bounds;
+        if top > visible.bottom() || top + line_height < visible.top() {
+            continue;
+        }
+        for item in row.glyphs.clone() {
+            let (font_id, glyph) = &glyphs[item];
+            let position = point(left + row.origin(item), top + baseline);
+            if glyph.is_emoji {
+                window.paint_emoji(position, *font_id, glyph.id, layout.font_size)?;
+            } else {
+                let color = styles[item].map_or(black(), |style| style.color);
+                window.paint_glyph(position, *font_id, glyph.id, layout.font_size, color)?;
+            }
+        }
+    }
+    Ok(())
 }
 
 fn aligned_origin_x(

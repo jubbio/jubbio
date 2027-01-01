@@ -12,6 +12,8 @@
 //! Device management, Name style, Badge visibility, plus the 2FA / delete-account / backup-codes
 //! modals. Out of scope (separate workers): Subscription / Nexus, Admin / Moderation.
 mod layout;
+#[allow(dead_code)] // its section on the appearance page is commented out for now
+mod app_icon;
 mod hooks;
 mod fuel;
 
@@ -43,6 +45,7 @@ mod appearance_page;
 mod blocked_page;
 #[path = "user_settings_connections.rs"]
 mod connections_page;
+pub(crate) use connections_page::surface as connection_surface;
 #[path = "user_settings_privacy.rs"]
 mod privacy_page;
 #[path = "user_settings_referral.rs"]
@@ -70,6 +73,7 @@ pub enum Tab {
     Subscription,
     Fuel,
     Privacy,
+    Family,
     BlockedUsers,
     Voice,
     Notifications,
@@ -99,6 +103,7 @@ impl Tab {
             Tab::Subscription => "subscription",
             Tab::Fuel => "fuel",
             Tab::Privacy => "privacy",
+            Tab::Family => "family",
             Tab::BlockedUsers => "blocked-users",
             Tab::Voice => "voice",
             Tab::Notifications => "notifications",
@@ -127,6 +132,7 @@ impl Tab {
             Tab::Subscription => ("", 24.0),
             Tab::Fuel => ("icons/solar-gas-station-bold-duotone.svg", 18.0),
             Tab::Privacy => ("icons/solar-shield-bold-duotone.svg", 16.0),
+            Tab::Family => ("icons/solar-users-group-two-rounded-bold-duotone.svg", 16.0),
             Tab::BlockedUsers => ("icons/solar-forbidden-bold-duotone.svg", 16.0),
             Tab::Voice => ("icons/solar-microphone-bold-duotone.svg", 16.0),
             Tab::Notifications => ("icons/solar-bell-bold-duotone.svg", 16.0),
@@ -150,6 +156,7 @@ impl Tab {
             Tab::Subscription => ("settings.subscription", "settings.accountGroup"),
             Tab::Fuel => ("fuel.management.title", "settings.accountGroup"),
             Tab::Privacy => ("settings.privacy", "settings.privacySecurityGroup"),
+            Tab::Family => ("profileFamily.title", "settings.privacySecurityGroup"),
             Tab::BlockedUsers => ("settings.blockedUsers", "settings.privacySecurityGroup"),
             Tab::Voice => ("settings.voice", "settings.appSettingsGroup"),
             Tab::Notifications => ("settings.notifications", "settings.appSettingsGroup"),
@@ -182,6 +189,7 @@ pub(crate) const TABS: &[Tab] = &[
     Tab::Subscription,
     Tab::Fuel,
     Tab::Privacy,
+    Tab::Family,
     Tab::BlockedUsers,
     Tab::Voice,
     Tab::Notifications,
@@ -201,6 +209,11 @@ pub struct SettingsState {
     pub active: Tab,
     /// Scroll handle for the right content region (thin overlay scrollbar).
     pub content_scroll: ScrollHandle,
+    /// Deep links (device alerts, guild admission checks) are consumed after the target page is ready.
+    pub(crate) jump_to_section: Option<&'static str>,
+    pub(crate) verification: Option<VerificationTarget>,
+    /// Only a settings panel opened from a Discover admission dialog can resume that check.
+    pub(crate) discovery_return: Option<u64>,
     /// Scroll handle for the left tab navigation.
     pub nav_scroll: ScrollHandle,
     /// Whether the active page has unsaved changes (shows the save/revert bar).
@@ -211,6 +224,7 @@ pub struct SettingsState {
     pub appearance: AppearanceDraft,
     /// Developer page working copy.
     pub developer: DeveloperDraft,
+    pub(crate) developer_actions: Option<Box<crate::developer_actions::Console>>,
     /// Language & time page working copy.
     pub language_time: LanguageTimeDraft,
     /// Own badges shared by the visibility controls and both profile previews.
@@ -223,6 +237,8 @@ pub struct SettingsState {
     /// Connections page: fetched linked accounts.
     /// The Connections page: providers, open row, dialog, running requests.
     pub connections_ui: connections_page::ConnectionsUi,
+    pub(crate) sharing: crate::profile_suggestions::SharingEditor,
+    pub(crate) account_options: crate::account_suggestions::AccountSettings,
     pub connections: Option<crate::home::Fetch<Vec<crate::rest::connections::UserConnection>>>,
     /// Game activity page: fetched settings (master toggle + per-game list).
     pub game_activity: Option<crate::home::Fetch<crate::rest::game_activity::GameSettingsResponse>>,
@@ -288,6 +304,8 @@ pub struct SettingsState {
 /// Profile page working copy. The display-name and bio editors are live `TextInput` entities, so
 /// dirty tracking compares their current text against the originals captured when the page opened.
 pub struct ProfileDraft {
+    pub decorations: bool,
+    pub effects: crate::profile_effects::Editor,
     pub display_name: gpui::Entity<crate::input::TextInput>,
     pub bio: gpui::Entity<crate::input::TextInput>,
     pub pronouns: gpui::Entity<crate::input::TextInput>,
@@ -314,16 +332,81 @@ pub struct ProfileDraft {
     pub status_emoji: String,
 }
 
+pub(crate) struct VerificationTarget {
+    pub(crate) focus: gpui::FocusHandle,
+    highlighted: bool,
+}
+
+impl VerificationTarget {
+    pub(crate) fn ring(&self, radius: f32) -> Option<gpui::Div> {
+        self.highlighted.then(|| {
+            div().absolute().inset_0().rounded(px(radius)).border_2()
+                .border_color(Theme::accent_primary())
+                .debug_selector(|| "settings-verification-highlight".into())
+        })
+    }
+}
+
 impl SettingsState {
+    /// Keep the row measurable while the panel opens, even if a second layout
+    /// pass runs before the platform dispatches the scroll callback.
+    pub(crate) fn revealing_verification(&self) -> bool {
+        self.verification.as_ref().is_some_and(|target| target.highlighted)
+    }
+
+    pub(crate) fn scroll_to_requested_section(&mut self, window: &mut Window, cx: &mut Context<HomeView>) {
+        let Some(section) = self.jump_to_section.take() else { return };
+        let scroll = self.content_scroll.clone();
+        if !matches!(section, "email-verification" | "two-factor") {
+            window.on_next_frame(move |window, _| {
+                jubbio_ui::setting_panel::scroll_to_section(&scroll, section);
+                window.refresh();
+            });
+            return;
+        }
+
+        // A verification link targets a row inside a section. Aligning the row
+        // to the top would let the next section take over the navigation.
+        let focus = cx.focus_handle();
+        let weak = focus.downgrade();
+        let pending = weak.clone();
+        self.verification = Some(VerificationTarget { focus, highlighted: true });
+        window.on_next_frame(move |window, _| {
+            let Some(handle) = weak.upgrade() else { return };
+            let Some(row) = jubbio_ui::anchor::bounds(section) else { return };
+            let delta = row.center().y - scroll.bounds().center().y;
+            let y = (scroll.offset().y - delta).clamp(-scroll.max_offset().height, px(0.));
+            scroll.set_offset(gpui::point(px(0.), y));
+            window.focus(&handle);
+            window.refresh();
+        });
+        cx.spawn(async move |home, cx| {
+            cx.background_executor().timer(std::time::Duration::from_millis(1800)).await;
+            let Some(focus) = pending.upgrade() else { return };
+            let _ = home.update(cx, |home, cx| {
+                if let Some(target) = home.settings.as_mut().and_then(|s| s.verification.as_mut())
+                    .filter(|target| target.focus == focus)
+                {
+                    target.highlighted = false;
+                    cx.notify();
+                }
+            });
+        }).detach();
+    }
+
     pub fn new() -> Self {
         Self {
             active: Tab::Profile,
             content_scroll: ScrollHandle::new(),
+            jump_to_section: None,
+            verification: None,
+            discovery_return: None,
             nav_scroll: ScrollHandle::new(),
             dirty: false,
             saving: false,
             appearance: AppearanceDraft::default(),
             developer: DeveloperDraft::default(),
+            developer_actions: None,
             language_time: LanguageTimeDraft::default(),
             badges: None,
             tag_picker: Default::default(),
@@ -331,6 +414,8 @@ impl SettingsState {
             badge_saving: None,
             connections: None,
             connections_ui: Default::default(),
+            sharing: Default::default(),
+            account_options: Default::default(),
             game_activity: None,
             game_busy: false,
             game_search: None,
@@ -424,6 +509,10 @@ impl AppearanceDraft {
 /// Developer page working copy.
 #[derive(Clone, Default)]
 pub struct DeveloperDraft {
+    pub effects: bool,
+    pub orig_effects: bool,
+    pub role_icon_autoplay: bool,
+    pub orig_role_icon_autoplay: bool,
     pub developer_mode: bool,
     pub show_friend_suggestions: bool,
     pub orig_developer_mode: bool,
@@ -434,7 +523,9 @@ pub struct DeveloperDraft {
 
 impl DeveloperDraft {
     pub fn is_dirty(&self) -> bool {
-        self.developer_mode != self.orig_developer_mode
+        self.effects != self.orig_effects
+            || self.role_icon_autoplay != self.orig_role_icon_autoplay
+            || self.developer_mode != self.orig_developer_mode
             || self.show_friend_suggestions != self.orig_show_friend_suggestions
     }
 }
@@ -567,6 +658,8 @@ impl HomeView {
         self.settings_tab_leave(tab);
         if let Some(state) = self.settings.as_mut() {
             state.active = tab;
+            state.jump_to_section = None;
+            state.verification = None;
             state.dirty = false;
             state.motion.tab_changed();
             state.page_instance = std::time::Instant::now();
@@ -1023,9 +1116,44 @@ impl HomeView {
 
     // --- Developer (React DeveloperSettings) ---
     fn settings_developer_page(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        if let Some(console) = self.developer_console(cx) {
+            return page::page().child(console).into_any_element();
+        }
         let (dev, sug, saving) = {
             let state = self.settings.as_ref().unwrap();
             (state.developer.developer_mode, state.developer.show_friend_suggestions, state.saving)
+        };
+
+        let draft = &self.settings.as_ref().unwrap().developer;
+        let (effects, autoplay) = (draft.effects, draft.role_icon_autoplay);
+        let performance = {
+            let block = page::cull(window, cx, "performance");
+            let body = block.visible.then(|| div()
+                .flex().flex_col()
+                .child(crate::ui::SectionHeader::new(tr("settings.performance"))
+                    .icon("icons/solar-cpu-bolt-bold-duotone.svg")
+                    .description(tr("settings.performanceDesc")).mb(16.0).element())
+                .child(card(vec![
+                    self.settings_toggle_row(
+                        "show-profile-effects", "icons/solar-stars-bold-duotone.svg",
+                        tr("settings.showProfileEffects"), tr("settings.showProfileEffectsDesc"),
+                        effects, saving, move |this, cx| {
+                            if let Some(state) = this.settings.as_mut() { state.developer.effects = !effects; }
+                            this.settings_recompute_dirty();
+                            cx.notify();
+                        }, cx,
+                    ),
+                    self.settings_toggle_row(
+                        "role-icon-autoplay", "icons/solar-play-circle-bold-duotone.svg",
+                        tr("settings.roleIconAutoplay"), tr("settings.roleIconAutoplayDesc"),
+                        autoplay, saving, move |this, cx| {
+                            if let Some(state) = this.settings.as_mut() { state.developer.role_icon_autoplay = !autoplay; }
+                            this.settings_recompute_dirty();
+                            cx.notify();
+                        }, cx,
+                    ),
+                ])).into_any_element());
+            block.wrap(body)
         };
 
         let dev_section = {
@@ -1033,7 +1161,14 @@ impl HomeView {
             let body = block.visible.then(|| div()
             .flex()
             .flex_col()
-            .child(crate::ui::SectionHeader::new(tr("settings.developer")).icon("icons/solar-settings-bold-duotone.svg").description(tr("settings.developerDesc")).mb(16.0).element())
+            .child({
+                let header = crate::ui::SectionHeader::new(tr("settings.developer"))
+                    .icon("icons/solar-settings-bold-duotone.svg")
+                    .description(tr("settings.developerDesc"))
+                    .mb(16.0);
+                let header = if dev { header.action(self.developer_apps_button(cx)) } else { header };
+                header.element()
+            })
             .child(card(vec![self.settings_toggle_row(
                 "dev-mode",
                 "icons/solar-settings-bold-duotone.svg",
@@ -1116,6 +1251,7 @@ impl HomeView {
         page::page()
             .child(desktop_section)
             .child(dev_section)
+            .child(performance)
             .child(home_section)
             .into_any_element()
     }
@@ -1142,6 +1278,13 @@ impl HomeView {
                 "icons/lucide-palette.svg",
                 div().flex().flex_col().child(self.theme_group(cx)).child(self.custom_color_card(cx)).into_any_element(),
             ))
+            // The app icon picker is hidden for now. Uncomment to bring it back.
+            // .lazy_isolated(page::cull(window, cx, "desktop-icon"), || section(
+            //     tr("desktopIcon.title"),
+            //     tr("desktopIcon.description"),
+            //     "icons/solar-gallery-bold-duotone.svg",
+            //     self.settings_app_icon(cx),
+            // ))
             .lazy_isolated(page::cull(window, cx, "nav"), || section(
                 tr("appearance.navigationLayout"),
                 tr("appearance.navigationLayoutDesc"),
@@ -1186,32 +1329,20 @@ impl HomeView {
 // ---------------------------------------------------------------------------
 
 impl HomeView {
-    fn settings_language_time_page(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
-        let language_group = {
-            let block = page::cull(window, cx, "language");
-            let body = block.visible.then(|| self.language_group(cx));
-            block.wrap(body)
+    fn settings_language_time_page(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let rtl = crate::i18n::rtl();
+        let section = |title: &'static str, desc: &'static str, path: &'static str, group: AnyElement| {
+            div().min_w_0().flex().flex_col()
+                .child(crate::ui::SectionHeader::new(tr(title))
+                    .rtl(rtl).icon(path).description(tr(desc)).mb(23.).element())
+                .child(group)
         };
-        let clock_group = {
-            let block = page::cull(window, cx, "clock");
-            let body = block.visible.then(|| self.clock_group(cx));
-            block.wrap(body)
-        };
-        page::page()
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .child(crate::ui::SectionHeader::new(tr("languageTime.language")).icon("icons/solar-global-bold-duotone.svg").description(tr("languageTime.languageDesc")).mb(16.0).element())
-                    .child(language_group),
-            )
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .child(crate::ui::SectionHeader::new(tr("languageTime.clockFormat")).icon("icons/solar-clock-circle-bold-duotone.svg").description(tr("languageTime.clockFormatDesc")).mb(16.0).element())
-                    .child(clock_group),
-            )
+        div().w_full().min_w_0().flex().flex_col().gap(px(32.))
+            .child(section("languageTime.language", "languageTime.languageDesc",
+                "icons/solar-global-bold-duotone.svg", self.language_group(cx)))
+            .child(div().h(px(1.)).w_full().bg(alpha(Theme::surface_overlay(), 0.7)))
+            .child(section("languageTime.clockFormat", "languageTime.clockFormatDesc",
+                "icons/solar-clock-circle-bold-duotone.svg", self.clock_group(cx)))
             .into_any_element()
     }
 }
@@ -1933,33 +2064,28 @@ impl HomeView {
 // Blocked users page (React BlockedUsersSettings).
 // The blocked list is already maintained by the gateway store (`stores.blocked_users`), so this
 // reads from there and unblocks via the REST endpoint; the gateway's `user_unblocked` event then
-// prunes the row. shortcut: the search box is omitted (the list is typically short).
+// prunes the row. Group re-entry blocks are fetched separately on the Groups tab.
 // ---------------------------------------------------------------------------
 
 impl HomeView {
     fn settings_unblock_user(&mut self, user_id: i64, cx: &mut Context<Self>) {
-        if let Some(state) = self.settings.as_mut() {
-            if state.unblocking.is_some() {
-                return;
-            }
-            state.unblocking = Some(user_id);
+        let Some(state) = self.settings.as_mut() else { return };
+        if state.unblocking.is_some() {
+            return;
         }
+        let instance = state.page_instance;
+        state.unblocking = Some(user_id);
         cx.notify();
-        let Some(session) = self.data().map(|data| data.session.clone()) else { return };
-        let work = cx.background_spawn(async move {
-            let api = crate::app_api::AppApi::for_session(session, 0)?;
-            crate::rest::auth::unblock_user(&api, user_id).map(|_| ())
-        });
-        cx.spawn(async move |this, cx| {
-            let _ = work.await;
-            let _ = this.update(cx, |this, cx| {
-                if let Some(state) = this.settings.as_mut() {
+        self.run_in_background(
+            move |api| crate::rest::auth::unblock_user(&api, user_id).map(|_| ()),
+            move |this, _, cx| {
+                if let Some(state) = this.settings.as_mut().filter(|s| s.page_instance == instance && s.unblocking == Some(user_id)) {
                     state.unblocking = None;
+                    cx.notify();
                 }
-                cx.notify();
-            });
-        })
-        .detach();
+            },
+            cx,
+        );
     }
 }
 

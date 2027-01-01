@@ -7,6 +7,7 @@ use gpui::{prelude::*, AnyElement, Context, Entity, Pixels, Point, Window};
 
 #[derive(Clone)]
 pub enum Owner {
+    BotInstall(u64, Option<Box<crate::store_oauth::installations::Options>>),
     /// The "add role" list of the member popover: guild id and the member's user id.
     PopoverRoles(String, i64),
     /// The composer's expiry (hourglass) menu.
@@ -16,6 +17,7 @@ pub enum Owner {
     /// Server rail: guild id and its index in `HomeData::guilds`.
     Rail(String, usize),
     GuildInvite,
+    MessageThread(String),
     Message(Message, Option<crate::app_api::stickers::Sticker>),
     Sticker(crate::app_api::stickers::Sticker),
     StickerPack(String),
@@ -114,6 +116,7 @@ impl HomeView {
     ) {
         let restore = self.open_menu.as_ref().and_then(|open| open.menu.read(cx).restore_target()).or_else(|| window.focused(cx));
         let menu = Menu::open_with(at, entries, quick, window, cx);
+        menu.update(cx, |menu, _| menu.set_rtl(crate::i18n::rtl()));
         if matches!(&owner, Owner::Sticker(_) | Owner::Message(_, Some(_))) {
             menu.update(cx, |menu,_| menu.set_width(274.0_f32.min(f32::from(window.viewport_size().width)-24.0)));
         }
@@ -149,7 +152,7 @@ impl HomeView {
                 if let Some(trigger) = trigger { menu.place_above_end(trigger, 8.0, window); }
             });
         }
-        if matches!(&owner, Owner::DmCard(_)) { menu.update(cx, |menu, _| menu.set_width(236.0)); }
+        if matches!(&owner, Owner::DmCard(_) | Owner::BotInstall(..)) { menu.update(cx, |menu, _| menu.set_width(236.0)); }
         if matches!(&owner, Owner::Rail(_, _)) { menu.update(cx, |menu, _| menu.set_width(236.0)); }
         if matches!(&owner, Owner::ChannelNotifications(..)) { menu.update(cx, |menu, _| menu.set_width(232.0)); }
         if matches!(&owner, Owner::ChannelSidebarHeader(..)) { menu.update(cx, |menu, _| menu.set_width(232.0)); }
@@ -189,6 +192,7 @@ impl HomeView {
     fn menu_picked(&mut self, action: String, menu: Entity<Menu>, window: &mut Window, cx: &mut Context<Self>) {
         let Some(owner) = self.open_menu.as_ref().map(|open| open.owner.clone()) else { return };
         match owner {
+            Owner::BotInstall(_, data) => { if let Some(options) = data { self.bot_install_picked(*options, &action, cx); } },
             Owner::DmCard(channel) => self.dm_card_picked(channel, &action, cx),
             Owner::Rail(guild, index) => self.rail_picked(guild, index, &action, &menu, cx),
             Owner::Folder(id) => self.folder_menu_picked(id, &action, cx),
@@ -201,6 +205,7 @@ impl HomeView {
                 // The menu releases focus before the rename field requests it.
                 cx.defer_in(window, move |this, window, cx| this.pack_menu_picked(&id, &action, window, cx));
             }
+            Owner::MessageThread(child) => self.thread_action_picked(&child, &action, cx),
             Owner::Message(message, _) => self.message_picked(message, &action, &menu, cx),
             Owner::Friend(id) => self.friend_picked(id, &action, &menu, cx),
             Owner::DmProfile(id) => self.dm_profile_picked(id, &action, cx),
@@ -209,6 +214,8 @@ impl HomeView {
             Owner::ForumFilter => self.forum_filter_picked(&action, cx),
             Owner::Channel(id, name, kind) => self.channel_menu_picked(id, name, kind, &action, cx),
             Owner::ChannelNotifications(guild, channel) => self.channel_notification_picked(guild, channel, &action, cx),
+            Owner::SidebarMember(_, user, guild) if action.starts_with("mention:") =>
+                self.mention_sidebar_member(guild,user,&action["mention:".len()..],window,cx),
             Owner::SidebarMember(surface, user, guild) => self.sidebar_member_picked(surface, user, guild, &action, cx),
             Owner::SettingsMember(guild, user) => self.ss_member_menu_picked(&guild, user, &action, cx),
             Owner::Category(id, name) => self.category_menu_picked(id, name, &action, cx),

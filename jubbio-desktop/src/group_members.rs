@@ -12,7 +12,7 @@ pub(crate) struct GroupMembers {
     pub channel: String,
     pub rows: Fetch<Vec<Line>>,
     pub list: ListState,
-    pub keys: Vec<String>,
+    pub keys: crate::members_sidebar::MemberKeys,
     pub users: Vec<DMParticipant>,
     pub request: u64,
     pub revision: u64,
@@ -21,13 +21,23 @@ pub(crate) struct GroupMembers {
     pub busy: bool,
 }
 
+/// Revalidate the owner and the live roster at confirmation time. The overlay
+/// can outlive a member removal or a change of owner on another device.
+fn can_change_group_member(dm: &DMChannel, roster: &[DMParticipant], channel: &str,
+                           me: i64, user: i64, transfer: bool) -> bool {
+    dm.is_group && dm.channel_id == channel && !channel.is_empty()
+        && me > 0 && dm.owner_id == Some(me) && user > 0 && me != user
+        && roster.iter().any(|p| p.user_id == user
+            && (!transfer || !crate::chat::conversation_tools::bot(p)))
+}
+
 impl GroupMembers {
     pub(crate) fn new(dm: &DMChannel) -> Self {
         Self {
             channel: dm.channel_id.clone(),
             rows: Fetch::Loading,
             list: list_state(),
-            keys: Vec::new(),
+            keys: Default::default(),
             users: dm.participants.clone(),
             request: 0,
             revision: 0,
@@ -40,7 +50,7 @@ impl GroupMembers {
 
 impl HomeView {
     pub(crate) fn group_members_panel(&mut self, cx: &mut Context<Self>) -> AnyElement {
-        self.member_sidebar(MemberSurface::GroupDm, 320.0, cx)
+        self.member_sidebar(MemberSurface::GroupDm, crate::server::CHANNEL_SIDE_PANEL_WIDTH, cx)
     }
 
     pub(crate) fn load_group_members(&mut self, cx: &mut Context<Self>) {
@@ -145,7 +155,7 @@ impl HomeView {
                 .unwrap_or("offline");
             let raw = json!({
                 "user_id": person.user_id, "username": person.username, "display_name": person.display_name,
-                "avatar_url": person.avatar_url, "is_bot": person.is_bot, "custom_status": person.custom_status,
+                "avatar_url": person.avatar_url, "is_bot": crate::chat::conversation_tools::bot(&person), "custom_status": person.custom_status,
                 "presence": { "status": status, "mobile_online": person.presence.as_ref().and_then(|p| p.mobile_online) },
                 "isOwner": owner == Some(person.user_id),
             });
@@ -366,23 +376,17 @@ impl HomeView {
             }
         }
         self.rebuild_group_members(cx);
+        self.invalidate_group_rights(&channel, cx);
     }
 
     pub(crate) fn group_member_action(&mut self, user: i64, transfer: bool, cx: &mut Context<Self>) {
-        let Some((channel, owner)) = self.dm.as_ref().and_then(|dm| {
-            Some((
-                dm.group_members.as_ref()?.channel.clone(),
-                self.data()?.dms.get(dm.index)?.owner_id,
-            ))
-        }) else {
-            return;
-        };
-        if !self
-            .data()
-            .is_some_and(|data| Some(data.me.id) == owner && data.me.id != user)
-        {
-            return;
-        }
+        let Some(channel) = self.dm.as_ref().and_then(|state| {
+            let group = state.group_members.as_ref()?;
+            let data = self.data()?;
+            let dm = data.dms.get(state.index)?;
+            can_change_group_member(dm, &group.users, &group.channel, data.me.id, user, transfer)
+                .then(|| group.channel.clone())
+        }) else { return };
         let Some(group) = self.dm.as_mut().and_then(|dm| dm.group_members.as_mut()) else {
             return;
         };
@@ -428,7 +432,11 @@ impl HomeView {
                         dm.owner_id = Some(user);
                     }
                 }
+                if result.is_err() {
+                    this.toast(crate::auth::ToastKind::Error, crate::i18n::tr("dm.operationFailed"), "", cx);
+                }
                 this.rebuild_group_members(cx);
+                this.invalidate_group_rights(&channel, cx);
             },
             cx,
         );
@@ -439,12 +447,15 @@ impl HomeView {
         let group = self.dm.as_ref()?.group_members.as_ref()?;
         let user = group.transfer?;
         let busy = group.busy;
-        let person = self.participant_from_any(user)?;
-        let title = self
-            .data()?
-            .dms
-            .get(self.dm.as_ref()?.index)?
-            .name
+        let data = self.data()?;
+        let dm = data.dms.get(self.dm.as_ref()?.index)?;
+        if !can_change_group_member(dm, &group.users, &group.channel, data.me.id, user, true) {
+            self.dm.as_mut()?.group_members.as_mut()?.transfer = None;
+            return None;
+        }
+        let person = group.users.iter().find(|p| p.user_id == user)?;
+        let display = if person.display_name.trim().is_empty() { &person.username } else { &person.display_name };
+        let title = dm.name
             .clone()
             .unwrap_or_else(|| crate::i18n::tr("groupDM.name").into());
         let view = cx.entity();
@@ -454,7 +465,7 @@ impl HomeView {
             crate::ui::confirm::ConfirmDialog::new("group-transfer", crate::i18n::tr("groupDM.transferOwnership"))
                 .description(crate::i18n::format(
                     "groupDM.transferOwnershipConfirm",
-                    &[("groupName", &title), ("newOwner", &person.display_name)],
+                    &[("groupName", &title), ("newOwner", display)],
                 ))
                 .confirm_label(crate::i18n::tr("groupDM.transferBtn"))
                 .body(
@@ -496,5 +507,29 @@ impl HomeView {
                 })
                 .into_any_element(),
         )
+    }
+}
+
+#[cfg(test)]
+mod group_owner_tests {
+    use super::*;
+
+    #[test]
+    fn transfer_requires_the_current_owner_and_an_existing_human_member() {
+        let mut dm = DMChannel { is_group: true, channel_id: "42".into(), owner_id: Some(7), ..Default::default() };
+        let users = vec![
+            DMParticipant { user_id: 7, ..Default::default() },
+            DMParticipant { user_id: 8, ..Default::default() },
+            DMParticipant { user_id: 9, application_id: Some("209".into()), ..Default::default() },
+        ];
+        assert!(can_change_group_member(&dm, &users, "42", 7, 8, true));
+        assert!(can_change_group_member(&dm, &users, "42", 7, 9, false));
+        for (channel, me, target) in [("42", 7, 7), ("42", 7, 9), ("42", 7, 11), ("43", 7, 8), ("42", 8, 7)] {
+            assert!(!can_change_group_member(&dm, &users, channel, me, target, true));
+        }
+        dm.owner_id = Some(8);
+        assert!(!can_change_group_member(&dm, &users, "42", 7, 8, true));
+        dm.is_group = false;
+        assert!(!can_change_group_member(&dm, &users, "42", 8, 7, true));
     }
 }

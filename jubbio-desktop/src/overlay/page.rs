@@ -12,11 +12,12 @@ use gpui::{div, prelude::*, px, AnyElement, Context, FontWeight, KeyDownEvent, M
 pub struct OverlayDraft {
     pub prefs: Prefs,
     pub original: Prefs,
+    saving: Option<std::sync::Arc<()>>,
 }
 
 impl OverlayDraft {
     pub(crate) fn new(prefs: Prefs) -> Self {
-        Self { original: prefs.clone(), prefs }
+        Self { original: prefs.clone(), prefs, saving: None }
     }
     pub fn is_dirty(&self) -> bool {
         self.prefs != self.original
@@ -48,45 +49,92 @@ pub(crate) fn capture_active(settings: Option<&crate::user_settings::SettingsSta
 
 impl HomeView {
     pub(crate) fn settings_save_overlay(&mut self, cx: &mut Context<Self>) {
-        let Some(state) = self.settings.as_ref() else { return };
-        if !state.overlay.is_dirty() {
+        let Some(state) = self.settings.as_mut() else { return };
+        if state.saving || state.active != Tab::Overlay || !state.overlay.is_dirty() {
             return;
         }
-        let draft = state.overlay.clone();
-        let patch = draft.prefs.patch(&draft.original);
-        if let Some(state) = self.settings.as_mut() {
-            state.saving = true;
-        }
-        cx.notify();
-        let Some(session) = self.data().map(|data| data.session.clone()) else {
-            if let Some(state) = self.settings.as_mut() {
-                state.saving = false;
+        let submitted = state.overlay.prefs.clone();
+        let patch = submitted.patch(&state.overlay.original);
+        let ticket = std::sync::Arc::new(());
+        state.saving = true;
+        state.overlay.saving = Some(ticket.clone());
+        self.submit_overlay_change(patch, Some((ticket, submitted)), cx);
+    }
+
+    /// Both the in-game chat menu and the settings page patch the same object.
+    /// Apply each server snapshot before sending the next patch for this session.
+    pub(super) fn submit_overlay_change(
+        &mut self,
+        patch: crate::rest::settings_model::OverlaySettingsPatch,
+        page: Option<(std::sync::Arc<()>, Prefs)>,
+        cx: &mut Context<Self>,
+    ) {
+        use std::sync::Arc;
+        let Some((session, user)) = self.data().map(|d| (d.session.clone(), d.me.id)) else {
+            if page.is_some() {
+                if let Some(state) = self.settings.as_mut() {
+                    state.overlay.saving = None;
+                    state.saving = false;
+                }
             }
             cx.notify();
             return;
         };
+        let writes = self.overlay.writes.clone();
+        cx.notify();
         cx.spawn(async move |this, cx| {
+            let _guard = writes.lock().await;
+            let belongs_to_session = |view: &HomeView| {
+                Arc::ptr_eq(&writes, &view.overlay.writes)
+                    && view.data().is_some_and(|d| d.me.id == user && Arc::ptr_eq(&d.session, &session))
+            };
+            if !this.read_with(cx, |view, _| belongs_to_session(view)).unwrap_or(false) {
+                return;
+            }
+            let sending = session.clone();
             let work = cx.background_spawn(async move {
-                let api = crate::app_api::AppApi::for_session(session, 0)?;
-                let body = crate::rest::settings_model::UserSettingsPatch { overlay: Some(patch), ..Default::default() };
-                crate::rest::settings::update_settings(&api, &body, None)
+                let api = crate::app_api::AppApi::for_session(sending, 0)?;
+                crate::rest::settings::update_overlay(&api, patch)
             });
-            let ok = work.await.is_ok();
+            let reply = work.await.ok();
             let _ = this.update(cx, |this, cx| {
-                if let Some(state) = this.settings.as_mut() {
-                    state.saving = false;
-                    if ok {
-                        state.overlay.original = draft.prefs.clone();
-                        state.dirty = state.overlay.is_dirty();
-                    }
+                if !belongs_to_session(this) {
+                    return;
                 }
-                if ok {
-                    if let Some(data) = this.data_mut() {
-                        draft.prefs.write_settings(&mut data.me.settings);
+                let submitted = page.as_ref().and_then(|(ticket, prefs)| {
+                    let state = this.settings.as_mut()?;
+                    if !state.overlay.saving.as_ref().is_some_and(|id| Arc::ptr_eq(id, ticket)) {
+                        return None;
                     }
-                    this.overlay_prefs_changed(cx);
-                } else {
+                    state.overlay.saving = None;
+                    if state.active == Tab::Overlay {
+                        state.saving = false;
+                    }
+                    Some(prefs)
+                });
+                let Some(overlay) = reply else {
+                    if submitted.is_some() || page.is_none() {
+                        this.toast(crate::auth::ToastKind::Error, tr("settings.saveError"), "", cx);
+                    }
+                    cx.notify();
+                    return;
+                };
+                // The service returns the full overlay after merging this patch.
+                // Never copy the stale draft over another device's privacy choices.
+                let Some(data) = this.data_mut() else { return };
+                if !data.me.settings.is_object() {
+                    data.me.settings = serde_json::json!({});
                 }
+                data.me.settings["overlay"] = overlay;
+                let saved = Prefs::from_settings(&data.me.settings);
+                if let Some(state) = this.settings.as_mut().filter(|s| s.active == Tab::Overlay) {
+                    let draft = &mut state.overlay;
+                    let baseline = submitted.unwrap_or(&draft.original);
+                    draft.prefs = saved.with_edits_since(baseline, &draft.prefs);
+                    draft.original = saved;
+                    state.dirty = draft.is_dirty();
+                }
+                this.overlay_prefs_changed(cx);
                 cx.notify();
             });
         })
@@ -177,6 +225,20 @@ impl HomeView {
 
     fn overlay_label(text: SharedString) -> AnyElement {
         div().text_size(px(12.0)).font(crate::theme::inter(FontWeight::MEDIUM)).text_color(Theme::text_muted()).child(text).into_any_element()
+    }
+
+    #[cfg(any(test, debug_assertions))]
+    pub(crate) fn bench_overlay_settings(&mut self) {
+        if self.bench.is_none() { return; }
+        if let Some(state) = self.settings.as_mut() {
+            // Change only the simulated draft, never the OS overlay or its hooks.
+            let prefs = &mut state.overlay.prefs;
+            prefs.enabled = true;
+            prefs.direct.enabled = true;
+            prefs.direct.preview = true;
+            prefs.direct.silent_sharing = true;
+            state.overlay.original = prefs.clone();
+        }
     }
 
     pub(crate) fn settings_overlay_page(&mut self, cx: &mut Context<Self>) -> AnyElement {
@@ -391,6 +453,23 @@ impl HomeView {
         }
 
         // --- reset positions ----------------------------------------------------------------------------------------
+        let mut direct_rows = vec![self.settings_toggle_row(
+            "overlay-direct-alerts", crate::ui::action_icons::REMINDER,
+            trs("overlay.directEnable"), trs("overlay.directEnableDesc"), prefs.direct.enabled, false,
+            |this, cx| this.overlay_edit(|p| p.direct.enabled = !p.direct.enabled, cx), cx,
+        )];
+        if prefs.direct.enabled {
+            direct_rows.push(self.settings_toggle_row(
+                "overlay-direct-preview", "icons/solar-chat-square-bold-duotone.svg",
+                trs("overlay.directPreview"), trs("overlay.directPreviewDesc"), prefs.direct.preview, false,
+                |this, cx| this.overlay_edit(|p| p.direct.preview = !p.direct.preview, cx), cx,
+            ));
+            direct_rows.push(self.settings_toggle_row(
+                "overlay-direct-quiet", crate::ui::action_icons::REMINDER_OFF,
+                trs("overlay.directSilent"), trs("overlay.directSilentDesc"), prefs.direct.silent_sharing, false,
+                |this, cx| this.overlay_edit(|p| p.direct.silent_sharing = !p.direct.silent_sharing, cx), cx,
+            ));
+        }
         let reset = div()
             .flex()
             .flex_col()
@@ -434,6 +513,7 @@ impl HomeView {
             .child(card(vec![enable]))
             .child(section("overlay.shortcutTitle", "overlay.shortcutDesc", "icons/solar-keyboard-bold-duotone.svg", card(shortcut_rows).into_any_element()))
             .child(section("overlay.chatWidget", "overlay.chatWidgetDesc", "icons/solar-chat-square-bold-duotone.svg", card(chat_rows).into_any_element()))
+            .child(section("overlay.directTitle", "overlay.directDesc", crate::ui::action_icons::REMINDER, card(direct_rows).into_any_element()))
             .child(reset)
             .into_any_element()
     }

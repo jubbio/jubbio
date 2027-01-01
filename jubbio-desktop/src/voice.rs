@@ -1,4 +1,5 @@
 //! Gateway signalling and native LiveKit media. Credentials never enter logs or preferences.
+mod apps;
 mod bar_menus;
 pub(crate) mod motion;
 pub(crate) mod widget;
@@ -8,13 +9,21 @@ mod stream_ui;
 mod capture;
 mod video_image;
 mod desktop_audio;
+mod share_sound;
+mod dm_social;
+#[cfg(test)]
+mod suggestions_voice;
 #[cfg(windows)]
 mod dshow;
 pub(crate) mod devices;
 mod device_panel;
 mod engine;
+mod pen;
+#[cfg(windows)]
+mod pen_overlay;
 mod stage;
 mod roster;
+mod participant_order;
 pub(crate) use engine::run_screen_publisher;
 pub(crate) mod social;
 mod exchange;
@@ -264,6 +273,7 @@ pub struct VoiceUi {
     stage_saved_mute: Option<bool>,
     stage_ui: panel::stage::StageUi,
     pub(crate) social: Option<social::Session>,
+    dm_social: dm_social::Gate,
     watch_together: watch_together::WatchTogether,
     /// When the room connected (the session timer of the user panel).
     pub connected_at: Option<std::time::Instant>,
@@ -289,6 +299,7 @@ pub struct VoiceUi {
     initial_auth_retry: bool,
     audio_bitrate: Option<u64>,
     snapshot: engine::Snapshot,
+    pen_blocked: std::collections::BTreeSet<String>,
     connected_members: engine::RemoteMembers,
     pub can_speak: bool,
     pub can_video: bool,
@@ -297,6 +308,7 @@ pub struct VoiceUi {
     vad_denied: bool,
     media_open: bool,
     picker: Option<bool>,
+    picker_audio: Option<desktop_audio::Sound>,
     /// The tab of the source picker and the source chosen in it (`ui::source_key`).
     pub picker_tab: ui::PickerTab,
     pub picker_selected: Option<String>,
@@ -385,6 +397,11 @@ fn voice_state_path() -> Option<std::path::PathBuf> {
 }
 
 impl VoiceUi {
+    /// The call receives this microphone (web `processingActive`): connected and not muted.
+    pub(crate) fn sends_microphone(&self) -> bool {
+        let call = &self.snapshot;
+        call.phase == engine::Phase::Connected && !self.self_mute && !call.server_muted && !call.forced_mute
+    }
     /// The input mode in effect (React `isPTTMode`): the saved choice, or forced without USE_VAD.
     pub(crate) fn ptt_mode(&self) -> bool {
         self.prefs.push_to_talk || self.vad_denied
@@ -472,6 +489,8 @@ impl HomeView {
         self.data().map(|d| d.me.id.to_string())
     }
     pub(crate) fn join_voice(&mut self, guild: String, channel: String, name: String, cx: &mut Context<Self>) {
+        let target = (guild.clone(), channel.clone(), name.clone());
+        if self.guard_room(&guild, &channel, true, move |this, cx| this.join_voice(target.0, target.1, target.2, cx), cx) { return; }
         if self.voice.is_in(&channel) {
             self.open_voice_media(cx);
             return;
@@ -629,6 +648,7 @@ impl HomeView {
     /// `leaveVoiceChannel({ notifyServer })`: without the notice neither the gateway leave nor the end of a DM call is sent,
     /// which is what a session the server ended or another device took over needs (a leave would drop that device too).
     pub(crate) fn leave_voice_with(&mut self, notify_server: bool, cx: &mut Context<Self>) {
+        self.clear_dm_social(true, cx);
         self.voice.recent_guild_removal = None;
         self.voice.move_wait = None;
         if notify_server {
@@ -659,6 +679,10 @@ impl HomeView {
         self.voice.channel_name = None;
         self.voice.snapshot = Default::default();
         self.voice.connected_members = Default::default();
+        self.voice.panel.apps = Default::default();
+        if self.guild_shared.is_some() {
+            self.close_shared(cx);
+        }
         self.voice.watch_together = Default::default();
         crate::video::hide_watch_media();
         self.voice.picker = None;
@@ -840,6 +864,7 @@ impl HomeView {
         if let Some(social) = &self.voice.social {
             engine.send(engine::Command::Social(Some(social.sink())));
         }
+        self.voice.pen_blocked.clear();
         self.voice.engine = Some(engine);
         self.voice.updates = Some(cx.spawn(async move |this, cx| {
             while updates.changed().await.is_ok() {
@@ -863,6 +888,17 @@ impl HomeView {
                         if snapshot.camera && !this.voice.snapshot.camera && !snapshot.videos.contains_key("preview") {
                             this.voice.camera_preview = false;
                             this.voice.preview_mirror = None;
+                        }
+                        if snapshot.screen || !this.voice.watch.is_empty() {
+                            let blocked = &this.stores.blocked_users;
+                            if blocked.len() != this.voice.pen_blocked.len()
+                                || this.voice.pen_blocked.iter().any(|id| !blocked.contains_key(id))
+                            {
+                                this.voice.pen_blocked = blocked.keys().cloned().collect();
+                                if let Some(engine) = &this.voice.engine {
+                                    engine.send(engine::Command::Pen(pen::Command::Blocked(this.voice.pen_blocked.clone())));
+                                }
+                            }
                         }
                         this.voice.snapshot = snapshot;
                         this.sync_picker_camera(cx);
@@ -1213,6 +1249,7 @@ impl HomeView {
                     self.voice.picker_tab = ui::PickerTab::Applications;
                     self.voice.picker_selected = None;
                     engine.send(engine::Command::Sources);
+                    self.prepare_share_sound(cx);
                     self.load_voice_thumbnails(cx);
                     self.fetch_voice_policy(cx);
                 } else {
@@ -2132,6 +2169,23 @@ impl HomeView {
         roster
     }
 
+    pub(crate) fn voice_avatar(
+        &mut self,
+        url: Option<&str>,
+        name: &str,
+        size: f32,
+        text: f32,
+        speaking: bool,
+        cx: &mut Context<Self>,
+    ) -> gpui::AnyElement {
+        if self.voice.prefs.avatar_animation.playing(speaking) {
+            self.avatar_animated(url, name, size, text, cx)
+        } else {
+            // A non-hoverable row key keeps even pointer hover from starting a frozen GIF.
+            self.avatar_in_row("voice-avatar-still", url, name, size, text, None, cx)
+        }
+    }
+
     pub(crate) fn voice_participants(&self, guild: &str, channel: &str) -> Vec<VoiceParticipant> {
         let Some(states) = self.guild_voice_roster(guild) else {
             return Vec::new();
@@ -2151,9 +2205,10 @@ impl HomeView {
                 VoiceParticipant {
                     name: row["display_name"]
                         .as_str()
+                        .map(str::trim)
                         .filter(|s| !s.is_empty())
-                        .or_else(|| row["username"].as_str())
-                        .or_else(|| stored.and_then(|u| u["display_name"].as_str()))
+                        .or_else(|| row["username"].as_str().filter(|name| !name.is_empty()))
+                        .or_else(|| stored.and_then(|u| u["display_name"].as_str()).map(str::trim).filter(|s| !s.is_empty()))
                         .or_else(|| stored.and_then(|u| u["username"].as_str()))
                         .unwrap_or("")
                         .into(),
@@ -2171,7 +2226,7 @@ impl HomeView {
                 }
             })
             .collect();
-        out.sort_by_cached_key(|p| p.name.to_lowercase());
+        participant_order::alphabetical(&mut out, crate::i18n::language());
         out
     }
 }

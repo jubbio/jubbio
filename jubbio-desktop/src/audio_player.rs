@@ -38,6 +38,12 @@ fn css(color: gpui::Rgba) -> String {
 pub fn html(url: &str) -> String {
     const TEMPLATE: &str = include_str!("../tools/audio-player.html");
     let source = serde_json::to_string(url).unwrap_or_else(|_| "\"\"".to_owned()).replace('<', "\\u003c");
+    let labels = serde_json::json!([
+        crate::i18n::tr("watchTogether.play"),
+        crate::i18n::tr("watchSources.pause"),
+        crate::i18n::tr("conversation.retry"),
+        crate::i18n::tr("chat.interaction.error"),
+    ]).to_string().replace('<', "\\u003c");
     let border = Theme::border_strong();
     TEMPLATE
         .replace("__ACCENT__", &css(Theme::accent_primary()))
@@ -45,6 +51,7 @@ pub fn html(url: &str) -> String {
         .replace("__RAISED__", &css(Theme::surface_raised()))
         .replace("__BORDER__", &css(gpui::Rgba { a: border.a * 0.45, ..border }))
         .replace("__TERTIARY__", &css(Theme::text_tertiary()))
+        .replace("__LABELS__", &labels)
         .replace("__SRC__", &source)
 }
 
@@ -65,5 +72,7 @@ mod tests {
         let page = html("https://cdn.example/a.mp3");
         assert!(page.contains("\"https://cdn.example/a.mp3\""));
         assert!(!page.contains("__SRC__") && !page.contains("__ACCENT__"));
+        assert!(!page.contains("__LABELS__"));
+        assert!(html("https://cdn.example/</script>").contains(r"\u003c/script>"));
     }
 }

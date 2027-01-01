@@ -257,6 +257,19 @@ impl ReactContract {
 }
 
 impl Endpoint {
+    fn default_timeout(&self) -> Option<Duration> {
+        // These multipart routes send the file bytes together with the message.
+        // Give them the signed upload budget without extending text-only sends.
+        self.timeout_ms.map(Duration::from_millis).or_else(|| match self.client {
+            ClientKind::SignedUpload => Some(Duration::from_secs(600)),
+            ClientKind::InstanceHealth => Some(Duration::from_secs(5)),
+            _ if matches!(self.id.as_str(), "message.sendChannelMessage#2" | "dm.sendDMToChannel#2") => {
+                Some(Duration::from_secs(600))
+            }
+            _ => None,
+        })
+    }
+
     pub fn path(&self, variant: usize, bindings: &[(&str, &str)]) -> Result<String, ApiError> {
         let parts = self.routes.get(variant).ok_or_else(|| {
             ApiError::local(crate::i18n::format(
@@ -430,14 +443,7 @@ impl AppApi {
                 builder = builder.query(&query_pairs(value)?);
             }
         }
-        let timeout = request
-            .timeout
-            .or_else(|| endpoint.timeout_ms.map(Duration::from_millis))
-            .or_else(|| match endpoint.client {
-                SignedUpload => Some(Duration::from_secs(600)),
-                InstanceHealth => Some(Duration::from_secs(5)),
-                _ => None,
-            });
+        let timeout = request.timeout.or_else(|| endpoint.default_timeout());
         if let Some(timeout) = timeout {
             builder = builder.timeout(timeout);
         }
@@ -784,6 +790,57 @@ mod tests {
     use std::collections::HashSet;
     use std::io::{BufRead, BufReader, Read, Write};
     use std::net::TcpListener;
+
+    #[test]
+    fn multipart_messages_use_the_upload_timeout_only_for_inline_files() {
+        let contract = contract().unwrap();
+        for send in ["message.sendChannelMessage", "dm.sendDMToChannel"] {
+            let timeout = |variant| contract.endpoint(&format!("{send}#{variant}")).unwrap().default_timeout();
+            assert_eq!(timeout(2), Some(Duration::from_secs(600)));
+            assert_eq!(timeout(1), None);
+            assert_eq!(timeout(3), None);
+        }
+    }
+
+    #[test]
+    fn slow_inline_attachments_outlive_the_general_client_deadline() {
+        use crate::rest::{dm, message, Upload};
+        // Scale the 20 s client deadline down so a slow receiver can be
+        // exercised on loopback without adding a long sleep to every CI run.
+        let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        let client = Client::builder().timeout(Duration::from_millis(100)).build().unwrap();
+        let api = AppApi::with_client(client, base, "test".into())
+            .with_upload_progress(std::sync::Arc::new(|_| {}));
+        let server = std::thread::spawn(move || {
+            for path in ["/api/v1/messages/dm/20", "/api/v1/guilds/10/channels/20/messages"] {
+                let (mut socket, _) = listener.accept().unwrap();
+                socket.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+                let mut reader = BufReader::new(&mut socket);
+                let mut head = String::new();
+                while !head.ends_with("\r\n\r\n") {
+                    assert_ne!(reader.read_line(&mut head).unwrap(), 0);
+                }
+                assert!(head.starts_with(&format!("POST {path} ")));
+                let headers = head.to_ascii_lowercase();
+                assert!(headers.contains("multipart/form-data"));
+                let size: usize = headers.lines().find_map(|v| v.strip_prefix("content-length: ")).unwrap().parse().unwrap();
+                let mut body = vec![0; size];
+                assert!(size > 65536);
+                for chunk in body.chunks_mut(16384) {
+                    std::thread::sleep(Duration::from_millis(40));
+                    reader.read_exact(chunk).unwrap();
+                }
+                write!(socket, "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 12\r\nConnection: close\r\n\r\n{{\"id\":\"123\"}}").unwrap();
+            }
+        });
+        let files = || Some(vec![Upload::new("slow.bin", "application/octet-stream", vec![1; 65536])]);
+        let direct = dm::SendDMToChannelPayload { files: files(), ..Default::default() };
+        assert_eq!(dm::send_dm_to_channel(&api, "20", &direct).unwrap().id, "123");
+        let channel = message::SendMessagePayload { files: files(), ..Default::default() };
+        assert_eq!(message::send_channel_message(&api, "10", "20", &channel).unwrap().id, "123");
+        server.join().unwrap();
+    }
 
     #[test]
     fn dynamic_http_method_uses_the_argument_and_enforces_allowed_verbs() {

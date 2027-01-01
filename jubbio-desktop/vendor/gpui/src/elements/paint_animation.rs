@@ -1,6 +1,6 @@
 //! Paint-only loops for decorative content. They retain layout and input geometry and must not
 //! wrap controls whose hitboxes need to move, native surfaces, or deferred overlays.
-use crate::scene::{PaintOperation, Primitive};
+use crate::scene::Primitive;
 use crate::{
     AnyElement, App, Bounds, Element, ElementId, GlobalElementId, InspectorElementId, IntoElement, LayoutId, Pixels,
     Window,
@@ -63,13 +63,81 @@ pub struct PaintAnimationElement {
 #[derive(Clone)]
 pub(crate) struct PaintPlayback {
     pub(crate) base: Primitive,
+    /// Innermost first.
+    effects: Vec<PaintEffect>,
+}
+
+#[derive(Clone)]
+pub(crate) enum PaintEffect {
+    Loop(Loop),
+    Motion(super::paint_motion::Motion),
+    Fade(super::paint_motion::Fade),
+}
+
+impl PaintPlayback {
+    pub(crate) fn sample(&self, now: Instant) -> Primitive {
+        let mut primitive = self.base.clone();
+        for effect in &self.effects {
+            match effect {
+                PaintEffect::Loop(effect) => primitive = effect.sample(primitive, now),
+                PaintEffect::Motion(motion) => motion.apply(&mut primitive, now),
+                PaintEffect::Fade(fade) => fade.apply(&mut primitive),
+            }
+        }
+        primitive
+    }
+    /// A running loop, which a coarse timer may drive.
+    pub(crate) fn loops(&self) -> bool {
+        self.effects.iter().any(|effect| matches!(effect, PaintEffect::Loop(_)))
+    }
+    /// A motion that needs every frame of the display.
+    pub(crate) fn moving(&self, now: Instant) -> bool {
+        self.effects.iter().any(|effect| matches!(effect, PaintEffect::Motion(motion) if motion.moving(now)))
+    }
+}
+
+/// Adds an effect around everything painted since `start`.
+pub(crate) fn attach(window: &mut Window, start: usize, effect: PaintEffect) {
+    let scene = &mut window.next_frame.scene;
+    for index in start..scene.len() {
+        let Some(primitive) = super::paint_motion::is_primitive(&scene.paint_operations[index]) else {
+            continue;
+        };
+        let base = primitive.clone();
+        let playback = scene.paint_animations.entry(index)
+            .or_insert_with(|| Arc::new(PaintPlayback { base, effects: Vec::new() }));
+        Arc::make_mut(playback).effects.push(effect.clone());
+    }
+}
+
+/// Multiplies the opacity of a primitive.
+pub(crate) fn fade(primitive: &mut Primitive, opacity: f32) {
+    if opacity == 1. {
+        return;
+    }
+    match primitive {
+        Primitive::Shadow(p) => p.color = p.color.opacity(opacity),
+        Primitive::Quad(p) => {
+            p.background = p.background.opacity(opacity);
+            p.border_color = p.border_color.opacity(opacity);
+        }
+        Primitive::Path(p) => p.color = p.color.opacity(opacity),
+        Primitive::Underline(p) => p.color = p.color.opacity(opacity),
+        Primitive::MonochromeSprite(p) => p.color = p.color.opacity(opacity),
+        Primitive::PolychromeSprite(p) => p.opacity *= opacity,
+        Primitive::Surface(_) => {}
+    }
+}
+
+#[derive(Clone)]
+pub(crate) struct Loop {
     animation: PaintAnimation,
     started: Instant,
     scale: f32,
 }
 
-impl PaintPlayback {
-    pub(crate) fn sample(&self, now: Instant) -> Primitive {
+impl Loop {
+    fn sample(&self, mut primitive: Primitive, now: Instant) -> Primitive {
         let duration = match self.animation {
             PaintAnimation::Spin(d)
             | PaintAnimation::Pulse { duration: d, .. }
@@ -79,7 +147,6 @@ impl PaintPlayback {
         .as_secs_f32()
         .max(0.001);
         let phase = (now.saturating_duration_since(self.started).as_secs_f32() / duration).fract();
-        let mut primitive = self.base.clone();
         match self.animation {
             PaintAnimation::Spin(_) => {
                 if let Primitive::MonochromeSprite(sprite) = &mut primitive {
@@ -111,18 +178,7 @@ impl PaintPlayback {
                     0.5 + 0.5 * (phase * std::f32::consts::TAU).cos()
                 };
                 let opacity = min + (1.0 - min) * wave;
-                match &mut primitive {
-                    Primitive::Shadow(p) => p.color = p.color.opacity(opacity),
-                    Primitive::Quad(p) => {
-                        p.background = p.background.opacity(opacity);
-                        p.border_color = p.border_color.opacity(opacity);
-                    }
-                    Primitive::Path(p) => p.color = p.color.opacity(opacity),
-                    Primitive::Underline(p) => p.color = p.color.opacity(opacity),
-                    Primitive::MonochromeSprite(p) => p.color = p.color.opacity(opacity),
-                    Primitive::PolychromeSprite(p) => p.opacity *= opacity,
-                    Primitive::Surface(_) => {}
-                }
+                fade(&mut primitive, opacity);
             }
         }
         primitive
@@ -183,21 +239,6 @@ impl Element for PaintAnimationElement {
         let start = window.next_frame.scene.len();
         child.paint(window, cx);
         let scale = window.scale_factor() * window.subtree_scale.factor;
-        for index in start..window.next_frame.scene.len() {
-            if let PaintOperation::Primitive(primitive) = &window.next_frame.scene.paint_operations[index] {
-                if matches!(primitive, Primitive::Surface(_)) {
-                    continue;
-                }
-                window.next_frame.scene.paint_animations.insert(
-                    index,
-                    Arc::new(PaintPlayback {
-                        base: primitive.clone(),
-                        animation: self.animation,
-                        started,
-                        scale,
-                    }),
-                );
-            }
-        }
+        attach(window, start, PaintEffect::Loop(Loop { animation: self.animation, started, scale }));
     }
 }

@@ -26,6 +26,7 @@ impl HomeView {
         let content = self.cats_tab_body(active, window, cx);
         let danger = self.cats_delete_button(cx);
         let mut panel = SettingPanelLayout::new(labels())
+            .rtl(crate::i18n::rtl())
             .title(title)
             .title_icon(title_icon)
             .entity_id(id)

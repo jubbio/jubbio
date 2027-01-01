@@ -20,12 +20,14 @@
 use crate::app_api::AppApi;
 use crate::home::HomeView;
 use crate::input::{Edited, TextInput};
-use crate::rest::guilds::{apply_to_guild, join_guild, ApplyToGuildAnswers};
+use crate::rest::guilds::{apply_to_guild, join_guild, ApplyToGuildAnswers, JoinGuildResponseQuestions, JoinRequirements};
 use crate::rest::types::discovery::DiscoveryGuild;
 use crate::theme::{alpha, Theme};
 use crate::ui::dialog::{dialog_description, dialog_title, Dialog};
 use crate::ui::{icon, Btn, BtnKind};
 use gpui::{div, prelude::*, px, AnyElement, Context, Entity, FontWeight, MouseButton, SharedString};
+
+mod requirements;
 
 const MAX_ANSWER_LEN: usize = 1000;
 
@@ -43,7 +45,8 @@ pub struct AppQuestion {
 pub enum PreviewPhase {
     /// The guild preview with the join button (`GuildPreviewModal`).
     Preview,
-    /// Joining or submitting an application is in flight (spinner on the button).
+    /// Direct joins have no parent dialog to hold a persistent error.
+    Requirements { notice: JoinRequirements, discovery: bool },
     /// The application form, waiting on the user to answer and submit.
     Application { questions: Vec<AppQuestion> },
     /// An application already exists for this guild (`pending`).
@@ -62,6 +65,7 @@ pub struct GuildPreviewState {
     epoch: u64,
     pub guild: DiscoveryGuild,
     pub phase: PreviewPhase,
+    requirements: Option<JoinRequirements>,
     /// A join / apply request is in flight.
     pub loading: bool,
     /// Scroll handle for the question list (Application phase).
@@ -90,20 +94,73 @@ impl HomeView {
             epoch: crate::navigation::next_request_epoch(),
             guild,
             phase: PreviewPhase::Preview,
+            requirements: None,
             loading: false,
             scroll: gpui::ScrollHandle::new(),
         });
         cx.notify();
     }
 
-    /// Opens the application form for an invite whose join response requires one (React keeps the
-    /// `ApplicationFormDialog` inside the invite modal; this reuses the preview's form).
+    pub(crate) fn discovery_requirements_epoch(&self) -> Option<u64> {
+        let state = self.guild_preview.as_ref()?;
+        matches!(state.phase, PreviewPhase::Requirements { discovery: true, .. }).then_some(state.epoch)
+    }
+
+    pub(crate) fn discovery_requirements_open(&self) -> bool {
+        self.discovery_requirements_epoch().is_some()
+    }
+
+    pub(crate) fn show_join_requirements(
+        &mut self,
+        guild: DiscoveryGuild,
+        notice: JoinRequirements,
+        discovery: bool,
+        cx: &mut Context<Self>,
+    ) {
+        if discovery {
+            if let Some(state) = self.guild_preview.as_mut().filter(|s| s.guild.id == guild.id) {
+                if let PreviewPhase::Requirements { notice: previous, discovery: true } = &mut state.phase {
+                    // A background refresh must not replace the dialog while
+                    // the user is reviewing a requirement or clicking Retry.
+                    *previous = notice;
+                    cx.notify();
+                    return;
+                }
+            }
+        }
+        self.open_guild_preview(guild, cx);
+        if let Some(state) = self.guild_preview.as_mut() {
+            state.direct_join = true;
+            state.phase = PreviewPhase::Requirements { notice, discovery };
+        }
+    }
+
     pub(crate) fn open_guild_application(
         &mut self,
         guild: DiscoveryGuild,
-        questions: Vec<crate::rest::invites::JoinInviteResponseQuestions>,
+        response: crate::rest::invites::JoinGuildByInviteCodeResponse,
         cx: &mut Context<Self>,
     ) {
+        let questions = response.questions.unwrap_or_default();
+        // Older invite replies signalled "pending" by omitting all questions.
+        let pending = response.application_pending.unwrap_or(questions.is_empty());
+        self.open_guild_preview(guild, cx);
+        if let Some(state) = self.guild_preview.as_mut() {
+            state.direct_join = true;
+            state.requirements = response.join_requirements;
+            state.phase = Self::application_phase(pending, questions, cx);
+        }
+        self.close_invite_modal(cx);
+    }
+
+    fn application_phase(
+        pending: bool,
+        questions: Vec<JoinGuildResponseQuestions>,
+        cx: &mut Context<Self>,
+    ) -> PreviewPhase {
+        if pending {
+            return PreviewPhase::ApplicationPending;
+        }
         let questions = questions
             .into_iter()
             .map(|q| {
@@ -138,22 +195,14 @@ impl HomeView {
                 }
             })
             .collect();
-        self.tag_preview_request = None;
-        self.guild_preview = Some(GuildPreviewState {
-            tag_access: None,
-            direct_join: true,
-            epoch: crate::navigation::next_request_epoch(),
-            guild,
-            phase: PreviewPhase::Application { questions },
-            loading: false,
-            scroll: gpui::ScrollHandle::new(),
-        });
-        self.close_invite_modal(cx);
-        cx.notify();
+        PreviewPhase::Application { questions }
     }
 
     pub(crate) fn close_guild_preview(&mut self, cx: &mut Context<Self>) {
         self.tag_preview_request = None;
+        if self.discovery_requirements_open() {
+            self.clear_discovery_requirements_review();
+        }
         if self.guild_preview.is_some() {
             self.guild_preview = None;
             cx.notify();
@@ -208,52 +257,13 @@ impl HomeView {
                 state.loading = false;
                 match result {
                     Ok(response) => {
-                        if response.application_required == Some(true) {
-                            if response.application_pending == Some(true) {
-                                state.phase = PreviewPhase::ApplicationPending;
-                                cx.notify();
-                                return;
-                            }
-                            // Build one input per question (React initialises the answers map).
-                            let questions: Vec<AppQuestion> = response
-                                .questions
-                                .unwrap_or_default()
-                                .into_iter()
-                                .map(|q| {
-                                    let placeholder = q.placeholder.clone().unwrap_or_else(|| {
-                                        crate::i18n::tr("invite.modal.answerPlaceholder")
-                                            .to_owned()
-                                    });
-                                    let input = cx.new(|cx| {
-                                        TextInput::new(SharedString::from(placeholder.clone()), false, cx)
-                                            .with_placeholder_alpha(1.0)
-                                    });
-                                    let qid = q.id.clone();
-                                    cx.subscribe(&input, move |this, input, _: &Edited, cx| {
-                                        if let Some(state) = this.guild_preview.as_mut() {
-                                            if let PreviewPhase::Application { questions } = &mut state.phase {
-                                                if let Some(entry) = questions.iter_mut().find(|e| e.id == qid) {
-                                                    let mut text = input.read(cx).text().to_owned();
-                                                    if text.chars().count() > MAX_ANSWER_LEN {
-                                                        text = text.chars().take(MAX_ANSWER_LEN).collect();
-                                                    }
-                                                    entry.answer = text;
-                                                    cx.notify();
-                                                }
-                                            }
-                                        }
-                                    })
-                                    .detach();
-                                    AppQuestion {
-                                        id: q.id,
-                                        question: q.question,
-                                        required: q.required,
-                                        input,
-                                        answer: String::new(),
-                                    }
-                                })
-                                .collect();
-                            state.phase = PreviewPhase::Application { questions };
+                        if response.application_required == Some(true) || response.application_pending == Some(true) {
+                            state.requirements = response.join_requirements;
+                            state.phase = Self::application_phase(
+                                response.application_pending == Some(true),
+                                response.questions.unwrap_or_default(),
+                                cx,
+                            );
                             cx.notify();
                         } else {
                             if state.direct_join || state.tag_access.is_some() {
@@ -266,7 +276,7 @@ impl HomeView {
                                             name: guild.name,
                                             avatar_url: guild.avatar_url,
                                             banner_url: guild.banner_url,
-                                            member_count: from_tag.then(|| guild.member_count.saturating_add(1)),
+                                            member_count: Some(guild.member_count.saturating_add(1)),
                                             ..Default::default()
                                         });
                                     }
@@ -286,9 +296,22 @@ impl HomeView {
                             this.navigate_to_joined_guild(guild_id, 0, cx);
                         }
                     }
-                    Err(_error) => {
+                    Err(error) => {
+                        let requirements = JoinRequirements::from_error(&error);
                         if state.direct_join {
-                            this.close_guild_preview(cx);
+                            if let Some(notice) = requirements {
+                                let guild = state.guild.clone();
+                                let discovery = this.has_discovery_guest();
+                                if discovery {
+                                    this.discovery_join_denied(notice, cx);
+                                } else {
+                                    this.show_join_requirements(guild, notice, false, cx);
+                                }
+                            } else {
+                                this.close_guild_preview(cx);
+                            }
+                        } else {
+                            state.requirements = requirements;
                         }
                         cx.notify();
                     }
@@ -353,6 +376,8 @@ impl HomeView {
             return;
         };
         let guild_id = state.guild.id.clone();
+        let epoch = state.epoch;
+        let generation = self.realtime.generation;
 
         if let Some(state) = self.guild_preview.as_mut() {
             state.loading = true;
@@ -366,13 +391,24 @@ impl HomeView {
         cx.spawn(async move |this, cx| {
             let result = work.await;
             let _ = this.update(cx, |this, cx| {
-                let Some(state) = this.guild_preview.as_mut() else {
+                if this.realtime.generation != generation {
+                    return;
+                }
+                let Some(state) = this.guild_preview.as_mut().filter(|s| s.epoch == epoch) else {
                     return;
                 };
                 state.loading = false;
                 match result {
-                    Ok(_) => state.phase = PreviewPhase::ApplicationSent,
-                    Err(_) => {} // Global error handler in React; keep the form open.
+                    Ok(response) => {
+                        state.requirements = response.join_requirements;
+                        state.phase = PreviewPhase::ApplicationSent;
+                    }
+                    Err(error) => {
+                        if let Some(notice) = JoinRequirements::from_error(&error) {
+                            state.requirements = Some(notice);
+                            state.scroll.set_offset(gpui::point(px(0.), px(0.)));
+                        }
+                    }
                 }
                 cx.notify();
             });
@@ -383,11 +419,51 @@ impl HomeView {
     /// The join-flow overlay: `None` when closed.
     pub(crate) fn guild_preview_layer(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let state = self.guild_preview.as_ref()?;
-        if state.direct_join && matches!(state.phase, PreviewPhase::Preview) {
+        if self.settings_open() || (state.direct_join && matches!(state.phase, PreviewPhase::Preview)) {
             return None;
         }
         match &state.phase {
             PreviewPhase::Preview => Some(self.guild_preview_card(cx)),
+            PreviewPhase::Requirements { notice, discovery } => {
+                let retry = *discovery;
+                let epoch = state.epoch;
+                let dismiss = cx.entity();
+                let action = if retry {
+                    div().debug_selector(|| "join-conditions-retry".into()).child(
+                        Btn::new("join-conditions-retry", crate::i18n::tr("common.retry"))
+                            .rtl(crate::i18n::rtl())
+                            .icon("icons/lucide-refresh-cw.svg")
+                            .height(40.)
+                            .on_click(cx.listener(move |home, _, _, cx| {
+                                home.recheck_discovery_requirements(epoch, cx);
+                            }))
+                    )
+                } else {
+                    div().child(Btn::new("join-conditions-close", crate::i18n::tr("invite.modal.close"))
+                        .kind(BtnKind::Secondary)
+                        .height(40.)
+                        .on_click(cx.listener(|view, _, _, cx| view.close_guild_preview(cx))))
+                };
+                let body = div()
+                    .px(px(20.)).pb(px(20.)).pt(px(28.))
+                    .flex()
+                    .flex_col()
+                    .gap(px(20.))
+                    .relative()
+                    .child(requirements::header_light())
+                    .child(notice.standalone_header())
+                    .child(div().id("join-conditions-scroll").max_h(px(340.)).overflow_y_scroll()
+                        .child(notice.checklist(true, cx)))
+                    .child(action);
+                Some(Dialog::new("join-conditions")
+                    .rtl(crate::i18n::rtl())
+                    .plain()
+                    .max_width(448.)
+                    .corner_radius(16.)
+                    .on_dismiss(move |_, cx| dismiss.update(cx, |view, cx| view.close_guild_preview(cx)))
+                    .child(body)
+                    .into_any_element())
+            }
             PreviewPhase::ApplicationPending => Some(self.guild_application_status(true, cx)),
             PreviewPhase::ApplicationSent => Some(self.guild_application_status(false, cx)),
             PreviewPhase::Application { .. } => Some(self.guild_application_form(cx)),
@@ -401,10 +477,12 @@ impl HomeView {
         let guild = state.guild.clone();
         let loading = state.loading;
         let access = state.tag_access;
+        let notice = state.requirements.as_ref().map(|notice| notice.panel(cx));
 
         let banner_src = guild.discovery_splash_url.as_deref().or(guild.banner_url.as_deref());
-        let banner_image =
-            banner_src.and_then(|url| self.images.get_cover(url, 448, 160, cx).map(|r| (url.to_owned(), r)));
+        let banner_image = banner_src.and_then(|url| {
+            self.images.get_cover_playing(url, 448, 160, true, cx).map(|r| (url.to_owned(), r))
+        });
 
         // Banner band with the soft accent gradient fallback and a bottom fade into the card.
         let banner = div()
@@ -442,7 +520,7 @@ impl HomeView {
                     )),
             );
 
-        let avatar = self.avatar_shaped(guild.avatar_url.as_deref(), &guild.name, 80.0, 20.0, Some(16.0), cx);
+        let avatar = self.avatar_animated_shaped(guild.avatar_url.as_deref(), &guild.name, 80.0, 20.0, Some(16.0), cx);
 
         // Name + verified / creator marks.
         let name_row = div()
@@ -555,6 +633,7 @@ impl HomeView {
             .child(name_row)
             .when(access.is_none() || guild.member_count > 0, |body| body.child(stats))
             .children(description)
+            .children(notice.map(|panel| panel.mb(px(12.))))
             .when_else(access == Some(TagAccess::InviteOnly),
                 |body| body.child(div().text_size(px(14.0)).text_color(Theme::text_secondary()).child(crate::i18n::tr("serverTag.inviteOnly"))),
                 |body| body.child(join_btn));
@@ -660,6 +739,7 @@ impl HomeView {
                             .text_color(Theme::text_tertiary())
                             .child(SharedString::from(desc)),
                     )
+                    .children(self.guild_preview.as_ref().and_then(|s| s.requirements.as_ref()).map(|notice| notice.panel(cx)))
                     .child(close_btn),
             )
             .into_any_element()
@@ -798,7 +878,12 @@ impl HomeView {
         // The scrollable question list. Follows the `create_group.rs` `cg-members` pattern: the
         // `overflow_y_scroll` div is NOT a flex container and holds a single non-flex child that
         // stacks the fields at their intrinsic height, so content > viewport and the wheel scrolls.
-        let mut fields = div().flex().flex_col().gap(px(16.0)).pb(px(4.0));
+        let mut fields = div()
+            .flex()
+            .flex_col()
+            .gap(px(16.0))
+            .pb(px(4.0))
+            .children(self.guild_preview.as_ref().and_then(|s| s.requirements.as_ref()).map(|notice| notice.panel(cx)));
         let total = questions.len();
         for (i, (qid, question, required, input, answer)) in questions.iter().enumerate() {
             let input = input.clone();

@@ -11,7 +11,7 @@
 //! Cancel / Open footer. All strings reuse the shared React `linkDialog.*` catalog keys.
 use crate::home::HomeView;
 use crate::ui::ConfirmDialog;
-use gpui::{div, prelude::*, px, AnyElement, Context, SharedString};
+use gpui::{prelude::*, AnyElement, Context};
 
 impl HomeView {
     /// Queue an external URL for confirmation: opens the leave-site warning dialog. Called by link
@@ -25,9 +25,9 @@ impl HomeView {
             self.open_invite_modal(code, cx);
             return;
         }
-        if !reqwest::Url::parse(&url).is_ok_and(|url| matches!(url.scheme(), "http" | "https") && url.host_str().is_some()) {
+        let Some(url) = crate::url_channel::external_url(&url) else {
             return;
-        }
+        };
         self.pending_external_url = Some(url);
         cx.notify();
     }
@@ -46,20 +46,12 @@ impl HomeView {
         }
         let url = self.pending_external_url.clone()?;
         let dismiss = cx.entity();
-        let url_for_open = url.clone();
         Some(
             ConfirmDialog::new("link-warning", crate::i18n::tr("linkDialog.leavingApp"))
                 .icon("icons/solar-link-bold-duotone.svg")
                 .subtitle(crate::i18n::tr("linkDialog.newTabHint"))
                 .description(crate::i18n::tr("linkDialog.confirmOpen"))
-                .body(
-                    // React shows the URL in `text-blue-400 font-mono break-all`.
-                    div()
-                        .font_family("Consolas")
-                        .text_size(px(13.0))
-                        .text_color(crate::theme::tw::blue_400())
-                        .child(SharedString::from(url)),
-                )
+                .body(crate::url_channel::address("link-warning-address", &url))
                 .confirm_label(crate::i18n::tr("linkDialog.open"))
                 .cancel_label(crate::i18n::tr("linkDialog.cancel"))
                 .on_dismiss(move |_, cx| {
@@ -67,7 +59,7 @@ impl HomeView {
                 })
                 .on_cancel(cx.listener(|this, _, _, cx| this.close_external_url(cx)))
                 .on_confirm(cx.listener(move |this, _, _, cx| {
-                    cx.open_url(&url_for_open);
+                    cx.open_url(url.as_str());
                     this.close_external_url(cx);
                 }))
                 .into_any_element(),
@@ -108,4 +100,22 @@ pub(crate) fn extract_invite_code(input: &str) -> Option<String> {
                 .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
     };
     (valid(first) && second.map_or(true, valid)).then(|| code.to_owned())
+}
+
+#[gpui::test]
+fn external_warning_uses_the_canonical_destination(cx: &mut gpui::TestAppContext) {
+    use gpui::AppContext;
+    cx.update(jubbio_ui::init);
+    let view = cx.new(|cx| HomeView::create(cx, false));
+    view.update(cx, |home, cx| {
+        for invalid in ["https://user@example.org/", "https://example.org/a\u{202e}b", "file:///test"] {
+            home.confirm_external_url(invalid.into(), cx);
+            assert!(home.pending_external_url.is_none());
+        }
+        home.confirm_external_url("https://BÜCHER.example:8443/başlık?x=1#ö".into(), cx);
+        let url = home.pending_external_url.as_ref().unwrap();
+        assert_eq!(url.authority(), "xn--bcher-kva.example:8443");
+        assert_eq!(url.as_str(), "https://xn--bcher-kva.example:8443/ba%C5%9Fl%C4%B1k?x=1#%C3%B6");
+    });
+    assert!(cx.opened_url().is_none());
 }

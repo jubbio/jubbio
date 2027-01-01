@@ -256,7 +256,7 @@ impl HomeView {
 
     /// React `handleAddToServer`: a GUI app opens the install dialog; a bot opens the OAuth2 modal,
     /// with the same bot scope and zero permission mask as the React store.
-    fn store_detail_add_to_server(&mut self, cx: &mut Context<Self>) {
+    fn store_detail_add(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let gui = self
             .store_detail
             .as_ref()
@@ -271,7 +271,7 @@ impl HomeView {
         if gui {
             self.open_install_dialog(cx);
         } else {
-            self.open_store_oauth(cx);
+            self.store_bot_menu(window, cx);
         }
     }
 
@@ -744,7 +744,7 @@ impl HomeView {
         let add_label = if is_gui {
             tr("store.gui.install")
         } else {
-            tr("store.detail.addToServer")
+            tr("store.add")
         };
 
         let mut meta = div().flex().items_center().gap(px(12.0)).mt(px(8.0)).child(
@@ -788,13 +788,11 @@ impl HomeView {
                     .flex()
                     .flex_col()
                     .child(
-                        div()
-                            .w_full()
-                            .truncate()
+                        crate::app_store::store_name_row(app, "detail", div()
                             .text_size(px(20.0))
                             .font(crate::theme::inter(FontWeight::BOLD))
                             .text_color(Theme::text_primary())
-                            .child(s(name.to_owned())),
+                            .child(s(name.to_owned()))),
                     )
                     .children(username.map(|u| {
                         div()
@@ -809,7 +807,7 @@ impl HomeView {
             .kind(crate::ui::BtnKind::Default)
             .on_click({
                 let this = cx.entity();
-                move |_, _, cx| this.update(cx, |view, cx| view.store_detail_add_to_server(cx))
+                move |_, window, cx| this.update(cx, |view, cx| view.store_detail_add(window, cx))
             });
 
         // React: a GUI app that also has a bot offers the separate OAuth bot install path.
@@ -820,8 +818,8 @@ impl HomeView {
                 .variant(crate::ui::ButtonVariant::Outline)
                 .raised()
                 .full_width()
-                .on_click(move |_, _, cx| {
-                    this.update(cx, |view, cx| view.open_store_oauth(cx));
+                .on_click(move |_, window, cx| {
+                    this.update(cx, |view, cx| view.store_bot_menu(window, cx));
                 })
         });
 
@@ -1208,7 +1206,7 @@ impl HomeView {
             .child(
                 div()
                     .w(px(400.0))
-                    .max_w(px(560.0))
+                    .max_w_full()
                     .flex()
                     .items_center()
                     .gap(px(12.0))
@@ -1226,13 +1224,13 @@ impl HomeView {
                             .flex()
                             .flex_col()
                             .child(
-                                div()
+                                crate::app_store::store_name_row(app, "detail-floating", div()
                                     .w_full()
                                     .truncate()
                                     .text_size(px(14.0))
                                     .font(crate::theme::inter(FontWeight::SEMIBOLD))
                                     .text_color(Theme::text_primary())
-                                    .child(s(name.to_owned())),
+                                    .child(s(name.to_owned()))),
                             )
                             .child(
                                 div()
@@ -1251,7 +1249,7 @@ impl HomeView {
                                 .height(36.0)
                                 .on_click({
                                     let this = cx.entity();
-                                    move |_, _, cx| this.update(cx, |view, cx| view.store_detail_add_to_server(cx))
+                                    move |_, window, cx| this.update(cx, |view, cx| view.store_detail_add(window, cx))
                                 }),
                         ),
                     )

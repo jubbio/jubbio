@@ -1,0 +1,52 @@
+<!doctype html>
+<meta charset="utf-8">
+<script>
+// Sound of a chat voice message. The page is never shown: `media.rs` draws the player and drives this one.
+(() => {
+  const SRC = __SRC__, ID = __ID__, N = 32, MAX_DECODE = 30 * 1024 * 1024;
+  const audio = new Audio();
+  let decoded = 0;
+  const length = () => isFinite(audio.duration) && audio.duration > 0 ? audio.duration : decoded;
+  const send = (event, extra) => window.ipc.postMessage(JSON.stringify({ audio: ID, event, at: audio.currentTime || 0, length: length(), ...extra }));
+  const play = () => audio.play().catch(error => {
+    if (error.name === 'AbortError') return;
+    send(error.name === 'NotAllowedError' ? 'paused' : 'failed');
+  });
+  window.__audio = {
+    play,
+    pause: () => audio.pause(),
+    seek: part => { if (length() > 0) audio.currentTime = part * length(); },
+  };
+  audio.addEventListener('playing', () => send('playing'));
+  audio.addEventListener('waiting', () => send('waiting'));
+  audio.addEventListener('pause', () => { if (audio.paused && !audio.ended) send('paused'); });
+  audio.addEventListener('ended', () => { audio.currentTime = 0; send('ended'); });
+  audio.addEventListener('error', () => { if (audio.error) send('failed'); });
+  for (const name of ['loadedmetadata', 'seeked', 'timeupdate']) audio.addEventListener(name, () => send('time'));
+
+  // real waveform from the PCM data; skipped for big files or when the host refuses the read
+  const decode = async () => {
+    const res = await fetch(SRC);
+    if (!res.ok || Number(res.headers.get('content-length') || 0) > MAX_DECODE) return;
+    const buffer = await res.arrayBuffer();
+    if (buffer.byteLength > MAX_DECODE) return;
+    const context = new AudioContext();
+    const sound = await context.decodeAudioData(buffer).finally(() => context.close());
+    decoded = sound.duration;
+    const raw = sound.getChannelData(0);
+    const step = Math.max(1, Math.floor(raw.length / N));
+    const bars = Array.from({ length: N }, (_, i) => {
+      let sum = 0;
+      for (let j = i * step; j < (i + 1) * step && j < raw.length; j++) sum += Math.abs(raw[j]);
+      return sum / step;
+    });
+    const max = Math.max(...bars);
+    send('time', { bars: bars.map(v => max > 0 ? 0.1 + (v / max) * 0.9 : 0.2) });
+  };
+
+  audio.src = SRC;
+  send('ready');
+  play();
+  decode().catch(() => { /* the placeholder bars stay */ });
+})();
+</script>

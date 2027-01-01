@@ -291,6 +291,7 @@ impl HomeView {
 
     fn upload_type_dialog(&mut self, avatar: bool, cx: &mut Context<Self>) -> AnyElement {
         let has_nexus = self.has_nexus();
+        let hint_id = if avatar { "profile-avatar-hint" } else { "profile-banner-hint" };
         let stacked = self.viewport_w < 360.0;
         let t = |key: &'static str| SharedString::from(crate::i18n::tr(key).to_owned());
         let view = cx.entity().downgrade();
@@ -443,7 +444,8 @@ impl HomeView {
                     .pb(px(16.0))
                     .gap(px(6.0))
                     .child(dialog_title(t(if avatar { "profile.chooseAvatarType" } else { "profile.chooseBannerType" }), 18.0))
-                    .child(dialog_description(t("profile.chooseTypeDesc"), 14.0)),
+                    .child(dialog_description(t(if avatar { "profileExtras.avatarHint" } else { "profile.chooseTypeDesc" }), 14.0)
+                        .id(hint_id).debug_selector(move || hint_id.into())),
             )
             .child(
                 div().w_full().min_w_0().px(px(20.0)).pb(px(20.0)).flex()

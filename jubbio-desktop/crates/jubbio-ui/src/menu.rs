@@ -231,6 +231,7 @@ pub enum MenuEvent {
 }
 
 pub struct Menu {
+    rtl: bool,
     entries: Vec<MenuEntry>,
     toggle_trigger: Option<gpui::Bounds<Pixels>>,
     snap_right: Option<Pixels>,
@@ -311,6 +312,7 @@ impl Menu {
         let snap_right = snapped.filter(|(_, end)| *end).map(|(corner, _)| corner.x + px(Self::WIDTH));
         let position = snapped.map_or(position, |(corner, _)| corner);
         let menu = cx.new(|cx| Menu {
+            rtl: false,
             entries,
             toggle_trigger: None,
             snap_right,
@@ -333,6 +335,12 @@ impl Menu {
     /// Fixed panel width (`w-56`, the Radix default; the web's wider `w-60` menus are clamped to
     /// this). Used to right-align an `align="end"` dropdown to its trigger.
     pub const WIDTH: f32 = 224.0;
+
+    /// Keep native shortcut strings intact while mirroring actions, arrows
+    /// and submenu navigation for a right-to-left interface.
+    pub fn set_rtl(&mut self, rtl: bool) {
+        self.rtl = rtl;
+    }
 
     pub fn set_width(&mut self, width: f32) {
         self.width = width.max(140.0);
@@ -589,7 +597,11 @@ impl Menu {
 
     fn key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         self.picked_shift = event.keystroke.modifiers.shift;
-        let key = event.keystroke.key.as_str();
+        let key = match (self.rtl, event.keystroke.key.as_str()) {
+            (true, "left") => "right",
+            (true, "right") => "left",
+            (_, other) => other,
+        };
         let top = self.entries.clone();
         match key {
             "escape" => {
@@ -751,11 +763,13 @@ impl Menu {
         let has_avatar = !entry.avatar_label.is_empty();
         let row = div()
             .id(id)
+            .debug_selector(|| format!("menu-action-{}", entry.action).into())
             .h(px(entry.height(self.dropdown)))
             .w_full()
             .flex_none()
             .px(px(8.0))
             .flex()
+            .when(self.rtl, |row| row.flex_row_reverse().text_right())
             .items_center()
             .gap(px(8.0))
             .rounded(px(4.0))
@@ -867,6 +881,7 @@ impl Menu {
             .when(!entry.shortcut.is_empty(), |r| {
                 r.child(
                     div()
+                        .text_left()
                         .text_size(px(12.0))
                         .text_color(Theme::text_tertiary())
                         .child(entry.shortcut.clone()),
@@ -879,7 +894,7 @@ impl Menu {
             ))
             .when(!entry.submenu.is_empty(), |r| {
                 r.child(
-                    icon("icons/lucide-chevron-right.svg", 16.0, foreground).opacity(0.6),
+                    icon(if self.rtl { "icons/lucide-chevron-left.svg" } else { "icons/lucide-chevron-right.svg" }, 16.0, foreground).opacity(0.6),
                 )
             })
             .children(entry.checked.map(|checked| {
@@ -1001,7 +1016,9 @@ impl Render for Menu {
             let sub_top = wanted.min(viewport_h - 8.0 - sub_h).max(8.0) - menu_top;
             let sub_width = parent.submenu_width.unwrap_or(Self::WIDTH).min((f32::from(viewport.width) - 16.0).max(0.0));
             let main_left = f32::from(self.position.x).min(f32::from(viewport.width) - self.width - 8.0).max(8.0);
-            let flip = main_left + self.width + sub_width + 16.0 > f32::from(viewport.width);
+        let left_fits = main_left >= sub_width + 16.0;
+        let right_fits = main_left + self.width + sub_width + 16.0 <= f32::from(viewport.width);
+        let flip = !right_fits || (self.rtl && left_fits);
             let left = if flip { -((sub_width + 8.0).min(main_left - 8.0).max(0.0)) } else { self.width + 8.0 };
             let sub_rows: Vec<_> = parent
                 .submenu
@@ -1218,6 +1235,25 @@ mod tests {
     fn draw(cx: &mut VisualTestContext) {
         crate::occluder::begin_frame();
         cx.update(|window, app| window.draw(app).clear());
+    }
+
+    #[gpui::test]
+    fn arabic_menu_prefers_left_when_possible_and_keeps_logical_shortcuts(cx: &mut TestAppContext) {
+        for x in [28.0, 365.0] {
+            let (view, visual) = cx.add_window_view(|window, cx| MenuFixture::new(x, window, cx));
+            visual.simulate_resize(size(px(980.0), px(500.0)));
+            visual.update(|_, app| {
+                let menu = view.read(app).menu.clone().unwrap();
+                menu.update(app, |menu, _| menu.set_rtl(true));
+            });
+            draw(visual);
+            visual.simulate_keystrokes("down left");
+            draw(visual);
+            let rect = crate::occluder::rects().get(1).copied().expect("submenu");
+            assert_eq!(rect.center().x > px(x), x < 100.0);
+            visual.simulate_keystrokes("right left enter");
+            visual.update(|_, app| assert_eq!(view.read(app).events, ["voice_input:headset", "closed"]));
+        }
     }
 
     #[gpui::test]

@@ -37,6 +37,22 @@ const result = await build({
         return normalizePath(resolve(root, native.get(id)))
       }
     },
+    transform(code, id) {
+      if (!normalizePath(id).endsWith('/server/social/VoiceSocialRoom.tsx')) return
+      // This entry always sets desktop. GPUI owns both the in-room app stage
+      // and the single SID-bound media-state writer. Excluding the web-only
+      // branch before import resolution keeps its guild API and stores out of
+      // the uncredentialed room WebView, even when a bundler cannot fold props.
+      const nativeRoom = code
+        .replace(/^import VoiceAppStage from ['"]@\/components\/app\/server\/voice\/apps\/VoiceAppStage['"];?\r?$/m, '')
+        .replace(/^import \{ useVoiceAppPresence \} from ['"]\.\.\/voice\/apps\/useVoiceAppPresence['"];?\r?$/m, '')
+        .replace(/^\s*useVoiceAppPresence\(props\.guildId, props\.channelId, isDM \? undefined : 'social-room'\);?\r?$/m, '')
+        .replace(/\{!props\.desktop && !props\.isDM && <VoiceAppStage\s*\/>\}/, '')
+      if (/\b(?:VoiceAppStage|useVoiceAppPresence)\b/.test(nativeRoom)) {
+        this.error('Review the native voice application integration before packaging the room')
+      }
+      return { code: nativeRoom, map: null }
+    },
     generateBundle() {
       const modules = [...this.getModuleIds()]
       if (modules.filter(id => normalizePath(id) === normalizePath(resolve(root, 'bridge.ts'))).length !== 1) {

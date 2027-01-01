@@ -83,7 +83,7 @@ impl HomeView {
         let timer = cx.spawn(async move |this, cx| {
             loop {
                 cx.background_executor().timer(std::time::Duration::from_secs(1)).await;
-                let keep_ticking = this.update(cx, |this, cx| {
+                let keep_ticking = this.update(cx, |this, cx| this.in_pane(Some(&active.1), |this| {
                     if this.realtime.generation != generation || this.open_scope().as_ref() != Some(&active) {
                         this.message_ui.expiry.clock = None;
                         return false;
@@ -93,7 +93,7 @@ impl HomeView {
                     if !has_timer { this.message_ui.expiry.clock = None; }
                     cx.notify();
                     has_timer
-                }).unwrap_or(false);
+                })).unwrap_or(false);
                 if !keep_ticking { break; }
             }
         });

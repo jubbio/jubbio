@@ -337,7 +337,14 @@ pub fn delete_account(api: &AppApi, proof: Value, two_factor_code: Option<&str>)
     if let Some(code) = two_factor_code {
         body["twoFactorCode"] = Value::String(code.to_ascii_uppercase());
     }
-    api.request_json::<DeleteAccountResponse>(reqwest::Method::POST, "/api/v1/auth/privacy/delete-account", &body)?.outcome()
+    let response = api.execute_react(
+        "2fa.deleteAccount#1",
+        crate::app_api::react::Request {
+            body: Some(crate::app_api::react::RequestBody::Json(body)),
+            ..Default::default()
+        },
+    )?;
+    response.json::<DeleteAccountResponse>()?.outcome()
 }
 
 pub fn start_apple_deletion(api: &AppApi) -> Result<(String,String),ApiError> {

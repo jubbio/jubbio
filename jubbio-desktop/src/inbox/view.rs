@@ -1,7 +1,7 @@
 use super::*;
 use crate::{
     theme::{alpha, Theme},
-    ui::{icon, MenuEntry},
+    ui::{icon, MenuEntry, SimpleTooltip},
 };
 use gpui::{div, px, AnyElement, FontWeight, SharedString, Window};
 impl HomeView {
@@ -30,6 +30,7 @@ impl HomeView {
         }
         if let Some(filter) = action.strip_prefix("filter:") {
             self.inbox.reset_list();
+            self.inbox.mentions.all = false;
             self.inbox.filter = match filter {
                 "mention" => "mention",
                 "friend" => "friend",
@@ -37,6 +38,8 @@ impl HomeView {
                 "app" => "app",
                 _ => "all",
             };
+            self.inbox.mentions.invalidate();
+            self.load_mention_history(false,cx);
             cx.notify();
         } else if matches!(action, "view_all" | "dismiss_all") {
             self.inbox_operate(
@@ -55,13 +58,15 @@ impl HomeView {
             return None;
         }
         let at = crate::ui::anchor::bounds("inbox-button")?;
-        let width = 380.0_f32.min(f32::from(window.viewport_size().width) - 24.0);
+        let width = (f32::from(window.viewport_size().width) - 24.).clamp(1., 380.);
         let bookmarks = self.inbox.bookmarks;
-        let loading = if bookmarks {
+        let mentions = !bookmarks && self.inbox.filter=="mention";
+        let loading = if mentions { self.inbox.mentions.busy } else if bookmarks {
             self.inbox.bookmarks_loading
         } else {
             self.inbox.loading
         };
+        let failed = if mentions { self.inbox.mentions.failed } else { self.inbox.error };
         let header_button = |id: &'static str, path: &'static str| {
             div()
                 .id(id)
@@ -89,6 +94,8 @@ impl HomeView {
             header = header.child(
                 header_button("inbox-back", "icons/lucide-arrow-left.svg").on_click(cx.listener(|this, _, _, cx| {
                     this.inbox.bookmarks = false;
+                    this.inbox.mentions.all = false;
+                    this.load_mention_history(false,cx);
                     this.inbox.reset_list();
                     cx.notify();
                 })),
@@ -98,6 +105,7 @@ impl HomeView {
             div()
                 .flex_1()
                 .min_w_0()
+                .truncate()
                 .text_size(px(16.0))
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(Theme::text_primary())
@@ -110,7 +118,19 @@ impl HomeView {
         if !bookmarks {
             header = header
                 .child(
-                    header_button("inbox-bookmarks", "icons/solar-bookmark-bold-duotone.svg")
+                    header_button("inbox-whats-new", crate::ui::action_icons::WHATS_NEW)
+                        .debug_selector(|| "inbox-whats-new".into())
+                        .simple_tooltip_at("inbox-whats-new", [crate::i18n::tr("changelog.whatsNew")], crate::ui::Side::Bottom)
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            cx.stop_propagation();
+                            if this.settings_open() { return; }
+                            this.inbox.open = false;
+                            this.open_settings(cx);
+                            this.settings_select_tab(crate::user_settings::Tab::WhatsNew, cx);
+                        })),
+                )
+                .child(
+                    header_button("inbox-bookmarks", crate::ui::action_icons::BOOKMARK)
                         .on_click(cx.listener(|this, _, _, cx| this.inbox_bookmarks(false, cx))),
                 )
                 .child(
@@ -118,9 +138,11 @@ impl HomeView {
                         |this, _, window, cx| {
                             let entries = vec![
                                 MenuEntry::item("view_all", crate::i18n::tr("inbox.markAllRead"))
+                                    .icon(crate::ui::action_icons::READ)
                                     .disabled(this.inbox.updating),
                                 MenuEntry::separator(),
                                 MenuEntry::item("dismiss_all", crate::i18n::tr("inbox.deleteAll"))
+                                    .icon(crate::ui::action_icons::REMOVE)
                                     .destructive()
                                     .disabled(this.inbox.updating),
                             ];
@@ -158,7 +180,7 @@ impl HomeView {
                         }),
                 )
         });
-        let source = if bookmarks {
+        let source = if mentions { &self.inbox.mentions.rows } else if bookmarks {
             &self.inbox.bookmarks_rows
         } else {
             &self.inbox.rows
@@ -166,7 +188,7 @@ impl HomeView {
         let mut indices = Vec::new();
         let mut keys = Vec::new();
         for (index, row) in source.iter().enumerate() {
-            if bookmarks || self.inbox.filter == "all" || row.kind == self.inbox.filter {
+            if bookmarks || (mentions || !row.read) && (self.inbox.filter == "all" || row.kind == self.inbox.filter) {
                 indices.push(index);
                 keys.push(row.id.clone());
             }
@@ -174,16 +196,18 @@ impl HomeView {
         self.inbox.sync_list(keys);
         let empty = indices.is_empty();
         let mut body = div().w_full().flex().flex_col().gap(px(8.0));
+        if mentions {body=body.child(self.mention_filters(cx));}
         if !empty {
-            let max_height = (f32::from(window.viewport_size().height) * 0.65).min(400.0);
-            let height = (indices.len() as f32 * 136.0 + 16.0)
-                .clamp(160.0, 400.0)
-                .min(max_height);
+            // Loading the next page or retrying a partial fetch must leave the
+            // status action visible even when the list already fills the popup.
+            let footer = if loading { 76. } else if failed { 112. } else { 0. };
+            let available = (f32::from(window.viewport_size().height) - footer).max(1.);
+            let height = super::model::list_height(available, indices.len(), bookmarks, mentions);
             let state = self.inbox.list.clone();
             let view = cx.entity();
             let list = gpui::list(state.clone(), move |index, _, cx| {
                 view.update(cx, |this, cx| {
-                    let source = if bookmarks {
+                    let source = if mentions { &this.inbox.mentions.rows } else if bookmarks {
                         &this.inbox.bookmarks_rows
                     } else {
                         &this.inbox.rows
@@ -194,8 +218,8 @@ impl HomeView {
                     div()
                         .id(SharedString::from(format!("inbox-list-item-{}", row.id)))
                         .w_full()
-                        .border_b_1()
-                        .border_color(Theme::border_default())
+                        .min_w_0().overflow_hidden()
+                        .pb(px(if bookmarks { 2. } else { 12. }))
                         .child(this.inbox_row(row, cx))
                         .into_any_element()
                 })
@@ -217,7 +241,7 @@ impl HomeView {
                     )),
             );
         }
-        if empty && !loading {
+        if empty && !loading && !failed {
             body = body.child(
                 div()
                     .w_full()
@@ -228,7 +252,7 @@ impl HomeView {
                     .gap(px(8.0))
                     .child(icon(
                         if bookmarks {
-                            "icons/solar-bookmark-bold-duotone.svg"
+                            crate::ui::action_icons::BOOKMARK
                         } else {
                             "icons/solar-inbox-bold-duotone.svg"
                         },
@@ -248,28 +272,37 @@ impl HomeView {
             );
         }
         if loading {
-            body = body.child(crate::ui::spinner("inbox-loading", 20.0, Theme::accent_primary()));
+            body = body.child(div().w_full().flex().items_center().justify_center().gap(px(10.)).py(px(24.))
+                .text_size(px(13.)).text_color(Theme::text_secondary())
+                .child(crate::ui::spinner("inbox-loading", 18.0, Theme::accent_primary()))
+                .child(crate::i18n::tr(if bookmarks { "common.loading" } else { "inbox.loading" })));
         }
-        if self.inbox.error {
+        if failed && !loading {
             body = body.child(
                 div()
-                    .id("inbox-retry")
-                    .p(px(10.0))
-                    .cursor_pointer()
-                    .text_size(px(12.0))
-                    .text_color(Theme::text_link())
-                    .child(crate::i18n::tr("common.retry"))
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        if this.inbox.bookmarks {
-                            this.inbox_bookmarks(false, cx)
-                        } else {
-                            this.refresh_inbox(true, cx)
-                        }
-                    })),
+                    .w_full().min_w_0().flex().flex_col().items_center()
+                    .gap(px(12.)).px(px(16.)).pt(px(12.)).pb(px(18.))
+                    .text_size(px(13.)).text_center().text_color(Theme::text_secondary())
+                    .child(crate::i18n::tr(if bookmarks { "chat.interaction.error" } else { "inbox.partialFailure" }))
+                    .child(
+                        crate::ui::Btn::new("inbox-retry", crate::i18n::tr("inbox.retry"))
+                            .kind(crate::ui::BtnKind::Secondary)
+                            .icon("icons/solar-refresh-bold-duotone.svg")
+                            .height(32.)
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                if mentions {
+                                    this.load_mention_history(false, cx)
+                                } else if this.inbox.bookmarks {
+                                    this.inbox_bookmarks(false, cx)
+                                } else {
+                                    this.refresh_inbox(true, cx)
+                                }
+                            })),
+                    ),
             );
         }
-        if !loading
-            && (if bookmarks {
+        if !loading && !failed
+            && (if mentions {self.inbox.mentions.cursor.is_some()} else if bookmarks {
                 self.inbox.more
             } else {
                 !self.inbox.cursors.is_empty()
@@ -285,8 +318,10 @@ impl HomeView {
                     .text_color(Theme::accent_primary_text())
                     .cursor_pointer()
                     .child(crate::i18n::tr("inbox.loadMore"))
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        if this.inbox.bookmarks {
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        if mentions {
+                            this.load_mention_history(true, cx)
+                        } else if this.inbox.bookmarks {
                             this.inbox_bookmarks(true, cx)
                         } else {
                             this.inbox_more(cx)
@@ -337,10 +372,12 @@ impl HomeView {
     /// the first rows as soon as the inbox is loaded, so the popover opens with them already complete.
     pub(crate) fn inbox_request_preview(&mut self, item: &Item, cx: &mut Context<Self>) {
         let (Some(message_id), Some(channel)) = (item.message.clone(), item.channel.clone()) else { return };
+        if !self.inbox_history_allowed(item, None) { return; }
         let key = format!("{channel}:{message_id}");
         if !self.inbox.previews_requested.insert(key.clone()) {
             return;
         }
+        let preview_item = item.clone();
         let (guild, request_channel, target) = (item.guild.clone(), channel.clone(), message_id.clone());
         self.run_in_background(
             move |api| {
@@ -352,10 +389,15 @@ impl HomeView {
                 Ok(page.messages.into_iter().find(|message| message.id == target))
             },
             move |this, result: Result<Option<crate::app_api::Message>, crate::api::ApiError>, cx| {
+                if !this.inbox_history_allowed(&preview_item, None) {
+                    this.inbox.previews_requested.remove(&key);
+                    this.inbox.previews.remove(&key);
+                    return;
+                }
                 match result {
                     Ok(message) => {
                         let message = message.filter(|message| message.deleted_at.is_none());
-                        if let Some(message) = &message {
+                        if let Some(message) = message.as_ref().filter(|m| this.inbox_history_allowed(&preview_item, Some(*m))) {
                             // building the body asks for its pictures (embeds, attachments, avatars) now, not when the
                             // popover is opened
                             drop(this.message_body(message, cx));
@@ -381,6 +423,7 @@ impl HomeView {
         let (Some(message_id), Some(channel)) = (item.message.clone(), item.channel.clone()) else {
             return None;
         };
+        if !self.inbox_history_allowed(item, None) { return None; }
         let key = format!("{channel}:{message_id}");
         self.inbox_request_preview(item, cx);
         let message = match self.inbox.previews.get(&key) {
@@ -393,6 +436,7 @@ impl HomeView {
             }
             None => preview_fallback(item),
         };
+        if !self.inbox_history_allowed(item, Some(&message)) { return None; }
         if crate::chat::message_policy::system_message(&message) {
             return Some(self.message_preview_body(&message, cx));
         }
@@ -400,17 +444,14 @@ impl HomeView {
         // A message with nothing to draw (no text, files, embeds, poll …) gets no empty grey box, but only once the full
         // message is known: the summary has no embeds, so before that an embed-only message would look empty and pop in.
         let loaded = self.inbox.previews.contains_key(&key);
-        let nothing = message.content.trim().is_empty()
-            && message.attachments.is_empty()
-            && message.embeds.as_array().is_none_or(|embeds| embeds.is_empty())
-            && message.components.as_ref().is_none_or(|components| components.is_empty())
-            && message.poll.is_none()
-            && message.forwarded_from.is_none()
-            && !attachment_only;
+        let block = crate::chat::messages::has_message_blocks(&message)
+            || crate::chat::conversation_tools::is_private(&message);
+        let nothing = message.content.trim().is_empty() && !block && !attachment_only;
         if nothing && loaded {
             return None;
         }
-        Some(div().px(px(16.0)).child(self.message_preview_body(&message, cx))
+        Some(div().w_full().min_w_0().overflow_hidden()
+            .px(px(if block { 8.0 } else { 12.0 })).child(self.message_preview_body(&message, cx))
             .when(attachment_only, |preview| preview.child(
                 div().py(px(4.0)).text_size(px(12.0)).text_color(Theme::text_muted())
                     .child(crate::i18n::tr("chat.replyAttachment"))))
@@ -422,6 +463,11 @@ impl HomeView {
         let menu_id = id.clone();
         let jump = item.clone();
         let face = self.avatar_shaped(item.avatar.as_deref(), &item.title, 32.0, 14.0, Some(8.0), cx);
+        let user = if item.kind == "app" { None } else {
+            crate::wire::id(&item.raw["author"]["id"]).or_else(|| crate::wire::id(&item.raw["author_id"]))
+                .and_then(|id| id.parse::<i64>().ok()).filter(|id| *id > 0)
+        };
+        let face = crate::profile_effects::avatar(user.unwrap_or_default(), 32., face, false);
         let when = crate::inbox::model::relative_time(item.created);
         let guild = item.raw["guild_name"].as_str().map(str::to_owned).or_else(|| {
             self.data().and_then(|d| {
@@ -464,7 +510,7 @@ impl HomeView {
             _ => "inbox.sentMessage",
         };
         let mut copy = div()
-            .id("inbox-open-notification")
+            .id(SharedString::from(format!("inbox-open-notification-{id}")))
             .flex_1()
             .min_w_0()
             .flex()
@@ -475,13 +521,14 @@ impl HomeView {
             .child(
                 div()
                     .flex()
+                    .min_w_0().overflow_hidden()
                     .flex_wrap()
                     .gap(px(3.0))
                     .child(
                         div()
-                            .font_weight(FontWeight::SEMIBOLD)
+                            .max_w_full().min_w_0().truncate().font_weight(FontWeight::SEMIBOLD)
                             .text_color(Theme::text_primary())
-                            .child(item.title.clone()),
+                            .child(if user.is_some() { format!("@{}", item.title) } else { item.title.clone() }),
                     )
                     .when(!bookmark, |d| {
                         d.child(div().text_color(Theme::text_secondary()).child(crate::i18n::tr(action)))
@@ -490,6 +537,7 @@ impl HomeView {
             .when(!context.is_empty(), |d| {
                 d.child(
                     div()
+                        .min_w_0().max_w_full().line_clamp(2).text_ellipsis()
                         .text_color(Theme::text_primary())
                         .font_weight(FontWeight::SEMIBOLD)
                         .child(context),
@@ -513,7 +561,8 @@ impl HomeView {
         let mut row = div()
             .id(SharedString::from(format!("inbox-row-{id}")))
             .w_full()
-            .p(px(12.0))
+            .min_w_0().overflow_hidden().rounded(px(12.)).px(px(12.)).py(px(if bookmark { 8. } else { 12. }))
+            .when(!bookmark, |row| row.bg(alpha(Theme::surface_overlay(), 0.4)))
             .hover(|style| style.bg(Theme::interactive_hover()))
             .flex()
             .flex_col()
@@ -522,7 +571,7 @@ impl HomeView {
                     div()
                         .id(SharedString::from(format!("inbox-item-actions-{id}")))
                         .relative()
-                        .size(px(20.0))
+                        .size(px(20.0)).flex_none().flex().items_center().justify_center()
                         .cursor_pointer()
                         .child(crate::ui::anchor::surface_probe(SharedString::from(format!("inbox-item-menu-{id}"))))
                         .child(icon(
@@ -558,12 +607,14 @@ impl HomeView {
                                     crate::menus::Owner::Inbox,
                                     vec![
                                         MenuEntry::item(format!("view|{menu_id}"), crate::i18n::tr("inbox.markViewed"))
+                                            .icon(crate::ui::action_icons::READ)
                                             .disabled(read || this.inbox.updating),
                                         MenuEntry::separator(),
                                         MenuEntry::item(
                                             format!("dismiss|{menu_id}"),
                                             crate::i18n::tr("inbox.deleteNotification"),
                                         )
+                                        .icon(crate::ui::action_icons::REMOVE)
                                         .destructive()
                                         .disabled(this.inbox.updating),
                                     ],
@@ -579,23 +630,23 @@ impl HomeView {
         let previewable = item.kind != "invite" && item.message.is_some() && item.channel.is_some()
             && matches!(item.kind, "message" | "mention" | "bookmark" | "app");
         if previewable {
-            // React `InboxMessagePreview`: the chat's own message renderer in a `bg-surface-inset/70 rounded-xl py-2` box
+            // The preview owns its horizontal inset. Keep one vertical inset for the entire card.
             let preview = self.inbox_message_preview(&item, cx);
             if let Some(preview) = preview {
             row = row.child(
                 div()
                     .id(SharedString::from(format!("inbox-body-{id}")))
+                    .debug_selector(|| format!("inbox-preview-body-{id}"))
                     .mt(px(10.0))
-                    .py(px(8.0))
+                    .w_full().min_w_0().max_h(px(288.)).py(px(8.))
                     .rounded(px(12.0))
                     .bg(alpha(Theme::surface_inset(), 0.7))
-                    .overflow_hidden()
-                    // no inner scroller: a capped box that scrolled on its own hid the reactions below the media until the
-                    // wheel moved it, and the wheel then alternated between this box and the list
-                    .child(div().id(SharedString::from(format!("inbox-preview-{id}"))).child(preview)),
+                    .overflow_x_hidden().overflow_y_scroll()
+                    .child(div().id(SharedString::from(format!("inbox-preview-{id}")))
+                        .w_full().min_w_0().max_w_full().child(preview)),
             );
             }
-        } else if !item.body.is_empty() {
+        } else if !item.body.is_empty() && (item.channel.is_none() || self.inbox_history_allowed(&item, None)) {
             row = row.child(
                 div()
                     .id(SharedString::from(format!("inbox-body-{id}")))

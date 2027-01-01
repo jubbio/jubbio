@@ -299,9 +299,16 @@ impl HomeView {
             ItemFuelSource::Purchased
         };
         let serial = self.guild_actions.serial;
+        let target_guild = guild.clone();
         self.run_in_background(
             move |api| crate::rest::fuel::place_fuel(&api, &guild, &PlaceFuelPayload { amount, source: Some(source), auto_renew }),
             move |this, result, cx| {
+                // The placement still applies if the user closed the fuel dialog meanwhile.
+                if result.is_ok() {
+                    if let Some(user) = this.data().map(|data| data.me.id) {
+                        this.refresh_member_roles(user, &target_guild, None, cx);
+                    }
+                }
                 if this.guild_actions.serial != serial {
                     return;
                 }

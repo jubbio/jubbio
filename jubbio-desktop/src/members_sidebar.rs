@@ -43,7 +43,23 @@ pub(crate) fn list_state() -> ListState {
     ListState::new(0, ListAlignment::Top, px(176.0))
 }
 
-pub(crate) fn sync_list(list: &ListState, previous: &mut Vec<String>, rows: &[Line]) {
+/// Track positions alongside the virtual list keys. Message rendering should
+/// never scan the member list or retain a stale copy of a member's roles.
+#[derive(Default)]
+pub(crate) struct MemberKeys {
+    keys: Vec<String>,
+    positions: std::collections::HashMap<i64, usize>,
+}
+
+impl MemberKeys {
+    pub(crate) fn clear(&mut self) {
+        self.keys.clear();
+        self.positions.clear();
+    }
+}
+
+pub(crate) fn sync_list(list: &ListState, index: &mut MemberKeys, rows: &[Line]) {
+    let previous = &mut index.keys;
     let keys: Vec<_> = rows
         .iter()
         .map(|line| match line {
@@ -52,6 +68,13 @@ pub(crate) fn sync_list(list: &ListState, previous: &mut Vec<String>, rows: &[Li
         })
         .collect();
     if *previous == keys {
+        return;
+    }
+    if keys.is_empty() {
+        // Splicing everything away leaves a scroll anchor at 0. A later
+        // insertion at that anchor moves it past all of the new rows.
+        list.reset(0);
+        index.clear();
         return;
     }
     let prefix = previous.iter().zip(&keys).take_while(|(old, new)| old == new).count();
@@ -63,9 +86,26 @@ pub(crate) fn sync_list(list: &ListState, previous: &mut Vec<String>, rows: &[Li
         .count();
     list.splice(prefix..previous.len() - suffix, keys.len() - prefix - suffix);
     *previous = keys;
+    index.positions.clear();
+    index.positions.extend(rows.iter().enumerate().filter_map(|(position, line)| match line {
+        Line::Member(member) => Some((member.user_id, position)),
+        Line::Header(..) => None,
+    }));
 }
 
 impl HomeView {
+    pub(crate) fn visible_member(&self, guild: &str, user: i64) -> Option<&Member> {
+        let server = self.server.as_ref()?;
+        if self.data()?.guilds.get(server.guild)?.id != guild {
+            return None;
+        }
+        let Fetch::Ready(rows) = &server.members else { return None };
+        match rows.get(*server.members_keys.positions.get(&user)?)? {
+            Line::Member(member) if member.user_id == user => Some(member),
+            _ => None,
+        }
+    }
+
     pub(crate) fn open_sidebar_member_menu(
         &mut self,
         surface: MemberSurface,
@@ -82,6 +122,11 @@ impl HomeView {
             MemberSurface::GroupDm => None,
         };
         let mut entries = Vec::new();
+        if let (Some(guild), Some((_, channel))) = (guild.as_deref(), self.open_scope()) {
+            if self.may_mention_member(guild, &channel) {
+                entries.push(MenuEntry::item(format!("mention:{channel}"), crate::i18n::tr("messageTools.mention")).icon(crate::ui::action_icons::MENTION));
+            }
+        }
         if surface == MemberSurface::Server && !own && self.message_can_moderate() {
             entries.push(
                 MenuEntry::item("moderation", crate::i18n::tr("server.memberModeration"))
@@ -152,6 +197,12 @@ impl HomeView {
             }
         }
         if let Some(guild) = guild.as_deref() {
+            if !member.is_bot && !member.owner && self.can_grant_to_member(guild, user) {
+                entries.push(
+                    MenuEntry::item("grant-role", crate::i18n::tr("guildTools.grant"))
+                        .icon("icons/solar-shield-user-bold-duotone.svg"),
+                );
+            }
             if own || self.guild_permission(guild, 35_184_372_088_832) {
                 if !entries.is_empty() {
                     entries.push(MenuEntry::separator());
@@ -224,6 +275,17 @@ impl HomeView {
                     self.select_member_moderation_action(action, cx);
                 }
             }
+            "grant-role" if surface == MemberSurface::Server => {
+                let Some(guild) = guild.as_deref() else { return };
+                let Some(Fetch::Ready(rows)) = self.member_lines(surface) else { return };
+                let Some(label) = rows.iter().find_map(|row| match row {
+                    Line::Member(m) if m.user_id == user && !m.owner && !m.is_bot => {
+                        Some(format!("{} · @{}", m.name, m.username))
+                    }
+                    _ => None,
+                }) else { return };
+                self.open_member_grant(guild, user, label, cx);
+            }
             "edit" if surface == MemberSurface::Server => {
                 if self.data().is_some_and(|data| data.me.id == user) {
                     if let Some(guild) = guild {
@@ -293,11 +355,14 @@ impl HomeView {
                         match row {
                             Some(Line::Header(title, key)) => {
                                 let hover = format!("member-header-{key}");
+                                let (label, count) = title.rsplit_once(" — ")
+                                    .filter(|(_, count)| count.parse::<usize>().is_ok())
+                                    .map_or((title.as_str(), None), |(label, count)| (label, Some(format!("— {count}"))));
                                 let icon = key.split_once(':').and_then(|(_, role)| {
                                     let guild = this.data()?.guilds.get(this.server.as_ref()?.guild)?.id.clone();
                                     this.member_role_icon(&guild, [role], Some(true), &hover, cx)
                                 });
-                                div().id(SharedString::from(hover.clone())).gif_hover(hover)
+                                div().debug_selector(|| hover.clone()).id(SharedString::from(hover.clone())).gif_hover(hover)
                                     .w_full()
                                     .h(px(32.0))
                                     .px(px(8.0))
@@ -309,7 +374,18 @@ impl HomeView {
                                     .text_color(Theme::text_primary())
                                     .gap(px(6.0))
                                     .children(icon)
-                                    .child(title)
+                                    .child(div()
+                                        .debug_selector(|| format!("member-label-{key}"))
+                                        .id(SharedString::from(format!("member-label-{key}")))
+                                        .min_w_0()
+                                        .max_w(px(150.0))
+                                        .truncate()
+                                        .simple_tooltip(format!("member-label-{key}"), label.to_owned())
+                                        .child(this.member_gradient_header(&key, label.to_owned())))
+                                    .children(count.map(|count| div()
+                                        .debug_selector(|| format!("member-count-{key}"))
+                                        .id(SharedString::from(format!("member-count-{key}")))
+                                        .flex_none().child(count)))
                                     .into_any_element()
                             }
                             Some(Line::Member(member)) => this.member_sidebar_row(surface, member, cx),
@@ -328,6 +404,7 @@ impl HomeView {
                 .child(error.clone())
                 .child(
                     div()
+                        .debug_selector(|| "members-retry".into())
                         .id("members-retry")
                         .pt(px(8.0))
                         .cursor_pointer()
@@ -424,13 +501,14 @@ impl HomeView {
         let custom = live_presence
             .and_then(|row| row.get("custom_status"))
             .or_else(|| live_user.and_then(|row| row.get("custom_status")))
-            .map(|custom| {
-                custom["text"]
-                    .as_str()
-                    .filter(|text| !text.is_empty())
-                    .map(|text| (text.to_owned(), custom["emoji"].as_str().map(str::to_owned)))
-            })
-            .unwrap_or_else(|| member.custom.clone().map(|text| (text, member.custom_emoji.clone())));
+            .map(|custom| crate::profile_suggestions::status_edit(
+                custom["text"].as_str().unwrap_or_default(),
+                custom["emoji"].as_str().unwrap_or_default(),
+            ))
+            .unwrap_or_else(|| crate::profile_suggestions::status_edit(
+                member.custom.as_deref().unwrap_or_default(),
+                member.custom_emoji.as_deref().unwrap_or_default(),
+            ));
         let active = self.user_popover.as_ref().is_some_and(|state| state.user_id == id);
         let row_id = format!(
             "member-{}-{id}",
@@ -440,14 +518,17 @@ impl HomeView {
                 "group"
             }
         );
-        let face = self.avatar_in_row(&row_id, avatar.as_deref(), &name, 32.0, 12.0, Some(6.0), cx);
+        let effect_id = if member.is_bot || self.stores.blocked_users.contains_key(&id.to_string()) { 0 } else { id };
+        let effects = crate::profile_effects::visible(effect_id);
+        let play = crate::ui::gif::hovered(&row_id);
+        let face = self.avatar_in_row(&row_id, avatar.as_deref(), &name, 32., 12.0, effects.0[1].is_none().then_some(6.0), cx);
         let anchor = row_id.clone();
         let is_self = self.data().is_some_and(|data| data.me.id == id);
         let ink = member.color.map_or(Theme::text_secondary(), gpui::rgb);
-        let role_icon = if surface == MemberSurface::Server {
-            let guild = self.server.as_ref().and_then(|s| self.data()?.guilds.get(s.guild)).map(|g| g.id.clone());
-            guild.and_then(|guild| self.member_role_icon(&guild, member.role_ids.iter().map(String::as_str), Some(false), &row_id, cx))
-        } else { None };
+        let guild = (surface == MemberSurface::Server).then(|| self.channel_sidebar_guild()).flatten();
+        let role_icon = guild.as_deref().and_then(|guild| {
+            self.member_role_icon(guild, member.role_ids.iter().map(String::as_str), Some(false), &row_id, cx)
+        });
         let mut labels = div()
             .flex()
             .items_center()
@@ -461,8 +542,13 @@ impl HomeView {
                     .line_height(px(20.0))
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(ink)
-                    .child(crate::name_style::name(id, name)),
+                    .child(if let Some(guild) = guild.as_deref() {
+                        self.guild_role_name(guild, id, name, &member.role_ids, play)
+                    } else {
+                        crate::name_style::name(id, name)
+                    }),
             )
+            .when(member.is_bot, |row| row.children(self.bot_name_mark(id, &row_id, 16.0, cx)))
             .children(role_icon)
             .when(member.owner, |d| {
                 d.child(
@@ -501,14 +587,13 @@ impl HomeView {
                 );
             }
         }
-        let detail = if let Some(activity) = activity.as_ref() {
+        let detail = if presence == 0 {
+            None
+        } else if let Some(activity) = activity.as_ref() {
             Some(crate::activity::activity_line(activity, Some(140.0)))
         } else {
             custom.map(|(text, emoji)| {
-                let emoji = emoji.and_then(|emoji| {
-                    let url = crate::friends::status::emoji_url(&emoji);
-                    self.images.get_fit(&url, 16, cx)
-                });
+                let emoji = self.profile_status_emoji(&emoji, cx);
                 div()
                     .flex()
                     .items_center()
@@ -517,18 +602,14 @@ impl HomeView {
                     .truncate()
                     .text_size(px(11.0))
                     .text_color(Theme::text_tertiary())
-                    .children(emoji.map(|image| {
-                        gpui::img(image)
-                            .size(px(16.0))
-                            .flex_none()
-                            .object_fit(gpui::ObjectFit::Contain)
-                    }))
-                    .child(div().min_w_0().truncate().child(text))
+                    .children(emoji)
+                    .when(!text.is_empty(), |row| row.child(div().min_w_0().truncate().child(text)))
                     .into_any_element()
             })
         };
         let menu_member = member.clone();
         div()
+            .debug_selector(|| row_id.clone())
             .id(SharedString::from(row_id.clone()))
             .gif_hover(row_id)
             .relative()
@@ -545,9 +626,12 @@ impl HomeView {
             .when(active, |d| d.bg(Theme::surface_overlay()))
             .when(!active, |d| d.hover(|s| s.bg(alpha(Theme::surface_overlay(), 0.8))))
             .when(presence == 0, |d| d.opacity(0.4))
+            .children(crate::profile_effects::mini(effects, 44.0, false, play))
             .child(crate::ui::anchor::surface_probe(anchor.clone()))
             .child(
-                div().relative().size(px(32.0)).flex_none().child(face).child(
+                div().relative().size(px(32.0)).flex_none().flex().items_center().justify_center()
+                    .child(gpui::uniform_scale(face, crate::profile_effects::portrait_scale(effects)))
+                    .children(crate::profile_effects::frame(effects, 32.0, play)).child(
                     div()
                         .absolute()
                         .right(px(-4.0))
@@ -654,6 +738,24 @@ fn member_skeleton() -> AnyElement {
         }
     }
     rows.into_any_element()
+}
+
+#[test]
+fn empty_member_list_refills_at_the_first_role() {
+    let list = list_state();
+    let mut index = MemberKeys::default();
+    let rows = [
+        Line::Header("Online — 1".into(), "online:all".into()),
+        Line::Member(crate::server::member_of(&serde_json::json!({"user_id": 17}), "online", 0)),
+    ];
+    sync_list(&list, &mut index, &rows);
+    list.scroll_to(gpui::ListOffset { item_ix: 1, offset_in_item: px(5.) });
+    sync_list(&list, &mut index, &[]);
+    assert!(index.positions.is_empty());
+    sync_list(&list, &mut index, &rows);
+    assert_eq!(list.logical_scroll_top().item_ix, 0);
+    assert_eq!(list.logical_scroll_top().offset_in_item, px(0.));
+    assert_eq!(index.positions.get(&17), Some(&1));
 }
 
 #[cfg(test)]

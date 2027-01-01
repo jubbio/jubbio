@@ -14,6 +14,16 @@ use std::{collections::HashMap, sync::Arc};
 
 const TOOLTIP_MARGIN: f32 = 8.0;
 
+pub(crate) fn verified_bot_mark(key: &str, size: f32) -> AnyElement {
+    div()
+        .id(SharedString::from(format!("{key}-verified-bot")))
+        .flex_none()
+        .size(px(size))
+        .child(crate::ui::icon("icons/solar-verified-check-bold.svg", size, gpui::rgb(0x46bfff)))
+        .simple_tooltip(format!("{key}-verified-bot-tip"), crate::i18n::tr("appTeam.verifiedBot"))
+        .into_any_element()
+}
+
 #[derive(IntoElement)]
 pub struct UserBadges {
     scope: &'static str,

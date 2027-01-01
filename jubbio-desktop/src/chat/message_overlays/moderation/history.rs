@@ -10,6 +10,15 @@ fn card_time(created_at: &str) -> String {
 }
 
 impl HomeView {
+    /// The gallery is a separate overlay and can outlive its source card.
+    pub(crate) fn moderation_gallery_scope(&self) -> Option<(u64, Vec<String>)> {
+        let state = self.message_ui.moderation.as_ref()?;
+        let ids = state.history.iter()
+            .filter(|m| self.moderation_row_allowed(&state.guild, m))
+            .map(|m| m.id.clone()).collect();
+        Some((state.instance, ids))
+    }
+
     pub(super) fn mod_history_section(
         &mut self,
         guild: &str,
@@ -22,7 +31,7 @@ impl HomeView {
             return div().into_any_element();
         };
         let (messages, busy, error, cursor) = (
-            state.history.clone(),
+            state.history.iter().filter(|m| self.moderation_row_allowed(guild, m)).cloned().collect::<Vec<_>>(),
             state.history_busy,
             state.history_error,
             state.history_cursor.is_some(),
@@ -82,6 +91,7 @@ impl HomeView {
                             div().mx(px(12.0)).child(
                                 div()
                                     .id(SharedString::from(format!("mod-jump-{message_id}")))
+                                    .debug_selector(|| format!("mod-history-jump-{message_id}"))
                                     .h(px(32.0))
                                     .px(px(12.0))
                                     .flex()

@@ -7,6 +7,7 @@ use gpui::{div, prelude::*, AnyElement, Context, Window};
 impl HomeView {
     /// Unsaved edits of the tab.
     pub(crate) fn ss_tab_dirty(&self, tab: &str, cx: &Context<Self>) -> bool {
+        if self.ss_owner_dirty(tab) { return true; }
         match tab {
             "roles" => self.ss_roles_dirty(cx),
             "orientation" => self.ss_orientation_dirty(),
@@ -20,6 +21,7 @@ impl HomeView {
 
     /// A save of the tab is running.
     pub(crate) fn ss_tab_saving(&self, tab: &str) -> bool {
+        if self.ss_owner_saving(tab) { return true; }
         match tab {
             "roles" => self.ss_roles_saving(),
             "orientation" => self.ss_orientation_saving(),
@@ -32,11 +34,22 @@ impl HomeView {
     }
 
     pub(crate) fn ss_tab_save(&mut self, tab: &str, cx: &mut Context<Self>) {
+        // The admission policy must succeed before the community changes
+        // from the same Save click can be applied.
+        let wait_for_policy = tab == "community" && self.ss_owner_dirty(tab);
+        self.ss_owner_save(tab, cx);
+        if wait_for_policy {
+            return;
+        }
         match tab {
             "roles" => self.ss_roles_save(cx),
             "orientation" => self.ss_orientation_save(false, cx),
             "template" => self.ss_template_save(cx),
-            "community" => self.ss_community_save(cx),
+            "community" => {
+                if let Some(submission) = self.ss_community_submission() {
+                    self.ss_community_save(submission, cx);
+                }
+            }
             "creator-stream" => self.ss_creator_save(cx),
             "onboarding" => self.ss_onboarding_save(cx),
             _ => self.save_server_settings(cx),
@@ -44,6 +57,7 @@ impl HomeView {
     }
 
     pub(crate) fn ss_tab_revert(&mut self, tab: &str, cx: &mut Context<Self>) {
+        self.ss_owner_reset(tab, cx);
         match tab {
             "roles" => self.ss_roles_reset(cx),
             "orientation" => self.ss_orientation_reset(cx),

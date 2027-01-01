@@ -29,6 +29,7 @@ pub struct SwitchCard {
     checked: bool,
     disabled: bool,
     framed: bool,
+    roomy: bool,
     corners: (bool, bool),
     size: SwitchSize,
     leading: Option<Leading>,
@@ -44,6 +45,7 @@ impl SwitchCard {
             checked,
             disabled: false,
             framed: true,
+            roomy: false,
             corners: (false, false),
             size: SwitchSize::Default,
             leading: None,
@@ -64,6 +66,13 @@ impl SwitchCard {
     /// No border and fill of its own: a row inside a card that already has them (rows are divided by the parent).
     pub fn row(mut self) -> Self {
         self.framed = false;
+        self
+    }
+
+    /// The larger row of the web's connection settings: 15px title, 13px description, the icon level with the title,
+    /// and only the switch dimmed while disabled.
+    pub fn roomy(mut self) -> Self {
+        self.roomy = true;
         self
     }
 
@@ -106,7 +115,9 @@ impl RenderOnce for SwitchCard {
         let handler = self.on_toggle.filter(|_| !self.disabled);
         let (down, up, outside, leave) = (press.clone(), press.clone(), press.clone(), press);
         let framed = self.framed;
+        let roomy = self.roomy;
         let r = 12.0;
+        let inner = if roomy { 13.0 } else { 11.0 };
 
         let text = div()
             .flex_1()
@@ -115,18 +126,24 @@ impl RenderOnce for SwitchCard {
             .flex_col()
             .child(
                 div()
-                    .text_size(px(14.0))
-                    .line_height(px(20.0))
+                    .text_size(px(if roomy { 15.0 } else { 14.0 }))
+                    .line_height(px(if roomy { 22.5 } else { 20.0 }))
                     .font(crate::theme::inter(gpui::FontWeight::MEDIUM))
-                    .text_color(Theme::text_primary())
+                    .text_color(if roomy { Theme::text_secondary() } else { Theme::text_primary() })
                     .child(self.title),
             )
             .children(self.description.map(|description| {
-                div().text_size(px(12.0)).line_height(px(17.0)).text_color(Theme::text_muted()).child(description)
+                div()
+                    .when(roomy, |d| d.mt(px(2.0)))
+                    .text_size(px(if roomy { 13.0 } else { 12.0 }))
+                    .line_height(px(if roomy { 19.5 } else { 17.0 }))
+                    .text_color(if roomy { Theme::text_tertiary() } else { Theme::text_muted() })
+                    .child(description)
             }));
 
         div()
             .id(self.id.clone())
+            .debug_selector(|| self.id.to_string())
             .press_scale(false)
             .group(group.clone())
             .relative()
@@ -137,15 +154,15 @@ impl RenderOnce for SwitchCard {
             .px(px(16.0))
             .py(px(12.0))
             .when(framed, |d| d.rounded(px(r)).bg(alpha(Theme::surface_raised(), if pressed { 0.7 } else { 0.4 })))
-            .when(self.corners.0, |d| d.rounded_t(px(11.0)))
-            .when(self.corners.1, |d| d.rounded_b(px(11.0)))
+            .when(self.corners.0, |d| d.rounded_t(px(inner)))
+            .when(self.corners.1, |d| d.rounded_b(px(inner)))
             .when(!framed, |d| d.when(pressed, |d| d.bg(alpha(Theme::surface_overlay(), 0.7))))
             .when(!self.disabled, |d| {
                 crate::focus::tabbable(d).cursor_pointer().hover(move |s| {
                     s.bg(if framed { alpha(Theme::surface_raised(), 0.6) } else { alpha(Theme::surface_overlay(), 0.5) })
                 })
             })
-            .when(self.disabled, |d| d.opacity(0.5))
+            .when(self.disabled && !roomy, |d| d.opacity(0.5))
             .when(framed, |d| d.child(raised_fill(r)))
             .children(self.leading.map(|leading| {
                 div()
@@ -154,7 +171,11 @@ impl RenderOnce for SwitchCard {
                     .flex()
                     .items_center()
                     .justify_center()
-                    .rounded(px(if leading.size >= 36.0 { 10.0 } else { 8.0 }))
+                    .rounded(px(if leading.size >= 36.0 || roomy { 10.0 } else { 8.0 }))
+                    .when(roomy, |mut d| {
+                        d.style().align_self = Some(gpui::AlignSelf::FlexStart);
+                        d.mt(px(2.0))
+                    })
                     .bg(leading.tile)
                     .child(icon(leading.path, 16.0, leading.ink))
             }))

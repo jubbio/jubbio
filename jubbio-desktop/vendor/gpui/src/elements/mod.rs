@@ -1,6 +1,7 @@
 mod anchored;
 mod animation;
 mod paint_animation;
+mod paint_motion;
 mod canvas;
 mod deferred;
 mod div;
@@ -17,6 +18,7 @@ mod uniform_list;
 pub use anchored::*;
 pub use animation::*;
 pub use paint_animation::*;
+pub use paint_motion::*;
 pub use canvas::*;
 pub use deferred::*;
 pub use div::*;

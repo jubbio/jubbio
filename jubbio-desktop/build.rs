@@ -65,14 +65,16 @@ fn main() {
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
         println!("cargo:rerun-if-changed=src/voice/capture/gpu_video.h");
         println!("cargo:rerun-if-changed=src/voice/capture/gpu_share.cpp");
+        println!("cargo:rerun-if-changed=src/voice/capture/pen_overlay.cpp");
         cc::Build::new()
             .cpp(true)
             // C++/WinRT needs standard <coroutine> on recent MSVC toolchains.
             .std("c++20")
             .flag_if_supported("/EHsc")
             .file("src/voice/capture/gpu_share.cpp")
+            .file("src/voice/capture/pen_overlay.cpp")
             .compile("jubbio-screen");
-        for library in ["windowsapp", "d3d11", "dxgi", "mfplat", "mfuuid", "strmiids", "wmcodecdspuuid"] {
+        for library in ["gdiplus", "dwmapi", "gdi32", "user32", "windowsapp", "d3d11", "dxgi", "mfplat", "mfuuid", "strmiids", "wmcodecdspuuid"] {
             println!("cargo:rustc-link-lib={library}");
         }
         println!("cargo:rerun-if-env-changed=JUBBIO_BUNDLED_UPDATER");

@@ -160,6 +160,8 @@ impl WidgetState {
 impl HomeView {
     /// Whether the call's own page is on screen (`isViewingVoiceChannel`).
     pub(super) fn voice_room_on_screen(&self) -> bool {
+        #[cfg(debug_assertions)]
+        if self.voice.guild_id.as_deref() == Some("preview") { return true; }
         let Some(channel) = self.voice.channel_id.as_deref() else { return false };
         if let Some(dm_channel) = self.dm_call_channel() {
             return self.server.is_none()
@@ -385,22 +387,21 @@ impl HomeView {
                     ),
             );
 
-        let mut layer = div().absolute().inset_0().child(widget);
-        if dragging {
-            // the pointer is followed over the whole window while the widget is held (`setPointerCapture`)
-            layer = layer.child(
-                div()
-                    .id("voice-widget-catcher")
-                    .absolute()
-                    .inset_0()
-                    .cursor(cursor)
-                    .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, _, cx| {
-                        this.voice_widget_drag(f32::from(event.position.x), f32::from(event.position.y), cx);
-                    }))
-                    .on_mouse_up(MouseButton::Left, cx.listener(|this, _, _, cx| this.voice_widget_release(cx)))
-                    .on_mouse_up_out(MouseButton::Left, cx.listener(|this, _, _, cx| this.voice_widget_release(cx))),
-            );
-        }
+        let layer = div()
+            .absolute()
+            .inset_0()
+            .child(crate::shell::resize_events(
+                cx,
+                |view| view.voice.widget.drag.is_some(),
+                |this, event, _, cx| {
+                    this.voice_widget_drag(f32::from(event.position.x), f32::from(event.position.y), cx);
+                },
+                Self::voice_widget_release,
+            ))
+            .child(widget)
+            .when(dragging, |layer| {
+                layer.child(div().id("voice-widget-catcher").absolute().inset_0().cursor(cursor))
+            });
         Some(layer.into_any_element())
     }
 
@@ -443,7 +444,7 @@ impl HomeView {
     }
 
     /// `handlePointerUp`: the widget settles on the nearest anchor with the spring.
-    fn voice_widget_release(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn voice_widget_release(&mut self, cx: &mut Context<Self>) {
         if self.voice.widget.drag.take().is_none() {
             return;
         }

@@ -123,7 +123,8 @@ impl HomeView {
             return;
         };
         if state.history_busy
-            || !self.guild_permission(&state.guild, crate::chat::message_actions::MANAGE_MESSAGES)
+            || !self.tools_online() || self.history_permissions_pending(&state.guild)
+            || !self.resolved_guild_access(&state.guild).has(crate::chat::message_policy::MANAGE_MESSAGES)
         {
             return;
         }
@@ -136,9 +137,12 @@ impl HomeView {
         let state = self.message_ui.moderation.as_mut().unwrap();
         state.history_busy = true;
         state.history_error = false;
+        let current_guild = guild.clone();
         self.run_in_background(
             move |api| crate::rest::search::get_member_message_history(&api, &guild, user, cursor.as_deref()),
             move |this, result, cx| {
+                let allowed = this.tools_online() && !this.history_permissions_pending(&current_guild)
+                    && this.resolved_guild_access(&current_guild).has(crate::chat::message_policy::MANAGE_MESSAGES);
                 if let Some(state) = this
                     .message_ui
                     .moderation
@@ -146,6 +150,13 @@ impl HomeView {
                     .filter(|state| state.instance == instance)
                 {
                     state.history_busy = false;
+                    if !allowed {
+                        state.history.clear();
+                        state.history_cursor = None;
+                        state.history_error = true;
+                        cx.notify();
+                        return;
+                    }
                     match result {
                         Ok(page) => {
                             state.history_cursor = (!page.next_cursor.is_empty()).then_some(page.next_cursor);

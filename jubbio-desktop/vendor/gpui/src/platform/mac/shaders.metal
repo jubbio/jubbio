@@ -702,6 +702,19 @@ vertex PolychromeSpriteVertexOutput polychrome_sprite_vertex(
   float4 clip_distance = distance_from_clip_rect(unit_vertex, sprite.bounds,
                                                  sprite.content_mask.bounds);
   float2 tile_position = to_tile_position(unit_vertex, sprite.tile, atlas_size);
+  // JUBBIO PATCH: see `PolychromeSprite` in scene.rs. `pad` holds the flags.
+  if ((sprite.pad & 1u) != 0u) {
+    float3 corner = float3(sprite.turn[0], sprite.turn[1], sprite.turn[2]) +
+                    unit_vertex.x * float3(sprite.turn[3], sprite.turn[4], sprite.turn[5]) +
+                    unit_vertex.y * float3(sprite.turn[6], sprite.turn[7], sprite.turn[8]);
+    float2 viewport = float2((float)viewport_size->width, (float)viewport_size->height);
+    device_position = float4(corner.xy / viewport * float2(2., -2.) + float2(-1., 1.) * corner.z, 0., corner.z);
+    float2 mask_origin = float2(sprite.content_mask.bounds.origin.x, sprite.content_mask.bounds.origin.y);
+    float2 mask_size = float2(sprite.content_mask.bounds.size.width, sprite.content_mask.bounds.size.height);
+    float2 start = corner.xy - mask_origin * corner.z;
+    float2 finish = (mask_origin + mask_size) * corner.z - corner.xy;
+    clip_distance = float4(start.x, finish.x, start.y, finish.y);
+  }
   return PolychromeSpriteVertexOutput{
       device_position,
       tile_position,
@@ -718,8 +731,15 @@ fragment float4 polychrome_sprite_fragment(
                                           min_filter::linear);
   float4 sample =
       atlas_texture.sample(atlas_texture_sampler, input.tile_position);
-  float distance =
-      quad_sdf(input.position.xy, sprite.bounds, sprite.corner_radii);
+  float distance = (sprite.pad & 1u) != 0u
+      ? -1.
+      : quad_sdf(input.position.xy, sprite.bounds, sprite.corner_radii);
+  float visible = 1.;
+  if ((sprite.pad & 6u) != 0u) {
+    float at = (sprite.pad & 4u) != 0u ? input.position.x : input.position.y;
+    visible = saturate((at - sprite.fade[0]) / max(sprite.fade[1] - sprite.fade[0], 0.001)) *
+              saturate((sprite.fade[3] - at) / max(sprite.fade[3] - sprite.fade[2], 0.001));
+  }
 
   float4 color = sample;
   if (sprite.grayscale) {
@@ -728,7 +748,7 @@ fragment float4 polychrome_sprite_fragment(
     color.g = grayscale;
     color.b = grayscale;
   }
-  color.a *= sprite.opacity * saturate(0.5 - distance);
+  color.a *= sprite.opacity * saturate(0.5 - distance) * visible;
   return color;
 }
 

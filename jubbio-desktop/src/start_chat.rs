@@ -1,17 +1,10 @@
-//! The "find or start a chat" dialog (`components/app/FindOrStartChatDropdown.tsx`,
-//! `jubbio-native/ui/chat_search_dialog.slint` `ChatSearchDialog`): opened from the sidebar's
-//! "Ara veya yeni sohbet başlat" field. A plain 448px dialog with a search field and a grouped list
-//! (groups / friends / others). Clicking a group opens its channel; clicking a friend or an "other"
-//! opens the existing one-to-one DM, or starts one via `get_dm_channel_by_user_id` when none exists.
-//!
-//! Visual target is Slint (plain card, 448px, 18px title, the per-row arrow chip that slides in on
-//! hover); behaviour is React (the groups/friends/others buckets built from the DM list + friend
-//! directory, the pending spinner on the row while a new DM is created).
+//! Find or start a chat. The chat directory and global message search share
+//! one input, but only the active tab may navigate from asynchronous results.
 use crate::app_api::AppApi;
 use crate::home::HomeView;
 use crate::input::{Edited, TextInput};
 use crate::theme::{alpha, Theme};
-use crate::ui::dialog::{dialog_description, dialog_title, Dialog};
+use crate::ui::dialog::{dialog_title, Dialog};
 use crate::ui::icon;
 use crate::ui::presence::presence_badge;
 use gpui::{
@@ -20,11 +13,13 @@ use gpui::{
 
 /// Open/close + transient UI state of the start-chat dialog.
 pub struct StartChatState {
+    pub(crate) messages: crate::chat::suggestions::MessageSearch,
     /// The search field (lower-cased into `query` on each edit).
     pub search: Entity<TextInput>,
     pub query: String,
     /// The user id a new DM is being created for (spinner on that row), as a string key.
     pub pending: Option<String>,
+    pending_request: u64,
     /// Scroll handle for the virtualized list, so the thin overlay scrollbar can read its position.
     pub list_scroll: gpui::ListState,
     list_keys: Vec<String>,
@@ -33,21 +28,24 @@ pub struct StartChatState {
 impl StartChatState {
     pub fn new(cx: &mut Context<HomeView>) -> Self {
         let search = cx.new(|cx| {
-            TextInput::new(crate::i18n::tr("common.search"), false, cx)
+            TextInput::new(crate::i18n::tr("sidebar.searchPlaceholder"), false, cx)
                 .with_placeholder_alpha(1.0)
         });
         cx.subscribe(&search, |this, input, _: &Edited, cx| {
             if let Some(state) = this.start_chat.as_mut() {
-                state.query = input.read(cx).text().to_lowercase();
+                state.query = input.read(cx).text().trim().to_lowercase();
                 state.list_scroll.scroll_to_reveal_item(0);
+                this.restart_dm_search(cx);
                 cx.notify();
             }
         })
         .detach();
         Self {
+            messages: Default::default(),
             search,
             query: String::new(),
             pending: None,
+            pending_request: 0,
             list_scroll: gpui::ListState::new(0, gpui::ListAlignment::Top, px(150.0)),
             list_keys: Vec::new(),
         }
@@ -200,7 +198,7 @@ impl HomeView {
 
         for f in &data.friends {
             let m = &f.friend_metadata;
-            if m.id == me {
+            if m.id <= 0 || m.id == me {
                 continue;
             }
             let name = if m.display_name.is_empty() {
@@ -223,12 +221,14 @@ impl HomeView {
             });
         }
 
-        for dm in &data.dms {
-            if dm.is_group {
-                continue;
-            }
-            let Some(p) = dm.participant.as_ref() else { continue };
-            if p.user_id == me || friend_ids.contains(&p.user_id) || !seen_other.insert(p.user_id) {
+        // Existing direct channels win. Group-only members may start a new DM,
+        // never use the group's channel as a direct conversation.
+        let direct = data.dms.iter().filter(|dm| !dm.is_group)
+            .filter_map(|dm| dm.participant.as_ref().map(|p| (p, Some(dm.channel_id.clone()))));
+        let group_members = data.dms.iter().filter(|dm| dm.is_group)
+            .flat_map(|dm| dm.participants.iter().map(|p| (p, None)));
+        for (p, channel) in direct.chain(group_members) {
+            if p.user_id <= 0 || p.user_id == me || friend_ids.contains(&p.user_id) || !seen_other.insert(p.user_id) {
                 continue;
             }
             let name = if p.display_name.is_empty() {
@@ -240,7 +240,7 @@ impl HomeView {
             others.push(Row {
                 key: format!("other:{}", p.user_id),
                 kind: Kind::Other,
-                channel: Some(dm.channel_id.clone()),
+                channel,
                 user_id: p.user_id,
                 name,
                 subtitle: format!("@{}", p.username),
@@ -268,6 +268,9 @@ impl HomeView {
     /// A click on a row: a group opens its channel; a friend/other with an existing channel opens it,
     /// otherwise a new DM is created for the user and opened once the server answers.
     fn start_chat_pick(&mut self, row_key: String, cx: &mut Context<Self>) {
+        if self.start_chat.as_ref().is_none_or(|s| s.messages.active || s.pending.as_ref() == Some(&row_key)) {
+            return;
+        }
         let rows = self.start_chat_rows();
         let Some(row) = rows.into_iter().find(|r| r.key == row_key) else {
             return;
@@ -280,12 +283,14 @@ impl HomeView {
         }
 
         // No channel yet: start a DM for this user.
-        let Some(session) = self.data().map(|d| d.session.clone()) else {
-            return;
-        };
+        let Some((session, me)) = self.data().map(|d| (d.session.clone(), d.me.id)) else { return };
         let user_id = row.user_id;
+        if user_id <= 0 || user_id == me { return; }
+        let request = crate::navigation::next_request_epoch();
+        let generation = self.realtime.generation;
         if let Some(state) = self.start_chat.as_mut() {
             state.pending = Some(row.key.clone());
+            state.pending_request = request;
         }
         cx.notify();
         let work = cx.background_spawn(async move {
@@ -295,6 +300,12 @@ impl HomeView {
         cx.spawn(async move |this, cx| {
             let result = work.await;
             let _ = this.update(cx, |this, cx| {
+                if this.realtime.generation != generation || this.data().is_none_or(|d| d.me.id != me)
+                    || !this.start_chat.as_ref().is_some_and(|s| !s.messages.active
+                        && s.pending_request == request && s.pending.as_ref() == Some(&row_key))
+                {
+                    return;
+                }
                 match result {
                     Ok(dm) => {
                         // No list refetch (it would drop the last-message previews): the response is the
@@ -318,6 +329,7 @@ impl HomeView {
                         if let Some(state) = this.start_chat.as_mut() {
                             state.pending = None;
                         }
+                        this.toast(crate::auth::ToastKind::Error, crate::i18n::tr("dm.operationFailed"), "", cx);
                         cx.notify();
                     }
                 }
@@ -338,13 +350,13 @@ impl HomeView {
 
     /// The start-chat dialog overlay: `None` when closed.
     pub(crate) fn start_chat_layer(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        self.start_chat.as_ref()?;
-        let rows = self.start_chat_rows();
-        let has_query = self.start_chat.as_ref().is_some_and(|s| !s.query.is_empty());
-        let has_text = has_query;
+        let state = self.start_chat.as_ref()?;
+        let has_query = !state.query.is_empty();
+        let has_text = !state.search.read(cx).text().is_empty();
+        let rows = if state.messages.active { Vec::new() } else { self.start_chat_rows() };
         let this = cx.entity();
 
-        // Header: title + description.
+        // Keep both tabs and the search field visible on short screens.
         let header = div()
             .flex()
             .flex_col()
@@ -353,10 +365,8 @@ impl HomeView {
             .pr(px(56.0))
             .pt(px(16.0))
             .pb(px(12.0))
-            .border_b_1()
-            .border_color(Theme::border_subtle())
-            .child(dialog_title(crate::i18n::tr("sidebar.startChat"), 18.0))
-            .child(dialog_description(crate::i18n::tr("sidebar.startChatDesc"), 14.0));
+            .child(dialog_title(crate::i18n::tr("sidebar.searchOrStartChat"),
+                if self.viewport_w < 640.0 { 16.0 } else { 18.0 }));
 
         // Search field (Slint: 32px rounded surface-inset with the magnifier + clear button).
         let search_input = self.start_chat.as_ref().map(|s| s.search.clone());
@@ -382,11 +392,15 @@ impl HomeView {
                                 .child(icon("icons/lucide-x.svg", 16.0, Theme::text_muted()))
                                 .when_some(clear_input, |d, input| {
                                     let this = this.clone();
-                                    d.on_click(move |_, _, cx| {
-                                        input.update(cx, |input, cx| input.clear(cx));
+                                    d.on_click(move |_, window, cx| {
+                                        input.update(cx, |input, cx| {
+                                            input.clear(cx);
+                                            input.focus(window);
+                                        });
                                         this.update(cx, |view, cx| {
                                             if let Some(state) = view.start_chat.as_mut() {
                                                 state.query.clear();
+                                                view.restart_dm_search(cx);
                                             }
                                             cx.notify();
                                         });
@@ -397,7 +411,9 @@ impl HomeView {
             );
 
         // Content: empty state or the grouped list.
-        let content = if rows.is_empty() {
+        let content = if self.start_chat.as_ref()?.messages.active {
+            self.dm_search_results(cx)?
+        } else if rows.is_empty() {
             div()
                 .flex()
                 .flex_col()
@@ -448,12 +464,12 @@ impl HomeView {
                     }
                 })
             }).size_full();
-            // Fixed-height scroll area for the list: the `Auto`-sized list virtualizes and scrolls
+            // Fixed-height scroll area for the list: the list virtualizes and scrolls
             // inside this definite 400px box; the dialog sizes itself to header + field + this box.
             // A thin overlay scrollbar sits over it, drawn only when the entries overflow.
             div()
                 .relative()
-                .h(px(400.0))
+                .h(px((self.viewport_h - 194.).clamp(120., 400.)))
                 .overflow_hidden()
                 .p(px(8.0))
                 .child(list)
@@ -469,11 +485,12 @@ impl HomeView {
         Some(
             Dialog::new("start-chat")
                 .plain()
-                .max_width(448.0)
+                .max_width(480.0)
                 .on_dismiss(move |_, cx| {
                     dismiss.update(cx, |view, cx| view.close_start_chat(cx));
                 })
                 .child(header)
+                .child(self.dm_search_tabs(cx))
                 .child(field)
                 .child(content)
                 .into_any_element(),
@@ -563,6 +580,7 @@ impl HomeView {
         let key = row.key.clone();
         div()
             .id(SharedString::from(row.key.clone()))
+            .debug_selector(|| format!("start-chat-{}", row.key))
             .group(SharedString::from(format!("sc-{}", row.key)))
             .h(px(48.0))
             .w_full()

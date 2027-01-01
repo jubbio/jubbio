@@ -12,23 +12,30 @@ button:hover{background:color-mix(in srgb,var(--accent) 85%,transparent)}
 button:active{transform:scale(.95)}
 button svg{width:16px;height:16px;fill:var(--on-accent);stroke:var(--on-accent);stroke-width:2;stroke-linejoin:round}
 button .play{margin-left:2px}
-button .pause{display:none}
+button .pause,button .retry,button.failed .play{display:none}
+button.failed .retry{display:block;fill:none;stroke-linecap:round}
+button:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.failure{flex:1;min-width:0;color:var(--tertiary);font-size:12px;line-height:16px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+[hidden]{display:none!important}
 button.playing .play{display:none}
 button.playing .pause{display:block}
 canvas{flex:1;min-width:0;height:28px;cursor:pointer}
 .time{flex:none;min-width:32px;text-align:right;font-size:12px;line-height:16px;color:var(--tertiary);font-variant-numeric:tabular-nums}
 </style>
 <div class="pill">
-  <button id="toggle" aria-label="play">
+  <button id="toggle" type="button">
     <svg class="play" viewBox="0 0 24 24"><polygon points="6 3 20 12 6 21 6 3"/></svg>
     <svg class="pause" viewBox="0 0 24 24"><rect x="14" y="4" width="4" height="16" rx="1"/><rect x="6" y="4" width="4" height="16" rx="1"/></svg>
+    <svg class="retry" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 10a8 8 0 1 1 1 7M4 4v6h6"/></svg>
   </button>
+  <span class="failure" id="failure" role="status" hidden></span>
   <canvas id="wave"></canvas>
   <span class="time" id="time">0:00</span>
 </div>
 <script>
 (() => {
   const SRC = __SRC__;
+  const [playName, pauseName, retryName, errorMessage] = __LABELS__;
   const N = 32;
   const MAX_DECODE = 30 * 1024 * 1024;
   const accent = getComputedStyle(document.documentElement).getPropertyValue('--accent').trim();
@@ -49,7 +56,8 @@ canvas{flex:1;min-width:0;height:28px;cursor:pointer}
   const canvas = document.getElementById('wave');
   const toggle = document.getElementById('toggle');
   const timeEl = document.getElementById('time');
-  let playing = false, raf = 0, lastLabel = '';
+  const failure = document.getElementById('failure');
+  let playing = false, failed = false, attempt = 0, raf = 0, lastLabel = '';
 
   const fmt = (s) => {
     if (!isFinite(s) || s < 0) return '0:00';
@@ -85,13 +93,46 @@ canvas{flex:1;min-width:0;height:28px;cursor:pointer}
   const setPlaying = (value) => {
     playing = value;
     toggle.classList.toggle('playing', value);
+    const label = failed ? retryName : value ? pauseName : playName;
+    toggle.setAttribute('aria-label', label);
+    toggle.title = label;
     cancelAnimationFrame(raf);
     if (value) raf = requestAnimationFrame(tick); else draw();
   };
 
+  const setFailure = (value) => {
+    failed = value;
+    toggle.classList.toggle('failed', value);
+    failure.hidden = !value;
+    failure.textContent = value ? errorMessage + ' · ' + retryName : '';
+    canvas.hidden = timeEl.hidden = value;
+    if (value) audio.pause();
+    setPlaying(false);
+  };
+  const play = () => {
+    const id = ++attempt;
+    audio.play().then(() => {
+      if (id === attempt && !audio.paused && !failed) setPlaying(true);
+    }).catch(error => {
+      if (id !== attempt || failed) return;
+      if (error.name === 'NotAllowedError' || error.name === 'AbortError') setPlaying(false);
+      else setFailure(true);
+    });
+  };
+  audio.addEventListener('error', () => { if (audio.error) setFailure(true); });
   toggle.addEventListener('click', () => {
-    if (playing) { audio.pause(); setPlaying(false); }
-    else audio.play().then(() => setPlaying(true)).catch(() => {});
+    if (playing) {
+      ++attempt;
+      audio.pause();
+      setPlaying(false);
+      return;
+    }
+    if (failed) {
+      setFailure(false);
+      audio.load();
+      decode();
+    }
+    play();
   });
   canvas.addEventListener('click', (e) => {
     if (!audio.duration) return;
@@ -107,13 +148,13 @@ canvas{flex:1;min-width:0;height:28px;cursor:pointer}
   const decode = async () => {
     try {
       const res = await fetch(SRC);
+      if (!res.ok) return;
       const length = Number(res.headers.get('content-length') || 0);
       if (length > MAX_DECODE) return;
       const buffer = await res.arrayBuffer();
       if (buffer.byteLength > MAX_DECODE) return;
       const context = new AudioContext();
-      const decoded = await context.decodeAudioData(buffer);
-      await context.close();
+      const decoded = await context.decodeAudioData(buffer).finally(() => context.close());
       const raw = decoded.getChannelData(0);
       const step = Math.max(1, Math.floor(raw.length / N));
       const out = [];
@@ -130,9 +171,9 @@ canvas{flex:1;min-width:0;height:28px;cursor:pointer}
     } catch (_) { /* keep the placeholder bars */ }
   };
 
-  draw();
-  // the chat row was clicked: start right away (the button still toggles if the host blocks autoplay)
-  audio.play().then(() => setPlaying(true)).catch(() => {});
+  setPlaying(false);
+  // The host may require a user gesture before the first playback.
+  play();
   decode();
 })();
 </script>

@@ -1,5 +1,5 @@
 use super::*;
-use gpui::{CursorStyle, DispatchPhase, MouseDownEvent, MouseMoveEvent, MouseUpEvent};
+use gpui::{CursorStyle, MouseDownEvent};
 
 const HANDLE: &str = "voice-chat-resize";
 const SURFACE: &str = "voice-chat-surface";
@@ -71,49 +71,26 @@ impl HomeView {
             .w(px(width))
             .max_w(gpui::relative(0.65))
             .child(crate::ui::anchor::surface_probe(SURFACE))
+            .child(crate::shell::resize_events(
+                cx,
+                |view| view.voice.panel.chat_drag.is_some(),
+                |this, event, _, cx| {
+                    if let Some((start, width)) = this.voice.panel.chat_drag {
+                        let requested = width + start - f32::from(event.position.x);
+                        this.voice.panel.chat_width = Some(chat_width(requested, this.viewport_w));
+                        cx.notify();
+                    }
+                },
+                Self::finish_voice_chat_resize,
+            ))
             .child(handle)
-            .when(dragging, |panel| {
-                // Capture across the video tiles, text input and buttons, even
-                // when a fast drag leaves the 12px hit area between frames.
-                let view = cx.weak_entity();
-                panel.child(
-                    gpui::canvas(
-                        |_, _, _| (),
-                        move |_, _, window, _| {
-                            let moves = view.clone();
-                            window.on_mouse_event(move |event: &MouseMoveEvent, phase, _, cx| {
-                                if phase == DispatchPhase::Capture {
-                                    let _ = moves.update(cx, |this, cx| {
-                                        this.resize_voice_chat(f32::from(event.position.x), event.pressed_button, cx);
-                                    });
-                                }
-                            });
-                            window.on_mouse_event(move |event: &MouseUpEvent, phase, _, cx| {
-                                if phase == DispatchPhase::Capture && event.button == MouseButton::Left {
-                                    let _ = view.update(cx, |this, cx| {
-                                        this.resize_voice_chat(f32::from(event.position.x), None, cx);
-                                    });
-                                }
-                            });
-                        },
-                    )
-                    .absolute()
-                    .inset_0(),
-                )
-            })
             .into_any_element()
     }
 
-    fn resize_voice_chat(&mut self, x: f32, button: Option<MouseButton>, cx: &mut Context<Self>) {
-        let Some((start, width)) = self.voice.panel.chat_drag else {
-            return;
-        };
-        self.voice.panel.chat_width = Some(chat_width(width + start - x, self.viewport_w));
-        if button != Some(MouseButton::Left) {
-            self.voice.panel.chat_drag = None;
+    pub(crate) fn finish_voice_chat_resize(&mut self, cx: &mut Context<Self>) {
+        if self.voice.panel.chat_drag.take().is_some() {
+            cx.notify();
         }
-        cx.stop_propagation();
-        cx.notify();
     }
 }
 
@@ -169,6 +146,14 @@ mod tests {
         assert_eq!(wider.size.width, px(510.0));
         assert_eq!(drag(cx, -400.0).size.width, px(640.0));
         assert_eq!(drag(cx, 500.0).size.width, initial.size.width);
+        let edge = cx.debug_bounds(HANDLE).unwrap().center();
+        cx.simulate_mouse_down(edge, MouseButton::Left, Modifiers::none());
+        // If release is missed, a distant hover must not change the width even once.
+        cx.simulate_mouse_move(edge - point(px(125.), px(0.)), None, Modifiers::none());
+        assert_eq!(bounds(cx).size.width, initial.size.width);
+        cx.simulate_mouse_move(edge - point(px(80.), px(0.)), Some(MouseButton::Left), Modifiers::none());
+        assert_eq!(bounds(cx).size.width, initial.size.width);
+        cx.simulate_mouse_up(edge, MouseButton::Left, Modifiers::none());
         cx.simulate_resize(size(px(480.0), px(800.0)));
         assert_eq!(bounds(cx).size.width, px(240.0));
     }

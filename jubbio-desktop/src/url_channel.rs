@@ -17,6 +17,11 @@ pub(crate) const ICON: &str = "icons/solar-square-arrow-right-up-bold-duotone.sv
 
 /// Same restrictions and canonical destination as src/utils/channelUrl.ts.
 pub(crate) fn parse(input: &str) -> Option<Url> {
+    external_url(input).filter(|url| url.as_str().len() <= 2048)
+}
+
+/// Validate the destination before either type of confirmation dialog is shown.
+pub(crate) fn external_url(input: &str) -> Option<Url> {
     static FORBIDDEN: OnceLock<regex::Regex> = OnceLock::new();
     let value = input.trim_matches(|c: char| c == '\u{feff}' || (c.is_whitespace() && c != '\u{85}'));
     let (scheme, rest) = value.split_once("://")?;
@@ -44,8 +49,25 @@ pub(crate) fn parse(input: &str) -> Option<Url> {
         }
     }
     let url = Url::parse(value).ok()?;
-    (url.has_host() && url.username().is_empty() && url.password().is_none() && url.as_str().len() <= 2048)
-        .then_some(url)
+    (url.has_host() && url.username().is_empty() && url.password().is_none()).then_some(url)
+}
+
+/// Display the ASCII host and port separately, followed by exactly the URL that opens.
+pub(crate) fn address(id: &'static str, url: &Url) -> impl IntoElement {
+    div()
+        .id(id)
+        .max_h(px(128.))
+        .overflow_y_scroll()
+        .debug_selector(move || id.into())
+        .child(div().font(inter(FontWeight::BOLD)).text_size(px(14.)).child(url.authority().to_owned()))
+        .child(
+            div()
+                .mt(px(4.))
+                .font_family("Consolas")
+                .text_size(px(13.))
+                .text_color(tw::blue_400())
+                .child(url.to_string()),
+        )
 }
 
 pub(crate) fn input(cx: &mut Context<HomeView>) -> Entity<TextInput> {
@@ -156,32 +178,13 @@ impl HomeView {
         let prompt = self.server.as_ref()?.url_channel.as_ref()?;
         let url = prompt.destination.as_ref()?;
         let request = prompt.request;
-        let mut host = url.host_str()?.to_owned();
-        if let Some(port) = url.port() {
-            host.push_str(&format!(":{port}"));
-        }
         let dismiss = cx.entity().downgrade();
         Some(
             ConfirmDialog::new("channel-url-warning", tr("linkDialog.leavingSite"))
                 .icon(ICON)
                 .subtitle(tr("linkDialog.newTabHint"))
                 .description(tr("linkDialog.confirmOpen"))
-                .body(
-                    div()
-                        .id("channel-url-address")
-                        .max_h(px(128.))
-                        .overflow_y_scroll()
-                        .debug_selector(|| "channel-url-address".into())
-                        .child(div().font(inter(FontWeight::BOLD)).text_size(px(14.)).child(host))
-                        .child(
-                            div()
-                                .mt(px(4.))
-                                .font_family("Consolas")
-                                .text_size(px(13.))
-                                .text_color(tw::blue_400())
-                                .child(url.to_string()),
-                        ),
-                )
+                .body(address("channel-url-address", url))
                 .confirm_label(tr("linkDialog.open"))
                 .cancel_label(tr("linkDialog.cancel"))
                 .on_dismiss(move |_, cx| {

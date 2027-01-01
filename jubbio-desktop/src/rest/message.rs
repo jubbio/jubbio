@@ -187,6 +187,8 @@ pub struct ApiMessageItem {
     pub webhook_id: Option<String>,
     #[serde(deserialize_with = "crate::rest::lenient::int")]
     pub flags: i64,
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "crate::rest::lenient::opt_bool")]
+    pub view_once_opened: Option<bool>,
     #[serde(deserialize_with = "crate::rest::lenient::string")]
     pub r#type: String,
     #[serde(deserialize_with = "crate::rest::lenient::string")]

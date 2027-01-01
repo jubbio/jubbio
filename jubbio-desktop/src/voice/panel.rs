@@ -17,6 +17,7 @@ pub(super) mod layout;
 mod chat;
 pub(super) mod stage;
 mod motion;
+mod screen_pen;
 #[cfg(debug_assertions)]
 mod preview;
 
@@ -59,6 +60,9 @@ impl ViewPrefs {
 /// The `useState`s of `VoicePanel` / `VoiceConferenceContentInner`.
 #[derive(Default)]
 pub struct PanelState {
+    pub(super) apps: super::apps::State,
+    soundboard_focus: bool,
+    gesture: Option<screen_pen::Gesture>,
     #[cfg(debug_assertions)]
     preview_count: Option<usize>,
     /// Actual conference bounds, excluding navigation and chat columns.
@@ -217,6 +221,8 @@ impl HomeView {
         self.open_menu.as_ref().is_some_and(|menu| matches!(menu.owner, crate::menus::Owner::VoiceView | crate::menus::Owner::VoiceTile(..)))
             || self.voice.stats_open
             || self.voice.soundboard_open
+            || self.voice_apps_open()
+            || self.voice_app_expanded()
     }
 
     /// Returns the overlay opacity and whether the fade needs another frame.
@@ -264,7 +270,11 @@ impl HomeView {
         let in_room = self.voice.panel.fullscreen
             || self.open_voice_scope().is_some_and(|(_, channel, _)| self.voice_on_this_channel(&channel))
             || self.dm_call_channel().is_some_and(|id| self.open_scope().is_some_and(|(guild, channel)| guild.is_none() && channel == id));
-        if !in_room { self.close_social(); }
+        if !in_room {
+            self.close_voice_apps(cx);
+            self.close_social(cx);
+            self.sync_app_presence(cx);
+        }
         let here = in_room
             // the floating widget shows the room's picture, so the pictures keep coming while it is on screen
             || self.voice_widget_visible();
@@ -296,7 +306,7 @@ impl HomeView {
         self.start_voice_previews(cx);
     }
 
-    pub(super) fn toggle_own_screen_preview(&mut self) {
+    pub(crate) fn toggle_own_screen_preview(&mut self) {
         let view = &mut self.voice.panel.view;
         view.hide_screen_preview = !view.hide_screen_preview;
         view.save();
@@ -625,28 +635,56 @@ impl HomeView {
             "metadata":json!({"cinema_lights_off":snapshot.cinema_lights_off}).to_string(),
             "connected":snapshot.phase == engine::Phase::Connected || preview, "generation":snapshot.reconnect_generation,
             "deafened":self.voice.self_deaf,"chat":self.voice.panel.chat_open,"fullscreen":fullscreen,
-            "watching":self.voice.watch
+            "watching":self.voice.watch,
+            "watchScreen":self.watch_screen_state()
         });
         let view = self.voice.social.as_mut().unwrap();
         let loading = view.loading();
         let session = view.update(state, snapshot);
-        let show_bar = !loading && (view.hud_visible || view.bar_hovered || self.voice_bar_menu_open());
-        let visible = preview || (self.native_surface_clear()
-            && !self.watch_dialog_open()
+        let show_bar = !loading && (view.hud_visible || view.bar_hovered || self.voice_bar_menu_open()
+            || self.voice.soundboard_open || self.voice_apps_open() || self.voice_app_expanded());
+        let visible = !self.voice_app_expanded() && (preview || (self.native_surface_clear()
             && self.voice.picker.is_none()
             && !self.voice.camera_preview
-            && self.voice.blocked.is_none());
+            && self.voice.blocked.is_none()));
         // Fill the viewport. The bar registers only its own hit area for the native child window.
         div().relative().flex_1().min_w_0().h_full().flex().flex_col().bg(Theme::surface_base())
+            .child(self.voice_viewport_probe(false, cx))
             .child(gpui::canvas(|_,_,_| (), move |area,_,window,_| {
                 crate::video::app_host::place(window, session, area, visible);
             }).w_full().flex_1().min_h_0())
             .children(loading.then(|| social_startup(dm)))
+            .children(self.voice_app_stage(cx))
             .children(show_bar.then(|| self.voice_control_bar(false, cx)))
             .into_any_element()
     }
 
+    // Both layouts use the space left after the sidebar and optional chat.
+    fn voice_viewport_probe(&self, animating: bool, cx: &mut Context<Self>) -> AnyElement {
+        let view = cx.entity().downgrade();
+        gpui::canvas(move |bounds, window, cx| {
+            if animating {
+                window.request_animation_frame();
+            }
+            let size = (f32::from(bounds.size.width), f32::from(bounds.size.height));
+            let view = view.clone();
+            cx.defer(move |cx| { let _ = view.update(cx, |this, cx| {
+                let old = this.voice.panel.viewport;
+                if (old.0 - size.0).abs() > 0.5 || (old.1 - size.1).abs() > 0.5 {
+                    this.voice.panel.viewport = size;
+                    cx.notify();
+                }
+            }); });
+        }, |_, _, _, _| {}).absolute().inset_0().into_any_element()
+    }
+
     pub(crate) fn social_window_actions(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if std::mem::take(&mut self.voice.panel.soundboard_focus) && self.voice.soundboard_open {
+            if let Some(query) = &self.voice.board.query {
+                query.read(cx).focus(window);
+            }
+        }
+        self.pump_voice_apps(window, cx);
         let Some(view) = self.voice.social.as_mut() else { return };
         let together = std::mem::take(&mut view.together);
         if std::mem::take(&mut view.fullscreen) {
@@ -658,6 +696,23 @@ impl HomeView {
     pub(crate) fn voice_conference(&mut self, guild: &str, channel: &str, name: &str, fullscreen: bool, cx: &mut Context<Self>) -> AnyElement {
         if self.voice.stage_saved_mute.is_some() || self.is_stage_channel(channel) {
             return self.stage_conference(guild, channel, name, fullscreen, cx);
+        }
+        if self.voice.status == VoiceStatus::Joining && !guild.starts_with("dm-call-") {
+            // Gateway rosters commonly arrive before LiveKit. The joining grid
+            // never renders that speculative roster or a previous room's ghosts.
+            self.voice.panel.motion.reset();
+            self.voice.panel.pinned = None;
+            self.voice.panel.rank.clear();
+            let me = self.joining_voice_tile();
+            let mut room = div().debug_selector(|| "voice-joining".into()).relative()
+                .flex_1().min_w_0().h_full().flex().items_center().justify_center()
+                .p(px(if fullscreen { 32. } else { 24. })).bg(Theme::surface_base());
+            if let Some(me) = me {
+                room = room.child(div().debug_selector(|| "voice-joining-local".into())
+                    .relative().size_full().overflow_hidden().rounded(px(12.)).shadow_lg()
+                    .child(self.voice_tile(&me, Size::Lg, false, 12., cx)));
+            }
+            return room.into_any_element();
         }
         if self.voice.social.is_some() {
             return self.social_conference(guild, channel, name, fullscreen, cx);
@@ -709,23 +764,10 @@ impl HomeView {
             tiles.iter().find(|tile| tile.user_id == user && tile.screen == screen).cloned()
         });
         let overlays = visible.then(|| div().absolute().inset_0().opacity(opacity).child(self.voice_overlays(name, focus_info.as_ref(), fullscreen, cx)));
-        let bar = visible.then(|| div().absolute().inset_0().opacity(opacity).child(self.voice_control_bar(focus_info.is_some() && tiles.len() > 1, cx)));
-        let view = cx.entity().downgrade();
+        let bar = visible.then(|| div().absolute().inset_0().opacity(opacity)
+            .child(self.voice_control_bar(!self.voice_app_expanded() && focus_info.is_some() && tiles.len() > 1, cx)));
         let animating = fading || self.voice.panel.motion.busy(now);
-        let measure = gpui::canvas(move |bounds, window, cx| {
-            if animating {
-                window.request_animation_frame();
-            }
-            let size = (f32::from(bounds.size.width), f32::from(bounds.size.height));
-            let view = view.clone();
-            cx.defer(move |cx| { let _ = view.update(cx, |this, cx| {
-                let old = this.voice.panel.viewport;
-                if (old.0 - size.0).abs() > 0.5 || (old.1 - size.1).abs() > 0.5 {
-                    this.voice.panel.viewport = size;
-                    cx.notify();
-                }
-            }); });
-        }, |_, _, _, _| {}).absolute().inset_0();
+        let measure = self.voice_viewport_probe(animating, cx);
 
         let bounds_key = if fullscreen { "voice-conference-full" } else { "voice-conference" };
         div()
@@ -736,12 +778,16 @@ impl HomeView {
             .h_full()
             .overflow_hidden()
             .bg(Theme::surface_raised())
-            .on_mouse_move(cx.listener(|this, event: &gpui::MouseMoveEvent, _, cx| {
-                this.voice_drawer_move(f32::from(event.position.y), cx);
-                this.voice_panel_touch(cx);
-            }))
-            .on_mouse_up(MouseButton::Left, cx.listener(|this, _, _, cx| this.voice_drawer_finish(cx)))
-            .on_mouse_up_out(MouseButton::Left, cx.listener(|this, _, _, cx| this.voice_drawer_finish(cx)))
+            .child(crate::shell::resize_events(
+                cx,
+                |view| view.voice.panel.drawer_drag.is_some(),
+                |this, event, _, cx| {
+                    this.voice_drawer_move(f32::from(event.position.y), cx);
+                    this.voice_panel_touch(cx);
+                },
+                Self::voice_drawer_finish,
+            ))
+            .on_mouse_move(cx.listener(|this, _, _, cx| this.voice_panel_touch(cx)))
             // `handleMouseLeave`: the overlays go at once unless a menu, the stats or the soundboard keeps them open
             // The control bar and the overlays occlude this surface, so "not hovered" also happens while the pointer is
             // over them: only a pointer outside the surface's own bounds counts as leaving.
@@ -763,11 +809,30 @@ impl HomeView {
             .children(weak_stats)
             .children(self.voice_viewers_popover(cx))
             .children(self.voice_camera_preview_card(cx))
+            .children(self.voice_app_stage(cx))
             .children(bar)
             .into_any_element()
     }
 
     // --- layouts -------------------------------------------------------------------------------------------------
+
+    fn joining_voice_tile(&self) -> Option<Tile> {
+        #[cfg(debug_assertions)]
+        if self.voice.guild_id.as_deref() == Some("preview") {
+            let mut local = preview::tiles(1).into_iter().next()?;
+            local.muted = self.voice.self_mute;
+            return Some(local);
+        }
+        let me = &self.data()?.me;
+        Some(Tile {
+            key: format!("{}:camera", me.id), user_id: me.id.to_string(),
+            name: me.display_name.clone().unwrap_or_else(|| me.username.clone()),
+            avatar_url: me.avatar_url.clone(), screen: false, mine: true,
+            speaking: false, muted: self.voice.self_mute || self.voice.self_deaf,
+            deafened: self.voice.self_deaf, camera_on: false, frame: None, preview: None,
+            skeleton: false, ringing: false, kickable: false, locally_muted: false,
+        })
+    }
 
     /// The grid (`!focusTrack`): the tiles wrap and stay centred; the sizes follow the number of tracks.
     fn voice_grid(&mut self, tiles: &[Tile], fullscreen: bool, now: Instant, cx: &mut Context<Self>) -> AnyElement {
@@ -997,7 +1062,7 @@ impl HomeView {
         cx.notify();
     }
 
-    fn voice_drawer_finish(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn voice_drawer_finish(&mut self, cx: &mut Context<Self>) {
         if self.voice.panel.drawer_drag.take().is_none() { return; }
         if self.voice.panel.drawer_drag_moved {
             if self.voice.panel.drawer_height.unwrap_or(176.0) < 236.0 {
@@ -1029,7 +1094,7 @@ impl HomeView {
         if tile.ringing {
             // `ringingPeer`: a pulsing raised tile with the called person, no info bar
             let face: AnyElement = match tile.avatar_url.as_deref().filter(|url| !url.is_empty()) {
-                Some(url) => self.avatar(Some(url), &tile.name, 56.0, 22.0, cx),
+                Some(url) => self.voice_avatar(Some(url), &tile.name, 56.0, 22.0, false, cx),
                 None => div()
                     .size(px(56.0))
                     .rounded_full()
@@ -1042,6 +1107,7 @@ impl HomeView {
                     .child(SharedString::from(tile.name.chars().next().map(|c| c.to_uppercase().to_string()).unwrap_or_default()))
                     .into_any_element(),
             };
+            let face = crate::profile_effects::avatar(tile.user_id.parse().unwrap_or_default(), 56., face, self.voice.prefs.avatar_animation.playing(false));
             return gpui::paint_animation(
                 ElementId::Name(format!("voice-ringing-{}", tile.key).into()),
                 div()
@@ -1069,6 +1135,7 @@ impl HomeView {
         let (h, s, l) = layout::participant_hsl(&tile.user_id, dark);
         let background: gpui::Rgba = if blocked { gpui::hsla(0.0, 0.4, if dark { 0.22 } else { 0.85 }, 1.0) } else { gpui::hsla(h, s, l, 1.0) }.into();
         let hover_group = SharedString::from(format!("voice-tile-{}", tile.key));
+        let hovered = crate::ui::gif::hovered(&hover_group);
         // received picture still on its way: `isVideoLoading` (a watched stream, or a camera that is on)
         let watching = self.voice.watch.contains(&tile.user_id);
         let loading = tile.frame.is_none() && self.voice.media_open && !tile.mine && if tile.screen { watching } else { tile.camera_on };
@@ -1112,7 +1179,10 @@ impl HomeView {
             let user = tile.user_id.clone();
             // `canAddStream`: somebody else's stream is watched already
             let can_add = !tile.mine && self.voice.watch.iter().any(|other| *other != tile.user_id);
-            let face = self.avatar(tile.avatar_url.as_deref(), &tile.name, match size { Size::Sm => 32.0, Size::Md => 56.0, Size::Lg => 64.0, Size::Xl => 80.0 }, 16.0, cx);
+            let preview_size = match size { Size::Sm => 32.0, Size::Md => 56.0, Size::Lg => 64.0, Size::Xl => 80.0 };
+            let face = self.voice_avatar(tile.avatar_url.as_deref(), &tile.name, preview_size, 16.0, speaking_now || hovered, cx);
+            let face = crate::profile_effects::avatar(if blocked { 0 } else { tile.user_id.parse().unwrap_or_default() },
+                preview_size, face, self.voice.prefs.avatar_animation.playing(speaking_now || hovered));
             if let Some(preview) = tile.preview.clone() {
                 root = root.child(img(preview).absolute().inset_0().size_full().min_w_0().min_h_0().object_fit(ObjectFit::Contain).opacity(0.35));
             }
@@ -1195,7 +1265,7 @@ impl HomeView {
                     gpui::PaintAnimation::Pulse { duration: std::time::Duration::from_secs(2), min_opacity: 0.5 },
                 )
                 .into_any_element(),
-                Some(url) => self.avatar(Some(url), &tile.name, avatar_size, avatar_size * 0.4, cx),
+                Some(url) => self.voice_avatar(Some(url), &tile.name, avatar_size, avatar_size * 0.4, speaking_now || hovered, cx),
                 None => div()
                     .size(px(avatar_size))
                     .rounded_full()
@@ -1206,6 +1276,10 @@ impl HomeView {
                             .child(icon("icons/lucide-user.svg", match size { Size::Sm => 24.0, Size::Md => 32.0, Size::Lg => 40.0, Size::Xl => 56.0 }, tw::black()))
                     .into_any_element(),
             };
+            let face = crate::profile_effects::avatar(
+                if blocked || tile.skeleton { 0 } else { tile.user_id.parse().unwrap_or_default() },
+                avatar_size, face, self.voice.prefs.avatar_animation.playing(speaking_now || hovered),
+            );
             root = root.child(
                 div().absolute().inset_0().flex().items_center().justify_center().child(
                     // ring-[3px] ring-offset-[3px]: the speaking ring around the avatar
@@ -1270,6 +1344,10 @@ impl HomeView {
                             .border_color(alpha(tw::white(), 0.1))
                             .shadow_lg()
                             .child(lead)
+                            .children(if self.voice.status != VoiceStatus::Joined || tile.screen || blocked || tile.skeleton { None } else {
+                                self.voice.guild_id.as_deref().zip(self.voice.channel_id.as_deref())
+                                    .and_then(|(guild, channel)| self.voice_app_badge(guild, channel, &tile.user_id, cx))
+                            })
                             .child(if tile.skeleton {
                                 gpui::paint_animation(
                                     ElementId::Name(format!("voice-name-skeleton-{}", tile.key).into()),
@@ -1322,7 +1400,11 @@ impl HomeView {
                     })),
             );
         }
-        root.into_any_element()
+        if tile.screen && !blocked {
+            root = root.children(self.screen_pen_layer(tile, cx));
+        }
+        use crate::ui::GifHover;
+        root.id(hover_group.clone()).gif_hover(hover_group).into_any_element()
     }
 
     /// The loading overlay of a tile whose picture is on its way: a turning ring, "Video yükleniyor" and three bouncing dots.
@@ -1515,6 +1597,7 @@ impl HomeView {
             }));
         let bottom_left = focus.map(|tile| {
             let face = self.avatar(tile.avatar_url.as_deref(), &tile.name, 32.0, 14.0, cx);
+            let face = crate::profile_effects::avatar(tile.user_id.parse().unwrap_or_default(), 32., face, false);
             div()
                 .absolute()
                 .bottom(px(24.0))
@@ -1723,15 +1806,20 @@ impl HomeView {
             .when(screen, |button| tinted_button(button, "voice-bar-screen", tw::green_500(), tw::green_400()))
             .on_click(cx.listener(|this, _, _, cx| this.toggle_voice_video(true, cx)))
             .simple_tooltip("voice-share-tip", tr("voice.screenShare.title"));
-        let sounds = button("voice-bar-soundboard", false)
-            .child(crate::ui::anchor::probe("voice-bar-soundboard"))
-            .child(icon("icons/lucide-audio-lines.svg", 20.0, if self.voice.soundboard_open { Theme::accent_primary_text() } else { ink }))
-            .simple_tooltip("soundboard-tip", tr("soundboard.title"))
-            .when(self.voice.soundboard_open, |d| d.bg(alpha(Theme::accent_primary(), 0.15)))
-            .on_click(cx.listener(|this, _, window, cx| this.open_board_from("voice-bar-soundboard", window, cx)));
+        let apps = self.voice_apps();
+        let social_only = apps == [super::apps::App::Social];
+        let active = self.voice_apps_open() || (social_only && social);
+        let app_button = button("voice-bar-apps", active)
+            .debug_selector(|| "voice-bar-apps".into())
+            .child(crate::ui::anchor::probe("voice-bar-apps"))
+            .child(icon(if social_only && !social { "icons/solar-box-minimalistic-bold.svg" }
+                else { "icons/solar-widget-bold-duotone.svg" }, 22., if active { Theme::accent_primary_text() } else { ink }))
+            .when(active, |d| d.bg(Theme::accent_subtle()).border_color(Theme::accent_primary()))
+            .simple_tooltip("voice-apps-tip", if social_only { self.social_toggle_label() } else { tr("appDiscovery.title") })
+            .on_click(cx.listener(|this, _, window, cx| this.toggle_voice_apps(window, cx)));
         let view_button = button("voice-bar-view", false)
             .child(crate::ui::anchor::probe("voice-bar-view"))
-            .when(view_menu, |d| d.bg(if social { rgb(0x604e46) } else { alpha(Theme::surface_inset(), 0.6) }))
+            .when(view_menu || self.voice.soundboard_open, |d| d.bg(if social { rgb(0x604e46) } else { alpha(Theme::surface_inset(), 0.6) }))
             .child(icon("icons/solar-menu-dots-bold.svg", 24.0, ink))
             .on_click(cx.listener(|this, _, window, cx| this.open_voice_view_menu(window, cx)));
         let leave = div()
@@ -1844,7 +1932,7 @@ impl HomeView {
         let group = div()
             .id("voice-control-group")
             .relative()
-            .when(social, |d| d.child(jubbio_ui::occluder::rounded_probe(16.0)))
+            .when(social || self.watch_participating(), |d| d.child(jubbio_ui::occluder::rounded_probe(16.0)))
             .flex()
             .items_center()
             .gap(px(4.0))
@@ -1877,21 +1965,7 @@ impl HomeView {
                     chevron("voice-bar-screen-menu").on_click(cx.listener(|this, _, window, cx| this.open_voice_stream_menu(window, cx))),
                 ),
             )
-            .when(!stage, |group| group.child(
-                button("voice-bar-social", social)
-                    .child(icon("icons/solar-box-minimalistic-bold-duotone.svg", 24.0,
-                        if social { tw::green_400() } else { Theme::text_secondary() }))
-                    .when(social, |button| tinted_button(button, "voice-bar-social", tw::green_500(), tw::green_400()))
-                    .simple_tooltip("voice-social-tip", self.social_toggle_label())
-                    .on_click(cx.listener(|this, _, window, cx| this.toggle_social(window, cx))),
-            ))
-            .when(self.voice.has_soundboard(), |d| d.child(sounds))
-            .children(self.voice_watch_available().then(|| {
-                button("voice-bar-watch-together", false)
-                    .child(icon("icons/solar-monitor-bold.svg", 24.0, ink))
-                    .simple_tooltip("voice-watch-together-tip", "Birlikte izle")
-                    .on_click(cx.listener(|this, _, window, cx| this.open_watch_together(window, cx)))
-            }))
+            .when(!apps.is_empty(), |d| d.child(app_button))
             .child(view_button)
             .when(stage && self.stage_width() >= 480., |group| group.child(Self::step_down(false, cx)))
             .child(div().w(px(1.0)).h(px(28.0)).mx(px(2.0)).bg(Theme::border_strong()))
@@ -1946,7 +2020,12 @@ impl HomeView {
     fn voice_view_entries(&self) -> Vec<crate::ui::MenuEntry> {
         use crate::ui::MenuEntry;
         let view = self.voice.panel.view;
-        vec![
+        let mut entries = Vec::new();
+        if self.voice.has_soundboard() {
+            entries.push(MenuEntry::item("view-soundboard", tr("soundboard.title")).icon("icons/lucide-audio-lines.svg"));
+            entries.push(MenuEntry::separator());
+        }
+        entries.extend([
             MenuEntry::heading(tr("voice.viewSettings")),
             MenuEntry::item("view-own", tr("voice.showOwnCamera")).checked(view.show_own_camera).keep_open(),
             MenuEntry::item("view-novideo", tr("voice.showNoVideo")).checked(view.show_without_video).keep_open(),
@@ -1959,12 +2038,19 @@ impl HomeView {
             MenuEntry::item("view-hidepreview", tr("voice.hideStreamPreview")).checked(view.hide_screen_preview).keep_open(),
             MenuEntry::separator(),
             MenuEntry::item("view-settings", tr("server.voiceSettings")).icon("icons/solar-settings-bold.svg"),
-        ]
+        ]);
+        entries
     }
 
     pub(crate) fn voice_view_picked(&mut self, action: &str, menu: &gpui::Entity<crate::ui::Menu>, cx: &mut Context<Self>) {
         let view = &mut self.voice.panel.view;
         match action {
+            "view-soundboard" => {
+                self.voice.board.trigger = "voice-bar-view";
+                self.toggle_voice_soundboard(cx);
+                self.voice.panel.soundboard_focus = self.voice.soundboard_open;
+                return;
+            }
             "view-own" => view.show_own_camera = !view.show_own_camera,
             "view-novideo" => view.show_without_video = !view.show_without_video,
             "view-speakers" => view.prioritize_speakers = !view.prioritize_speakers,
@@ -2007,6 +2093,24 @@ impl HomeView {
 
     /// Escape leaves the fullscreen layout (`handleKeyDown`).
     pub(crate) fn voice_escape(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        // A foreground menu or modal gets its own Escape before the activity
+        // underneath. Closing a source picker must not also leave Seyir.
+        if (self.voice_apps_open() || self.voice_app_expanded() || self.watch_participating())
+            && (!self.native_surface_clear() || self.open_menu.is_some() || self.voice.picker.is_some()
+                || self.voice.quality.is_some() || self.voice.blocked.is_some()
+                || self.voice.permission.is_some() || self.voice.stream_stats.is_some())
+        {
+            return false;
+        }
+        if !self.voice.soundboard_open && self.voice_app_escape(cx) {
+            return true;
+        }
+        if self.voice.snapshot.pen.active.is_some() {
+            self.voice.panel.gesture = None;
+            self.pen_command(super::pen::Command::Stop);
+            cx.notify();
+            return true;
+        }
         if self.voice.soundboard_open {
             if self.voice.board.choices {
                 self.voice.board.choices = false;

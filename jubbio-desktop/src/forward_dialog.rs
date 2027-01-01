@@ -52,6 +52,7 @@ pub struct ForwardState {
     pub source_guild_id: String,
     pub source_channel_id: String,
     pub message_id: String,
+    pub(crate) tuval: Option<(u64, std::sync::Arc<Vec<u8>>)>,
     pub author_name: String,
     pub author_avatar: Option<String>,
     pub content: String,
@@ -97,6 +98,7 @@ impl ForwardState {
             source_guild_id,
             source_channel_id,
             message_id,
+            tuval: None,
             author_name,
             author_avatar,
             content,
@@ -116,6 +118,7 @@ impl HomeView {
     /// Opens the forward dialog for the given message. React only offers forwarding from a server
     /// channel, so this no-ops for a message without a source guild (a DM message).
     pub(crate) fn open_forward(&mut self, message: &crate::app_api::Message, cx: &mut Context<Self>) {
+        if crate::chat::conversation_tools::is_private(message) { return; }
         if message.guild_id.is_empty() {
             return;
         }
@@ -172,6 +175,8 @@ impl HomeView {
         if !has {
             if let Some(session) = self.data().map(|d| d.session.clone()) {
                 let gid = guild_id.clone();
+                let generation = self.realtime.generation;
+                let revision = self.channel_sync.room_revision(&guild_id);
                 let work = cx.background_spawn(async move {
                     let api = AppApi::for_session(session, 0)?;
                     api.list_channels(&gid)
@@ -180,6 +185,9 @@ impl HomeView {
                     let result = work.await;
                     let _ = this.update(cx, |this, cx| {
                         if let Ok(categories) = result {
+                            if this.realtime.generation != generation || this.channel_sync.room_revision(&guild_id) != revision {
+                                return;
+                            }
                             this.channel_sync.finish(&guild_id, Some(categories), std::time::Instant::now());
                             cx.notify();
                         }
@@ -212,6 +220,18 @@ impl HomeView {
             return;
         }
         let Some(session) = self.data().map(|d| d.session.clone()) else { return };
+        let tuval = state.tuval.clone();
+        if let Some((token, _)) = &tuval {
+            if !self.tuval_forward_active(*token) {
+                self.close_forward(cx);
+                return;
+            }
+            if let Target::Channel { guild_id, channel_id } = &target {
+                if !self.current_room(guild_id, channel_id).is_some_and(|channel| self.tuval_target_allowed(guild_id, &channel)) {
+                    return;
+                }
+            }
+        }
         let source_guild = state.source_guild_id.clone();
         let source_channel = state.source_channel_id.clone();
         let message_id = state.message_id.clone();
@@ -223,6 +243,13 @@ impl HomeView {
 
         let work = cx.background_spawn(async move {
             let api = AppApi::for_session(session, 0)?;
+            if let Some((_, bytes)) = tuval {
+                let (guild, channel) = match &target {
+                    Target::Dm { channel_id } => (None, channel_id),
+                    Target::Channel { guild_id, channel_id } => (Some(guild_id.as_str()), channel_id),
+                };
+                return crate::shared_guild_actions::send_png(&api, guild, channel, &bytes);
+            }
             match target {
                 Target::Dm { channel_id } => {
                     forward_message(&api, &source_guild, &source_channel, &message_id, &channel_id, None)
@@ -346,6 +373,11 @@ impl HomeView {
 
     /// The forward dialog overlay: `None` when closed.
     pub(crate) fn forward_layer(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let tuval = self.forward.as_ref()?.tuval.as_ref().map(|(token, _)| *token);
+        if tuval.is_some_and(|token| !self.tuval_forward_active(token)) {
+            self.forward = None;
+            return None;
+        }
         // Pull everything out of `state` up front so the immutable borrow of `self.forward` ends
         // here; the body builders below take `&mut self` (via `self.avatar(...)`).
         let (in_guild, guild_name, query, search_input, author_name, author_avatar, content, scroll) = {
@@ -378,7 +410,7 @@ impl HomeView {
             .pr(px(56.0))
             .pt(px(20.0))
             .pb(px(16.0))
-            .child(dialog_title(crate::i18n::tr("chat.forwardMessage"), 18.0))
+            .child(dialog_title(crate::i18n::tr(if tuval.is_some() { "tuval.send" } else { "chat.forwardMessage" }), 18.0))
             .child(dialog_description(SharedString::from(subtitle), 14.0));
 
         // Search field.
@@ -570,6 +602,7 @@ impl HomeView {
         Some(
             Dialog::new("forward")
                 .plain()
+                .priority(if tuval.is_some() { 300 } else { 210 })
                 .max_width(420.0)
                 .on_dismiss(move |_, cx| {
                     dismiss.update(cx, |view, cx| view.close_forward(cx));
@@ -749,6 +782,9 @@ impl HomeView {
                     continue;
                 }
                 if channel.channel_type == "voice" || channel.channel_type == "stage" {
+                    continue;
+                }
+                if self.forward.as_ref().is_some_and(|state| state.tuval.is_some()) && !self.tuval_target_allowed(guild_id, channel) {
                     continue;
                 }
                 if needs_external && !crate::chat::message_policy::channel_has_permission(channel.effective_permissions, crate::permissions::USE_EXTERNAL_STICKERS) { continue; }

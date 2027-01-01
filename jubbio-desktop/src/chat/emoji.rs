@@ -42,6 +42,9 @@ fn table() -> &'static Table {
             }
             natives.insert(name, native);
         }
+        for item in super::character_emoji::PACK {
+            natives.insert(item.name, item.token.to_owned());
+        }
         Table {
             natives,
             shortcodes,
@@ -125,6 +128,9 @@ pub fn parse_shortcodes(text: &str) -> String {
 /// The table lists single emoji, but a ZWJ sequence (👩‍🎤 woman singer = 👩 + ZWJ + 🎤, 👩‍🔧, 🧑‍🎓…) is one picture:
 /// without this the parts were drawn side by side (👩 🎤) and the joiner was lost.
 pub(super) fn emoji_len(text: &str) -> Option<usize> {
+    if let Some(item) = super::character_emoji::matching(text) {
+        return Some(item.token.len());
+    }
     let mut len = table_match_len(text)?;
     loop {
         let mut joiner = len;
@@ -179,7 +185,14 @@ pub enum Segment<'a> {
 pub fn segments(text: &str) -> Vec<Segment<'_>> {
     let mut out = Vec::new();
     let (mut start, mut index) = (0, 0);
+    let characters = text.contains(":jubik_") || text.contains(":fasul_") || text.contains(":topalak_");
     while index < text.len() {
+        if characters {
+            if let Some(len) = super::character_emoji::protected_len(&text[index..]) {
+                index += len;
+                continue;
+            }
+        }
         if let Some(len) = emoji_len(&text[index..]) {
             if start < index {
                 out.push(Segment::Text(&text[start..index]));
@@ -226,6 +239,9 @@ pub fn reaction_for_send(emoji: &str) -> String {
 }
 
 pub fn twemoji_url(emoji: &str) -> String {
+    if let Some(item) = super::character_emoji::by_token(emoji) {
+        return format!("{}{}", super::character_emoji::PREFIX, item.name);
+    }
     let keep_selector = emoji.contains(ZERO_WIDTH_JOINER);
     let code: Vec<String> = emoji
         .chars()

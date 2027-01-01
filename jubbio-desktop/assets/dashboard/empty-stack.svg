@@ -1,26 +1,30 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="150" height="150" viewBox="0 0 150 150">
-  <g transform="translate(2 20) rotate(-14 50 62)" stroke="#7952a0">
-    <rect width="100" height="124" rx="16" fill="#dfd5ef" stroke="#bdacd4"/>
-    <rect x="12" y="14" width="42" height="7" rx="4" fill="#7952a0" opacity=".75"/>
-    <g stroke-width="1.5" fill="none">
-      <rect x="12" y="29" width="10" height="10" rx="3" fill="#7952a0"/>
-      <rect x="12" y="44" width="10" height="10" rx="3"/>
-      <rect x="12" y="59" width="10" height="10" rx="3"/>
+<svg xmlns="http://www.w3.org/2000/svg" width="190" height="190" viewBox="-20 -10 190 190">
+  <defs>
+    <filter id="s" x="-.6" y="-.6" width="2.2" height="2.2"><feDropShadow dx="0" dy="6" stdDeviation="9" flood-opacity=".059"/></filter>
+    <filter id="e" x="-1" y="-1" width="3" height="3"><feDropShadow dx="0" dy="3" stdDeviation="4" flood-opacity=".2"/></filter>
+  </defs>
+  <g transform="translate(2 20) rotate(-14 50 62)">
+    <rect width="100" height="124" rx="16" fill="#dfd5ef" filter="url(#s)"/>
+    <rect x=".5" y=".5" width="99" height="123" rx="15.5" fill="none" stroke="#bdacd4"/>
+    <rect x="13" y="15" width="40.7" height="7" rx="3.5" fill="#7952a0" opacity=".75"/>
+    <g fill="#7952a0" opacity=".35">
+      <rect x="28" y="31" width="59" height="6" rx="3"/><rect x="28" y="46" width="59" height="6" rx="3"/><rect x="28" y="61" width="59" height="6" rx="3"/>
+      <rect x="13" y="29" width="10" height="10" rx="3"/>
+      <g fill="none" stroke="#7952a0"><rect x="13.5" y="44.5" width="9" height="9" rx="2.5"/><rect x="13.5" y="59.5" width="9" height="9" rx="2.5"/></g>
     </g>
-    <path d="M30 34h54M30 49h54M30 64h54" stroke-width="6" stroke-linecap="round" opacity=".35"/>
   </g>
   <g transform="translate(46 16) rotate(11 50 62)">
-    <rect width="100" height="124" rx="16" fill="#d0e3d8" stroke="#9dbdad"/>
-    <g fill="#3d7259" opacity=".45">
-      <circle cx="31" cy="43" r="14"/><circle cx="69" cy="43" r="14"/>
-      <circle cx="31" cy="81" r="14"/><circle cx="69" cy="81" r="14"/>
-    </g>
+    <rect width="100" height="124" rx="16" fill="#d0e3d8" filter="url(#s)"/>
+    <rect x=".5" y=".5" width="99" height="123" rx="15.5" fill="none" stroke="#9dbdad"/>
+    <g fill="#3d7259" opacity=".45"><circle cx="29" cy="43" r="14"/><circle cx="29" cy="81" r="14"/><circle cx="71" cy="81" r="14"/></g>
+    <circle cx="71" cy="43" r="14" fill="#3d7259" opacity=".7"/>
   </g>
-  <g transform="translate(24 14) rotate(-2 50 62)" stroke="#93583e">
-    <rect width="100" height="124" rx="16" fill="#edc9ae" stroke-width="1.5" stroke-dasharray="5 4"/>
-    <path d="M16 18h34" stroke-linecap="round" stroke-width="7" opacity=".75"/>
-    <path d="M16 34h68M16 49h68" stroke-linecap="round" stroke-width="6" opacity=".35"/>
-    <circle cx="50" cy="85" r="16" fill="#93583e" opacity=".14"/>
-    <path d="M44 85h12M50 79v12" stroke-width="2" stroke-linecap="round"/>
+  <g transform="translate(24 14) rotate(-2 50 62)" fill="#93583e">
+    <rect width="100" height="124" rx="16" fill="#edc9ae" filter="url(#s)"/>
+    <rect x=".5" y=".5" width="99" height="123" rx="15.5" fill="none" stroke="#93583e" stroke-dasharray="2 2"/>
+    <rect x="13" y="15" width="34" height="26" rx="8" opacity=".22"/>
+    <g opacity=".35"><rect x="13" y="52" width="74" height="6" rx="3"/><rect x="13" y="67" width="74" height="6" rx="3"/></g>
+    <circle cx="95" cy="119" r="14" filter="url(#e)"/>
+    <path d="M90.9 119h8.2M95 114.9v8.2" stroke="#fff" stroke-width="1.17" stroke-linecap="round"/>
   </g>
 </svg>

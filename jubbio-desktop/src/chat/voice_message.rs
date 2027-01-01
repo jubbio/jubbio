@@ -11,6 +11,15 @@ pub(crate) struct VoiceRec {
     channel: String,
 }
 
+impl VoiceRec {
+    fn check_input(&mut self) {
+        if self.recorder.as_ref().is_some_and(Recorder::input_failed) {
+            self.recorder = None;
+            self.error = Some(crate::i18n::tr("chat.voiceRecorder.micAccessDenied").to_owned());
+        }
+    }
+}
+
 const BAR_STEP: f32 = 5.0;
 
 impl HomeView {
@@ -36,11 +45,10 @@ impl HomeView {
                 cx.background_executor().timer(std::time::Duration::from_millis(100)).await;
                 let alive = this
                     .update(cx, |this, cx| {
-                        let alive = this.voice_rec.as_ref().is_some_and(|rec| rec.recorder.is_some());
-                        if alive {
-                            cx.notify();
-                        }
-                        alive
+                        let Some(rec) = this.voice_rec.as_mut() else { return false };
+                        rec.check_input();
+                        cx.notify();
+                        rec.recorder.is_some()
                     })
                     .unwrap_or(false);
                 if !alive {
@@ -78,9 +86,11 @@ impl HomeView {
         {
             return;
         }
-        let Some(rec) = self.voice_rec.take() else { return };
+        let Some(rec) = self.voice_rec.as_mut() else { return };
+        rec.check_input();
         cx.notify();
-        let Some(recorder) = rec.recorder else { return };
+        let Some(recorder) = rec.recorder.take() else { return };
+        let Some(rec) = self.voice_rec.take() else { return };
         if guild != rec.guild || channel != rec.channel {
             return;
         }

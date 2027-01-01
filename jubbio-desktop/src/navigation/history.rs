@@ -28,9 +28,8 @@ pub struct History {
     /// `(channel, message)`: the conversation being opened is opened AT this message, so its loader
     /// fetches the page around it instead of the newest page (see `HomeView::take_jump_on_open`).
     pub(crate) jump_on_open: Option<(String, String)>,
-    /// The route the progress line (`PageProgressBar`) last started for, and when.
-    pub progress_route: Option<Route>,
-    pub progress_at: Option<std::time::Instant>,
+    /// The route the page entrance last started for.
+    pub shown_route: Option<Route>,
 }
 
 impl History {

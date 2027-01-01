@@ -158,6 +158,7 @@ pub struct TextInput {
     context_menu: Option<Entity<crate::ui::Menu>>,
     multiline: bool,
     submit_on_enter: bool,
+    grow_multiline: bool,
     last_multiline_layout: Option<gpui::TextLayout>,
     multiline_scroll: gpui::ScrollHandle,
     reveal_caret: bool,
@@ -186,7 +187,10 @@ pub struct TextInput {
     placeholder_alpha: f32,
     /// Font size in px (default 14).
     text_size: f32,
+    /// Height of one line.
     multiline_height: f32,
+    /// Height of the whole text area; without one it fills its field.
+    box_height: Option<f32>,
     /// Text and placeholder colours when the field sits on a surface of its own (a profile theme).
     ink: Option<gpui::Rgba>,
     muted: Option<gpui::Rgba>,
@@ -225,6 +229,12 @@ impl TextInput {
     }
     /// Wrap to the available field width; callers never need to insert display-only newlines.
     pub fn with_multiline(mut self) -> Self { self.multiline = true; self }
+    /// Grow like a composer while keeping Enter as a newline in form fields.
+    pub fn with_growing_multiline(mut self) -> Self {
+        self.multiline = true;
+        self.grow_multiline = true;
+        self
+    }
     /// Wrap and grow to at most six measured lines; Enter submits, Shift+Enter inserts a newline.
     /// The parent only allocates width, with no character-based height or button-padding guesses.
     pub fn with_composer_mode(mut self) -> Self {
@@ -299,8 +309,15 @@ impl TextInput {
         self
     }
 
+    /// Line height of a multiline field (default 20), not the height of its box.
     pub fn with_multiline_height(mut self, height: f32) -> Self {
         self.multiline_height = height;
+        self
+    }
+
+    /// Height of a multiline box. Text starts at its top and scrolls inside.
+    pub fn with_box_height(mut self, height: f32) -> Self {
+        self.box_height = Some(height);
         self
     }
 
@@ -364,6 +381,7 @@ impl TextInput {
             context_menu: None,
             multiline: false,
             submit_on_enter: false,
+            grow_multiline: false,
             last_multiline_layout: None,
             multiline_scroll: gpui::ScrollHandle::new(),
             reveal_caret: true,
@@ -375,6 +393,7 @@ impl TextInput {
             placeholder_alpha: 1.0,
             text_size: 14.0,
             multiline_height: 20.0,
+            box_height: None,
             ink: None,
             muted: None,
             focus_handle: cx.focus_handle().tab_stop(true),
@@ -986,7 +1005,16 @@ impl EntityInputHandler for TextInput {
     }
 }
 
-/// Keep the caret visible without moving short text away from the field's left edge.
+/// Use the same offset for painting, mouse hit testing, input methods and
+/// selection. A short RTL line has a negative scroll offset (right inset).
+fn aligned_offset(previous: Pixels, caret: Pixels, text_width: Pixels, viewport: Pixels, rtl: bool) -> Pixels {
+    let space = (viewport - px(2.0)).max(px(0.0));
+    if rtl && text_width < space {
+        return text_width - space;
+    }
+    single_line_offset(previous, caret, text_width, viewport)
+}
+
 fn single_line_offset(previous: Pixels, caret: Pixels, text_width: Pixels, viewport: Pixels) -> Pixels {
     let visible = (viewport - px(2.0)).max(px(0.0));
     let max_offset = (text_width - visible).max(px(0.0));
@@ -1135,13 +1163,15 @@ impl Element for TextElement {
             runs
         };
         let font_size = style.font_size.to_pixels(window.rem_size()) * gpui::text_scale();
+        let rtl = !input.masked && crate::i18n::content_rtl(&display_text);
         let line = window.text_system().shape_line(display_text, font_size, &runs, None);
         let cursor_pos = line.x_for_index(input.content_to_shown(cursor));
-        let horizontal_offset = single_line_offset(
+        let horizontal_offset = aligned_offset(
             input.horizontal_offset,
             cursor_pos,
             line.width,
             bounds.size.width,
+            rtl,
         );
         // Translate every painted item together: glyphs, selection, caret, mentions and emoji.
         let mut bounds = bounds;
@@ -1158,17 +1188,14 @@ impl Element for TextElement {
                 )),
             )
         } else {
+            // In right-to-left text the selection starts at its right edge.
+            let start = line.x_for_index(input.content_to_shown(selected_range.start));
+            let end = line.x_for_index(input.content_to_shown(selected_range.end));
             (
                 Some(fill(
                     Bounds::from_corners(
-                        point(
-                            bounds.left() + line.x_for_index(input.content_to_shown(selected_range.start)),
-                            bounds.top(),
-                        ),
-                        point(
-                            bounds.left() + line.x_for_index(input.content_to_shown(selected_range.end)),
-                            bounds.bottom(),
-                        ),
+                        point(bounds.left() + start.min(end), bounds.top()),
+                        point(bounds.left() + start.max(end), bounds.bottom()),
                     ),
                     Theme::selection(),
                 )),
@@ -1182,8 +1209,8 @@ impl Element for TextElement {
         let mut images = crate::media::Images;
         for emoji in inline_emojis {
             if let Some(image) = images.get_fit_playing(&emoji.url, 20, emoji.animated, cx) {
-                let left = line.x_for_index(emoji.shown.start);
-                let right = line.x_for_index(emoji.shown.end);
+                let (start, end) = (line.x_for_index(emoji.shown.start), line.x_for_index(emoji.shown.end));
+                let (left, right) = (start.min(end), start.max(end));
                 let mut element = crate::media::picture(image, format!("input-{}-{}", self.input.entity_id(), emoji.source.start))
                     .size(px(20.0)).object_fit(gpui::ObjectFit::Contain).into_any_element();
                 element.prepaint_as_root(
@@ -1256,6 +1283,7 @@ impl Render for TextInput {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         // Wrapping is based on measured width, never a character-count heuristic.
         let wrap = self.multiline;
+        let grow = self.submit_on_enter || self.grow_multiline;
         // The selected command fills the line. Give it 4px above and below the text.
         let command = self.inline_emojis && self.content.starts_with('/')
             && self.display().styled.first().is_some_and(|s| s.tone == inline::Tone::Command);
@@ -1265,12 +1293,16 @@ impl Render for TextInput {
         }
         let content: gpui::AnyElement = if wrap {
             div().id("multiline-scroll").w_full().min_w_0()
+                .when(crate::i18n::rtl(), |field| {
+                    let visible: &str = if self.content.is_empty() { self.placeholder.as_ref() } else { self.content.as_ref() };
+                    if crate::i18n::content_rtl(visible) { field.text_right() } else { field.text_left() }
+                })
                 .flex().flex_col()
                 // Composers grow from the actual wrapped text, up to six visible lines.
                 // Fixed-height textareas fill the height supplied by their field instead.
-                .when(self.submit_on_enter, |d| d.min_h(px(20.0)).max_h(px(120.0)))
+                .when(grow, |d| d.min_h(px(20.0)).max_h(px(120.0)))
                 // Field chrome owns padding; adding it here doubles textarea insets.
-                .when(!self.submit_on_enter, |d| d.h_full())
+                .when(!grow, |d| d.h_full())
                 .overflow_hidden().overflow_y_scroll().track_scroll(&self.multiline_scroll).whitespace_normal().text_color(self.ink.unwrap_or_else(Theme::text_secondary))
                 .when(self.submit_on_enter && self.content.is_empty(), |d| d.whitespace_nowrap().text_ellipsis())
                 .line_height(line_height).child(multiline::MultilineElement::new(cx.entity(), self)).into_any_element()
@@ -1278,7 +1310,10 @@ impl Render for TextInput {
         div()
             .flex()
             .flex_col()
-            .when(wrap && !self.submit_on_enter, |input| input.h_full().min_h_0())
+            .when(wrap && !grow, |input| match self.box_height {
+                Some(height) => input.h(px(height)).flex_none(),
+                None => input.h_full().min_h_0(),
+            })
             .when(self.multiline, |input| input.on_action(cx.listener(Self::up)).on_action(cx.listener(Self::down)).on_action(cx.listener(Self::select_up)).on_action(cx.listener(Self::select_down)))
             // the composer keeps Tab for the suggestions of the autocomplete: the kit does not bind Tab there
             .key_context(if self.submit_on_enter { "TextInput Composer" } else { "TextInput" })
@@ -1342,6 +1377,16 @@ mod tests {
     use gpui::px;
 
     #[test]
+    fn arabic_input_offset_moves_glyphs_and_mouse_hit_test_together() {
+        let right = super::aligned_offset(px(0.), px(18.), px(32.), px(100.), true);
+        assert_eq!(right, px(-66.));
+        assert_eq!(px(84.) + right, px(18.));
+        assert_eq!(super::aligned_offset(right, px(24.), px(32.), px(100.), false), px(0.));
+        assert_eq!(super::aligned_offset(right, px(150.), px(200.), px(100.), true), px(52.));
+        assert_eq!(super::aligned_offset(px(52.), px(0.), px(0.), px(100.), true), px(-98.));
+    }
+
+    #[test]
     fn single_line_viewport_follows_caret_and_resets_after_deletion_or_resize() {
         assert_eq!(single_line_offset(px(0.0), px(300.0), px(300.0), px(100.0)), px(202.0));
         // Home / moving left reveals the start, End reveals the end again.
@@ -1350,6 +1395,25 @@ mod tests {
         assert_eq!(single_line_offset(px(202.0), px(30.0), px(30.0), px(100.0)), px(0.0));
         assert_eq!(single_line_offset(px(202.0), px(300.0), px(300.0), px(400.0)), px(0.0));
         assert_eq!(single_line_offset(px(0.0), px(30.0), px(30.0), px(0.0)), px(30.0));
+    }
+
+    #[gpui::test]
+    fn a_tall_text_box_keeps_normal_lines_at_its_top(cx: &mut gpui::TestAppContext) {
+        cx.update(|cx| {
+            jubbio_ui::init(cx);
+            super::bind_keys(cx);
+        });
+        let (input, cx) = cx.add_window_view(|_, cx| {
+            let mut input = super::TextInput::new("", false, cx).with_multiline().with_box_height(60.);
+            input.set_text("neden", cx);
+            input
+        });
+        cx.update(|window, cx| window.draw(cx).clear());
+        let (text, view) = input.read_with(cx, |input, _| {
+            (input.drawn_text_bounds().unwrap(), input.multiline_scroll.bounds())
+        });
+        assert_eq!(view.size.height, px(60.));
+        assert_eq!((text.top(), text.size.height), (view.top(), px(20.)));
     }
 
     #[test]

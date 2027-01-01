@@ -673,6 +673,40 @@ mod tests {
     }
 
     #[gpui::test]
+    fn hovering_tied_folders_keeps_the_same_folder_under_the_pointer(cx: &mut gpui::TestAppContext) {
+        cx.update(jubbio_ui::init);
+        let (view, visual) = cx.add_window_view(|_, cx| {
+            let mut view = HomeView::create(cx, false);
+            view.bench_start("rail".into(), cx);
+            view.expanded.clear();
+            view.stores.guild_folders.get_mut("91").unwrap()["position"] = serde_json::json!("a025");
+            view.bench = None;
+            view
+        });
+        visual.simulate_resize(gpui::size(px(1280.), px(900.)));
+        visual.update(|window, cx| window.draw(cx).clear());
+        let pointer = view.update(visual, |view, _| view.rail_drag.slots[2].bounds.get().center());
+        visual.simulate_mouse_move(pointer, None, Default::default());
+
+        let mut hovered = Vec::new();
+        for _ in 0..32 {
+            view.update(visual, |view, cx| view.refresh_rail(cx));
+            visual.update(|window, cx| window.draw(cx).clear());
+            view.update(visual, |view, _| {
+                let slot = view
+                    .rail_drag
+                    .slots
+                    .iter()
+                    .find(|s| s.bounds.get().contains(&pointer))
+                    .unwrap();
+                assert!(slot.source.folder);
+                hovered.push(slot.source.id.clone());
+            });
+        }
+        assert!(hovered.iter().all(|id| id == "90"), "hovered folders: {hovered:?}");
+    }
+
+    #[gpui::test]
     fn pointer_threshold_and_escape_do_not_navigate_or_save(cx: &mut gpui::TestAppContext) {
         cx.update(jubbio_ui::init);
         let (view, visual) = cx.add_window_view(|_, cx| {

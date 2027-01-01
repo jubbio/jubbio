@@ -215,6 +215,10 @@ impl HomeView {
 
     fn gif_send(&mut self, url: String, width: i64, height: i64, id: String, cx: &mut Context<Self>) {
         let Some(picker) = self.message_ui.emoji_picker.as_ref() else { return };
+        if let super::Source::Tuval(token) = picker.source {
+            self.tuval_gif(token, url, cx);
+            return;
+        }
         let (guild, channel, query) = (picker.guild.clone(), picker.channel.clone(), picker.gif.query.clone());
         if self.open_scope().as_ref() != Some(&(guild.clone(), channel.clone())) {
             self.message_ui.emoji_picker = None;

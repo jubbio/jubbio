@@ -45,6 +45,17 @@ pub struct CommunityState {
     pub saving: bool,
 }
 
+/// Keep the submitted values separate from edits made while /tools is saving.
+pub(crate) struct CommunitySubmission {
+    guild_id: String,
+    instance: u64,
+    payload: HashMap<String, serde_json::Value>,
+    is_community: bool,
+    sys_id: Option<String>,
+    sys_flags: i64,
+    boost_id: Option<String>,
+}
+
 impl CommunityState {
     fn dirty(&self) -> bool {
         self.is_community != self.base_is_community
@@ -151,25 +162,13 @@ impl HomeView {
         );
     }
 
-    pub(crate) fn ss_community_save(&mut self, cx: &mut Context<Self>) {
-        let Some(cs) = self.server_settings.as_ref().and_then(|s| s.community.as_ref()) else {
-            return;
-        };
-        if cs.saving || !cs.dirty() {
-            return;
+    pub(crate) fn ss_community_submission(&self) -> Option<CommunitySubmission> {
+        let panel = self.server_settings.as_ref()?;
+        let cs = panel.community.as_ref()?;
+        if panel.active != "community" || !cs.loaded || cs.saving || !cs.dirty()
+            || !self.resolved_guild_access(&panel.guild_id).has(crate::permissions::MANAGE_GUILD) {
+            return None;
         }
-        let guild_id = self
-            .server_settings
-            .as_ref()
-            .map(|s| s.guild_id.clone())
-            .unwrap_or_default();
-        if !self
-            .resolved_guild_access(&guild_id)
-            .has(crate::permissions::MANAGE_GUILD)
-        {
-            return;
-        }
-        let instance = self.server_settings.as_ref().unwrap().instance;
         let mut payload: HashMap<String, serde_json::Value> = HashMap::new();
         if cs.is_community != cs.base_is_community {
             payload.insert("is_community".into(), serde_json::Value::Bool(cs.is_community));
@@ -198,16 +197,28 @@ impl HomeView {
                 serde_json::Value::Number(cs.system_flags.into()),
             );
         }
-        let (is_community, sys_id, sys_flags, boost_id) = (
-            cs.is_community,
-            cs.system_channel_id.clone(),
-            cs.system_flags,
-            cs.boost_channel_id.clone(),
-        );
+        Some(CommunitySubmission {
+            guild_id: panel.guild_id.clone(),
+            instance: panel.instance,
+            payload,
+            is_community: cs.is_community,
+            sys_id: cs.system_channel_id.clone(),
+            sys_flags: cs.system_flags,
+            boost_id: cs.boost_channel_id.clone(),
+        })
+    }
 
-        if let Some(cs) = self.server_settings.as_mut().and_then(|s| s.community.as_mut()) {
-            cs.saving = true;
+    pub(crate) fn ss_community_save(&mut self, submission: CommunitySubmission, cx: &mut Context<Self>) {
+        let CommunitySubmission { guild_id, instance, payload, is_community, sys_id, sys_flags, boost_id } = submission;
+        if !self.resolved_guild_access(&guild_id).has(crate::permissions::MANAGE_GUILD) {
+            return;
         }
+        let Some(cs) = self.server_settings.as_mut()
+            .filter(|panel| panel.instance == instance && panel.guild_id == guild_id && panel.active == "community")
+            .and_then(|panel| panel.community.as_mut())
+            .filter(|cs| !cs.saving)
+        else { return };
+        cs.saving = true;
         cx.notify();
         let target = guild_id.clone();
         self.run_in_background(
@@ -375,7 +386,7 @@ impl HomeView {
                             gpui::linear_color_stop(tw::amber_500(), 0.0),
                             gpui::linear_color_stop(tw::amber_600(), 1.0),
                         ))
-                        .child(icon("icons/solar-hashtag-bold-duotone.svg", 16.0, Theme::text_primary())),
+                        .child(icon("icons/lucide-hash.svg", 16.0, Theme::text_primary())),
                 )
                 .child(
                     div()
@@ -560,6 +571,9 @@ impl HomeView {
             .flex_col()
             .gap(px(32.0))
             .child(mode)
+            .when_some(self.owner_settings_section(cx), |page, security| {
+                page.child(crate::server_settings::separator()).child(security)
+            })
             .child(crate::server_settings::separator())
             .child(rules)
             .child(crate::server_settings::separator())
@@ -626,7 +640,7 @@ impl HomeView {
                 .height(28.0)
                 .bare(alpha(tw::rose_500(), 0.06), alpha(tw::rose_400(), 0.6))
                 .option("none", tr("serverSettings.community.boostChannelDefault"))
-                .option_icon("icons/solar-hashtag-bold-duotone.svg")
+                .option_icon("icons/lucide-hash.svg")
         } else {
             select
                 .height(40.0)

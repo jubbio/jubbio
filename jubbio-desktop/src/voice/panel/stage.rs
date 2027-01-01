@@ -146,7 +146,7 @@ fn live_pill(instance: &Instance) -> gpui::Div {
 }
 
 impl HomeView {
-    pub(super) fn is_stage_channel(&self, channel: &str) -> bool {
+    pub(in crate::voice) fn is_stage_channel(&self, channel: &str) -> bool {
         self.active_guild_channel()
             .is_some_and(|row| row.id == channel && row.channel_type == "stage")
     }
@@ -495,7 +495,7 @@ impl HomeView {
                         .rounded_full()
                         .bg(Theme::surface_raised())
                         .when(i != 0, |d| d.ml(px(-12.)))
-                        .child(self.avatar(p.avatar_url.as_deref(), &p.name, 32., 12., cx)),
+                        .child(crate::profile_effects::avatar(p.user_id.parse().unwrap_or_default(), 32., self.avatar(p.avatar_url.as_deref(), &p.name, 32., 12., cx), false)),
                 );
             }
             card = card.child(
@@ -802,6 +802,7 @@ impl HomeView {
             .when(me.stage_invited && live && !me.speaker(), |d| {
                 d.child(Self::stage_invitation(cx))
             })
+            .children(self.voice_app_stage(cx))
             .child(self.stage_dock(&me, live, cx));
         let ui = &mut self.voice.stage_ui;
         if !moderator || !live {

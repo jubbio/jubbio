@@ -34,6 +34,7 @@ impl Tab {
 /// Open state of the tasks page: the loaded summary, the selected tab, the redeem dialog target and
 /// its in-flight flag, a status/error notice, and the scroll handle for the thin overlay scrollbar.
 pub struct TasksState {
+    pub(crate) optional_rewards: crate::account_suggestions::RewardUi,
     pub data: Fetch<ReferralSummary>,
     pub tab: Tab,
     /// The reward the redeem confirmation dialog is open for (React `selected`).
@@ -61,6 +62,7 @@ impl Default for TasksState {
     fn default() -> Self {
         Self {
             data: Fetch::Loading,
+            optional_rewards: Default::default(),
             tab: Tab::Discover,
             selected: None,
             redeeming: false,
@@ -232,6 +234,7 @@ impl HomeView {
             let mut state = TasksState::default();
             if let Some(summary) = &cached { state.data = Fetch::Ready(summary.clone()); }
             self.tasks = Some(state);
+            self.fetch_optional_rewards(false, cx);
             if cached.is_none() { self.load_tasks(cx); }
             if self.characters.is_none() { self.tasks_load_catalog(cx); }
         }
@@ -240,7 +243,7 @@ impl HomeView {
     }
 
     /// Fetches the referral summary (`GET /api/v1/auth/referrals`) on a background thread.
-    fn load_tasks(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn load_tasks(&mut self, cx: &mut Context<Self>) {
         let Some(session) = self.data().map(|data| data.session.clone()) else {
             return;
         };
@@ -352,6 +355,7 @@ impl HomeView {
                     if let Some(state) = this.tasks.as_mut() { state.error = error.message.clone(); }
                 }
                 if result.is_ok() {
+                    this.reward_wallet_changed(cx);
                     this.load_tasks(cx);
                 }
                 cx.notify();
@@ -451,6 +455,7 @@ impl HomeView {
                     }
                 }
                 if result.is_ok() {
+                    this.reward_wallet_changed(cx);
                     this.load_tasks(cx);
                 }
                 cx.notify();
@@ -544,8 +549,10 @@ impl HomeView {
             .unwrap_or_default();
         let column = div()
             .id("tasks-scroll")
+            .debug_selector(|| "tasks-scroll".into())
             .relative()
-            .size_full()
+            .w(px(self.tasks_width()))
+            .h_full()
             .overflow_y_scroll()
             .track_scroll(&scroll)
             .flex()
@@ -585,61 +592,70 @@ impl HomeView {
             .into_any_element()
     }
 
-    /// The hero band (`TasksContent` `.hero`): eyebrow, title + accent, description, two actions and
-    /// a static coin (the 3D scene is not ported).
+    /// Keep the hero in normal flow: the title and the two actions determine
+    /// its height even inside the scroll view or with longer localized labels.
     fn tasks_hero(&mut self, cx: &mut Context<Self>) -> AnyElement {
+        let width = self.tasks_width();
+        let narrow = width < 680.;
+        let rtl = crate::i18n::rtl();
+        let pad = if width < 520. { 16. } else if narrow { 22. } else { 36. };
+        let coin_size = if width < 470. {
+            0.
+        } else if narrow {
+            (width * 0.16).min(96.)
+        } else {
+            (width * 0.22).clamp(144., 230.)
+        };
+        let gap = if coin_size > 0. { 20. } else { 0. };
+        let copy_width = (width - 2. * pad - coin_size - gap).clamp(1., 660.);
+        let title_size = if narrow {
+            (copy_width * 0.073).clamp(23., 39.)
+        } else {
+            (self.viewport_w * 0.032).clamp(30., 44.)
+        };
         let eyebrow = div()
+            .w(px(copy_width))
             .flex()
+            .when(rtl, |d| d.flex_row_reverse())
             .items_center()
-            .gap(px(6.0))
-            .child(icon("icons/solar-stars-bold-duotone.svg", 14.0, gpui::rgb(0xc2e2cb)))
+            .gap(px(6.))
+            .child(icon("icons/solar-stars-bold-duotone.svg", 14., gpui::rgb(0xc2e2cb)).flex_none())
             .child(
-                div()
-                    .text_size(px(12.0))
+                div().min_w_0().text_size(px(12.)).line_height(px(18.))
                     .text_color(gpui::rgb(0xc2e2cb))
+                    .whitespace_normal()
                     .child(s(crate::i18n::tr("tasks.heroEyebrow"))),
             );
+        let headline = |id: &'static str, key: &'static str, color| {
+            div()
+                .debug_selector(move || id.into())
+                .w(px(copy_width))
+                .text_size(px(title_size))
+                .line_height(px((title_size * 1.08).ceil()))
+                .font(crate::theme::inter(FontWeight::BOLD))
+                .text_color(gpui::rgb(color))
+                .whitespace_normal()
+                .child(s(crate::i18n::tr(key)))
+        };
         let title = div()
-            .flex()
-            .flex_col()
-            .child(
-                div()
-                    .text_size(px(if self.tasks_width() <= 520.0 {
-                        33.0
-                    } else if self.tasks_width() <= 760.0 {
-                        36.0
-                    } else {
-                        (self.viewport_w * 0.032).clamp(30.0, 44.0)
-                    }))
-                    .line_height(gpui::relative(1.08))
-                    .font(crate::theme::inter(FontWeight::BOLD))
-                    .text_color(gpui::rgb(0xf5f8f2))
-                    .child(s(crate::i18n::tr("tasks.heroTitle"))),
-            )
-            .child(
-                div()
-                    .text_size(px(if self.tasks_width() <= 520.0 {
-                        33.0
-                    } else if self.tasks_width() <= 760.0 {
-                        36.0
-                    } else {
-                        (self.viewport_w * 0.032).clamp(30.0, 44.0)
-                    }))
-                    .line_height(gpui::relative(1.08))
-                    .font(crate::theme::inter(FontWeight::BOLD))
-                    .text_color(gpui::rgb(0xc6ef9a))
-                    .child(s(crate::i18n::tr("tasks.heroTitleAccent"))),
-            );
+            .flex().flex_col()
+            .child(headline("tasks-title", "tasks.heroTitle", 0xf5f8f2))
+            .child(headline("tasks-title-accent", "tasks.heroTitleAccent", 0xc6ef9a));
         let description = div()
-            .max_w(px(350.0))
-            .text_size(px(13.0))
+            .debug_selector(|| "tasks-intro".into())
+            .w(px(copy_width.min(350.)))
+            .text_size(px(13.))
+            .line_height(px(20.))
             .text_color(gpui::rgb(0xb4c5bd))
+            .whitespace_normal()
             .child(s(crate::i18n::tr("tasks.heroDescription")));
-
         let primary = div()
             .id("tasks-hero-tasks")
+            .debug_selector(|| "tasks-hero-tasks".into())
+            .flex_none()
+            .whitespace_nowrap()
             .h(px(38.0))
-            .px(px(20.0))
+            .px(px(if narrow { 14.0 } else { 20.0 }))
             .flex()
             .items_center()
             .gap(px(6.0))
@@ -667,8 +683,11 @@ impl HomeView {
             }));
         let secondary = div()
             .id("tasks-hero-rewards")
+            .debug_selector(|| "tasks-hero-rewards".into())
+            .flex_none()
+            .whitespace_nowrap()
             .h(px(38.0))
-            .px(px(20.0))
+            .px(px(if narrow { 14.0 } else { 20.0 }))
             .flex()
             .items_center()
             .rounded(px(9.0))
@@ -691,58 +710,53 @@ impl HomeView {
                 }
             }));
 
-        let narrow = self.tasks_width() <= 760.0;
-        let coin = div()
-            .flex_none()
-            .size(px(if narrow { 170.0 } else { 230.0 }))
-            .flex()
-            .items_center()
-            .justify_center()
-            .child(crate::ui::JubitIcon::new().size(if narrow { 170.0 } else { 230.0 }));
 
-        div()
-            .w_full()
-            .h(px(if self.tasks_width() <= 520.0 {
-                466.0
-            } else if narrow {
-                486.0
-            } else {
-                348.0
-            }))
-            .flex_none()
-            .relative()
-            .overflow_hidden()
+        let copy = div()
+            .w(px(copy_width))
+            .min_w_0()
+            .flex()
+            .flex_col()
+            .gap(px(if narrow { 9. } else { 12. }))
+            .when(rtl, |d| d.items_end().text_right())
+            .child(eyebrow)
+            .child(title)
+            .child(description)
             .child(
                 div()
-                    .absolute()
-                    .inset_0()
-                    .px(px(if narrow { 28.0 } else { 48.0 }))
-                    .py(px(if narrow { 32.0 } else { 44.0 }))
+                    .mt(px(4.))
+                    .w(px(copy_width))
                     .flex()
-                    .when(narrow, |d| d.flex_col().items_start())
-                    .when(!narrow, |d| d.items_center())
-                    .justify_between()
-                    .child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .gap(px(14.0))
-                            .max_w(px(420.0))
-                            .child(eyebrow)
-                            .child(title)
-                            .child(description)
-                            .child(
-                                div()
-                                    .mt(px(6.0))
-                                    .flex()
-                                    .items_center()
-                                    .gap(px(10.0))
-                                    .child(primary)
-                                    .child(secondary),
-                            ),
-                    )
-                    .child(div().when(narrow, |d| d.w_full().flex().justify_center()).child(coin)),
-            )
+                    .flex_wrap()
+                    .when(rtl, |d| d.flex_row_reverse())
+                    .items_center()
+                    .gap(px(10.))
+                    .child(primary)
+                    .child(secondary),
+            );
+        div()
+            .debug_selector(|| "tasks-hero".into())
+            .w(px(width))
+            .flex_none()
+            .px(px(pad))
+            .py(px(if narrow { 20. } else { 28. }))
+            .when(!narrow, |d| d.min_h(px(348.)))
+            .flex()
+            .when(rtl, |d| d.flex_row_reverse())
+            .items_center()
+            .justify_between()
+            .gap(px(gap))
+            .child(copy)
+            .when(coin_size > 0., |d| d.child(
+                div()
+                    .debug_selector(|| "tasks-hero-coin".into())
+                    .w(px((width - 2. * pad - copy_width - gap).max(coin_size)))
+                    .h(px(coin_size))
+                    .flex_none()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .child(crate::ui::JubitIcon::new().size(coin_size)),
+            ))
             .into_any_element()
     }
 
@@ -852,6 +866,7 @@ impl HomeView {
                 let count = *count;
                 div()
                     .id(("tasks-tab", tab.index() as u64))
+                    .debug_selector(move || format!("tasks-tab-{}", tab.index()))
                     .relative()
                     .h(px(62.0))
                     .px(px(BTN_PAD_X))
@@ -911,6 +926,7 @@ impl HomeView {
         let balance = summary.map(|summary| summary.balance);
         let history_button = div()
             .id("tasks-history")
+            .debug_selector(|| "tasks-history-button".into())
             .h(px(36.0))
             .flex()
             .items_center()
@@ -963,7 +979,8 @@ impl HomeView {
 
         Some(
             div()
-                .w(px((self.tasks_width() - 2.0 * self.tasks_padding()).max(0.0)))
+                .debug_selector(|| "tasks-header".into())
+                .w(px(self.tasks_content_width()))
                 .flex_none()
                 .mx(px(self.tasks_padding()))
                 .min_h(px(62.0))
@@ -996,7 +1013,9 @@ impl HomeView {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let mut column = div()
-            .w_full()
+            .debug_selector(|| "tasks-content".into())
+            .w(px(self.tasks_width()))
+            .min_w_0()
             .flex_none()
             .flex()
             .flex_col()
@@ -1032,6 +1051,7 @@ impl HomeView {
             Tab::Discover => {
                 column = column
                     .children(self.tasks_daily(summary, cx))
+                    .children(self.optional_reward_panel(false, cx))
                     .child(self.tasks_section_heading(
                         crate::i18n::tr("tasks.forYou"),
                         "",
@@ -1046,6 +1066,7 @@ impl HomeView {
             Tab::Tasks => {
                 column = column
                     .children(self.tasks_daily(summary, cx))
+                    .children(self.optional_reward_panel(false, cx))
                     .child(self.tasks_section_heading(
                         crate::i18n::tr("tasks.earnPoints"),
                         crate::i18n::tr("tasks.tasksDescription"),
@@ -1071,8 +1092,11 @@ impl HomeView {
         link: Option<&str>,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let mut left = div().flex().flex_col().gap(px(4.0)).child(
+        let heading_width = (self.tasks_content_width() - if link.is_some() { 140. } else { 0. }).max(1.);
+        let mut left = div().w(px(heading_width)).min_w_0().flex().flex_col().gap(px(4.0)).child(
             div()
+                .w(px(heading_width))
+                .whitespace_normal()
                 .text_size(px(16.0))
                 .font(crate::theme::inter(FontWeight::SEMIBOLD))
                 .text_color(Theme::text_primary())
@@ -1081,6 +1105,9 @@ impl HomeView {
         if !description.is_empty() {
             left = left.child(
                 div()
+                    .w(px(heading_width))
+                    .whitespace_normal()
+                    .line_height(px(18.))
                     .text_size(px(12.0))
                     .text_color(Theme::text_muted())
                     .child(s(description)),
@@ -1873,7 +1900,10 @@ impl HomeView {
         let mut sorted = summary.packages.clone();
         sorted.sort_by_key(|reward| reward.cost);
         let balance = summary.balance;
-        let narrow = self.tasks_width() <= 520.0;
+        let width = self.tasks_content_width();
+        let narrow = width < 490.;
+        let columns = if narrow { 1 } else if width < 780. { 2 } else { 3 };
+        let card_width = ((width + 15.) / columns as f32).floor() - 15.;
         let redeeming = self.tasks.as_ref().map(|state| state.redeeming).unwrap_or(false);
 
         let cards: Vec<AnyElement> = sorted
@@ -1899,8 +1929,9 @@ impl HomeView {
                         )))
                 });
                 div()
-                    .w_full()
+                    .w(px(card_width.max(1.)))
                     .min_w_0()
+                    .flex_none()
                     .min_h(px(if narrow { 162.0 } else { 290.0 }))
                     .flex()
                     .when(!narrow, |d| d.flex_col())
@@ -1975,7 +2006,9 @@ impl HomeView {
             .collect();
 
         div()
-            .w_full()
+            .debug_selector(|| "tasks-packages".into())
+            .w(px(width))
+            .flex_none()
             .flex()
             .flex_col()
             .gap(px(14.0))
@@ -1987,9 +2020,9 @@ impl HomeView {
             ))
             .child(
                 div()
-                    .w_full()
+                    .w(px(width))
                     .grid()
-                    .grid_cols(if self.tasks_width() <= 520.0 { 1 } else { 3 })
+                    .grid_cols(columns)
                     .gap(px(15.0))
                     .children(cards),
             )
@@ -2258,9 +2291,13 @@ impl HomeView {
             ((width - self.tasks_padding() * 2.0 - 12.0 * (count - 1.0)) / count).max(340.0)
         }
     }
-    fn tasks_width(&self) -> f32 {
+    pub(crate) fn tasks_width(&self) -> f32 {
         (self.viewport_w - self.panel_width(self.viewport_w, self.nav_vertical(), false)).max(1.0)
     }
+    pub(crate) fn tasks_content_width(&self) -> f32 {
+        (self.tasks_width() - 2. * self.tasks_padding()).floor().max(1.)
+    }
+
     fn tasks_padding(&self) -> f32 {
         if self.tasks_width() <= 760.0 {
             16.0

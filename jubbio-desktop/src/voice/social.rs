@@ -73,6 +73,7 @@ pub(crate) struct Session {
     pub(super) bar_hovered: bool,
     watching: String,
     pub(super) together: bool,
+    pub(super) scene_screen: bool,
     pub(super) fullscreen: bool,
 }
 
@@ -143,16 +144,13 @@ impl HomeView {
         crate::i18n::tr(if self.voice.social.is_some() { "socialRoom.switchClassic" } else { "socialRoom.enterRoom" })
     }
 
-    pub(crate) fn close_social(&mut self) {
+    pub(crate) fn close_social(&mut self, cx: &mut Context<Self>) {
         if self.voice.social.take().is_some() {
+            self.clear_dm_social(true, cx);
             if self.voice_bar_menu_open() {
                 self.open_menu = None;
             }
             self.voice.panel.fullscreen = false;
-            if !super::watch_together::ENABLED {
-                self.voice.watch_together = Default::default();
-                crate::video::hide_watch_media();
-            }
             if let Some(engine) = &self.voice.engine {
                 engine.send(engine::Command::Social(None));
             }
@@ -160,7 +158,7 @@ impl HomeView {
     }
 
     fn exit_social_view(&mut self, cx: &mut Context<Self>) {
-        self.close_social();
+        self.close_social(cx);
         if let Some(bytes) = transition_sound(false) {
             super::sfx::play_voice_effect(bytes);
         }
@@ -168,7 +166,7 @@ impl HomeView {
         cx.notify();
     }
 
-    pub(crate) fn toggle_social(&mut self, window: &mut gpui::Window, cx: &mut Context<Self>) {
+    pub(crate) fn toggle_social(&mut self, _window: &mut gpui::Window, cx: &mut Context<Self>) {
         if self.voice.social.is_some() {
             self.exit_social_view(cx);
             return;
@@ -176,12 +174,16 @@ impl HomeView {
         if self.voice.status != super::VoiceStatus::Joined || self.voice.channel_id.is_none() || self.voice.guild_id.is_none() {
             return;
         }
+        if !self.dm_social_authorized() {
+            self.start_dm_social(cx);
+            return;
+        }
         // The sidebar action also works while browsing a different guild or DM.
         if !self.voice_room_on_screen() {
             self.open_voice_media(cx);
         }
-        self.voice.panel.chat_open = false;
-        self.set_voice_fullscreen(true, window);
+        // Change only the room's content. The current chat and fullscreen
+        // layout are independent choices, just like VoicePanel on the web.
         if let Some(bytes) = transition_sound(true) {
             super::sfx::play_voice_effect(bytes);
         }
@@ -189,6 +191,9 @@ impl HomeView {
     }
 
     pub(super) fn open_social_view(&mut self, cx: &mut Context<Self>) {
+        if !self.dm_social_authorized() {
+            return;
+        }
         self.voice_view_opened(cx);
         let id = NEXT.fetch_add(1, Ordering::Relaxed);
         let (messages, rx) = async_channel::bounded(128);
@@ -237,7 +242,7 @@ impl HomeView {
             let _ = this.update(cx, |this, cx| {
                 if this.voice.social.as_ref().is_some_and(|session| session.bridge.id == id && session.loading()) {
                     crate::diagnostics::record("social: no room viewport presented within 15s, returning to classic voice");
-                    this.close_social();
+                    this.close_social(cx);
                     this.voice_panel_touch(cx);
                     this.toast(crate::auth::ToastKind::Error, crate::i18n::tr("socialRoom.sceneFailed"), "", cx);
                     cx.notify();
@@ -254,6 +259,7 @@ impl HomeView {
             bar_hovered: false,
             watching: String::new(),
             together: false,
+            scene_screen: false,
             fullscreen: false,
         });
         if self.voice_watch_available() {
@@ -293,8 +299,14 @@ impl HomeView {
             "chat" => self.voice.panel.chat_open = message["open"] == true,
             "fullscreen" => view.fullscreen = true,
             "together" => view.together = true,
+            "watchScene" => view.scene_screen = message["mounted"] == true,
+            "watchScreenError" => self.watch_screen_error(message["key"].as_u64(), cx),
+            "watchProgress" => {
+                self.watch_screen_progress(&message);
+                return;
+            }
             "tasks" => {
-                self.close_social();
+                self.close_social(cx);
                 self.open_tasks_by_user(cx);
             }
             "publish" => {

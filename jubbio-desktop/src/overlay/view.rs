@@ -1164,10 +1164,11 @@ impl Render for OverlayView {
             };
             root = root.child(widget.child(list));
             let chat = self.passive_chat(cx);
+            let direct = home.update(cx, |home, hcx| home.overlay_direct_card(hcx));
             // Native click-through sends input to the app underneath. GPUI can still
             // hit-test its cached pointer on redraw or receive macOS popup tracking
             // events, so keep all passive content out of those hit tests too.
-            return root.children(chat).child(div().absolute().inset_0().occlude());
+            return root.children(chat).children(direct).child(div().absolute().inset_0().occlude());
         }
 
         // Interactive.

@@ -2,7 +2,7 @@
 //! buttons, the reorder banner, the separator, the search badge and the iOS-style list of rows (colour circle,
 //! name, badges, copy-id / delete buttons). Reorder mode drags rows like the web.
 use super::*;
-use crate::ui::{Button, ButtonSize, ButtonVariant, Input, SimpleTooltip};
+use crate::ui::{Button, ButtonSize, ButtonVariant, GifHover, Input, SimpleTooltip};
 
 /// The row being dragged in reorder mode (its index in the working list).
 pub(crate) struct RoleDrag {
@@ -38,22 +38,30 @@ fn dot_color(role: &Role) -> Rgba {
     }
 }
 
+fn role_preview_ready(id: &str, deleting: bool) -> bool {
+    !deleting && id.bytes().all(|b| b.is_ascii_digit()) && id.parse::<i64>().is_ok_and(|n| n > 0)
+}
+
+#[cfg(test)]
+#[test]
+fn role_preview_requires_a_stable_server_identifier() {
+    assert!(role_preview_ready("32949293", false));
+    assert!(!role_preview_ready("32949293", true));
+    for id in ["", "0", "+1", "-2", "qa-role", "900/12", "18446744073709551616"] {
+        assert!(!role_preview_ready(id, false));
+    }
+}
+
 impl HomeView {
     fn ss_role_section_title(&self, count: usize) -> AnyElement {
         let tr = crate::i18n::tr;
         div()
+            .min_w_0()
             .child(
                 crate::ui::SectionHeader::new(tr("roles.serverRoles"))
                     .icon("icons/solar-shield-bold-duotone.svg")
+                    .chip(count.to_string())
                     .description(tr("roles.serverRolesDescription")),
-            )
-            .child(
-                div()
-                    .mt(px(4.0))
-                    .text_size(px(12.0))
-                    .line_height(px(16.0))
-                    .text_color(Theme::text_muted())
-                    .child(SharedString::from(count.to_string())),
             )
             .into_any_element()
     }
@@ -176,18 +184,15 @@ impl HomeView {
                     .on_click(cx.listener(|this, _, _, cx| this.ss_role_reorder_cancel(cx))),
                 )
                 .child(
-                    Button::new(
+                    crate::guild_admin_tools::guild_action(
                         "ss-role-reorder-save",
                         if reorder_saving { tr("roles.saving") } else { tr("roles.save") },
-                    )
-                    .size(ButtonSize::Sm)
-                    .icon("icons/solar-diskette-bold-duotone.svg")
-                    .disabled(reorder_saving)
-                    .on_click(cx.listener(|this, _, _, cx| this.ss_role_reorder_save(cx)))
-                    .into_div()
-                    .text_size(px(12.0))
-                    .bg(Theme::accent_primary())
-                    .text_color(Theme::on_accent_button()),
+                        "icons/solar-diskette-bold-duotone.svg",
+                        false,
+                        reorder_saving,
+                        |this, _, _, cx| this.ss_role_reorder_save(cx),
+                        cx,
+                    ).min_h(px(32.)).text_size(px(12.)).line_height(px(16.)),
                 )
                 .into_any_element()
         } else {
@@ -200,24 +205,23 @@ impl HomeView {
             .on_click(cx.listener(|this, _, _, cx| this.ss_role_reorder_start(cx)))
             .into_any_element()
         };
-        let create = Button::new(
+        let create = crate::guild_admin_tools::guild_action(
             "ss-role-create",
             if loading { tr("roles.loading") } else { tr("roles.newRoleButton") },
-        )
-        .size(ButtonSize::Sm)
-        .icon("icons/lucide-plus.svg")
-        .disabled(loading || is_reordering)
-        .on_click(cx.listener(|this, _, _, cx| this.ss_role_open_create(cx)))
-        .into_div()
-        .text_size(px(12.0))
-        .bg(Theme::accent_primary())
-        .text_color(Theme::on_accent_button());
+            "icons/lucide-plus.svg",
+            false,
+            loading || is_reordering,
+            |this, _, _, cx| this.ss_role_open_create(cx),
+            cx,
+        ).min_h(px(32.)).text_size(px(12.)).line_height(px(16.));
         let header = div()
             .flex()
+            .flex_wrap()
+            .gap(px(12.))
             .items_center()
             .justify_between()
             .child(self.ss_role_section_title(total))
-            .child(div().flex().items_center().gap(px(8.0)).child(toggle).child(reorder_controls).child(create));
+            .child(div().flex().flex_wrap().min_w_0().items_center().gap(px(8.0)).child(toggle).child(reorder_controls).child(create));
 
         // ---- reorder banner ----
         let banner = is_reordering.then(|| {
@@ -390,13 +394,22 @@ impl HomeView {
         let tr = crate::i18n::tr;
         let is_all = role.is_all() || role.position == 0;
         let admin = role.permissions & perms::ADMINISTRATOR != 0;
+        let secondary = self.admin_secondary_color(&role.id);
+        let deleting = self.server_settings.as_ref().and_then(|s| s.roles.as_ref())
+            .is_some_and(|r| r.deleting.as_ref() == Some(&role.id));
+        // React: `sm` follows the window, `@2xl` the row itself (1px card border and 16px padding on each side).
+        let wide = self.viewport_w >= 640.;
+        let compact = !wide;
+        let duplicate_label = self.ss_content_width() - 34. >= 672.;
+        let preview_enabled = role_preview_ready(&role.id, deleting);
         let role_for_edit = role.clone();
-        let role_icon = role.icon.as_ref().filter(|_| !is_all).map(|icon| self.role_icon_picture(icon, 16.0, cx));
+        let hover_key = format!("ss-role-{}", role.id);
+        let role_icon = role.icon.as_ref().filter(|_| !is_all).map(|icon| self.role_icon_image(icon, 16.0, &hover_key, cx));
         let role_id = role.id.clone();
         let original = originals.iter().position(|id| *id == role.id);
         let changed = reordering && original.is_some_and(|old| old != index);
 
-        let badges = (!reordering).then(|| {
+        let badges = (!reordering && !compact).then(|| {
             let mut row = div().mt(px(4.0)).flex().items_center().gap(px(6.0));
             let tag = |text: &str, color: Rgba| {
                 div()
@@ -413,9 +426,6 @@ impl HomeView {
             }
             if role.is_default {
                 row = row.child(tag(tr("roles.default"), tw::violet_400()));
-            }
-            if role.is_primary {
-                row = row.child(tag(tr("roles.primary"), tw::orange_400()));
             }
             if !is_all {
                 row = row.child(tag(
@@ -448,8 +458,9 @@ impl HomeView {
         let actions = (!reordering).then(|| {
             let is_copied = copied == Some(role.id.as_str());
             let copy_id = role.id.clone();
-            let mut group = div().flex().items_center().gap(px(6.0)).flex_none().child(
-                Button::frame(SharedString::from(format!("ss-role-copy-{}", role.id)))
+            let mut group = div().flex().items_center().gap(px(if compact { 3. } else { 6. })).flex_none();
+            let copy = Button::frame(SharedString::from(format!("ss-role-copy-{}", role.id)))
+                    .debug_selector(|| format!("ss-role-copy-{}", role.id))
                     .size(px(32.0))
                     .rounded(px(8.0))
                     .bg(alpha(Theme::surface_inset(), 0.3))
@@ -457,15 +468,50 @@ impl HomeView {
                     .hover(|s| s.bg(alpha(Theme::surface_inset(), 0.5)))
                     .simple_tooltip(SharedString::from(format!("ss-role-copy-tip-{}", role.id)), tr("roles.copyId"))
                     .child(if is_copied {
-                        icon("icons/lucide-check.svg", 16.0, tw::emerald_400()).into_any_element()
+                        icon(crate::ui::action_icons::CHECK, 16.0, tw::emerald_400()).into_any_element()
                     } else {
-                        icon("icons/solar-copy-bold-duotone.svg", 16.0, Theme::text_tertiary()).into_any_element()
+                        icon(crate::ui::action_icons::COPY, 16.0, Theme::text_tertiary()).into_any_element()
                     })
                     .on_click(cx.listener(move |this, _, _, cx| {
                         cx.stop_propagation();
                         this.ss_role_copy_id(copy_id.clone(), cx);
+                    }));
+            let preview_id = role.id.clone();
+            let preview_name = role.name.clone();
+            group = group.child(
+                Button::frame(SharedString::from(format!("ss-role-view-{}", role.id)))
+                    .debug_selector(|| format!("ss-role-view-{}", role.id))
+                    .h(px(32.0)).px(px(8.)).gap(px(6.)).rounded(px(8.0))
+                    .bg(alpha(Theme::surface_inset(), 0.3)).text_size(px(12.)).text_color(Theme::text_secondary())
+                    .when(preview_enabled, |b| b.cursor_pointer().hover(|s| s.bg(Theme::interactive_hover()).text_color(Theme::accent_primary_text())))
+                    .when(!preview_enabled, |b| b.opacity(0.5))
+                    .simple_tooltip(SharedString::from(format!("ss-role-view-tip-{}", role.id)), tr("roleView.action"))
+                    .child(icon(crate::ui::action_icons::PREVIEW, 16.0, Theme::text_secondary()))
+                    .when(wide, |d| d.child(tr("roleView.action")))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        cx.stop_propagation();
+                        if preview_enabled { this.preview_guild_role(preview_id.clone(), preview_name.clone(), cx); }
                     })),
             );
+            if !is_all {
+                let duplicate_id = role.id.clone();
+                group = group.child(
+                    Button::frame(SharedString::from(format!("ss-role-duplicate-{}", role.id)))
+                        .debug_selector(|| format!("ss-role-duplicate-{}", role.id))
+                        .h(px(32.0)).px(px(8.)).gap(px(6.)).rounded(px(8.0))
+                        .bg(alpha(Theme::surface_inset(), 0.3)).text_size(px(12.)).text_color(Theme::text_secondary())
+                        .when(!deleting, |b| b.cursor_pointer().hover(|s| s.bg(Theme::interactive_hover()).text_color(Theme::accent_primary_text())))
+                        .when(deleting, |b| b.opacity(0.5))
+                        .simple_tooltip(SharedString::from(format!("ss-role-duplicate-tip-{}", role.id)), tr("guildTools.duplicate"))
+                        .child(icon("icons/solar-layers-bold-duotone.svg", 16.0, Theme::text_secondary()))
+                        .when(duplicate_label, |d| d.child(tr("guildTools.duplicate")))
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            cx.stop_propagation();
+                            this.duplicate_role_draft(&duplicate_id, cx);
+                        })),
+                );
+            }
+            group = group.child(copy);
             if !is_all {
                 group = group.child(
                     Button::frame(SharedString::from(format!("ss-role-del-{}", role.id)))
@@ -484,16 +530,18 @@ impl HomeView {
                         })),
                 );
             }
-            group.child(icon("icons/lucide-arrow-right.svg", 16.0, Theme::text_muted()))
+            group.when(!compact, |d| d.child(icon("icons/lucide-arrow-right.svg", 16.0, Theme::text_muted())))
         });
 
         let mut row = div()
-            .id(SharedString::from(format!("ss-role-{}", role.id)))
-            .w_full()
+            .id(SharedString::from(hover_key.clone()))
+            .debug_selector(|| hover_key.clone())
+            .gif_hover(hover_key)
+            .w_full().min_w_0()
             .flex()
             .items_center()
-            .gap(px(12.0))
-            .px(px(16.0))
+            .gap(px(if compact { 6. } else { 12. }))
+            .px(px(if compact { 8. } else { 16. }))
             .py(px(12.0))
             .when(!last, |row| row.border_b_1().border_color(Theme::border_default()));
         if reordering {
@@ -530,6 +578,7 @@ impl HomeView {
                 .border_2()
                 .border_color(Theme::border_subtle())
                 .bg(dot_color(role))
+                .when_some(secondary, |d, end| d.bg(super::settings::gradient(role.color_hex(), end)))
                 .shadow_lg(),
         )
         .child(
@@ -541,19 +590,16 @@ impl HomeView {
                         .flex()
                         .items_center()
                         .gap(px(8.0))
-                        .children(role_icon)
                         .child(
-                            div()
+                            div().min_w_0()
                                 .truncate()
                                 .text_size(px(14.0))
                                 .line_height(px(20.0))
                                 .font(crate::theme::inter(FontWeight::MEDIUM))
                                 .text_color(Theme::text_secondary())
-                                .child(SharedString::from(role.name.clone())),
+                                .child(self.admin_role_name(&role.id, &role.name, role.color_hex())),
                         )
-                        .when(role.is_primary, |line| {
-                            line.child(icon("icons/solar-star-bold-duotone.svg", 14.0, tw::orange_400()))
-                        })
+                        .children(role_icon)
                         .when(admin, |line| {
                             line.child(
                                 div()
@@ -571,7 +617,7 @@ impl HomeView {
                                     .font(crate::theme::inter(FontWeight::MEDIUM))
                                     .text_color(tw::yellow_400())
                                     .child(icon("icons/solar-crown-bold-duotone.svg", 10.0, tw::yellow_400()))
-                                    .child("Admin"),
+                                    .when(!compact, |b| b.child("Admin")),
                             )
                         }),
                 )
@@ -599,17 +645,29 @@ impl HomeView {
 
     /// Copies the role id and shows the check for a moment (`handleCopyId`).
     fn ss_role_copy_id(&mut self, id: String, cx: &mut Context<Self>) {
-        cx.write_to_clipboard(gpui::ClipboardItem::new_string(id.clone()));
-        self.toast(crate::auth::ToastKind::Success, crate::i18n::tr("roles.idCopied"), "", cx);
-        if let Some(rs) = self.server_settings.as_mut().and_then(|s| s.roles.as_mut()) {
-            rs.copied = Some(id.clone());
+        if id.trim().is_empty() {
+            self.toast(crate::auth::ToastKind::Error, crate::i18n::tr("server.copyFailed"), "", cx);
+            return;
         }
+        cx.write_to_clipboard(gpui::ClipboardItem::new_string(id.clone()));
+        let copied = cx.read_from_clipboard().and_then(|entry| entry.text()).as_deref() == Some(id.as_str());
+        let request = crate::navigation::next_request_epoch();
+        if let Some(rs) = self.server_settings.as_mut().and_then(|s| s.roles.as_mut()) {
+            rs.copy_request = request;
+            rs.copied = copied.then_some(id.clone());
+        }
+        if !copied {
+            self.toast(crate::auth::ToastKind::Error, crate::i18n::tr("server.copyFailed"), "", cx);
+            cx.notify();
+            return;
+        }
+        self.toast(crate::auth::ToastKind::Success, crate::i18n::tr("roles.idCopied"), "", cx);
         cx.notify();
         cx.spawn(async move |this, cx| {
             cx.background_executor().timer(std::time::Duration::from_millis(1500)).await;
             let _ = this.update(cx, |this, cx| {
                 if let Some(rs) = this.server_settings.as_mut().and_then(|s| s.roles.as_mut()) {
-                    if rs.copied.as_deref() == Some(id.as_str()) {
+                    if rs.copy_request == request && rs.copied.as_deref() == Some(id.as_str()) {
                         rs.copied = None;
                     }
                 }

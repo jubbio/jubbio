@@ -32,7 +32,7 @@ use gpui::{
 };
 
 /// Open/close width gate for the shared DM side panel. The inner content is rendered at a fixed
-/// width (`PANEL_W`); only the WIDTH of the clipping wrapper around it animates (0 ↔ PANEL_W) so the
+/// width per conversation type. Only the clipping wrapper changes width so the
 /// content is revealed/hidden by a clip, never re-laid-out (no squish). Mirrors the `slide`/`fade`/
 /// `pill` thread-locals in `friends/view.rs`: `with_animation` replays its 0→1 delta on every
 /// (re)mount, so the gate must report `Animate` for the whole DURATION window after the open flag
@@ -52,7 +52,7 @@ pub(crate) mod panel {
     }
 
     pub enum Phase {
-        /// Paint statically at this width (no animation element): PANEL_W open, 0.0 closed.
+        /// Paint statically at this width (no animation element): target width when open, 0.0 when closed.
         Static(f32),
         /// Tween the wrapper width from `from` to `to` over DURATION.
         Animate { from: f32, to: f32 },
@@ -67,8 +67,8 @@ pub(crate) mod panel {
 
     /// Report the width phase for this render given the current `open` flag. The window only
     /// (re)starts when `open` actually flips.
-    pub fn target(open: bool) -> Phase {
-        let settled = if open { PANEL_W } else { 0.0 };
+    pub fn target(open: bool, width: f32) -> Phase {
+        let settled = if open { width } else { 0.0 };
         // A timestamp already outside the animation window, so a render that only SETTLES in place
         // (first mount / fresh open) never trips the "still inside the window" branch below and
         // replays a slide the user did not trigger — the open-time blink. A real flip stamps a
@@ -85,11 +85,11 @@ pub(crate) mod panel {
                 // Flag just flipped: slide from the opposite width to the new settled width.
                 Some((was, _)) if was != open => {
                     *state = Some((open, Instant::now()));
-                    Phase::Animate { from: if open { 0.0 } else { PANEL_W }, to: settled }
+                    Phase::Animate { from: if open { 0.0 } else { width }, to: settled }
                 }
                 // Unchanged, still inside the window: keep tweening to the settled width.
                 Some((_, since)) if since.elapsed() < DURATION => {
-                    Phase::Animate { from: if open { 0.0 } else { PANEL_W }, to: settled }
+                    Phase::Animate { from: if open { 0.0 } else { width }, to: settled }
                 }
                 // Unchanged, window elapsed: settle.
                 Some(_) => Phase::Static(settled),
@@ -156,6 +156,7 @@ pub struct ProfileData {
     pub mutual: Vec<MutualFriendItem>,
     /// Bio show-more state (collapsed by default on a new peer, like `DMBioSection`).
     pub bio_expanded: bool,
+    pub history_expanded: bool,
     /// The friend note: the editor, its loaded/saved state and whether a save/delete is in flight.
     pub note: Option<Entity<TextInput>>,
     /// The note text currently in the editor (mirrored on each edit for the counter/validation).
@@ -392,11 +393,20 @@ impl HomeView {
         cx.notify();
     }
 
+    pub(crate) fn dm_side_panel_width(&self) -> f32 {
+        if self.dm.as_ref().is_some_and(|dm| dm.group_members.is_some()) {
+            crate::server::CHANNEL_SIDE_PANEL_WIDTH
+        } else {
+            panel::PANEL_W
+        }
+    }
+
     /// Like React's ChannelSidePanel, profile and search share one animated width.
     pub(crate) fn dm_side_panel(&mut self, has_participant: bool, cx: &mut Context<Self>) -> AnyElement {
         let searching = self.search_visible();
         let group = self.dm.as_ref().is_some_and(|dm| dm.group_members.is_some());
-        let phase = panel::target(searching || ((has_participant || group) && self.dm_profile_open));
+        let width = self.dm_side_panel_width();
+        let phase = panel::target(searching || ((has_participant || group) && self.dm_profile_open), width);
         if let panel::Phase::Static(0.0) = phase {
             return div().w(px(0.0)).h_full().flex_none().into_any_element();
         }
@@ -412,7 +422,7 @@ impl HomeView {
         // The child goes on the wrapper BEFORE `with_animation` (which consumes the element and no
         // longer accepts children); only the wrapper's width changes per frame.
         let wrapper = div().h_full().flex_none().overflow_hidden()
-            .child(div().w(px(panel::PANEL_W)).h_full().child(inner));
+            .child(div().w(px(width)).h_full().child(inner));
         return match phase {
             panel::Phase::Static(w) => wrapper.w(px(w)).into_any_element(),
             panel::Phase::Animate { from, to } => wrapper
@@ -443,14 +453,16 @@ impl HomeView {
         let palette = Palette::new(person.profile_theme.as_deref());
 
         let friend = self.dm_friend_state(&person);
+        let effects = crate::profile_effects::visible(if friend.is_blocked || person.is_bot == Some(true) { 0 } else { person.user_id });
 
         // Banner + avatar + custom status.
-        let banner = self.profile_banner(&person, &palette, is_self, &friend, cx);
+        let sections = self.profile_sections(&person, &palette.at(0.6), crate::profile_suggestions::ProfileSurface::Dm, cx);
+        let banner = self.profile_banner(&person, &palette, is_self, &friend, sections.last_seen, cx);
         // Name block (name, handle, bot card, friend-action buttons + 3-dot menu).
         let name_block = self.profile_name_block(&person, &palette.at(0.28), owner, is_self, &friend, cx);
         // Badges, mutual friends, bio, note.
         let badges = self.profile_badges(is_self, &palette.at(0.4), cx);
-        let info = self.profile_info(&person, is_self, &friend, &palette.at(0.6), cx);
+        let info = self.profile_info(&person, is_self, &friend, &palette.at(0.6), sections, cx);
 
         // The scrollable card column, with a thin overlay scrollbar.
         let profile_scroll = self.dm_profile_scroll.clone();
@@ -507,7 +519,12 @@ impl HomeView {
                             gpui::linear_color_stop(palette.bottom, 1.0),
                         ))
                     })
-                    .child(column),
+                    .child(column)
+                    .relative()
+                    .children(crate::profile_effects::opening(
+                        effects, person.user_id, "dm-profile", 0,
+                        gpui::Corners::all(px(7.)),
+                    )),
             );
 
         div()
@@ -528,6 +545,7 @@ impl HomeView {
         palette: &Palette,
         is_self: bool,
         friend: &FriendState,
+        last_seen: Option<&'static str>,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let name = if person.display_name.is_empty() { &person.username } else { &person.display_name };
@@ -612,7 +630,10 @@ impl HomeView {
         // Avatar (size-16) overlapping the banner by -mt-8, with a 3px raised ring. Clicking it
         // opens the large profile modal (React/Slint: the DM profile avatar is a profile-modal
         // trigger).
-        let face = self.avatar_animated(person.avatar_url.as_deref(), name, 58.0, 16.0, cx);
+        let effects = crate::profile_effects::visible(if friend.is_blocked || person.is_bot == Some(true) { 0 } else { person.user_id });
+        let decorated = effects.0[1].is_some();
+        let face_size = if decorated { 64. } else { 58. };
+        let face = self.avatar_animated(person.avatar_url.as_deref(), name, face_size, 16.0, cx);
         let avatar = div()
             .relative()
             .px(px(20.0))
@@ -631,7 +652,7 @@ impl HomeView {
                     .bg(palette.raised)
                     .child(
                         div()
-                            .size(px(58.0))
+                            .size(px(face_size))
                             .rounded_full()
                             .overflow_hidden()
                             .flex()
@@ -652,6 +673,7 @@ impl HomeView {
                                     .hover(|s| s.bg(alpha(tw::black(), 0.3))),
                             ),
                     )
+                    .children(crate::profile_effects::frame(effects, 64.0, true))
                     .child(
                         div()
                             .absolute()
@@ -667,19 +689,16 @@ impl HomeView {
                     ),
             );
 
-        let bubble = crate::profile_store::has_status_text(person.custom_status.as_ref()).then(|| {
-            let status = self.profile_status_bubble(
-                crate::user_settings_profile_preview::StatusSurface::ReadOnly,
-                person.custom_status.as_ref(), None, palette.status_background(), palette.themed, cx,
-            );
-            div().flex_1().min_w_0().max_w(px(188.0)).ml(px(-8.0)).mr(px(16.0)).mt(px(-12.0)).child(status)
+        let offline = !is_self && matches!(status.as_deref(), None | Some("offline" | "invisible"));
+        let bubble = self.profile_header_status(person, offline, last_seen, palette, cx).map(|status| {
+            div().flex_1().min_w_0().max_w(px(188.0)).ml(px(if decorated { 0. } else { -8. })).mr(px(16.0)).mt(px(-12.0)).child(status)
         });
 
         div()
             .relative()
             .flex_none()
             .child(banner)
-            .child(div().flex().items_start().child(avatar.flex_none()).children(bubble))
+            .child(div().flex().items_start().when(decorated, |row| row.pb(px(4.))).child(avatar.flex_none()).children(bubble))
             .into_any_element()
     }
 
@@ -711,6 +730,9 @@ impl HomeView {
                     .text_color(palette.ink)
                     .child(crate::name_style::name(person.user_id, name)),
             )
+            .when(person.is_bot == Some(true) && !friend.is_blocked && self.stores.profiles.verified_bot(person.user_id), |row| {
+                row.child(crate::ui::user_badges::verified_bot_mark("dm-profile", 14.0))
+            })
             .when(owner, |row| {
                 row.child(icon("icons/lucide-crown.svg", 16.0, tw::amber_400()))
             });
@@ -1041,16 +1063,23 @@ impl HomeView {
         ).into_any_element())
     }
 
-    /// Mutual friends, bio (with show-more), and the note editor: px-5 pb-5, 16px apart.
+    /// Let a short profile fill the scrollport so the final date sits at its bottom.
+    /// Longer profiles keep the date in the flow after the private note.
     fn profile_info(
         &mut self,
         person: &DMParticipant,
         is_self: bool,
         friend: &FriendState,
         palette: &Palette,
+        sections: crate::profile_suggestions::ProfileSections,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let mut info = div().px(px(20.0)).pb(px(20.0)).flex().flex_col().gap(px(16.0));
+        let mut info = div()
+            .flex_grow()
+            .flex_shrink_0()
+            .flex()
+            .flex_col()
+            .gap(px(16.0));
 
         // Mutual friends (only for a non-self friend; shown when the list is non-empty).
         if let Some(mutual) = self.profile_mutual(is_self, palette, cx) {
@@ -1058,14 +1087,25 @@ impl HomeView {
         }
 
         // ActivityCard (px-5, the game being played).
-        if let Some(activity) = self.activity_of(person.user_id) {
+        if let Some(activity) = self.activity_of(person.user_id).filter(|_| self.profile_card_allowed(person)) {
             let card = self.activity_card("dm-profile", &activity, cx);
             info = info.child(card);
         }
+        info = info.children(sections.showcase);
 
         // Bio with expand/collapse.
         if let Some(bio) = person.bio.as_deref().filter(|bio| !bio.trim().is_empty()) {
             info = info.child(self.profile_bio(bio, palette, cx));
+        }
+
+        if !sections.sites.is_empty() {
+            let links = self.public_site_rows(sections.sites, &[], Some(palette), cx);
+            info = info.child(
+                div().border_t_1().border_color(palette.line_soft).pt(px(12.0))
+                    .child(div().mb(px(6.0)).text_size(px(12.0)).text_color(palette.muted())
+                        .child(SharedString::from(crate::i18n::tr("profileModal.connections"))))
+                    .children(links),
+            );
         }
 
         // Note editor (friends only, `can-note = is-friend && !is-self`).
@@ -1073,7 +1113,50 @@ impl HomeView {
             info = info.child(self.profile_note(person.user_id, palette, cx));
         }
 
-        info.into_any_element()
+        div()
+            .flex_grow()
+            .flex_shrink_0()
+            .px(px(20.0))
+            .pb(px(20.0))
+            .flex()
+            .flex_col()
+            .gap(px(16.0))
+            .child(info)
+            .children(sections.created.map(|date| {
+                let colors = palette.at(0.95);
+                div()
+                    .id("dm-profile-created-date")
+                    .debug_selector(|| "dm-profile-created-date".into())
+                    .flex_none()
+                    .min_w_0()
+                    .border_t_1()
+                    .border_color(colors.line_soft)
+                    .pt(px(12.0))
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .gap(px(8.0))
+                    .child(
+                        div()
+                            .min_w_0()
+                            .truncate()
+                            .text_size(px(12.0))
+                            .line_height(px(16.0))
+                            .text_color(colors.secondary())
+                            .child(crate::i18n::tr("profileModal.accountCreation")),
+                    )
+                    .child(
+                        div()
+                            .flex_none()
+                            .whitespace_nowrap()
+                            .text_size(px(13.0))
+                            .line_height(px(18.0))
+                            .font(crate::theme::inter(gpui::FontWeight::MEDIUM))
+                            .text_color(colors.ink)
+                            .child(date),
+                    )
+            }))
+            .into_any_element()
     }
 
     fn profile_mutual(&mut self, is_self: bool, palette: &Palette, cx: &mut Context<Self>) -> Option<AnyElement> {
@@ -1178,7 +1261,7 @@ impl HomeView {
         let shown_max = if expanded { LINE_HEIGHT * 9.0 } else { LINE_HEIGHT * COLLAPSED_LINES };
         // The bio body: the markdown/link/emoji flow wrapped in a flex-wrap row, clipped to the
         // line-multiple height.
-        let body = crate::chat::text::pre_line(self, cx, "dm-profile-bio", bio, crate::chat::text::Style { size: 13.0, color: palette.soft_body(), link_color: Some(palette.link), link_hover: Some(palette.link_hover), flat_headers: true, ..crate::chat::text::Style::body() }, LINE_HEIGHT);
+        let body = crate::chat::text::pre_line(self, cx, "dm-profile-bio", bio, crate::chat::text::Style { size: 13.0, color: palette.soft_body(), link_color: Some(palette.link), link_hover: Some(palette.link_hover), ..crate::chat::text::Style::bio() }, LINE_HEIGHT);
         let bio_box = div()
             .relative()
             .max_h(px(shown_max))

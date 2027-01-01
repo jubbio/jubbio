@@ -23,6 +23,10 @@ impl Sync {
 }
 
 impl HomeView {
+    pub(crate) fn history_permissions_pending(&self, guild: &str) -> bool {
+        self.guild_access_sync.pending.contains(guild)
+    }
+
     pub(crate) fn seed_guild_permissions(&mut self) {
         self.guild_access_sync.revisions.clear();
         self.guild_access_sync.pending.clear();
@@ -201,7 +205,7 @@ impl HomeView {
         }
         self.message_ui.permission_cache = None;
         self.channel_sync.mark_stale(&gid);
-        if role_event || member_event || ownership {
+        if role_event || member_event || ownership || resolved_event || guild_event {
             self.channel_event("member_role_changed", &serde_json::json!({"guild_id":gid}), cx);
         }
         if complete {

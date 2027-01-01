@@ -24,6 +24,7 @@ fn windows_date(value: Ymd, style: DateStyle) -> Option<String> {
         "az" => "az-Latn-AZ",
         "uz" => "uz-Latn-UZ",
         "pt" => "pt-BR",
+        "ar" => "ar-EG",
         language => language,
     };
     let locale: Vec<u16> = locale.encode_utf16().chain(std::iter::once(0)).collect();
@@ -112,7 +113,7 @@ pub fn label(value: Ymd, style: DateStyle) -> String {
 
 /// Month and weekday names are not in the UI catalogs; chrono's built-in locale tables format them.
 #[cfg_attr(windows, allow(dead_code))]
-fn locale_for(language: &str) -> chrono::Locale {
+pub(crate) fn locale_for(language: &str) -> chrono::Locale {
     use chrono::Locale;
     match language {
         "tr" => Locale::tr_TR,
@@ -127,6 +128,7 @@ fn locale_for(language: &str) -> chrono::Locale {
         "fr" => Locale::fr_FR,
         "pt" => Locale::pt_BR,
         "uk" => Locale::uk_UA,
+        "ar" => Locale::ar_EG,
         _ => Locale::en_US,
     }
 }
@@ -191,10 +193,10 @@ pub fn today() -> Ymd {
     ymd_of(&chrono::Local::now())
 }
 
-/// Latest selectable birth date: today minus 13 years (`thirteenYearsAgo`).
+/// The registration service evaluates the birthday on the UTC calendar.
 pub fn max_birth_date() -> Ymd {
-    let t = today();
-    let y = t.y - 13;
+    let t = ymd_of(&chrono::Utc::now());
+    let y = t.y - 15;
     let d = t.d.min(days_in_month(y, t.m));
     Ymd { y, m: t.m, d }
 }
@@ -252,7 +254,7 @@ mod tests {
     }
 }
 
-fn ymd_of(date: &chrono::DateTime<chrono::Local>) -> Ymd {
+fn ymd_of<T: chrono::TimeZone>(date: &chrono::DateTime<T>) -> Ymd {
     use chrono::Datelike;
     Ymd { y: date.year(), m: date.month(), d: date.day() }
 }

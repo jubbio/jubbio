@@ -145,6 +145,8 @@ pub struct ChannelSettingsState {
     pub user_limit_input: Entity<TextInput>,
     pub avatar_crop: Option<crate::user_settings_profile_dialogs::CropState>,
     pub general: ChannelGeneralForm,
+    screen_drawing: Option<bool>,
+    drawing_pending: bool,
     pub perms: ChannelPermsForm,
     pub webhooks: WebhooksForm,
     pub forum: ForumForm,
@@ -204,6 +206,8 @@ impl ChannelSettingsState {
             user_limit_input,
             avatar_crop: None,
             general: ChannelGeneralForm::default(),
+            screen_drawing: None,
+            drawing_pending: false,
             perms: ChannelPermsForm::default(),
             webhooks: WebhooksForm::default(),
             forum: ForumForm::default(),
@@ -344,7 +348,9 @@ impl HomeView {
         cx: &mut Context<Self>,
     ) {
         let state = ChannelSettingsState::new(guild_id.clone(), channel_id.clone(), channel_name, channel_type, cx);
+        let voice = matches!(state.channel_type.as_str(), "voice" | "stage");
         self.channel_settings = Some(state);
+        if voice { self.cs_screen_drawing(None, cx); }
         self.load_channel_settings_details(guild_id, channel_id, cx);
         cx.notify();
     }
@@ -379,6 +385,39 @@ impl HomeView {
     }
 
     /// Loads channel details into the General form (React `getChannelDetails`).
+    // This permission has its own manager-only endpoint, independent of
+    // pending edits to the channel name, bitrate or unrelated channel flags.
+    fn cs_screen_drawing(&mut self, enabled: Option<bool>, cx: &mut Context<Self>) {
+        let Some(session) = self.data().map(|data| data.session.clone()) else { return };
+        let Some(state) = self.channel_settings.as_mut() else { return };
+        if state.drawing_pending { return; }
+        let instance = state.name.entity_id();
+        state.drawing_pending = true;
+        let path = format!("/api/v1/voice/rooms/{}/{}/screen-drawing", state.guild_id, state.channel_id);
+        let task = cx.background_spawn(async move {
+            let api = crate::app_api::AppApi::for_session(session, 0)?;
+            if let Some(value) = enabled {
+                api.request_json::<serde_json::Value>(reqwest::Method::PUT, &path, &serde_json::json!({"enabled":value}))
+            } else {
+                api.get::<serde_json::Value>(&path, Vec::new())
+            }
+        });
+        cx.spawn(async move |this, cx| {
+            let result = task.await.ok().and_then(|v| v["enabled"].as_bool());
+            let _ = this.update(cx, |this, cx| {
+                let Some(state) = this.channel_settings.as_mut().filter(|s| s.name.entity_id() == instance) else { return };
+                state.drawing_pending = false;
+                if let Some(value) = result {
+                    state.screen_drawing = Some(value);
+                } else if enabled.is_some() {
+                    this.toast(crate::auth::ToastKind::Error, crate::i18n::tr("screenPen.failed"), "", cx);
+                }
+                cx.notify();
+            });
+        }).detach();
+        cx.notify();
+    }
+
     fn load_channel_settings_details(&mut self, guild_id: String, channel_id: String, cx: &mut Context<Self>) {
         let Some(session) = self.data().map(|data| data.session.clone()) else { return };
         let Some(state) = self.channel_settings.as_ref() else { return };
@@ -578,7 +617,20 @@ impl HomeView {
                     state.general.base_name = committed_name.clone();
                     state.general.base_topic = committed_topic;
                     state.channel_name = committed_name;
-                } else if let Err(_) = result {
+                    // Only mirror an age change included in this request. A topic
+                    // edit must not reset consent or undo a concurrent server edit.
+                    if saved.nsfw != saved.base_nsfw {
+                        let age = serde_json::json!({
+                            "guild_id": target.0, "channel_id": target.1, "changes": {"is_nsfw": saved.nsfw}
+                        });
+                        this.channel_event("channel_updated", &age, cx);
+                        this.room_permissions_changed("channel_updated", &age, cx);
+                    }
+                    if let Some(avatar) = updated.updated.get("avatar_url") {
+                        this.channel_event("channel_updated", &serde_json::json!({
+                            "guild_id": target.0, "channel_id": target.1, "changes": {"avatar_url": avatar}
+                        }), cx);
+                    }
                 }
                 cx.notify();
             })
@@ -1131,6 +1183,104 @@ pub(crate) fn cs_confirm(
         .on_confirm(on_confirm)
         .on_cancel(on_cancel)
         .into_any_element()
+}
+
+#[cfg(test)]
+#[gpui::test]
+fn topic_only_save_preserves_age_consent_and_does_not_replay_stale_flags(cx: &mut gpui::TestAppContext) {
+    use crate::home::Fetch;
+    use serde_json::json;
+    cx.update(jubbio_ui::init);
+    for original in [true, false] {
+        let home = cx.new(|cx| {
+            let mut home = HomeView::create(cx, false);
+            home.bench_start("channel-settings/text/general".into(), cx);
+            home
+        });
+        cx.run_until_parked();
+        let (session, requests) = crate::app_api::fixture_session(vec![
+            json!({"channel_id":"qa-chat","updated":{"topic":"new topic"}}),
+        ]);
+        home.update(cx, |home, cx| {
+            home.data_mut().unwrap().session = session;
+            let server = home.server.as_mut().unwrap();
+            server.channel = Some("qa-chat".into());
+            let Fetch::Ready(list) = &mut server.channels else { panic!() };
+            let channel = list.iter_mut().flat_map(|g| &mut g.channels).find(|c| c.id == "qa-chat").unwrap();
+            channel.is_nsfw = true;
+            home.channel_sync.finish("qa-guild", Some(list.clone()), std::time::Instant::now());
+            let settings = home.channel_settings.as_mut().unwrap();
+            // The form can predate another moderator marking this channel 18+.
+            settings.general.base_nsfw = original;
+            settings.general.nsfw = original;
+            settings.topic.update(cx, |field, cx| field.set_text("new topic", cx));
+            home.cs_save_general(cx);
+        });
+        cx.run_until_parked();
+        assert_eq!(requests().len(), 1);
+        home.update(cx, |home, _| {
+            assert_eq!(home.channel_settings.as_ref().unwrap().general.base_topic, "new topic");
+            assert!(home.current_room("qa-guild", "qa-chat").unwrap().is_nsfw);
+            assert_eq!(home.server.as_ref().unwrap().channel.as_deref(), Some("qa-chat"));
+        });
+    }
+}
+
+#[cfg(test)]
+#[gpui::test]
+fn channel_avatar_follows_saves_and_other_members_in_the_sidebar(cx: &mut gpui::TestAppContext) {
+    use crate::home::Fetch;
+    use serde_json::json;
+
+    cx.update(jubbio_ui::init);
+    let home = cx.new(|cx| {
+        let mut home = HomeView::create(cx, false);
+        home.bench_start("channel-settings/text/general".into(), cx);
+        home
+    });
+    cx.run_until_parked();
+    let (session, requests) = crate::app_api::fixture_session(vec![
+        json!({"channel_id":"qa-chat","updated":{"avatar_url":"mine.png"}}),
+        json!({"channel_id":"qa-chat","updated":{"avatar_url":""}}),
+    ]);
+    home.update(cx, |home, cx| {
+        home.data_mut().unwrap().session = session;
+        let Fetch::Ready(list) = &home.server.as_ref().unwrap().channels else { panic!() };
+        home.channel_sync.finish("qa-guild", Some(list.clone()), std::time::Instant::now());
+        home.guild_rows.insert("qa-guild".into(), json!({"is_owner":true,"channels":[{"id":"qa-chat"}]}));
+        let form = &mut home.channel_settings.as_mut().unwrap().general;
+        form.avatar_upload = Some(crate::rest::Upload::new("mine.png", "image/png", vec![1, 2, 3]).into());
+        home.cs_save_general(cx);
+    });
+    cx.run_until_parked();
+    let check = |home: &HomeView, expected: Option<&str>| {
+        let server = home.server.as_ref().unwrap();
+        assert_eq!(server.channel.as_deref(), Some("qa-lobby"));
+        let Fetch::Ready(list) = &server.channels else { panic!() };
+        let row = list.iter().flat_map(|group| &group.channels).find(|row| row.id == "qa-chat").unwrap();
+        assert_eq!(row.avatar_url.as_deref(), expected);
+        assert_eq!(home.channel_settings.as_ref().unwrap().general.avatar_url.as_deref(), expected);
+        assert_eq!(home.guild_rows["qa-guild"]["channels"][0]["avatar_url"], expected.unwrap_or_default());
+    };
+    home.update(cx, |home, cx| {
+        check(home, Some("mine.png"));
+        for (changes, expected) in [
+            (json!({"avatar_url":"other.png"}), Some("other.png")),
+            (json!({"topic":"new topic"}), Some("other.png")),
+            (json!({"avatar_url":""}), None),
+            (json!({"avatar_url":"again.png"}), Some("again.png")),
+        ] {
+            home.apply(vec![crate::gateway::parse_event("channel_updated", json!({
+                "guild_id":"qa-guild", "channel_id":"qa-chat", "updated_by":2, "changes":changes
+            }))], cx);
+            check(home, expected);
+        }
+        home.channel_settings.as_mut().unwrap().general.avatar_removed = true;
+        home.cs_save_general(cx);
+    });
+    cx.run_until_parked();
+    home.update(cx, |home, _| check(home, None));
+    assert!(requests().iter().all(|line| line.starts_with("PATCH /api/v1/channels/qa-guild/qa-chat ")));
 }
 
 #[cfg(test)]

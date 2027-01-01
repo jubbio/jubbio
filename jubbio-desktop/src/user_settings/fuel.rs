@@ -251,6 +251,16 @@ fn grouped(fuel: &UserFuelState) -> (Vec<Vec<&FuelPlacement>>, i64) {
 }
 
 impl HomeView {
+    #[cfg(debug_assertions)]
+    pub(crate) fn bench_fuel_summary(&mut self) {
+        if let Some(state) = self.settings.as_mut().filter(|s| s.active == Tab::Fuel) {
+            state.fuel.request += 1;
+            let mut fuel = UserFuelState { total_placeable: 90, ..Default::default() };
+            fuel.inventory.balance = 90;
+            state.fuel.overview = Some(Fetch::Ready(fuel));
+        }
+    }
+
     pub(crate) fn settings_fetch_fuel(&mut self, cx: &mut Context<Self>) {
         let Some(state) = self.settings.as_mut().filter(|s| s.active == Tab::Fuel) else {
             return;
@@ -578,6 +588,8 @@ impl HomeView {
                 div()
                     .px(px(16.0))
                     .py(px(12.0))
+                    // GPUI clips overflow to a rectangle. Match the card's inner radius.
+                    .rounded_b(px(11.0))
                     .bg(alpha(Theme::accent_primary(), 0.10))
                     .child(note)
                     .into_any_element(),

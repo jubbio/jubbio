@@ -1163,7 +1163,18 @@ struct PolychromeSprite {
     Bounds content_mask;
     Corners corner_radii;
     AtlasTile tile;
+    // JUBBIO PATCH: see `PolychromeSprite` in scene.rs. `pad` holds the flags.
+    float turn[9];
+    float fade[4];
+    uint end;
 };
+
+float sprite_fade(PolychromeSprite sprite, float2 position) {
+    if ((sprite.pad & 6u) == 0u) return 1.0;
+    float at = (sprite.pad & 4u) != 0u ? position.x : position.y;
+    return saturate((at - sprite.fade[0]) / max(sprite.fade[1] - sprite.fade[0], 0.001))
+        * saturate((sprite.fade[3] - at) / max(sprite.fade[3] - sprite.fade[2], 0.001));
+}
 
 struct PolychromeSpriteVertexOutput {
     nointerpolation uint sprite_id: TEXCOORD0;
@@ -1187,6 +1198,17 @@ PolychromeSpriteVertexOutput polychrome_sprite_vertex(uint vertex_id: SV_VertexI
     float4 clip_distance = distance_from_clip_rect(unit_vertex, sprite.bounds,
                                                     sprite.content_mask);
     float2 tile_position = to_tile_position(unit_vertex, sprite.tile);
+    if ((sprite.pad & 1u) != 0u) {
+        float3 corner = float3(sprite.turn[0], sprite.turn[1], sprite.turn[2])
+            + unit_vertex.x * float3(sprite.turn[3], sprite.turn[4], sprite.turn[5])
+            + unit_vertex.y * float3(sprite.turn[6], sprite.turn[7], sprite.turn[8]);
+        // Kept homogeneous: the rasterizer then samples the picture in perspective.
+        device_position = float4(corner.xy / global_viewport_size * float2(2.0, -2.0) + float2(-1.0, 1.0) * corner.z,
+                                 0.0, corner.z);
+        float2 start = corner.xy - sprite.content_mask.origin * corner.z;
+        float2 finish = (sprite.content_mask.origin + sprite.content_mask.size) * corner.z - corner.xy;
+        clip_distance = float4(start.x, finish.x, start.y, finish.y);
+    }
 
     PolychromeSpriteVertexOutput output;
     output.position = device_position;
@@ -1199,14 +1221,15 @@ PolychromeSpriteVertexOutput polychrome_sprite_vertex(uint vertex_id: SV_VertexI
 float4 polychrome_sprite_fragment(PolychromeSpriteFragmentInput input): SV_Target {
     PolychromeSprite sprite = poly_sprites[input.sprite_id];
     float4 sample = t_sprite.Sample(s_sprite, input.tile_position);
-    float distance = quad_sdf(input.position.xy, sprite.bounds, sprite.corner_radii);
+    float distance = (sprite.pad & 1u) != 0u ? -1.0
+        : quad_sdf(input.position.xy, sprite.bounds, sprite.corner_radii);
 
     float4 color = sample;
     if ((sprite.grayscale & 0xFFu) != 0u) {
         float3 grayscale = dot(color.rgb, GRAYSCALE_FACTORS);
         color = float4(grayscale, sample.a);
     }
-    color.a *= sprite.opacity * saturate(0.5 - distance);
+    color.a *= sprite.opacity * saturate(0.5 - distance) * sprite_fade(sprite, input.position.xy);
     return color;
 }
 

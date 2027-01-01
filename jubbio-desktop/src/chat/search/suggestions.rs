@@ -198,7 +198,7 @@ impl HomeView {
                 (
                     "in:",
                     "search.hintChannel",
-                    "search.hintChannelSub", "icons/solar-hashtag-bold.svg",
+                    "search.hintChannelSub", "icons/lucide-hash.svg",
                     tw::blue_400(),
                     false,
                 ),
@@ -477,11 +477,20 @@ impl HomeView {
                 let (channel, id) = (message.message.channel_id.clone(), message.message.id.clone());
                 self.open_search_result(&channel, &id, window, cx);
             } else {
-                let next = active.map_or(0, |index| {
-                    if key == "up" { index.saturating_sub(1) } else { index + 1 }
-                }).min(results.messages.len() - 1);
-                self.message_search.active_result = Some(next);
-                self.message_search.search_list.scroll_to_reveal_item(next);
+                // Keep source indices for pagination and the scroll anchor,
+                // but only select cards that can still be displayed.
+                let allowed = |index: &usize| results.messages.get(*index)
+                    .is_some_and(|hit| self.search_row_allowed(&hit.message));
+                let len = results.messages.len();
+                let next = match active {
+                    Some(i) if key == "up" => (0..i.min(len)).rev().find(allowed),
+                    Some(i) => (i.saturating_add(1)..len).find(allowed),
+                    None => (0..len).find(allowed),
+                }.or_else(|| active.filter(allowed));
+                self.message_search.active_result = next;
+                if let Some(index) = next {
+                    self.message_search.search_list.scroll_to_reveal_item(index);
+                }
                 cx.notify();
             }
             cx.stop_propagation();

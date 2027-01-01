@@ -4,7 +4,9 @@
 //! Every run is shaped and painted as a line of its own. DirectWrite's text layout, as GPUI drives it, keeps the font of the
 //! first run but falls back to the interface font for the font of every later run, so a name that needs two files (the `İ` of
 //! latin-ext and the `lkay` of latin) came out half in the style and half in the interface font.
-use super::StyleDef;
+use super::{gradient::RoleGradient, StyleDef};
+use gpui::{AnimationExt, ParentElement, Styled};
+use unicode_segmentation::UnicodeSegmentation;
 use gpui::{
     App, AvailableSpace, Bounds, Element, ElementId, FontStyle, FontWeight, GlobalElementId, InspectorElementId, IntoElement, LayoutId,
     Pixels, SharedString, ShapedLine, Size, Style, TextOverflow, TextRun, Window,
@@ -14,29 +16,81 @@ use std::rc::Rc;
 
 pub struct NameText {
     text: SharedString,
-    style: &'static StyleDef,
+    style: Option<&'static StyleDef>,
+    gradient: Option<RoleGradient>,
+}
+
+/// Role settings render the role name with the surrounding UI font. They
+/// share the user's gradient painter without loading a profile or guild tag.
+pub(crate) fn role_label(text: SharedString, first: u32, second: u32, hovered: bool) -> gpui::AnyElement {
+    if first == second {
+        return gpui::div().min_w_0().truncate().text_color(gpui::rgb(first)).child(text).into_any_element();
+    }
+    NameText::gradient(text, None, first, second, hovered)
 }
 
 impl NameText {
     pub fn new(text: SharedString, style: &'static StyleDef) -> Self {
-        Self { text, style }
+        Self { text, style: Some(style), gradient: None }
+    }
+
+    pub(crate) fn role(user: i64, text: SharedString, first: u32, second: Option<u32>, hovered: bool) -> gpui::AnyElement {
+        let Some(second) = second.filter(|&color| color != first) else {
+            let label = gpui::div().min_w_0().truncate().text_color(gpui::rgb(first))
+                .child(super::name_without_tag(Some(user), text));
+            return crate::server_tag::with_tag(user, label.into_any_element());
+        };
+        super::want(user);
+        let label = Self::gradient(text, super::style_of(user), first, second, hovered);
+        crate::server_tag::with_tag(user, label)
+    }
+
+    fn gradient(
+        text: SharedString,
+        style: Option<&'static StyleDef>,
+        first: u32,
+        second: u32,
+        hovered: bool,
+    ) -> gpui::AnyElement {
+        // GPUI shapes each name as a single line, including pasted nicknames.
+        let text = if text.contains(['\r', '\n']) { text.replace(['\r', '\n'], " ").into() } else { text };
+        let label = Self {
+            text,
+            style,
+            gradient: Some(RoleGradient { first, second, phase: 0.0 }),
+        };
+        if hovered && crate::navigation::animations_enabled() {
+            let animation = gpui::Animation::new(std::time::Duration::from_millis(2400)).repeat();
+            label.with_animation("role-name-flow", animation, |mut label, phase| {
+                if let Some(gradient) = &mut label.gradient {
+                    gradient.phase = phase;
+                }
+                label
+            }).into_any_element()
+        } else {
+            label.into_any_element()
+        }
     }
 
     /// The pieces of the text: consecutive characters that take the same file share one piece, with the run that draws it.
     fn pieces(&self, color: gpui::Hsla, inherited: &gpui::Font) -> Vec<(SharedString, TextRun)> {
+        let Some(style) = self.style else {
+            let run = TextRun { len: self.text.len(), font: inherited.clone(), color, background_color: None, underline: None, strikethrough: None };
+            return vec![(self.text.clone(), run)];
+        };
         let font = |family: Option<&'static str>| match family {
             Some(family) => gpui::Font {
                 family: family.into(),
                 features: Default::default(),
                 fallbacks: None,
-                weight: FontWeight(f32::from(self.style.weight)),
-                style: if self.style.italic { FontStyle::Italic } else { FontStyle::Normal },
+                weight: FontWeight(f32::from(style.weight)),
+                style: if style.italic { FontStyle::Italic } else { FontStyle::Normal },
             },
             None => inherited.clone(),
         };
         let mut pieces: Vec<(String, Option<&'static str>)> = Vec::new();
         for c in self.text.chars() {
-            let family = self.style.family_for(c);
+            let family = style.family_for(c);
             match pieces.last_mut() {
                 Some((text, known)) if *known == family => text.push(c),
                 _ => pieces.push((c.to_string(), family)),
@@ -88,7 +142,7 @@ impl Element for NameText {
     }
 
     fn request_layout(&mut self, _: Option<&GlobalElementId>, _: Option<&InspectorElementId>, window: &mut Window, cx: &mut App) -> (LayoutId, Self::RequestLayoutState) {
-        super::ensure_fonts(self.style, cx);
+        if let Some(style) = self.style { super::ensure_fonts(style, cx); }
         let inherited = window.text_style();
         let rem = window.rem_size();
         // Match GPUI's plain text layout, including fractional heights, before the style loads and after.
@@ -96,11 +150,12 @@ impl Element for NameText {
         let base = inherited.font_size.to_pixels(rem);
         let text_scale = gpui::text_scale();
         let line_height = inherited.line_height.to_pixels(base.into(), rem) * text_scale;
-        let size = base * self.style.scale * text_scale;
+        let size = base * self.style.map_or(1.0, |style| style.scale) * text_scale;
         let pieces: Vec<Piece> = self
             .pieces(inherited.color, &inherited.font())
             .into_iter()
-            .map(|(text, run)| {
+            .map(|(text, mut run)| {
+                if self.gradient.is_some() { run.underline = inherited.underline; }
                 let line = window.text_system().shape_line(text.clone(), size, std::slice::from_ref(&run), None);
                 Piece { text, run, line }
             })
@@ -127,11 +182,32 @@ impl Element for NameText {
     fn paint(&mut self, _: Option<&GlobalElementId>, _: Option<&InspectorElementId>, bounds: Bounds<Pixels>, shaped: &mut Self::RequestLayoutState, _: &mut (), window: &mut Window, cx: &mut App) {
         let shaped = shaped.borrow();
         let fits = shaped.truncate.is_none() || shaped.width <= bounds.size.width + gpui::px(0.5);
+        let paint = |line: &ShapedLine, run: &TextRun, x: Pixels, window: &mut Window, cx: &mut App| {
+            let origin = gpui::point(x, bounds.origin.y);
+            let Some(gradient) = self.gradient else {
+                let _ = line.paint(origin, shaped.line_height, window, cx);
+                return;
+            };
+            // Use actual glyph positions, not character counts. Keep combining marks
+            // and emoji sequences together, including when the name is ellipsized.
+            let width = shaped.width.min(bounds.size.width).max(gpui::px(1.0));
+            let runs: Vec<_> = line.text.grapheme_indices(true).map(|(start, grapheme)| {
+                let middle = (line.x_for_index(start) + line.x_for_index(start + grapheme.len())) * 0.5;
+                let position = (x - bounds.origin.x + middle) / width;
+                TextRun {
+                    len: grapheme.len(),
+                    color: gpui::rgb(gradient.sample(position.clamp(0.0, 1.0))).into(),
+                    ..run.clone()
+                }
+            }).collect();
+            let colored = window.text_system().shape_line(line.text.clone(), shaped.size, &runs, None);
+            let _ = colored.paint(origin, shaped.line_height, window, cx);
+        };
         let mut x = bounds.origin.x;
         for piece in &shaped.pieces {
             let right = bounds.origin.x + bounds.size.width;
             if fits || x + piece.line.width <= right {
-                let _ = piece.line.paint(gpui::point(x, bounds.origin.y), shaped.line_height, window, cx);
+                paint(&piece.line, &piece.run, x, window, cx);
                 x += piece.line.width;
                 continue;
             }
@@ -143,7 +219,7 @@ impl Element for NameText {
                     wrapper.truncate_line(piece.text.clone(), right - x, suffix, &mut runs)
                 };
                 let line = window.text_system().shape_line(text, shaped.size, &runs, None);
-                let _ = line.paint(gpui::point(x, bounds.origin.y), shaped.line_height, window, cx);
+                paint(&line, &piece.run, x, window, cx);
             }
             break;
         }

@@ -1,3 +1,16 @@
+mod suggestions;
+mod suggestions_chat;
+mod message_thread;
+mod suggestions_profile;
+mod suggestions_developer;
+mod suggestions_desktop;
+mod suggestions_guilds;
+mod nav_parity;
+mod role_parity;
+mod member_roster;
+mod read_shortcut;
+mod discover_guest;
+
 use crate::{
     app_api::{Channel, ChannelCategory},
     home::{Fetch, HomeView},
@@ -6,7 +19,7 @@ use crate::{
 use gpui::{px, size, Entity, Modifiers, TestAppContext, VisualTestContext};
 use serde_json::{json, Value};
 use std::{
-    io::{BufRead, BufReader, Write},
+    io::{BufRead, BufReader, Read, Write},
     net::{TcpListener, TcpStream},
     sync::{
         atomic::{AtomicBool, Ordering},
@@ -34,7 +47,7 @@ impl Session for LocalSession {
     fn sign_out(&self) {}
 }
 
-struct MockServer {
+pub(crate) struct MockServer {
     address: std::net::SocketAddr,
     requests: Arc<Mutex<Vec<String>>>,
     stopped: Arc<AtomicBool>,
@@ -46,7 +59,20 @@ impl MockServer {
         Self::with_response(response)
     }
 
-    fn with_response(respond: fn(&str) -> (&'static str, Value)) -> Self {
+    pub(crate) fn with_response(mut respond: impl FnMut(&str) -> (&'static str, Value) + Send + 'static) -> Self {
+        Self::with_request(move |path, _| respond(path))
+    }
+
+    pub(crate) fn with_request(mut respond: impl FnMut(&str, Value) -> (&'static str, Value) + Send + 'static) -> Self {
+        Self::with_bytes(move |path, bytes| {
+            let (status, body) = respond(path, serde_json::from_slice(bytes).unwrap_or_default());
+            (status, "application/json", body.to_string().into_bytes())
+        })
+    }
+
+    pub(crate) fn with_bytes(
+        mut respond: impl FnMut(&str, &[u8]) -> (&'static str, &'static str, Vec<u8>) + Send + 'static,
+    ) -> Self {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let address = listener.local_addr().unwrap();
         let requests = Arc::new(Mutex::new(Vec::new()));
@@ -68,16 +94,24 @@ impl MockServer {
                 let Some(path) = line.split_whitespace().nth(1).map(str::to_owned) else {
                     continue;
                 };
+                let mut length = 0;
                 loop {
                     line.clear();
                     if reader.read_line(&mut line).unwrap_or_default() == 0 || line == "\r\n" {
                         break;
                     }
+                    if let Some((name, value)) = line.split_once(':') {
+                        if name.eq_ignore_ascii_case("content-length") {
+                            length = value.trim().parse::<usize>().unwrap_or(0);
+                        }
+                    }
                 }
+                let mut bytes = vec![0; length.min(1024 * 1024)];
+                if reader.read_exact(&mut bytes).is_err() { continue; }
                 task_requests.lock().unwrap().push(path.clone());
-                let (status, body) = respond(&path);
-                let body = body.to_string();
-                let _ = write!(stream, "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len());
+                let (status, mime, body) = respond(&path, &bytes);
+                let _ = write!(stream, "HTTP/1.1 {status}\r\nContent-Type: {mime}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len());
+                let _ = stream.write_all(&body);
             }
         });
         Self {
@@ -88,7 +122,7 @@ impl MockServer {
         }
     }
 
-    fn saw(&self, expected: &str) -> bool {
+    pub(crate) fn saw(&self, expected: &str) -> bool {
         self.requests.lock().unwrap().iter().any(|request| request == expected)
     }
 }
@@ -101,7 +135,14 @@ impl Drop for MockServer {
     }
 }
 
-fn response(path: &str) -> (&'static str, Value) {
+pub(crate) fn response(path: &str) -> (&'static str, Value) {
+    // The legacy named fixture rooms map to reserved numeric wire IDs in
+    // guild_community::entry under cfg(test). Keep the authorization request.
+    if let Some(room) = path.strip_prefix("/api/v1/guilds/9100").and_then(|s| s.strip_suffix("/entry")) {
+        if matches!(room, "1/rooms/92001" | "1/rooms/92002" | "1/rooms/92003" | "2/rooms/92001" | "2/rooms/92002") {
+            return ("200 OK", json!({"protected":false, "admitted":true}));
+        }
+    }
     if path == "/api/v1/guilds/qa-guild/leave" {
         return ("200 OK", json!({"message":"Left guild"}));
     }
@@ -183,7 +224,7 @@ fn categories() -> Vec<ChannelCategory> {
     }]
 }
 
-fn fixture<'a>(cx: &'a mut TestAppContext, server: &MockServer) -> (Entity<HomeView>, &'a mut VisualTestContext) {
+pub(crate) fn fixture<'a>(cx: &'a mut TestAppContext, server: &MockServer) -> (Entity<HomeView>, &'a mut VisualTestContext) {
     cx.update(|cx| {
         jubbio_ui::init(cx);
         crate::input::bind_keys(cx);
@@ -194,6 +235,7 @@ fn fixture<'a>(cx: &'a mut TestAppContext, server: &MockServer) -> (Entity<HomeV
         view.bench = None;
         view.message_search.search_open = false;
         view.data_mut().unwrap().session = Arc::new(LocalSession(format!("http://{}", server.address)));
+        view.realtime.status = crate::gateway::ConnectionStatus::Connected;
         view.server.as_mut().unwrap().set_channels(Fetch::Ready(categories()));
         view
     });
@@ -242,6 +284,97 @@ fn dm_sidebar_fixture<'a>(cx: &'a mut TestAppContext, server: &MockServer) -> (E
     });
     cx.simulate_resize(size(px(1280.0), px(1200.0)));
     (view, cx)
+}
+
+fn grip(cx: &mut VisualTestContext, selector: &'static str) -> gpui::Point<gpui::Pixels> {
+    cx.update(|window, cx| window.draw(cx).clear());
+    cx.debug_bounds(selector).expect(selector).center()
+}
+
+#[gpui::test]
+fn sidebar_resize_ends_on_missed_up_outside_release_and_deactivation(cx: &mut TestAppContext) {
+    use gpui::{point, MouseButton::{Left, Right}};
+    let server = MockServer::new();
+    let (_view, cx) = dm_sidebar_fixture(cx, &server);
+    cx.update(|window, _| window.activate_window());
+    let mods = Modifiers::none();
+    let handle = "sidebar-handle";
+    // The top banner can shift the handle's vertical center during a drag.
+    let start = grip(cx, handle);
+    let moved = start + point(px(74.), px(0.));
+    cx.simulate_mouse_move(start, None, mods);
+    cx.simulate_mouse_down(start, Left, mods);
+    cx.simulate_mouse_move(moved, Some(Left), mods);
+    assert_eq!(grip(cx, handle).x, moved.x);
+    // No up event. Even the very first unpressed move must leave the width alone.
+    cx.simulate_mouse_move(start, None, mods);
+    assert_eq!(grip(cx, handle).x, moved.x);
+    cx.simulate_mouse_move(start, Some(Left), mods);
+    assert_eq!(grip(cx, handle).x, moved.x);
+
+    cx.simulate_mouse_down(moved, Left, mods);
+    cx.simulate_mouse_up(point(px(-30.), px(-20.)), Left, mods);
+    cx.simulate_mouse_move(start, Some(Left), mods);
+    assert_eq!(grip(cx, handle).x, moved.x);
+
+    cx.simulate_mouse_down(moved, Left, mods);
+    cx.simulate_mouse_move(start, Some(Right), mods);
+    assert_eq!(grip(cx, handle).x, moved.x);
+    cx.simulate_mouse_down(moved, Left, mods);
+    cx.deactivate_window();
+    cx.update(|window, _| window.activate_window());
+    cx.simulate_mouse_move(start, Some(Left), mods);
+    assert_eq!(grip(cx, handle).x, moved.x);
+
+    // A new press on an unrelated target can't pick up a missed release.
+    cx.simulate_mouse_down(moved, Left, mods);
+    cx.simulate_mouse_down(point(px(750.), px(650.)), Left, mods);
+    cx.simulate_mouse_move(start, Some(Left), mods);
+    cx.simulate_mouse_up(start, Left, mods);
+    assert_eq!(grip(cx, handle).x, moved.x);
+    cx.simulate_mouse_down(moved, Left, mods);
+    cx.simulate_mouse_move(start, Some(Left), mods);
+    cx.simulate_mouse_up(start, Left, mods);
+    assert_eq!(grip(cx, handle).x, start.x);
+}
+
+#[cfg(debug_assertions)]
+#[gpui::test]
+fn thread_and_forum_resize_ignore_hover_after_a_lost_release(cx: &mut TestAppContext) {
+    use gpui::{point, MouseButton::Left};
+    cx.update(|cx| {
+        jubbio_ui::init(cx);
+        crate::input::bind_keys(cx);
+    });
+    for (page, handle) in [("chat-history", "thread-resize"), ("forum-list", "forum-panel-handle")] {
+        let (_view, window) = cx.add_window_view(|_, cx| {
+            let mut home = HomeView::create(cx, false);
+            home.bench_start(page.into(), cx);
+            home.bench = None;
+            if page == "forum-list" {
+                let forum = home.server.as_mut().unwrap().forum.as_mut().unwrap();
+                let Fetch::Ready(posts) = &forum.posts else { panic!("expected local posts") };
+                forum.post = posts.first().cloned();
+            } else {
+                home.seed_message_thread_preview(true, "locked", cx);
+            }
+            home
+        });
+        window.simulate_resize(size(px(1640.), px(920.)));
+        window.update(|window, cx| window.draw(cx).clear());
+        window.executor().advance_clock(Duration::from_millis(350));
+        let start = grip(window, handle);
+        let mods = Modifiers::none();
+        window.simulate_mouse_move(start, None, mods);
+        window.simulate_mouse_down(start, Left, mods);
+        window.simulate_mouse_move(start - point(px(55.), px(0.)), Some(Left), mods);
+        let moved = grip(window, handle);
+        assert!(moved.x < start.x, "{handle}: {start:?} -> {moved:?}");
+        window.simulate_mouse_move(start, None, mods);
+        window.simulate_mouse_move(start, Some(Left), mods);
+        assert_eq!(grip(window, handle), moved, "{handle}");
+        window.simulate_mouse_up(start, Left, mods);
+    }
 }
 
 #[gpui::test]
@@ -504,12 +637,19 @@ fn dashboard_renders_saved_cards_then_empty_layout_on_reopen(cx: &mut TestAppCon
     let customize = cx.debug_bounds("dashboard-customize").unwrap();
     cx.simulate_click(customize.center(), Modifiers::none());
     cx.update(|window, cx| window.draw(cx).clear());
+    // The year summary is hidden in edit mode, just like Dashboard.tsx.
+    // Drag between the actual targets after the editable board has been laid out.
+    let edit_note = cx.debug_bounds("dashboard-widget-note").unwrap();
+    let edit_clock = cx.debug_bounds("dashboard-widget-clock").unwrap();
+    assert_eq!(edit_note.origin.y, edit_clock.origin.y);
+    assert!(edit_note.origin.x < edit_clock.origin.x);
     let grip = cx.debug_bounds("dashboard-grip-note").unwrap();
     cx.simulate_mouse_down(grip.center(), gpui::MouseButton::Left, Modifiers::none());
-    cx.simulate_mouse_move(clock.center(), Some(gpui::MouseButton::Left), Modifiers::none());
-    cx.simulate_mouse_up(clock.center(), gpui::MouseButton::Left, Modifiers::none());
+    cx.simulate_mouse_move(edit_clock.center(), Some(gpui::MouseButton::Left), Modifiers::none());
+    cx.simulate_mouse_up(edit_clock.center(), gpui::MouseButton::Left, Modifiers::none());
     cx.update(|window, cx| window.draw(cx).clear());
-    assert_eq!(cx.debug_bounds("dashboard-widget-note").unwrap().origin, clock.origin);
+    assert_eq!(cx.debug_bounds("dashboard-widget-note").unwrap().origin, edit_clock.origin);
+    assert_eq!(cx.debug_bounds("dashboard-widget-clock").unwrap().origin, edit_note.origin);
     let save = cx.debug_bounds("dashboard-save").unwrap();
     cx.simulate_click(save.center(), Modifiers::none());
     cx.run_until_parked();
@@ -670,6 +810,139 @@ fn late_mention_upgrades_an_unread_message_without_counting_it_twice(cx: &mut Te
         }))], cx);
         let read = view.unread.channel("42");
         assert_eq!((read.unread, read.mentions), (1, 1));
+    });
+}
+
+#[gpui::test]
+fn direct_chats_require_a_peer_on_open_insert_and_ready(cx: &mut TestAppContext) {
+    use crate::app_api::{DMChannel, DMParticipant};
+    let server = MockServer::new();
+    let (view, cx) = dm_sidebar_fixture(cx, &server);
+    let me = view.update(cx, |view, cx| {
+        let me = view.data().unwrap().me.id;
+        view.open_dm_with(me, cx);
+        let stale = DMChannel {
+            channel_id: "40".into(),
+            participant: Some(DMParticipant { user_id: me, ..Default::default() }),
+            ..Default::default()
+        };
+        view.nav.pending_dm = Some(stale.channel_id.clone());
+        assert!(!view.insert_dm(stale, cx));
+        assert!(view.nav.pending_dm.is_none());
+        assert!(view.dm.is_none());
+        view.apply(vec![crate::gateway::GatewayEvent::SnapshotReady {
+            core: json!({"private_channels":[
+                {"id":"40","type":1,"owner_id":me,"recipients":[{"id":me}]},
+                {"id":"41","type":1,"recipients":[]},
+                {"id":"42","type":1,"recipients":[{"id":me},{"id":9,"username":"friend"}]},
+                {"id":"43","type":4,"owner_id":me,"recipients":[{"id":me}]}
+            ]}),
+            parts: Default::default(),
+        }], cx);
+        let channels = &view.data().unwrap().dms;
+        assert_eq!(channels.iter().map(|dm| dm.channel_id.as_str()).collect::<Vec<_>>(), ["42", "43"]);
+        assert_eq!(channels[0].participant.as_ref().unwrap().user_id, 9);
+        assert!(channels[1].is_group);
+        me
+    });
+    cx.run_until_parked();
+    assert!(!server.requests.lock().unwrap().contains(&format!("/api/v1/users/{me}/dm")));
+}
+
+#[gpui::test]
+fn snapshot_reloads_open_dm_without_treating_a_second_click_as_a_reload(cx: &mut TestAppContext) {
+    const HISTORY: &str = "/api/v1/dm/42/messages?limit=30";
+    let mut requests = 0;
+    let server = MockServer::with_response(move |path| {
+        if path != HISTORY { return response(path); }
+        requests += 1;
+        let mut messages = vec![json!({"id":"100","channel_id":"42","content":"Before sleep"})];
+        if requests > 1 {
+            messages.push(json!({"id":"101","channel_id":"42","content":"While disconnected"}));
+        }
+        ("200 OK", json!({"messages":messages,"page_info":{}}))
+    });
+    let (view, cx) = dm_sidebar_fixture(cx, &server);
+    let count = || server.requests.lock().unwrap().iter().filter(|path| *path == HISTORY).count();
+    view.update(cx, |view, cx| view.open_dm_by_user(0, cx));
+    cx.run_until_parked();
+    assert_eq!(count(), 1);
+    view.update(cx, |view, cx| {
+        assert_eq!(view.open_rows().unwrap().len(), 1);
+        view.open_dm_by_user(0, cx);
+    });
+    cx.run_until_parked();
+    assert_eq!(count(), 1);
+    view.update(cx, |view, cx| {
+        view.apply(vec![crate::gateway::GatewayEvent::SnapshotReady {
+            core: json!({"private_channels":[
+                {"id":"43","type":1,"recipients":[{"id":"8","username":"other"}]},
+                {"id":"42","type":1,"recipients":[{"id":"9","username":"friend"}]}
+            ]}),
+            parts: Default::default(),
+        }], cx);
+    });
+    cx.run_until_parked();
+    assert_eq!(count(), 2);
+    view.update(cx, |view, _| {
+        assert_eq!(view.open_scope(), Some((None, "42".into())));
+        let rows = view.open_rows().unwrap();
+        assert_eq!(rows.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(), ["100", "101"]);
+    });
+}
+
+#[gpui::test]
+fn snapshot_fetches_after_the_visible_dm_page_without_losing_history(cx: &mut TestAppContext) {
+    let server = MockServer::with_response(|path| {
+        if path.starts_with("/api/v1/dm/42/messages?") && path.contains("after=99") {
+            return ("200 OK", json!({"messages":[{"id":"100","channel_id":"42","content":"Next"}],
+                "page_info":{"has_prev":true}}));
+        }
+        response(path)
+    });
+    let (view, cx) = dm_sidebar_fixture(cx, &server);
+    view.update(cx, |view, cx| view.open_dm_by_user(0, cx));
+    cx.run_until_parked();
+    view.update(cx, |view, cx| {
+        let dm = view.dm.as_mut().unwrap();
+        dm.messages = Fetch::Ready(vec![crate::app_api::Message {
+            id: "99".into(), channel_id: "42".into(), ..Default::default()
+        }].into());
+        dm.pagination.around_history = true;
+        view.apply(vec![crate::gateway::GatewayEvent::SnapshotReady {
+            core: json!({"private_channels":[{"id":"42","type":1,"recipients":[{"id":"9","username":"friend"}]}]}),
+            parts: Default::default(),
+        }], cx);
+    });
+    cx.run_until_parked();
+    view.update(cx, |view, _| {
+        assert_eq!(view.open_rows().unwrap().iter().map(|m| m.id.as_str()).collect::<Vec<_>>(), ["99", "100"]);
+    });
+}
+
+#[gpui::test]
+fn group_decline_preserves_the_connected_call_until_nobody_remains(cx: &mut TestAppContext) {
+    use crate::dm_call::{CallInfo, CallStatus};
+    let server = MockServer::new();
+    let (view, cx) = dm_sidebar_fixture(cx, &server);
+    view.update(cx, |view, cx| {
+        let dm = &mut view.data_mut().unwrap().dms[0];
+        dm.is_group = true;
+        dm.active_call = Some(json!({"status":"active","participant_ids":[1,2]}));
+        view.open_dm_by_user(0, cx);
+        view.call.call = Some(CallInfo { id:"3".into(), channel_id:"42".into(), group:true });
+        view.call.status = CallStatus::Ongoing;
+        view.voice.guild_id = Some(crate::dm_call::call_key("42"));
+        view.voice.status = crate::voice::VoiceStatus::Joined;
+        view.dm_call_event("call_declined", &json!({"channel_id":"42","call_id":"3","remaining_count":1.0}), cx);
+        assert_eq!(view.call.status, CallStatus::Ongoing);
+        assert!(view.dm_call_panel(cx).is_some());
+        assert!(view.data().unwrap().dms[0].active_call.is_some());
+        view.dm_call_event("call_declined", &json!({"channel_id":"43","call_id":"4","remaining_count":0}), cx);
+        assert!(view.call.active());
+        view.dm_call_event("call_declined", &json!({"channel_id":"42","call_id":"3","remaining_count":0}), cx);
+        assert_eq!(view.call.status, CallStatus::Idle);
+        assert!(view.data().unwrap().dms[0].active_call.is_none());
     });
 }
 
@@ -962,6 +1235,7 @@ fn voice_sidebar_hover_and_context_menu_open_the_channel_chat(cx: &mut TestAppCo
     cx.update(|window, cx| window.draw(cx).clear());
     let chat = cx.debug_bounds("sidebar-voice-chat-qa-voice").unwrap();
     cx.simulate_click(chat.center(), Modifiers::none());
+    cx.run_until_parked();
     cx.update(|window, cx| window.draw(cx).clear());
     assert!(cx.debug_bounds("floating-voice-chat").is_some());
     view.update(cx, |view, cx| {
@@ -980,6 +1254,7 @@ fn voice_sidebar_hover_and_context_menu_open_the_channel_chat(cx: &mut TestAppCo
     cx.simulate_mouse_up(row.center(), gpui::MouseButton::Right, Modifiers::none());
     cx.update(|window, cx| window.draw(cx).clear());
     cx.simulate_keystrokes("down enter");
+    cx.run_until_parked();
     view.update(cx, |view, _| assert!(view.voice.panel.chat_open));
 }
 
@@ -1089,6 +1364,10 @@ fn inbox_filter_accepts_clicks_below_the_panel(cx: &mut TestAppContext) {
     view.update(cx, |view, cx| {
         view.inbox.open = true;
         view.inbox.filter = "mention";
+        // A compact loading panel lets the last option extend past its edge.
+        // A loaded mentions panel also contains the archive controls.
+        view.inbox.mentions.busy = true;
+        view.inbox.loading = true;
         cx.notify();
     });
     cx.update(|window, cx| window.draw(cx).clear());
@@ -1103,11 +1382,63 @@ fn inbox_filter_accepts_clicks_below_the_panel(cx: &mut TestAppContext) {
     view.update(cx, |view, _| {
         assert!(view.inbox.open);
         assert_eq!(view.inbox.filter, "app");
+        assert!(!view.inbox.mentions.busy);
     });
     cx.update(|window, cx| window.draw(cx).clear());
     // The same point must now dismiss the inbox since the list has closed.
     cx.simulate_click(last, Modifiers::none());
     view.update(cx, |view, _| assert!(!view.inbox.open));
+}
+
+#[gpui::test]
+fn inbox_mention_archive_controls_switch_history_without_changing_the_badge(cx: &mut TestAppContext) {
+    let server = MockServer::with_response(|path| {
+        if path.starts_with("/api/v1/users/@me/mentions?") {
+            let mentions = if path.contains("filter=all") {
+                vec![json!({"guild_id":"qa-guild","channel_id":"qa-chat","message_id":"900",
+                    "content":"Read mention","read":true,
+                    "created_at":chrono::Utc::now().timestamp_millis() - 120 * 86_400_000_i64})]
+            } else {
+                Vec::new()
+            };
+            return ("200 OK", json!({"mentions":mentions}));
+        }
+        response(path)
+    });
+    let (view, cx) = fixture(cx, &server);
+    let paint = |cx: &mut VisualTestContext| {
+        cx.run_until_parked();
+        cx.update(|window, app| { window.refresh(); window.draw(app).clear(); });
+    };
+    paint(cx);
+    let initial = view.update(cx, |view, cx| {
+        view.inbox.open = true;
+        view.inbox.filter = "mention";
+        view.inbox.rows.push(crate::inbox::mention_item(json!({
+            "guild_id":"qa-guild", "channel_id":"qa-chat", "message_id":"901",
+            "read":false, "created_at":chrono::Utc::now().timestamp_millis()
+        })));
+        view.load_mention_history(false, cx);
+        view.display_inbox().iter().filter(|item| !item.read).count()
+    });
+    assert!(initial > 0);
+    paint(cx);
+    for (selector, all) in [("messageTools.all", true), ("messageTools.unread", false)] {
+        let pos = cx.debug_bounds(selector).expect("archive button").center();
+        cx.simulate_click(pos, Modifiers::none());
+        paint(cx);
+        view.update(cx, |view, _| {
+            let archive = &view.inbox.mentions;
+            assert!(view.inbox.open && !archive.busy && !archive.failed);
+            assert_eq!(archive.all, all);
+            assert_eq!(archive.rows.len(), usize::from(all));
+            assert!(archive.rows.iter().all(|item| item.read));
+            assert_eq!(view.display_inbox().iter().filter(|item| !item.read).count(), initial);
+        });
+    }
+    let requests = server.requests.lock().unwrap();
+    assert_eq!(requests.iter().filter(|path| path.contains("/mentions?") && path.contains("filter=all")).count(), 1);
+    assert_eq!(requests.iter().filter(|path| path.contains("/mentions?") && path.contains("filter=unread")).count(), 2);
 }
 
 #[gpui::test]
@@ -1155,11 +1486,22 @@ fn unavailable_destination_does_not_jump_in_the_previous_channel(cx: &mut TestAp
 
 #[gpui::test]
 fn moderation_history_opens_the_target_even_when_no_channel_is_open(cx: &mut TestAppContext) {
-    let server = MockServer::new();
+    let server = MockServer::with_response(|path| {
+        if path.starts_with("/api/v1/guilds/qa-guild/search?") && path.contains("moderation_history=true") {
+            return ("200 OK", json!({"messages":[{"message":{
+                "id":"900","guild_id":"qa-guild","channel_id":"qa-chat","content":"Target",
+                "author":{"id":42,"username":"example"}
+            }}]}));
+        }
+        response(path)
+    });
     let (view, cx) = fixture(cx, &server);
     view.update(cx, |view, cx| {
         view.server.as_mut().unwrap().channel = None;
         view.open_guild_member_moderation("qa-guild".into(), 42, cx);
+    });
+    cx.run_until_parked();
+    view.update(cx, |view, cx| {
         view.mod_jump_to("qa-chat".into(), "900".into(), cx);
         assert!(view.message_ui.moderation.is_none());
     });
@@ -1179,6 +1521,8 @@ fn pinned_message_jump_loads_history_outside_the_visible_page(cx: &mut TestAppCo
     });
     settle(&view, cx, Some("qa-guild"), "qa-lobby");
     assert!(server.saw("/api/v1/guilds/qa-guild/channels/qa-lobby/messages?limit=30&around=900"));
+    assert!(cx.debug_bounds("jump-to-latest-message").is_none());
+    assert!(!server.saw("/api/v1/guilds/qa-guild/channels/qa-lobby/messages?limit=30&after=900"));
 }
 
 #[gpui::test]

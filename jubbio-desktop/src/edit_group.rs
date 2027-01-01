@@ -1,7 +1,4 @@
-//! The "edit group DM" dialog (`components/app/EditGroupDM.tsx`): opened from the group DM
-//! header's pen button. Owner gets the Members / Details tabs (add and remove people, group name,
-//! avatar); a plain member only gets the Members tab, so they can add people but not rename the
-//! group or remove others — the same split as the web dialog.
+//! The group DM owner can edit members, name and avatar from the header's pen button.
 //!
 //! The candidate list is the create-group picker's (`create_group.rs`): friends plus DM
 //! participants, minus the current members and the signed-in user. A picked avatar (5MB limit) goes
@@ -44,12 +41,12 @@ impl From<&crate::app_api::DMParticipant> for EditMember {
 /// Open/close + transient state of the edit-group dialog.
 pub struct EditGroupState {
     pub(crate) channel: String,
-    owner: bool,
+    pub(crate) access: crate::chat::conversation_tools::Access,
     me: i64,
     base_name: String,
     icon: Option<String>,
     members: Vec<EditMember>,
-    /// 0 = members, 1 = details (owner only).
+    /// 0 = members, 1 = details.
     step: u8,
     search: Entity<TextInput>,
     query: String,
@@ -70,26 +67,33 @@ pub struct EditGroupState {
 }
 
 impl HomeView {
-    /// Opens the dialog for the open group DM (the header button is only shown for group DMs).
-    pub(crate) fn open_edit_group(&mut self, cx: &mut Context<Self>) {
-        let Some(data) = self.data() else {
-            return;
-        };
-        let Some(dm) = self.dm.as_ref().and_then(|state| data.dms.get(state.index)) else {
-            return;
-        };
-        if !dm.is_group {
-            return;
-        }
+    pub(crate) fn owned_group_dm(&self) -> Option<(&crate::app_api::DMChannel, i64)> {
+        let data = self.data()?;
+        let dm = data.dms.get(self.dm.as_ref()?.index)?;
         let me = data.me.id;
-        let members: Vec<EditMember> = dm
-            .participants
+        (dm.is_group && me > 0 && dm.owner_id == Some(me)).then_some((dm, me))
+    }
+
+    pub(crate) fn open_edit_group(&mut self, cx: &mut Context<Self>) {
+        let Some(editor) = self.group_editor_state(cx) else { return };
+        self.edit_group = Some(editor);
+        self.load_group_members(cx);
+        self.refresh_group_rights(cx);
+        cx.notify();
+    }
+
+    pub(crate) fn group_editor_state(&self, cx: &mut Context<Self>) -> Option<EditGroupState> {
+        let (dm, me) = self.owned_group_dm()?;
+        let members: Vec<EditMember> = self.dm.as_ref()
+            .and_then(|state| state.group_members.as_ref())
+            .filter(|group| group.channel == dm.channel_id && !group.users.is_empty())
+            .map(|group| &group.users)
+            .unwrap_or(&dm.participants)
             .iter()
             .map(EditMember::from)
             .collect();
         let base_name = dm.name.clone().unwrap_or_default();
         let icon = dm.icon.clone();
-        let owner = dm.owner_id == Some(me);
         let channel = dm.channel_id.clone();
 
         let search = cx.new(|cx| {
@@ -119,10 +123,11 @@ impl HomeView {
         })
         .detach();
 
-        self.edit_group = Some(EditGroupState {
+        Some(EditGroupState {
             channel,
-            owner,
+            access: Default::default(),
             me,
+            name_text: base_name.clone(),
             base_name,
             icon,
             members,
@@ -130,7 +135,6 @@ impl HomeView {
             search,
             query: String::new(),
             name,
-            name_text: String::new(),
             selected: Vec::new(),
             avatar_upload: None,
             avatar_preview: None,
@@ -140,13 +144,7 @@ impl HomeView {
             remove_target: None,
             removing: false,
             list_scroll: UniformListScrollHandle::new(),
-        });
-        // `name_text` mirrors the field (set above without an `Edited` event).
-        if let Some(state) = self.edit_group.as_mut() {
-            state.name_text = state.base_name.clone();
-        }
-        self.load_group_members(cx);
-        cx.notify();
+        })
     }
 
     pub(crate) fn sync_group_editor_members(
@@ -158,15 +156,12 @@ impl HomeView {
         let Some(editor) = self.edit_group.as_mut().filter(|editor| editor.channel == channel) else {
             return;
         };
+        if owner != Some(editor.me) {
+            self.edit_group = None;
+            return;
+        }
         editor.members = members.iter().map(EditMember::from).collect();
         editor.selected.retain(|id| !editor.members.iter().any(|member| member.id == *id));
-        if let Some(owner) = owner {
-            editor.owner = owner == editor.me;
-            if !editor.owner {
-                editor.step = 0;
-                editor.remove_target = None;
-            }
-        }
     }
 
     pub(crate) fn close_edit_group(&mut self, cx: &mut Context<Self>) {
@@ -176,6 +171,7 @@ impl HomeView {
     }
 
     pub(crate) fn edit_group_toggle(&mut self, id: i64, cx: &mut Context<Self>) {
+        if !self.can_manage_group_editor() || self.known_group_bot(id) { return; }
         let max = MAX_MEMBERS;
         let Some(state) = self.edit_group.as_mut() else { return };
         if let Some(position) = state.selected.iter().position(|selected| *selected == id) {
@@ -200,8 +196,9 @@ impl HomeView {
     }
 
     pub(crate) fn edit_group_remove(&mut self, user: i64, cx: &mut Context<Self>) {
+        if !self.can_remove_group_member(user) { return; }
         let Some(state) = self.edit_group.as_mut() else { return };
-        if state.removing || !state.owner || state.me == user
+        if state.removing || state.me == user
             || !state.members.iter().any(|member| member.id == user)
         {
             return;
@@ -222,9 +219,10 @@ impl HomeView {
                     }
                     cx.notify();
                 }
-                if result.is_ok() && this.open_scope() == Some((None, channel)) {
+                if result.is_ok() && this.open_scope() == Some((None, channel.clone())) {
                     this.load_group_members(cx);
                 }
+                this.invalidate_group_rights(&channel, cx);
             },
             cx,
         );
@@ -232,6 +230,7 @@ impl HomeView {
 
     /// Picks an avatar image (native file picker), checks the 5MB limit and opens the cropper (`ImageCropModal`, aspect 1).
     pub(crate) fn edit_group_pick_avatar(&mut self, cx: &mut Context<Self>) {
+        if !self.can_manage_group_editor() { return; }
         let Some(draft) = self.edit_group.as_ref().map(|state| state.name.clone()) else { return };
         let paths = cx.prompt_for_paths(gpui::PathPromptOptions {
             files: true,
@@ -271,6 +270,7 @@ impl HomeView {
     }
 
     pub(crate) fn edit_group_remove_avatar(&mut self, cx: &mut Context<Self>) {
+        if !self.can_manage_group_editor() { return; }
         if let Some(state) = self.edit_group.as_mut() {
             state.avatar_upload = None;
             state.avatar_preview = None;
@@ -279,9 +279,10 @@ impl HomeView {
         }
     }
 
-    /// Saves the changed name / avatar (owner only) and the newly added recipients, like React's
+    /// Saves the changed name / avatar and the newly added recipients, like React’s
     /// `handleSave`. No change closes the dialog without a request.
     pub(crate) fn edit_group_save(&mut self, cx: &mut Context<Self>) {
+        if !self.can_manage_group_editor() { return; }
         let Some(state) = self.edit_group.as_ref() else { return };
         if state.loading {
             return;
@@ -289,18 +290,17 @@ impl HomeView {
         let channel = state.channel.clone();
         let draft = state.name.clone();
         let mut payload = crate::rest::dm::UpdateGroupDMPayload::default();
-        if state.owner {
-            let name = state.name_text.trim();
-            if !name.is_empty() && name != state.base_name.as_str() {
-                payload.name = Some(name.to_owned());
-            }
-            if let Some(upload) = state.avatar_upload.clone() {
-                payload.avatar = Patch::Set(Some((*upload).clone()));
-            } else if state.avatar_removed {
-                payload.avatar = Patch::Set(None);
-            }
+        let name = state.name_text.trim();
+        if !name.is_empty() && name != state.base_name.as_str() {
+            payload.name = Some(name.to_owned());
+        }
+        if let Some(upload) = state.avatar_upload.clone() {
+            payload.avatar = Patch::Set(Some((*upload).clone()));
+        } else if state.avatar_removed {
+            payload.avatar = Patch::Set(None);
         }
         if !state.selected.is_empty() {
+            if state.selected.iter().any(|id| self.known_group_bot(*id)) { return; }
             payload.add_recipients = Some(state.selected.clone());
         }
         if payload.name.is_none() && payload.avatar.is_unset() && payload.add_recipients.is_none() {
@@ -331,6 +331,10 @@ impl HomeView {
                     cx.notify();
                     return;
                 }
+                // A recipient's opt-out is already shown by API feedback and does not change ownership.
+                if result.is_err_and(|error| error.code.as_deref() != Some("GROUP_REENTRY_BLOCKED")) {
+                    this.invalidate_group_rights(&channel, cx);
+                }
                 if let Some(state) = this.edit_group.as_mut().filter(|state| state.name == draft) {
                     state.loading = false;
                     cx.notify();
@@ -343,7 +347,14 @@ impl HomeView {
     /// The whole dialog overlay: the edit card and (when removing) its confirm on top.
     pub(crate) fn edit_group_layer(&mut self, window: &mut gpui::Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         let state = self.edit_group.as_ref()?;
-        let owner = state.owner;
+        let (group, owner) = self.owned_group_dm()?;
+        if state.channel != group.channel_id || state.me != owner {
+            return None;
+        }
+        // Keep one dialog, focus scope and scroll position throughout the access check.
+        let allowed = self.can_manage_group_editor();
+        let checking = !allowed && state.access.request.is_some();
+        let retry = !allowed && !checking;
         let step = state.step;
         let members = state.members.clone();
         let selected = state.selected.clone();
@@ -375,16 +386,11 @@ impl HomeView {
             .border_color(Theme::border_subtle())
             .child(dialog_title(crate::i18n::tr("groupDM.editGroup"), 18.0))
             .child(dialog_description(
-                crate::i18n::tr(if owner {
-                    "groupDM.editGroupDescOwner"
-                } else {
-                    "groupDM.editGroupDescMember"
-                }),
+                crate::i18n::tr("groupDM.editGroupDescOwner"),
                 14.0,
             ));
 
-        // Tabs: only the owner can reach the Details tab.
-        let tabs = owner.then(|| {
+        let tabs = {
             div().px(px(16.0)).py(px(12.0)).child(
                 div()
                     .flex()
@@ -417,9 +423,9 @@ impl HomeView {
                         }),
                     )),
             )
-        });
+        };
 
-        let body = if owner && step == 1 {
+        let body = if step == 1 {
             self.edit_group_details(
                 icon.as_deref(),
                 avatar_preview,
@@ -435,7 +441,6 @@ impl HomeView {
                 &query,
                 has_query,
                 me,
-                owner,
                 search,
                 clear_search,
                 focus_search,
@@ -443,6 +448,22 @@ impl HomeView {
                 cx,
             )
         };
+
+        let form = div()
+            .relative()
+            .flex()
+            .flex_col()
+            .child(tabs)
+            .child(body)
+            .when(!allowed, |form| {
+                form.opacity(0.6).child(
+                    div()
+                        .absolute()
+                        .inset_0()
+                        .occlude()
+                        .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation()),
+                )
+            });
 
         let footer = div()
             .flex()
@@ -458,17 +479,25 @@ impl HomeView {
             )
             .child(
                 crate::ui::DialogButton::new(
-                    "edit-group-save",
-                    if loading {
+                    if retry { "access-retry" } else { "edit-group-save" },
+                    if checking || loading {
                         SharedString::default()
+                    } else if retry {
+                        SharedString::from(crate::i18n::tr("conversation.retry").to_owned())
                     } else {
                         SharedString::from(crate::i18n::tr("groupDM.save").to_owned())
                     },
                 )
                 .compact(40.0, 14.0)
                 .primary()
-                .busy(loading)
-                .on_click(cx.listener(|this, _, _, cx| this.edit_group_save(cx))),
+                .busy(loading || checking)
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    if retry {
+                        this.refresh_group_rights(cx);
+                    } else {
+                        this.edit_group_save(cx);
+                    }
+                })),
             );
 
         let dialog = Dialog::new("edit-group-dm")
@@ -477,8 +506,7 @@ impl HomeView {
                 this.update(cx, |view, cx| view.close_edit_group(cx));
             })
             .child(header)
-            .when(owner, |dialog| dialog.children(tabs))
-            .child(body)
+            .child(form)
             .child(footer);
 
         // This is a sibling of the shell in a flex row. A flow wrapper collapses to
@@ -487,7 +515,7 @@ impl HomeView {
         if self.edit_group.as_ref().is_some_and(|state| state.crop.is_some()) {
             layer = layer.child(self.crop_dialog(window, cx));
         }
-        if let Some((user, name)) = remove_target {
+        if let Some((user, name)) = remove_target.filter(|_| allowed) {
             let description = crate::i18n::format("groupDM.removeMemberDesc", &[("name", &name)]);
             let close = cx.entity();
             let confirm =
@@ -519,7 +547,6 @@ impl HomeView {
         query: &str,
         has_query: bool,
         me: i64,
-        owner: bool,
         search: Entity<TextInput>,
         clear_search: Entity<TextInput>,
         focus_search: Entity<TextInput>,
@@ -531,13 +558,16 @@ impl HomeView {
         for member in members {
             let is_me = member.id == me;
             let face = self.avatar(member.avatar.as_deref(), &member.name, 20.0, 10.0, cx);
+            let face = crate::profile_effects::avatar(member.id, 20., face, false);
             let user = member.id;
+            let removable = self.can_remove_group_member(user);
             let user_name = member.name.clone();
             pills = pills.child(
                 div()
                     .flex()
                     .items_center()
                     .gap(px(6.0))
+                    .max_w_full()
                     .pl(px(4.0))
                     .pr(px(6.0))
                     .py(px(4.0))
@@ -558,12 +588,15 @@ impl HomeView {
                             .text_size(px(12.0))
                             .font(crate::theme::inter(FontWeight::MEDIUM))
                             .text_color(Theme::text_secondary())
+                            .min_w_0()
+                            .truncate()
                             .child(SharedString::from(member.name.clone())),
                     )
-                    .when(owner && is_me, |pill| {
+                    .when(is_me, |pill| {
                         pill.child(icon("icons/solar-crown-bold-duotone.svg", 12.0, tw::amber_400()))
                     })
-                    .when(owner && !is_me, |pill| {
+                    .when(!is_me && !removable, |pill| pill.child(div().size(px(16.)).flex_none()))
+                    .when(!is_me && removable, |pill| {
                         pill.child(
                             div()
                                 .id(SharedString::from(format!("edit-group-remove-{user}")))
@@ -600,7 +633,8 @@ impl HomeView {
                         &[("count", &members.len().to_string())],
                     ))),
             )
-            .child(pills);
+            // Two rows, then scroll. A late roster refresh cannot move the search field.
+            .child(div().id("edit-group-current-members").h(px(66.)).overflow_y_scroll().child(pills));
 
         // Search field.
         let field = crate::ui::Input::new("edit-group-search")
@@ -634,7 +668,7 @@ impl HomeView {
         let users = self.create_group_users();
         let candidates: Vec<User> = users
             .into_iter()
-            .filter(|user| !member_ids.contains(&user.id) && user.id != me)
+            .filter(|user| !member_ids.contains(&user.id) && user.id != me && !self.known_group_bot(user.id))
             .filter(|user| {
                 query.is_empty()
                     || user.name.to_lowercase().contains(query)
@@ -645,6 +679,7 @@ impl HomeView {
         let count = candidates.len();
         let list: AnyElement = if candidates.is_empty() {
             div()
+                .h(px(256.0))
                 .flex()
                 .flex_col()
                 .items_center()
@@ -767,6 +802,7 @@ impl HomeView {
     ) -> AnyElement {
         let id = user.id;
         let face = self.avatar(user.avatar.as_deref(), &user.name, 32.0, 12.0, cx);
+        let face = crate::profile_effects::avatar(user.id, 32., face, false);
         let group = SharedString::from(format!("edit-group-row-{id}"));
         div()
             .id(SharedString::from(format!("edit-group-row-click-{id}")))

@@ -30,12 +30,15 @@ pub(crate) enum Mode {
 pub(crate) enum Source {
     /// The message input's emoji / GIF buttons.
     Compose,
+    /// Scoped to the active voice board, never to a chat draft.
+    Tuval(u64),
     /// A message's "add reaction" button (`hideGif`).
     Reaction(Message),
     /// The custom status bubble of the profile settings (`hideGif`).
     Status,
     PopoverStatus(gpui::Entity<crate::input::TextInput>),
     Field(gpui::Entity<crate::input::TextInput>),
+    EventField(gpui::Entity<crate::input::TextInput>),
     AppendField(gpui::Entity<crate::input::TextInput>),
     /// The emoji of the forum tag dialog in the channel settings (`hideGif`).
     ForumTag,
@@ -58,7 +61,7 @@ const MODE_SLIDE: Duration = Duration::from_millis(300);
 
 impl EmojiPickerState {
     fn hide_gif(&self) -> bool {
-        matches!(self.source, Source::Reaction(_) | Source::Status | Source::PopoverStatus(_) | Source::Field(_) | Source::AppendField(_) | Source::ForumTag | Source::RoleIcon(_))
+        matches!(self.source, Source::Reaction(_) | Source::Status | Source::PopoverStatus(_) | Source::Field(_) | Source::EventField(_) | Source::AppendField(_) | Source::ForumTag | Source::RoleIcon(_))
     }
 }
 
@@ -139,7 +142,12 @@ impl HomeView {
     }
 
     pub(crate) fn open_field_emoji_picker(&mut self, input: gpui::Entity<crate::input::TextInput>, anchor: Bounds<Pixels>, cx: &mut Context<Self>) {
-        self.open_emoji_picker(Source::Field(input), Mode::Emoji, None, String::new(), anchor, cx);
+        let source = if self.guild_suggestions.owns_event_input(&input) {
+            Source::EventField(input)
+        } else {
+            Source::Field(input)
+        };
+        self.open_emoji_picker(source, Mode::Emoji, None, String::new(), anchor, cx);
     }
     pub(crate) fn open_append_emoji_picker(&mut self, input: gpui::Entity<crate::input::TextInput>, anchor: Bounds<Pixels>, cx: &mut Context<Self>) {
         self.open_emoji_picker(Source::AppendField(input), Mode::Emoji, None, String::new(), anchor, cx);
@@ -221,7 +229,7 @@ impl HomeView {
         self.open_emoji_picker(Source::Reaction(message.clone()), Mode::Emoji, guild, channel, anchor, cx);
     }
 
-    fn open_emoji_picker(
+    pub(crate) fn open_emoji_picker(
         &mut self,
         source: Source,
         mode: Mode,
@@ -257,13 +265,24 @@ impl HomeView {
         }
     }
 
-    /// Web `handleSelect`: the emoji goes to the message input (or becomes a reaction) and the
-    /// popover closes.
-    pub(crate) fn emoji_picker_select(&mut self, emoji: String, cx: &mut Context<Self>) {
+    /// Only the composer supports multiple picks. Preserve its search and scroll position.
+    pub(crate) fn emoji_picker_select(&mut self, emoji: String, shift: bool, cx: &mut Context<Self>) {
+        if let Some(picker) = self.message_ui.emoji_picker.as_ref().filter(|p| matches!(p.source, Source::Compose)) {
+            if !self.open_scope().is_some_and(|(guild, channel)| guild == picker.guild && channel == picker.channel) {
+                self.close_emoji_picker(cx);
+                return;
+            }
+            if shift {
+                self.composer.update(cx, |input, cx| input.insert_text(&emoji, cx));
+                cx.notify();
+                return;
+            }
+        }
         let Some(picker) = self.message_ui.emoji_picker.take() else { return };
         match picker.source {
+            Source::Tuval(token) => self.tuval_emoji(token, emoji, cx),
             Source::AppendField(input) => input.update(cx, |input, cx| input.append_text(&emoji, cx)),
-            Source::Field(input) => { input.update(cx, |input, cx| input.insert_text(&emoji, cx)); }
+            Source::Field(input) | Source::EventField(input) => { input.update(cx, |input, cx| input.insert_text(&emoji, cx)); }
             Source::Compose => {
                 self.composer.update(cx, |input, cx| input.insert_text(&emoji, cx));
             }
@@ -296,6 +315,8 @@ impl HomeView {
     pub(crate) fn emoji_picker_layer(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         let picker = self.message_ui.emoji_picker.as_ref()?;
         let editor_gone = match &picker.source {
+            Source::Tuval(token) => !self.tuval_picker_active(*token),
+            Source::EventField(input) => !self.guild_suggestions.owns_event_input(input),
             Source::RoleIcon(id) => !self.server_settings.as_ref().filter(|s| s.active == "roles")
                 .and_then(|s| s.roles.as_ref()?.form.as_ref()).is_some_and(|f| f.name.entity_id() == *id && f.tab == "general"),
             Source::Status => !self.settings.as_ref().and_then(|state| state.profile.as_ref()).is_some_and(|draft| draft.status_editing),
@@ -307,7 +328,7 @@ impl HomeView {
             self.message_ui.emoji_picker = None;
             return None;
         }
-        if !matches!(picker.source, Source::Status | Source::PopoverStatus(_) | Source::Field(_) | Source::AppendField(_) | Source::ForumTag | Source::RoleIcon(_))
+        if !matches!(picker.source, Source::Tuval(_) | Source::Status | Source::PopoverStatus(_) | Source::Field(_) | Source::EventField(_) | Source::AppendField(_) | Source::ForumTag | Source::RoleIcon(_))
             && !self
                 .open_scope()
                 .is_some_and(|(guild, channel)| guild == picker.guild && channel == picker.channel)
@@ -319,19 +340,24 @@ impl HomeView {
         let (vw, vh) = (f32::from(viewport.width), f32::from(viewport.height));
         let (mode, hide_gif) = (picker.mode, picker.hide_gif());
         let compose = matches!(picker.source, Source::Compose);
-        let allow_stickers = compose && self.message_channel_permission(crate::permissions::SEND_STICKERS);
+        let tuval = matches!(picker.source, Source::Tuval(_));
+        let allow_stickers = if tuval {
+            self.tuval_stickers_allowed(false)
+        } else {
+            compose && self.message_channel_permission(crate::permissions::SEND_STICKERS)
+        };
         if mode == Mode::Stickers && !allow_stickers && !self.message_ui.sticker_panel.as_ref().is_some_and(|p| compose && p.previewing_pack()) {
             self.close_emoji_picker(cx);
             return None;
         }
         let tab_count = if allow_stickers { 3.0 } else { 2.0 };
-        let width = (vw - 2.0 * WINDOW_GAP).clamp(0.0, if compose { COMPOSER_WIDTH } else { 500.0 });
+        let width = (vw - 2.0 * WINDOW_GAP).clamp(0.0, if compose || tuval { COMPOSER_WIDTH } else { 500.0 });
         let anchor = if compose {
             crate::ui::anchor::bounds("composer-emoji").unwrap_or(picker.anchor)
         } else {
             picker.anchor
         };
-        let right = if compose {
+        let right = if compose || tuval {
             px(composer_right(vw, f32::from(anchor.center().x), width))
         } else {
             anchor.right()
@@ -344,6 +370,8 @@ impl HomeView {
         };
         let (mode_from, mode_changed) = (picker.mode_from, picker.mode_changed);
         let priority = match picker.source {
+            Source::Tuval(_) => 300,
+            Source::EventField(_) => 290, // Above the scheduled event dialog (280).
             Source::Field(_) | Source::AppendField(_) | Source::ForumTag | Source::RoleIcon(_) => 230,
             Source::PopoverStatus(_) => 30,
             _ => 20,

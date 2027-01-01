@@ -33,18 +33,33 @@ pub fn clear(key: &SharedString) {
 
 pub trait GifHover: Sized {
     /// Makes the pictures that ask for `key` play while the pointer is over this element.
-    fn gif_hover(self, key: impl Into<SharedString>) -> Self;
+    fn gif_hover(self, key: impl Into<SharedString>) -> Self {
+        self.gif_hover_with(key, |_, _, _| {})
+    }
+
+    /// Like `gif_hover`, and `extra` runs on every hover change too. An element takes only one hover
+    /// listener, so a row that needs its own passes it here instead of calling `on_hover`.
+    fn gif_hover_with(
+        self,
+        key: impl Into<SharedString>,
+        extra: impl Fn(&bool, &mut gpui::Window, &mut gpui::App) + 'static,
+    ) -> Self;
 }
 
 impl GifHover for Stateful<gpui::Div> {
-    fn gif_hover(self, key: impl Into<SharedString>) -> Self {
+    fn gif_hover_with(
+        self,
+        key: impl Into<SharedString>,
+        extra: impl Fn(&bool, &mut gpui::Window, &mut gpui::App) + 'static,
+    ) -> Self {
         let key: SharedString = key.into();
-        self.on_hover(move |over, window, _| {
+        self.on_hover(move |over, window, cx| {
             if *over {
                 set(&key);
             } else {
                 clear(&key);
             }
+            extra(over, window, cx);
             window.refresh();
         })
     }

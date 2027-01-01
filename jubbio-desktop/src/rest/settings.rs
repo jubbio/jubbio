@@ -38,23 +38,52 @@ pub fn update_settings(
     settings: &DeepPartial,
     options: Option<&SettingsAPIUpdateSettingsOptions>,
 ) -> Result<DeepPartial, ApiError> {
-    let mut args = serde_json::Map::new();
-    args.insert("settings".into(), to_json(&settings));
-    if let Some(value) = options {
-        args.insert("options".into(), to_json(&value));
-    }
-    let response = api.execute_args_body(
-        "settings.SettingsAPI.updateSettings#1",
-        &Value::Object(args),
-        Target::Gateway,
-        None,
-    )?;
+    let response = send_settings(api, settings, options)?;
     // The request itself succeeded here (HTTP errors returned above): a response body this client cannot
     // model must not make a saved change look failed (the unsaved-changes bar would never go away).
     Ok(response
         .json::<SettingsUpdatedResponse>()
         .map(|response| response.settings)
         .unwrap_or_default())
+}
+
+fn send_settings(
+    api: &AppApi,
+    settings: &DeepPartial,
+    options: Option<&SettingsAPIUpdateSettingsOptions>,
+) -> Result<crate::app_api::react::Response, ApiError> {
+    let mut args = serde_json::Map::new();
+    args.insert("settings".into(), to_json(&settings));
+    if let Some(value) = options {
+        args.insert("options".into(), to_json(&value));
+    }
+    api.execute_args_body(
+        "settings.SettingsAPI.updateSettings#1",
+        &Value::Object(args),
+        Target::Gateway,
+        None,
+    )
+}
+
+/// Only decode the overlay section. Another device may have stored newer
+/// preferences that this version cannot deserialize (e.g. a voice mode).
+pub(crate) fn update_overlay(
+    api: &AppApi,
+    patch: super::settings_model::OverlaySettingsPatch,
+) -> Result<Value, ApiError> {
+    let body = DeepPartial { overlay: Some(patch), ..Default::default() };
+    let mut reply: Value = send_settings(api, &body, None)?.json()?;
+    if reply["success"] != true || !reply["settings"]["overlay"].is_object() {
+        return Err(ApiError::local("missing overlay settings"));
+    }
+    let saved = reply["settings"]["overlay"].take();
+    for key in ["directAlerts", "directPreview", "directSilentSharing"] {
+        let changed = body.overlay.as_ref().and_then(|p| p.extensions.get(key));
+        if changed.is_some_and(|value| *value != saved[key]) {
+            return Err(ApiError::local("unconfirmed overlay setting"));
+        }
+    }
+    Ok(saved)
 }
 
 /// auth-service/src/api/controllers/user.controller.js: updateUserSettings.

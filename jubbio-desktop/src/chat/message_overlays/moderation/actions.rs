@@ -260,6 +260,11 @@ impl HomeView {
 
     /// Leaves the sheet (and server settings) for a message of the history, like React's `navigate`.
     pub(crate) fn mod_jump_to(&mut self, channel: String, message: String, cx: &mut Context<Self>) {
+        let Some(state) = self.message_ui.moderation.as_ref() else { return };
+        if !state.history.iter().any(|row| row.id == message && row.channel_id == channel
+            && self.moderation_row_allowed(&state.guild, row)) {
+            return;
+        }
         let Some(state) = self.message_ui.moderation.take() else { return };
         self.close_server_settings(cx);
         self.open_message_destination(Some(state.guild), channel, Some(message), cx);

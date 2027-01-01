@@ -115,6 +115,10 @@ pub(super) fn normalize(mut kind: &'static str, raw: Value) -> Item {
     }
 }
 pub(super) fn apply_markers(rows: &mut Vec<Item>, markers: &Value) {
+    apply_inbox_markers(rows, markers, false)
+}
+
+pub(super) fn apply_inbox_markers(rows: &mut Vec<Item>, markers: &Value, mention_history: bool) {
     let markers = markers.get("data").unwrap_or(markers);
     let viewed = time(&markers["viewed_before"]);
     let dismissed = time(&markers["dismissed_before"]);
@@ -130,7 +134,10 @@ pub(super) fn apply_markers(rows: &mut Vec<Item>, markers: &Value) {
         .collect::<std::collections::HashSet<_>>();
     let cutoff = chrono::Utc::now().timestamp_millis() - 90 * 86400000;
     rows.retain(|row| {
-        if row.kind != "friend" && row.created <= cutoff {
+        // Only the explicit All mentions view may read older items. Keep
+        // the main inbox, unread counts and dismissal markers independent.
+        let archived = mention_history && row.kind == "mention" && row.created > 0;
+        if row.kind != "friend" && !archived && row.created <= cutoff {
             return false;
         }
         if row.kind == "invite"
@@ -158,6 +165,25 @@ pub(super) fn apply_markers(rows: &mut Vec<Item>, markers: &Value) {
     rows.sort_by(|a, b| b.created.cmp(&a.created).then_with(|| b.id.cmp(&a.id)));
     let mut seen = std::collections::HashSet::new();
     rows.retain(|row| seen.insert(row.id.clone()));
+}
+
+#[test]
+fn mention_history_keeps_older_reads_but_respects_dismissals_and_normal_inbox_cutoff() {
+    let at = chrono::Utc::now().timestamp_millis() - 120 * 86_400_000_i64;
+    let row = serde_json::json!({"message_id":"42","created_at":at,"read":true});
+    let old = normalize("mention", row.clone());
+    let markers = serde_json::json!({"entries":[{"id":"mention:43","dismissed":true}]});
+    let mut ordinary = vec![old.clone()];
+    apply_markers(&mut ordinary, &markers);
+    assert!(ordinary.is_empty());
+    let mut history = vec![old.clone(), old, normalize("message", row),
+        normalize("mention", serde_json::json!({"message_id":"43","created_at":at})),
+        normalize("mention", serde_json::json!({"message_id":"44"}))];
+    apply_inbox_markers(&mut history, &markers, true);
+    assert_eq!(history.len(), 1);
+    assert!(history[0].read && history[0].id == "mention:42");
+    apply_inbox_markers(&mut history, &serde_json::json!({"dismissed_before":at}), true);
+    assert!(history.is_empty());
 }
 
 fn invite_code(content: &str, kind: Option<&str>) -> Option<String> {
@@ -202,6 +228,24 @@ fn invite_code(content: &str, kind: Option<&str>) -> Option<String> {
         }
     }
     None
+}
+
+pub(super) fn list_height(viewport: f32, count: usize, bookmarks: bool, mentions: bool) -> f32 {
+    let chrome = if bookmarks { 124. } else if mentions { 246. } else { 202. };
+    let cap = if bookmarks { 400. } else { 520. };
+    let room = (viewport - chrome).max(1.).min(viewport * 0.65);
+    (count as f32 * 148. + 16.).clamp(160., cap).min(room)
+}
+
+#[test]
+fn inbox_list_reserves_room_for_the_filter_footer_and_read_tabs() {
+    assert_eq!(list_height(900., 50, false, true), 520.);
+    assert_eq!(list_height(900., 50, true, false), 400.);
+    for height in [280., 360., 540., 700., 1080.] {
+        let panel = list_height(height, 30, false, true);
+        assert!(panel > 0. && panel + 246. <= height);
+        assert!(panel <= 0.65 * height);
+    }
 }
 
 pub(super) fn relative_time(created: i64) -> String {

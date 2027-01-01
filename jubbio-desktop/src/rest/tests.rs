@@ -94,6 +94,32 @@ fn central_contract_matches_current_react_source_and_has_real_wrappers() {
 }
 
 #[test]
+fn account_action_forwards_only_the_selected_proof_and_optional_challenge() {
+    use super::two_fa::{delete_account, Deletion};
+    // This server only asks for a challenge. No confirmation or real account is used.
+    for (proof, code) in [
+        (json!({"password":"local-test"}), None),
+        (json!({"googleIdToken":"example"}), Some("abc714")),
+        (json!({"appleChallenge":"example"}), Some("019271")),
+    ] {
+        let mut expected = proof.clone();
+        if let Some(code) = code {
+            expected["twoFactorCode"] = json!(code.to_ascii_uppercase());
+        }
+        let (api, server) = mock_response(
+            json!({"success":false,"requires2FA":true,"twoFactorMethod":"app","message":"test"}),
+            move |request, headers, body| {
+                assert!(request.starts_with("POST /api/v1/auth/privacy/delete-account "));
+                assert!(headers.to_ascii_lowercase().contains("authorization: bearer test-token"));
+                assert_eq!(serde_json::from_slice::<Value>(&body).unwrap(), expected);
+            },
+        );
+        assert_eq!(delete_account(&api, proof, code).unwrap(), Deletion::Challenge("app".into()));
+        server.join().unwrap();
+    }
+}
+
+#[test]
 fn two_fa_login_sends_the_challenge_ticket_without_the_current_accounts_token() {
     use super::auth::{complete_two_fa_login, verify_two_fa_login, AuthAPIComplete2FALoginMethod as Method};
     for (method, name) in [
@@ -783,7 +809,7 @@ fn server_settings_audit_filters_and_preserves_string_ids_and_new_actions() {
 #[test]
 fn server_settings_member_search_accepts_role_objects_and_legacy_ids() {
     let (api, server) = mock_response(json!([
-        {"user_id":42,"username":"example","roles":[{"id":"role-a","name":"Community","color":3788799,"is_primary":true}],"isOwner":false},
+        {"user_id":42,"username":"example","roles":[{"id":"role-a","name":"Community","color":3788799}],"isOwner":false},
         {"user_id":43,"username":"legacy","roles":["role-b",123]}
     ]), |request, _, _| {
         assert!(request.contains("/api/v1/guilds/10/members/search?"));
@@ -794,7 +820,6 @@ fn server_settings_member_search_accepts_role_objects_and_legacy_ids() {
     assert_eq!(role.id.as_deref(), Some("role-a"));
     assert_eq!(role.name.as_deref(), Some("Community"));
     assert_eq!(role.color.as_deref(), Some("3788799"));
-    assert_eq!(role.is_primary, Some(true));
     assert_eq!(rows[1].roles.as_ref().unwrap()[1].id.as_deref(), Some("123"));
     server.join().unwrap();
     for field in ["members", "data"] {

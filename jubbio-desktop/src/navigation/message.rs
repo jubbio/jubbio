@@ -6,7 +6,7 @@ use crate::{
 use gpui::Context;
 
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;
 
 fn channel_in<'a>(categories: &'a [ChannelCategory], id: &str) -> Option<&'a Channel> {
     categories
@@ -148,6 +148,8 @@ impl HomeView {
         if let Some(forum) = self.server.as_mut().and_then(|state| state.forum.as_mut()) {
             forum.pending_sidebar_post = None;
         }
+        // Either chat of an open thread is already on screen.
+        self.activate_pane(&channel, cx);
         if self
             .open_scope()
             .as_ref()
@@ -185,8 +187,11 @@ impl HomeView {
                     this.nav.message_request = None;
                     match result {
                         Ok(Some(dm)) => {
-                            this.insert_dm(dm, cx);
-                            this.open_message_destination(None, channel, message, cx);
+                            if this.insert_dm(dm, cx) {
+                                this.open_message_destination(None, channel, message, cx);
+                            } else {
+                                this.message_destination_error(None, cx);
+                            }
                         }
                         Ok(None) => this.message_destination_error(None, cx),
                         Err(error) => this.message_destination_error(Some(&error), cx),
@@ -282,6 +287,10 @@ impl HomeView {
         message: Option<String>,
         cx: &mut Context<Self>,
     ) {
+        let destination = channel.clone();
+        let target = guild.clone();
+        let jump = message.clone();
+        if self.guard_selected_room(&channel, move |this, cx| this.open_message_channel(target, destination, forum, jump, cx), cx) { return; }
         if forum {
             self.open_forum_channel_by_user(channel, cx);
             if message.is_some() {

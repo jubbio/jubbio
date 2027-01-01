@@ -226,7 +226,7 @@
     {
       "id": "2fa.deleteAccount#1",
       "file": "src/api/2fa.ts",
-      "line": 168,
+      "line": 165,
       "client": "gateway",
       "method": "POST",
       "routes": [
@@ -236,17 +236,14 @@
       ],
       "url": "'/api/v1/auth/privacy/delete-account'",
       "parameters": [
-        "password: string",
+        "proof: DeletionProof",
         "twoFactorCode?: string"
       ],
-      "body": "body",
-      "body_template": {
-        "kind": "binding",
-        "field": "body"
-      },
-      "response_type": "{ message: string; success: boolean; deletionDate: string; auditTrailKept: boolean }",
-      "returns": "Promise<{ message: string; success: boolean; deletionDate: string; auditTrailKept: boolean }>",
-      "helper": "post"
+      "body": "{ ...proof, ...(twoFactorCode ? { twoFactorCode } : {}) }",
+      "response_type": "DeletionResult",
+      "returns": "Promise<DeletionResult>",
+      "helper": "post",
+      "request_source": "post<DeletionResult>('/api/v1/auth/privacy/delete-account', {\n    ...proof, ...(twoFactorCode ? { twoFactorCode } : {})\n  })"
     },
     {
       "id": "2fa.check2FAStatus#1",
@@ -5429,6 +5426,48 @@
       ],
       "response_type": "{ message: string }",
       "returns": "Promise<{ message: string }>"
+    },
+    {
+      "id": "dm.getBlockedGroups#1",
+      "file": "src/api/dm.ts",
+      "line": 626,
+      "client": "gateway",
+      "method": "GET",
+      "routes": [
+        [
+          "/api/v1/users/@me/blocked-groups"
+        ]
+      ],
+      "url": "'/api/v1/users/@me/blocked-groups'",
+      "parameters": [
+        "signal?: AbortSignal"
+      ],
+      "config": "{\n    signal,\n    _skipToast: true,\n  }",
+      "response_type": "BlockedGroup[]",
+      "returns": "Promise<BlockedGroup[]>"
+    },
+    {
+      "id": "dm.unblockGroup#1",
+      "file": "src/api/dm.ts",
+      "line": 634,
+      "client": "gateway",
+      "method": "DELETE",
+      "routes": [
+        [
+          "/api/v1/users/@me/blocked-groups/",
+          {
+            "field": "channelId",
+            "encode": true
+          }
+        ]
+      ],
+      "url": "`/api/v1/users/@me/blocked-groups/${encodeURIComponent(channelId)}`",
+      "parameters": [
+        "channelId: string",
+        "signal?: AbortSignal"
+      ],
+      "config": "{\n    signal,\n    _skipToast: true,\n  }",
+      "returns": "Promise<void>"
     },
     {
       "id": "dm.leaveGroupDM#1",

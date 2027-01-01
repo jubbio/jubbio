@@ -70,6 +70,54 @@ impl Render for EmbedFixture {
 }
 
 #[gpui::test]
+fn markdown_depth_keeps_excess_markup_literal_and_resets_for_siblings(cx: &mut TestAppContext) {
+    use super::text::MAX_MARKDOWN_DEPTH;
+
+    let excess = "> ".repeat(32);
+    let content = format!(
+        "{}{excess}**metin**\n> **sonraki**\n>>> # -# **{}> son**",
+        "> ".repeat(MAX_MARKDOWN_DEPTH),
+        "> ".repeat(MAX_MARKDOWN_DEPTH - 4),
+    );
+    let (view, cx) = fixture(cx, Message {
+        id: "123456".into(),
+        content,
+        ..Default::default()
+    });
+    view.update(cx, |fixture, cx| {
+        fixture.home.update(cx, |home, _| home.message_ui.selection.key = fixture.message.id.clone());
+    });
+    draw(&view, cx, 550.0);
+    assert_inside_row(cx, "message-text-123456-0");
+    view.read_with(cx, |fixture, cx| {
+        let text = &fixture.home.read(cx).message_ui.selection.text;
+        assert_eq!(text, &format!("{excess}**metin**sonraki> son"));
+    });
+}
+
+#[gpui::test]
+fn hidden_spoiler_words_reveal_on_the_first_click_without_selecting_them(cx: &mut TestAppContext) {
+    let (view, cx) = fixture(cx, Message {
+        id: "123456".into(), content: "||hidden|| ||**another**||".into(), ..Default::default()
+    });
+    draw(&view, cx, 420.);
+    let first = cx.debug_bounds("spoiler-123456:0").unwrap();
+    assert!(first.size.width > px(10.) && first.size.height > px(0.));
+    cx.simulate_click(first.center(), gpui::Modifiers::none());
+    draw(&view, cx, 420.);
+    view.read_with(cx, |fixture, cx| {
+        let home = fixture.home.read(cx);
+        assert!(home.revealed.contains("123456:0"));
+        assert!(!home.revealed.contains("123456:1"));
+        assert!(home.message_ui.selection.key.is_empty());
+    });
+    assert!(cx.debug_bounds("message-text-123456-0").is_some());
+    let second = cx.debug_bounds("spoiler-123456:1").unwrap();
+    cx.simulate_click(second.center(), gpui::Modifiers::none());
+    view.read_with(cx, |fixture, cx| assert!(fixture.home.read(cx).revealed.contains("123456:1")));
+}
+
+#[gpui::test]
 fn channel_mentions_show_their_type_icon_in_chat(cx: &mut TestAppContext) {
     let (view, cx) = fixture(cx, Message {
         id: "123456".into(),

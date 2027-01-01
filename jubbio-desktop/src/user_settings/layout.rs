@@ -74,6 +74,7 @@ impl HomeView {
         let hide_save = false;
         let version = env!("CARGO_PKG_VERSION");
         let mut panel = crate::ui::setting_panel::SettingPanelLayout::new(crate::ui::setting_panel::labels())
+            .rtl(crate::i18n::rtl())
             .title(name)
             .title_icon(title_icon)
             .entity_id(user_id.to_string())
@@ -102,11 +103,17 @@ impl HomeView {
             .on_revert(std::rc::Rc::new(|this, _, cx| this.settings_revert(cx)));
         if let Some(preview) = self.settings_tab_aside(active, cx) {
             panel = panel.sticky_aside(if dirty { 92.0 } else { 24.0 }, preview);
+            if active == Tab::Profile {
+                panel = panel.sticky_width(crate::user_settings_profile::PREVIEW_WIDTH);
+            }
         }
         if let Some(modal) = modal {
             panel = panel.overlay(modal);
         }
         if let Some(confirm) = logout_confirm.1 {
+            panel = panel.overlay(confirm);
+        }
+        if let Some(confirm) = self.blocked_group_dialog(cx) {
             panel = panel.overlay(confirm);
         }
         if let Some(confirm) = self.fuel_withdrawal_dialog(cx) {
@@ -230,7 +237,13 @@ impl HomeView {
         if self.settings_block_if_dirty(cx) {
             return;
         }
+        // Consume the return only on a real close, never when a dirty form
+        // prevented closing, a nested dialog was dismissed, or the user logged out.
+        let discovery = self.settings.as_mut().and_then(|state| state.discovery_return.take());
         self.close_settings(cx);
+        if let Some(epoch) = discovery {
+            self.recheck_discovery_requirements(epoch, cx);
+        }
     }
 
     /// ESC: the open sub-modal first, then the panel.
@@ -246,6 +259,7 @@ impl HomeView {
             }
             return false;
         }
+        let active = state.active;
         // Escape on a waiting shortcut editor only cancels it
         if crate::user_settings_voice::capture_active(Some(state)) {
             self.voice_cancel_capture(cx);
@@ -261,7 +275,9 @@ impl HomeView {
                 state.logout_confirm = false;
             }
             cx.notify();
-        } else if state.active == Tab::Fuel && self.settings_fuel_escape(cx) {
+        } else if active == Tab::BlockedUsers && self.blocked_escape(cx) {
+            return true;
+        } else if active == Tab::Fuel && self.settings_fuel_escape(cx) {
             return true;
         } else {
             self.settings_try_close(cx);

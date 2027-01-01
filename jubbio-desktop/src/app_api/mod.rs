@@ -141,11 +141,35 @@ impl AppApi {
         request
     }
 
+    /// Unread totals of other saved accounts. Their refresh tokens in the body are the proof the
+    /// browser sends as cookies, so neither the request nor an error page may reach user feedback or logs.
+    pub(crate) fn accounts_unread(&self, tokens: &[String], timeout: Duration) -> Option<Value> {
+        let mut request = self
+            .json_request(Method::POST, "/api/v1/auth/accounts/unread/desktop", &serde_json::json!({ "tokens": tokens }))
+            .header("X-Client-Type", CLIENT_TYPE_HEADER)
+            .header(reqwest::header::CACHE_CONTROL, "no-store")
+            .timeout(timeout);
+        if !self.token.is_empty() {
+            request = request.bearer_auth(&self.token);
+        }
+        let response = self.send_raw(request, true).ok()?;
+        (response.status == reqwest::StatusCode::OK).then(|| serde_json::from_slice(&response.body).ok()).flatten()
+    }
+
     /// For background reads and forms that already handle their own error feedback.
     pub(crate) fn silent_json<T: DeserializeOwned>(&self, method: Method, path: &str, body: Option<&Value>) -> Result<T, ApiError> {
+        self.silent_json_with_timeout(method, path, body, None)
+    }
+
+    /// Short consent leases must fail closed before the longer general API timeout.
+    pub(crate) fn silent_json_with_timeout<T: DeserializeOwned>(&self, method: Method, path: &str, body: Option<&Value>, timeout: Option<Duration>) -> Result<T, ApiError> {
         let request = match body {
             Some(body) => self.json_request(method, path, body),
             None => self.request(method, path),
+        };
+        let request = match timeout {
+            Some(duration) => request.timeout(duration),
+            None => request,
         };
         let text = self.exec_with_options(request, crate::api_feedback::Options { skip_toast: true, skip_rate_limit: true })?;
         Self::decode_json(&text)
@@ -187,6 +211,62 @@ impl AppApi {
         Ok(response)
     }
 
+    /// Read private board bytes or explicitly publish the current PNG. The same
+    /// session, gateway and redirect policy as the document API apply to both.
+    pub(crate) fn board_binary(
+        &self, guild: &str, room: &str, asset: Option<&str>, png: Option<Vec<u8>>,
+    ) -> Result<react::Response, ApiError> {
+        let reject = || ApiError::local(crate::i18n::tr("roomActivities.failed"));
+        let guild = guild.parse::<i64>().ok().filter(|id| *id > 0).ok_or_else(reject)?;
+        let room = room.parse::<i64>().ok().filter(|id| *id > 0).ok_or_else(reject)?;
+        let path = format!("/api/v1/guilds/{guild}/rooms/{room}/board");
+        let request = match (asset, png) {
+            (Some(hash), None) if hash.len() == 64 && hash.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)) =>
+                self.request(Method::GET, &path).query(&[("asset", hash)]),
+            (None, Some(bytes)) if bytes.len() <= 5 << 20 && bytes.starts_with(b"\x89PNG\r\n\x1a\n") =>
+                self.request(Method::POST, &path).query(&[("export", "png")])
+                    .header(reqwest::header::CONTENT_TYPE, "image/png").body(bytes),
+            _ => return Err(reject()),
+        };
+        let mut request = request.header("X-Client-Type", CLIENT_TYPE_HEADER)
+            .header(reqwest::header::CACHE_CONTROL, "no-store").timeout(Duration::from_secs(25));
+        if !self.token.is_empty() {
+            request = request.bearer_auth(&self.token);
+        }
+        self.send_raw(request, true)
+    }
+
+    /// Private photos are never URL attachments. Bypass response text, feedback,
+    /// disk downloads, the upload queue and all automatic network retries.
+    pub(crate) fn private_photo_request(
+        &self, channel: &str, message: Option<&str>, upload: Option<(String, Vec<u8>)>,
+    ) -> Result<react::Response, ApiError> {
+        let reject = || ApiError::local(crate::i18n::tr("dm.operationFailed"));
+        let channel = channel.parse::<u64>().ok().filter(|&id| id > 0).ok_or_else(reject)?;
+        let request = match (message, upload) {
+            (Some(id), None) => {
+                let id = id.parse::<u64>().ok().filter(|&id| id > 0).ok_or_else(reject)?;
+                self.request(Method::POST, &format!("/api/v1/dm/{channel}/photos/{id}/open"))
+                    .header(reqwest::header::ACCEPT, "image/jpeg")
+            }
+            (None, Some((kind, bytes))) => self.request(Method::POST, &format!("/api/v1/dm/{channel}/photos"))
+                .header(reqwest::header::CONTENT_TYPE, kind).body(bytes),
+            _ => return Err(reject()),
+        };
+        let mut request = request.header("X-Client-Type", CLIENT_TYPE_HEADER)
+            .header(reqwest::header::CACHE_CONTROL, "no-store");
+        // Acquire a current token before sending. Refreshing and replaying this
+        // POST after a denial could consume a one-time photo without a new click.
+        if let Some((session, generation)) = self.session.as_ref() {
+            let access = crate::session_refresh::access(session, *generation)
+                .map_err(crate::session_refresh::public_error)?;
+            request = request.bearer_auth(access.token);
+        } else if !self.token.is_empty() {
+            request = request.bearer_auth(&self.token);
+        }
+        self.send_raw(request, false)
+    }
+
     fn send_raw(&self, request: RequestBuilder, use_session: bool) -> Result<react::Response, ApiError> {
         let progress = self.upload_progress.clone();
         // the body is wrapped per attempt, after the retry copy is taken (a stream cannot be cloned)
@@ -200,7 +280,7 @@ impl AppApi {
                     *built.body_mut() = Some(reqwest::blocking::Body::sized(counted, length));
                 }
             }
-            let response = client.execute(built).map_err(|error| network(error.without_url()))?;
+            let response = crate::http_log::execute(&client, built).map_err(|error| network(error.without_url()))?;
             Ok(react::Response {
                 status: response.status(),
                 headers: response.headers().clone(),

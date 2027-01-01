@@ -10,6 +10,8 @@
 use std::time::{Duration, Instant};
 
 mod feedback;
+mod virtual_source;
+pub(crate) use virtual_source::{eligible, Sound};
 pub(super) use feedback::FeedbackGuard;
 
 pub const SAMPLE_RATE: u32 = 48_000;

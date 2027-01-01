@@ -1,5 +1,7 @@
 //! Account-scoped inbox; React InboxPopover + notificationInboxStore semantics.
 mod model;
+#[cfg(debug_assertions)]
+mod preview;
 mod view;
 use crate::{app_api::AppApi, home::HomeView};
 use gpui::{prelude::*, px, Context, ListAlignment, ListState};
@@ -7,7 +9,16 @@ use model::{apply_markers, normalize};
 pub(crate) use model::Item;
 use serde_json::Value;
 use std::time::{Duration, Instant};
+pub(crate) fn mention_item(value: Value) -> Item { normalize("mention",value) }
+pub(crate) fn prepare_mentions(archive: &mut crate::chat::message_tools::Mentions, markers: &Value) {
+    model::apply_inbox_markers(&mut archive.rows, markers, archive.all);
+    if !archive.all {
+        archive.rows.retain(|row| !row.read);
+    }
+}
+
 pub(crate) struct InboxUi {
+    pub(crate) mentions: crate::chat::message_tools::Mentions,
     pub open: bool,
     pub bookmarks: bool,
     pub filter: &'static str,
@@ -40,7 +51,8 @@ impl Default for InboxUi {
         Self {
             open: false,
             bookmarks: false,
-            filter: "all",
+            filter: "mention",
+            mentions: Default::default(),
             rows: Vec::new(),
             markers: Value::Null,
             bookmarks_rows: Vec::new(),
@@ -117,10 +129,21 @@ impl HomeView {
             .rows
             .retain(|row| !(row.id.starts_with("message:") && row.raw["channel_id"] == channel));
         let row = normalize(if mention { "mention" } else { "message" }, raw);
+        if mention && self.inbox.open && self.inbox.filter=="mention" {
+            self.inbox.mentions.rows.push(row.clone());
+            prepare_mentions(&mut self.inbox.mentions, &self.inbox.markers);
+        }
         self.inbox.rows.push(row);
         apply_markers(&mut self.inbox.rows, &self.inbox.markers);
     }
     pub(crate) fn inbox_clear_channel(&mut self, channel: &str) {
+        if self.inbox.mentions.busy {
+            self.inbox.mentions.read_channels.insert(channel.to_owned());
+        }
+        for row in &mut self.inbox.mentions.rows {
+            if row.channel.as_deref()==Some(channel) {row.read=true;}
+        }
+        if !self.inbox.mentions.all {self.inbox.mentions.rows.retain(|row|!row.read);}
         if self.inbox.loading {
             self.inbox.changed_channels.insert(channel.to_owned());
         }
@@ -135,13 +158,19 @@ impl HomeView {
             self.inbox.deleted_messages.insert(message.to_owned());
         }
         let suffix = format!(":{message}");
+        let old_mentions = self.inbox.mentions.rows.len();
+        self.inbox.mentions.rows.retain(|row| row.message.as_deref() != Some(message));
+        if self.inbox.mentions.busy {
+            self.inbox.mentions.deleted.insert(message.to_owned());
+        }
         self.inbox.previews.retain(|key, _| !key.ends_with(&suffix));
         let before = (self.inbox.rows.len(), self.inbox.bookmarks_rows.len());
         self.inbox.rows.retain(|row| row.message.as_deref() != Some(message));
         self.inbox
             .bookmarks_rows
             .retain(|row| row.message.as_deref() != Some(message));
-        self.inbox.open && before != (self.inbox.rows.len(), self.inbox.bookmarks_rows.len())
+        self.inbox.open && (old_mentions != self.inbox.mentions.rows.len()
+            || before != (self.inbox.rows.len(), self.inbox.bookmarks_rows.len()))
     }
 
     pub(crate) fn inbox_sync_friends(&mut self) {
@@ -177,11 +206,14 @@ impl HomeView {
                     .filter_map(|row| row.message.clone()),
             );
         }
+        self.inbox.mentions.rows.retain(|row|!matches(row));
+        if self.inbox.mentions.busy {self.inbox.mentions.invalidate();self.inbox.mentions.failed=true;}
         self.inbox.rows.retain(|row| !matches(row));
         self.inbox.bookmarks_rows.retain(|row| !matches(row));
     }
 
     pub(crate) fn inbox_invalidate(&mut self, cx: &mut Context<Self>) {
+        self.load_mention_history(false,cx);
         self.inbox.fetched = None;
         if self.inbox.open {
             self.refresh_inbox(true, cx);
@@ -210,8 +242,15 @@ impl HomeView {
     pub(crate) fn toggle_inbox(&mut self, cx: &mut Context<Self>) {
         self.inbox.open = !self.inbox.open;
         if self.inbox.open {
+            self.inbox.reset_list();
+            self.inbox.bookmarks = false;
+            self.inbox.filter = "mention";
+            self.inbox.mentions.all = false;
+            self.load_mention_history(false, cx);
             // the list is kept current in the background (see `inbox_invalidate`): open it as it is
             self.refresh_inbox(false, cx);
+        } else {
+            self.inbox.mentions.invalidate();
         }
         cx.notify();
     }
@@ -398,6 +437,7 @@ impl HomeView {
                         );
                         apply_markers(&mut rows, &this.inbox.markers);
                         crate::startup::reconcile(&mut this.inbox.rows, rows, |item| item.id.clone());
+                        prepare_mentions(&mut this.inbox.mentions, &this.inbox.markers);
                         this.inbox_sync_friends();
                         this.inbox_prefetch_previews(cx);
                         this.inbox.cursors = cursors;
@@ -425,9 +465,10 @@ impl HomeView {
             .inbox
             .rows
             .iter()
+            .chain(self.inbox.mentions.rows.iter())
             .filter(|row| ids.contains(&row.id) && row.kind == "mention")
             .filter_map(|row| crate::wire::id(&row.raw["id"]))
-            .collect::<Vec<_>>();
+            .collect::<std::collections::HashSet<_>>().into_iter().collect::<Vec<_>>();
         let checkpoints = if action == "view_all" {
             self.unread
                 .unread_channels()
@@ -487,6 +528,7 @@ impl HomeView {
                         this.inbox.revision = this.inbox.revision.wrapping_add(1);
                         this.inbox.markers = markers;
                         apply_markers(&mut this.inbox.rows, &this.inbox.markers);
+                        prepare_mentions(&mut this.inbox.mentions, &this.inbox.markers);
                         this.inbox.error = failed;
                     }
                     Err(_) => {

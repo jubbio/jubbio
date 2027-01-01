@@ -85,6 +85,7 @@ struct NameBox {
 impl RenderOnce for NameBox {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let focused = self.input.read(cx).is_focused(window);
+        let multiline = self.input.read(cx).is_multiline();
         let focus = self.input.clone();
         let base = div()
             .id(self.id)
@@ -95,7 +96,7 @@ impl RenderOnce for NameBox {
             .cursor_text()
             .on_mouse_down(MouseButton::Left, move |_, window, cx| focus.read(cx).focus(window))
             .child(crate::ui::icon(self.icon, self.icon_size, self.icon_color))
-            .child(div().flex_1().min_w_0().child(self.input))
+            .child(div().flex_1().min_w_0().when(multiline, |d| d.py(px(8.))).child(self.input))
             .child(div().flex_none().child(self.right));
         if self.clone_style {
             base.gap(px(4.0))
@@ -106,7 +107,7 @@ impl RenderOnce for NameBox {
                 .border_1()
                 .border_color(if focused { alpha(Theme::accent_primary(), 0.5) } else { Theme::border_subtle() })
         } else {
-            base.h(px(44.0))
+            base.min_h(px(44.0)).py(px(4.0))
                 .gap(px(8.0))
                 .px(px(10.0))
                 .rounded(px(8.0))
@@ -124,7 +125,10 @@ impl HomeView {
         input: Entity<TextInput>,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let open = self.message_ui.emoji_picker.is_some();
+        use crate::chat::emoji_picker::Source;
+        let open = self.message_ui.emoji_picker.as_ref().is_some_and(|picker| {
+            matches!(&picker.source, Source::Field(target) | Source::EventField(target) if target == &input)
+        });
         let (side, glyph, radius) = if clone_style { (28.0, 20.0, 4.0) } else { (36.0, 24.0, 8.0) };
         div()
             .id(id)
@@ -153,7 +157,7 @@ impl HomeView {
                 },
             ))
             .on_click(cx.listener(move |this, _, _, cx| {
-                if this.message_ui.emoji_picker.is_some() {
+                if open {
                     this.message_ui.emoji_picker = None;
                     cx.notify();
                     return;
@@ -163,6 +167,32 @@ impl HomeView {
                 }
             }))
             .into_any_element()
+    }
+
+    pub(crate) fn dialog_field_label(label: &'static str) -> AnyElement {
+        section_label(label)
+    }
+
+    pub(crate) fn dialog_input(
+        &self,
+        id: &'static str,
+        label: &'static str,
+        input: &Entity<TextInput>,
+        icon: &'static str,
+        emoji_id: Option<&'static str>,
+        cx: &mut Context<Self>,
+    ) -> gpui::Div {
+        let right = emoji_id.map(|key| self.name_emoji_button(key, false, input.clone(), cx))
+            .unwrap_or_else(|| div().into_any_element());
+        div().w_full().child(Self::dialog_field_label(label)).child(NameBox {
+            id,
+            input: input.clone(),
+            icon,
+            icon_size: 20.0,
+            icon_color: Theme::text_muted(),
+            right,
+            clone_style: false,
+        })
     }
 
     /// Whether the submit button is enabled (`isFormValid`).
@@ -306,24 +336,16 @@ impl HomeView {
                 crate::i18n::tr("server.createChannel.channelNameHint"),
             )
         };
-        let emoji = (!is_category).then(|| self.name_emoji_button("channel-sidebar-emoji", false, input.clone(), cx));
-        let name_box = NameBox {
-            id: "channel-sidebar-name",
-            input: input.clone(),
-            icon: icon_path,
-            icon_size: 20.0,
-            icon_color: Theme::text_muted(),
-            right: emoji.unwrap_or_else(|| div().into_any_element()),
-            clone_style: false,
-        };
+        let label = tr(if is_category {
+            "server.createCategory.categoryName"
+        } else {
+            "server.createChannel.channelName"
+        });
         body = body.child(
-            div()
-                .child(section_label(tr(if is_category {
-                    "server.createCategory.categoryName"
-                } else {
-                    "server.createChannel.channelName"
-                })))
-                .child(name_box.into_any_element())
+            self.dialog_input(
+                "channel-sidebar-name", label, &input, icon_path,
+                (!is_category).then_some("channel-sidebar-emoji"), cx,
+            )
                 .child(
                     div()
                         .flex()

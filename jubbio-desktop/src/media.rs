@@ -11,12 +11,13 @@
 //!   Playback starts with a short buffer. Decoded frames are bounded and replenished only while
 //!   visible; compressed originals stay on disk for looping without retaining every frame.
 use gpui::{App, Global, RenderImage};
-mod animation;
+pub(crate) mod animation;
 mod disk;
 mod decode_budget;
 mod progressive;
 mod buffer;
 mod stream;
+pub(crate) use stream::{local_motion, local_still};
 mod geometry;
 pub(crate) use geometry::aspect_rect;
 use geometry::{bgra, fitted};
@@ -430,6 +431,25 @@ pub(crate) fn seed_test_image(url: &str, dimensions: Option<(u32, u32)>, cx: &mu
     }
 }
 
+/// Exercise the native GIF decoder and image playback without a CDN connection.
+#[cfg(all(test, windows, debug_assertions))]
+pub(crate) fn bench_voice_gif(cx: &mut App) {
+    let url = "https://fixture.invalid/gpui-voice.gif";
+    let source = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("vendor/gpui/examples/image/black-cat-typing.gif");
+    let bytes = std::fs::read(source).expect("gallery animation fixture");
+    let frames = animation::decode(&bytes, 160, Some((1, 1))).expect("decode gallery GIF");
+    assert!(frames.len() > 1);
+    let still = Arc::new(RenderImage::new(vec![frames[0].clone()]));
+    let animation = Arc::new(RenderImage::new(frames));
+    let store = cx.default_global::<Store>();
+    for side in SIZE_STEPS {
+        let side = side / PIXEL_RATIO;
+        store.cache.insert(key_of(url, side, true, false), Some(still.clone()));
+        store.cache.insert(key_of(url, side, true, true), Some(animation.clone()));
+    }
+}
+
 /// A fixture with no still fallback, for testing consumers of the original animation.
 #[cfg(test)]
 pub(crate) fn seed_test_animation(url: &str, cx: &mut App) {
@@ -710,6 +730,9 @@ fn request_cover(url: &str, width: u32, height: u32, animated: bool, cx: &mut Ap
 }
 
 fn request(url: &str, side: u32, crop: bool, animated: bool, cx: &mut App) -> Option<Arc<RenderImage>> {
+    if let Some(name) = url.strip_prefix(crate::chat::character_emoji::PREFIX) {
+        return crate::chat::character_emoji::Drawings::for_app(cx).get(name);
+    }
     if url.is_empty() {
         return None;
     }
@@ -841,6 +864,50 @@ fn trace_failure(stage: &str, url: &str) {
 #[cfg(test)]
 mod still_cache_tests {
     use super::*;
+
+    #[gpui::test]
+    fn tag_preview_plays_avatar_and_banner_without_hover(cx: &mut gpui::TestAppContext) {
+        use crate::{guild_preview::TagAccess, home::HomeView, rest::types::discovery::DiscoveryGuild};
+        use gpui::AppContext;
+
+        cx.update(|cx| {
+            jubbio_ui::init(cx);
+            let home = cx.new(|cx| HomeView::create(cx, false));
+            home.update(cx, |home, cx| {
+                let avatar = "avatar.gif";
+                let banner = "banner.gif";
+                let avatar_key = key_of(avatar, 80, true, true);
+                let banner_key = format!("{banner}#b448x160a");
+                seed_test_animation(avatar, cx);
+                let store = cx.default_global::<Store>();
+                let frames = store.cache[&key_of(avatar, 32, false, true)].clone();
+                let before = Instant::now() - Duration::from_secs(1);
+                for key in [&avatar_key, &banner_key] {
+                    store.cache.insert(key.clone(), frames.clone());
+                    store.animation_used.insert(key.clone(), before);
+                }
+                store.cache.insert(format!("{banner}#b448x160s"), None);
+                home.open_guild_preview(DiscoveryGuild {
+                    id: "99".into(),
+                    avatar_url: Some(avatar.into()),
+                    banner_url: Some(banner.into()),
+                    ..Default::default()
+                }, cx);
+                home.guild_preview.as_mut().unwrap().tag_access = Some(TagAccess::Member);
+                home.guild_preview_layer(cx).unwrap();
+                let store = cx.default_global::<Store>();
+                assert!(store.animation_used[&avatar_key] > before);
+                assert!(store.animation_used[&banner_key] > before);
+
+                // A still-visible tag must re-fetch its resolved URLs after losing the animated banner.
+                let drop = serde_json::json!({"guild_id":"99","old_tier":3,"new_tier":2});
+                home.server_tag_event("guild_boost_tier_change", &drop, cx);
+                assert_eq!(home.tag_preview_request.as_ref().map(|(_, id)| id.as_str()), Some("99"));
+                home.close_guild_preview(cx);
+                assert!(home.tag_preview_request.is_none());
+            });
+        });
+    }
 
     #[gpui::test]
     fn cached_pane_pins_only_its_visible_stills(cx: &mut gpui::TestAppContext) {

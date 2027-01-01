@@ -7,6 +7,7 @@ impl<T: 'static> SettingPanelLayout<T> {
             let progress = self.title_progress;
             div()
                 .mb(px(48.0))
+                .when(self.rtl, |d| d.flex_row_reverse().text_right())
                 .flex()
                 .items_center()
                 .gap(px(12.0))
@@ -69,9 +70,17 @@ impl<T: 'static> SettingPanelLayout<T> {
         let scrolled = (-f32::from(self.content_scroll.offset().y)).max(0.0);
         let natural = ASIDE_NATURAL.with(|cell| cell.get());
         let has_sticky = self.sticky.is_some();
+        let sticky_width = self.sticky_width;
         let sticky = self.sticky.take().map(|(fixed, element)| {
             // `sticky top-6`: rests at its in-flow position, then holds at `fixed` from the top.
             let top = (natural - scrolled).max(fixed);
+            if let Some(width) = sticky_width {
+                return div().absolute().inset_0().flex().justify_center().child(
+                    div().w_full().max_w(px(896.)).px(px(24.)).flex().justify_end().child(
+                        div().flex_none().w(px(width)).mt(px(top)).child(element),
+                    ),
+                );
+            }
             // Same 2+1 column split as the page's own grid (content spans two, the aside one), so
             // the card sits exactly where the in-flow spacer column is at every panel width.
             div().absolute().inset_0().px(px(24.0)).grid().grid_cols(3).gap(px(32.0))
@@ -122,7 +131,7 @@ impl<T: 'static> SettingPanelLayout<T> {
                                             .p(px(24.0))
                                             .pb(px(bottom_padding))
                                             .w_full()
-                                            .when(!has_sticky, |column| column.max_w(px(896.0)))
+                                            .when(!has_sticky || sticky_width.is_some(), |column| column.max_w(px(896.0)))
                                             .min_w_0()
                                             .flex_none()
                                             .relative()

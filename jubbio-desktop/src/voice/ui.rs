@@ -63,10 +63,13 @@ impl HomeView {
         if let Some(modal) = self.voice_reconnect_modal(cx) {
             return Some(modal);
         }
+        if let Some(modal) = self.dm_social_prompt(cx) {
+            return Some(modal);
+        }
         let picker = self.voice_picker_dialog(cx);
         let quality = self.voice_quality_modal(cx);
         let stats = self.voice_stream_stats_dialog(cx);
-        if let Some(dialog) = self.watch_together_dialog(cx) {
+        if let Some(dialog) = self.voice_app_picker_panel(window, cx) {
             return Some(dialog);
         }
         match (picker, quality, stats) {
@@ -268,7 +271,8 @@ impl HomeView {
         }
 
         // Footer: the quality key (green dot while sharing), the share key, the preview menu key.
-        let can_share = self.voice_picker_choice().is_some();
+        let can_share = self.voice_picker_choice().is_some()
+            && (tab == PickerTab::Camera || self.allow_share_sound(&self.chosen_share_sound()));
         let key_button = |id: &'static str| {
             div()
                 .id(id)
@@ -341,6 +345,7 @@ impl HomeView {
                 })
                 .child(header)
                 .child(content)
+                .children((tab != PickerTab::Camera).then(|| self.share_sound_picker(cx)))
                 .child(footer)
                 .into_any_element(),
         )
@@ -448,6 +453,7 @@ impl HomeView {
     pub(super) fn close_voice_picker(&mut self) {
         self.stop_picker_camera();
         self.voice.picker = None;
+        self.voice.picker_audio = None;
         self.voice.picker_selected = None;
         self.clear_voice_thumbnails();
     }
@@ -460,10 +466,15 @@ impl HomeView {
 
     /// `handleShare`: starts the capture of the chosen source and moves to the room.
     pub(crate) fn start_picked_source(&mut self, source: Source, cx: &mut Context<Self>) {
+        let audio = matches!(&source, Source::Screen { .. }).then(|| self.chosen_share_sound());
+        if audio.as_ref().is_some_and(|choice| !self.allow_share_sound(choice)) {
+            self.toast(crate::auth::ToastKind::Warning, tr("virtualAudio.unavailable"), "", cx);
+            return;
+        }
         if !self.guard_voice_source(&source, cx) { return; }
         self.close_voice_picker();
         if let Some(engine) = &self.voice.engine {
-            engine.send(engine::Command::Video { source, audio: None });
+            engine.send(engine::Command::Video { source, audio });
         }
         self.open_voice_media(cx);
     }
@@ -543,7 +554,9 @@ impl HomeView {
     fn guard_voice_source(&mut self, source: &Source, cx: &mut Context<Self>) -> bool {
         let action = if matches!(source, Source::Camera { .. }) { "voice.camera" } else { "voice.stream" };
         let guild = self.voice.guild_id.clone();
-        self.guard_voice_moderation(action, guild.as_deref(), cx)
+        let allowed = self.guard_voice_moderation(action, guild.as_deref(), cx);
+        if allowed && matches!(source, Source::Screen { .. }) { self.overlay_sharing_requested(cx); }
+        allowed
     }
 
     /// `share-screen:` / `share-camera:` of the overlay: starts the capture of the chosen source.
@@ -551,7 +564,7 @@ impl HomeView {
         let Some(source) = self.voice.snapshot.sources.iter().find(|source| source_key(source) == key).cloned() else { return };
         if !self.guard_voice_source(&source, cx) { return; }
         if let Some(engine) = &self.voice.engine {
-            engine.send(engine::Command::Video { source, audio: Some(audio) });
+            engine.send(engine::Command::Video { source, audio: Some(audio.into()) });
         }
         self.clear_voice_thumbnails();
         cx.notify();

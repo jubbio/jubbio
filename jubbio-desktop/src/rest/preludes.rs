@@ -7,12 +7,6 @@ if (method === 'app' && sessionId) {
     body.sessionId = sessionId;
 }"####,
         ),
-        "2fa.deleteAccount#1" => Some(
-            r####"const body = { password };
-if (twoFactorCode) {
-    body.twoFactorCode = twoFactorCode;
-}"####,
-        ),
         "auditLog.getAuditLogs#1" => Some(
             r####"const cleanParams = {};
 if (params.limit)

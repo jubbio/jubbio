@@ -606,6 +606,7 @@ pub mod tw {
         // sky / rose (slowmode select scale, ChannelGeneralSettings.tsx 777-783)
         sky_400 = 0x38bdf8,
         sky_500 = 0x0ea5e9,
+        sky_600 = 0x0284c7,
         rose_400 = 0xfb7185,
         orange_200 = 0xfed7aa,
         orange_300 = 0xfdba74,

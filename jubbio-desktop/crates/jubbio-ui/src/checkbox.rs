@@ -19,6 +19,7 @@ pub struct Checkbox {
     id: ElementId,
     checked: bool,
     disabled: bool,
+    accent: bool,
     on_change: Option<Rc<dyn Fn(&bool, &mut Window, &mut App)>>,
 }
 
@@ -28,12 +29,19 @@ impl Checkbox {
             id: id.into(),
             checked,
             disabled: false,
+            accent: false,
             on_change: None,
         }
     }
 
     pub fn disabled(mut self, disabled: bool) -> Self {
         self.disabled = disabled;
+        self
+    }
+
+    /// The settings forms' colours: `border-border-strong`, checked `bg-accent-primary text-text-on-accent`.
+    pub fn accent(mut self) -> Self {
+        self.accent = true;
         self
     }
 
@@ -48,6 +56,11 @@ impl RenderOnce for Checkbox {
     fn render(self, _window: &mut Window, _cx: &mut App) -> impl IntoElement {
         let checked = self.checked;
         let handler = self.on_change.filter(|_| !self.disabled);
+        let (fill, edge, ink) = if self.accent {
+            (Theme::accent_primary(), Theme::border_strong(), Theme::text_on_accent())
+        } else {
+            (Theme::primary(), Theme::input(), Theme::primary_foreground())
+        };
         div()
             .id(self.id)
             .when(!self.disabled, |b| crate::focus::tabbable(b))
@@ -61,9 +74,9 @@ impl RenderOnce for Checkbox {
             .shadow(shadow_xs())
             .map(|b| {
                 if checked {
-                    b.bg(Theme::primary()).border_color(Theme::primary())
+                    b.bg(fill).border_color(fill)
                 } else {
-                    b.border_color(Theme::input())
+                    b.border_color(edge)
                         .when(Theme::is_dark(), |b| b.bg(alpha(Theme::input(), 0.3)))
                 }
             })
@@ -73,7 +86,7 @@ impl RenderOnce for Checkbox {
                 b.on_click(move |_, window, cx| handler(&!checked, window, cx))
             })
             .when(checked, |b| {
-                b.child(icon("icons/lucide-check.svg", 14.0, Theme::primary_foreground()))
+                b.child(icon("icons/lucide-check.svg", 14.0, ink))
             })
     }
 }

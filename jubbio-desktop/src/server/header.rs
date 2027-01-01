@@ -186,6 +186,7 @@ impl HomeView {
             "server.showMemberList"
         };
         div()
+            .debug_selector(|| "channel-members-button".into())
             .id("channel-members-button")
             .size(px(36.0))
             .flex_none()
@@ -281,7 +282,7 @@ impl HomeView {
                 "notifications.inheritFromServer", "icons/solar-settings-bold-duotone.svg",
             ),
             (0, "notifications.allMessages", BELL),
-            (1, "notifications.onlyMentions", "icons/lucide-at-sign.svg"),
+            (1, "notifications.onlyMentions", crate::ui::action_icons::MENTION),
             (2, "notifications.nothing", BELL_OFF),
         ] {
             entries.push(

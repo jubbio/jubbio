@@ -18,10 +18,13 @@ mod navigation;
 mod save_bar;
 
 pub use decorations::aside_spacer;
-pub use sections::section_anchor;
+pub use sections::{scroll_to_section, section_anchor};
 mod sections;
 use decorations::{wavy_underline, ASIDE_NATURAL};
 pub use motion::{PanelFrame, PanelMotion};
+
+/// Matches the 280px desktop navigation in SettingPanelLayout.
+pub const NAV_WIDTH: f32 = 280.;
 
 /// Text supplied by the caller's translation catalog.
 pub struct PanelLabels {
@@ -64,6 +67,7 @@ pub enum PanelBadge {
 /// Presentational layout, independent of the application's view and data stores.
 pub struct SettingPanelLayout<T: 'static> {
     labels: PanelLabels,
+    rtl: bool,
     direct_wheel: bool,
     /// The tab scrolls itself (a virtualized list): the panel gives it the whole content height instead of a scroller.
     own_scroll: bool,
@@ -80,6 +84,7 @@ pub struct SettingPanelLayout<T: 'static> {
     /// A `sticky` aside: drawn over the scroll viewport at a fixed offset (top, element),
     /// so it never lags behind the scroll position.
     sticky: Option<(f32, AnyElement)>,
+    sticky_width: Option<f32>,
     dirty: bool,
     saving: bool,
     hide_save: bool,
@@ -117,6 +122,7 @@ impl<T: 'static> SettingPanelLayout<T> {
     pub fn new(labels: PanelLabels) -> Self {
         Self {
             labels,
+            rtl: false,
             direct_wheel: false,
             own_scroll: false,
             title: String::new(),
@@ -130,6 +136,7 @@ impl<T: 'static> SettingPanelLayout<T> {
             content_scroll: ScrollHandle::new(),
             nav_scroll: ScrollHandle::new(),
             sticky: None,
+            sticky_width: None,
             dirty: false,
             saving: false,
             hide_save: false,
@@ -156,6 +163,12 @@ impl<T: 'static> SettingPanelLayout<T> {
     /// The active tab owns its scrolling (e.g. a `gpui::list`); its content gets the full height of the panel.
     pub fn own_scroll(mut self, own: bool) -> Self {
         self.own_scroll = own;
+        self
+    }
+
+    /// Mirror the panel chrome. Each page controls its own mixed-direction content.
+    pub fn rtl(mut self, rtl: bool) -> Self {
+        self.rtl = rtl;
         self
     }
 
@@ -194,6 +207,12 @@ impl<T: 'static> SettingPanelLayout<T> {
     }
     pub fn sticky_aside(mut self, top: f32, element: AnyElement) -> Self {
         self.sticky = Some((top, element));
+        self
+    }
+
+    /// Pin a fixed-width preview inside the standard centered settings body.
+    pub fn sticky_width(mut self, width: f32) -> Self {
+        self.sticky_width = Some(width);
         self
     }
     /// The navigation is replayed from the previous frame while neither the tabs, the active tab / section, the theme
@@ -303,7 +322,7 @@ impl<T: 'static> SettingPanelLayout<T> {
         let nav_key = self.frozen_nav.as_ref().map(|(_, revision)| self.nav_key(*revision));
         let nav = self.nav(cx);
         let nav = match (self.frozen_nav.take(), nav_key) {
-            (Some((frozen, _)), Some(key)) => frozen.show(key, nav, Some(256.0), None, self.fade < 1.0 || self.shake_dx != 0.0, cx),
+            (Some((frozen, _)), Some(key)) => frozen.show(key, nav, Some(NAV_WIDTH), None, self.fade < 1.0 || self.shake_dx != 0.0, cx),
             _ => nav,
         };
         let content = self.content_column(cx);
@@ -353,7 +372,7 @@ impl<T: 'static> SettingPanelLayout<T> {
                 spread_radius: px(-20.0),
             }])
             .child(header)
-            .child(div().flex_1().min_h_0().flex().child(nav).child(content));
+            .child(div().flex_1().min_h_0().flex().when(self.rtl, |d| d.flex_row_reverse()).child(nav).child(content));
 
         // Keep the modal hitbox alive through mouse-up. Dismissing on mouse-down removed
         // it before the release and allowed the underlying screen to receive that release.

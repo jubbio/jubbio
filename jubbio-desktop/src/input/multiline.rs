@@ -168,8 +168,9 @@ impl Element for MultilineElement {
         for emoji in &self.emojis {
             let (Some(start), Some(end)) = (self.layout.position_for_index(emoji.shown.start), self.layout.position_for_index(emoji.shown.end)) else { continue };
             // a placeholder that wrapped across lines has no single box
-            let left = start.x;
-            let width = if (start.y - end.y).abs() > px(1.0) { px(20.0) } else { (end.x - left).max(px(20.0)) };
+            let wrapped = (start.y - end.y).abs() > px(1.0);
+            let left = if wrapped { start.x } else { start.x.min(end.x) };
+            let width = if wrapped { px(20.0) } else { (end.x - start.x).abs().max(px(20.0)) };
             let Some(image) = images.get_fit_playing(&emoji.url, 20, emoji.animated, cx) else { continue };
             let mut element = crate::media::picture(image, format!("input-{}-{}", self.entity_id, emoji.source.start))
                 .size(px(20.0)).object_fit(gpui::ObjectFit::Contain).into_any_element();

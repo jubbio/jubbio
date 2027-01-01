@@ -1,5 +1,6 @@
 //! Desktop shell pieces that sit outside the GPUI render tree (PK-2).
 
+pub mod app_icon;
 pub mod autostart;
 pub mod deep_link;
 pub mod global_hook;

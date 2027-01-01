@@ -161,7 +161,7 @@ impl Api {
             .header(reqwest::header::ACCEPT_LANGUAGE, crate::i18n::language()).build().map_err(network)?;
         let method = request.method().as_str().to_owned();
         let path = request.url().path().to_owned();
-        let resp = self.client.execute(request).map_err(network)?;
+        let resp = crate::http_log::execute(&self.client, request).map_err(network)?;
         read_json(resp, feedback, &method, &path)
     }
 
@@ -173,6 +173,15 @@ impl Api {
         self.send(self.client.post(self.url(path)).bearer_auth(token).json(body))
     }
 
+
+    /// Single-use grants are always sent in the body and never in a URL.
+    pub(crate) fn qr_request<T: for<'de> Deserialize<'de>>(
+        &self, action: &'static str, payload: &impl serde::Serialize,
+    ) -> Result<T, ApiError> {
+        let url = self.url(&format!("/api/v1/auth/qr/{action}"));
+        let request = self.client.post(url).timeout(Duration::from_secs(12)).json(payload);
+        from_value(self.send_with_feedback(request, None)?)
+    }
 
     /// `POST /api/v1/auth/login`
     pub fn login(&self, email: &str, password: &str) -> Result<LoginOutcome, ApiError> {

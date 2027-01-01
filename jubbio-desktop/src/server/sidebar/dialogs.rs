@@ -473,6 +473,14 @@ fn url_channel_creation_clone_and_delete_do_not_open_chat(cx: &mut gpui::TestApp
         home.update(cx, |home, cx| {
             assert!(home.channel_dialog_ref().is_none());
             assert_eq!(home.open_scope(), original);
+            // The order of React `ChannelButton`; empty names are separators.
+            let text = home.channel_sidebar_menu_entries("20", "text");
+            let order: Vec<_> = text.iter().map(|e| if e.separator { "" } else { e.action.as_ref() })
+                .filter(|action| *action != "copy-id").collect();
+            let start = ["mark-read", "", "notification-settings", "mute", "", "channel-settings", "clone-channel", "",
+                "copy-channel-link", "personal-pin"];
+            assert_eq!(order[..start.len()], start);
+            assert_eq!(order.last(), Some(&"delete-channel"));
             let entries = home.channel_sidebar_menu_entries("20", "url");
             assert!(entries.iter().any(|e| e.action.as_ref() == action));
             assert!(entries.iter().all(|e| e.separator || matches!(e.action.as_ref(),

@@ -1,0 +1,17 @@
+pkgbase = jubbio-bin
+	pkgdesc = Jubbio desktop client for messaging and voice chat
+	pkgver = @VERSION@
+	pkgrel = @PKGREL@
+	url = https://jubbio.com
+	arch = x86_64
+	license = AGPL-3.0-only
+@DEPENDENCIES@
+	provides = jubbio=@VERSION@
+	conflicts = jubbio
+	options = !strip
+	options = !debug
+	source = @SOURCE@
+	noextract = jubbio-@VERSION@-x86_64.deb
+	sha256sums = @SHA256@
+
+pkgname = jubbio-bin

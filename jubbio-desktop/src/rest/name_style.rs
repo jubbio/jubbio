@@ -9,6 +9,8 @@ use serde_json::Value;
 pub struct NameStyleAPIGetBatchResponse {
     #[serde(deserialize_with = "crate::rest::lenient::or_default")]
     pub styles: std::collections::HashMap<String, String>,
+    #[serde(default)]
+    pub effects: std::collections::HashMap<String, Value>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]

@@ -449,7 +449,7 @@ impl GatewayStores {
                     self.update_fuel(&guild, data);
                 }
             }
-            "voice_user_left" | "voice_user_moved" | "voice_user_joined" | "voice_state_update" | "VOICE_STATE_UPDATE" | "voice_track_update" => {
+            "voice_user_left" | "voice_user_moved" | "voice_user_joined" | "voice_state_update" | "VOICE_STATE_UPDATE" | "voice_track_update" | "voice_app_update" => {
                 if let Some((guild, user)) = guild.zip(user) {
                     let local_confirmation = kind == "VOICE_STATE_UPDATE" && me == Some(user.as_str());
                     self.voice_event(kind, data, guild, user, local_confirmation);

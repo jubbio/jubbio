@@ -35,13 +35,14 @@ pub(crate) fn embed_media_attachment(url: &str, content_type: &str) -> Option<At
 pub struct Gallery {
     pub items: std::rc::Rc<Vec<Attachment>>,
     pub index: usize,
+    moderation: Option<(u64, Vec<String>)>,
     zoom:zoom::Zoom,
     pan: [f32; 2],
     drag: Option<([f32; 2], [f32; 2])>,
     dragged: bool,
 }
 impl Gallery {
-    pub(crate) fn new(items:std::rc::Rc<Vec<Attachment>>,index:usize)->Self {Self{items,index,zoom:Default::default(),pan:[0.0;2],drag:None,dragged:false}}
+    pub(crate) fn new(items:std::rc::Rc<Vec<Attachment>>,index:usize)->Self {Self{items,index,moderation:None,zoom:Default::default(),pan:[0.0;2],drag:None,dragged:false}}
 }
 
 fn size_text(bytes: i64) -> String {
@@ -55,7 +56,10 @@ fn size_text(bytes: i64) -> String {
 
 impl HomeView {
     pub(crate) fn open_gallery(&mut self, items: std::rc::Rc<Vec<Attachment>>, index: usize, window: &mut Window, cx: &mut Context<Self>) {
-        self.gallery = Some(Gallery::new(items,index));
+        let mut gallery = Gallery::new(items,index);
+        gallery.moderation = self.moderation_gallery_scope();
+        if gallery.moderation.as_ref().is_some_and(|(_, ids)| ids.is_empty()) { return; }
+        self.gallery = Some(gallery);
         window.focus(&self.gallery_focus);
         cx.notify();
     }
@@ -90,6 +94,14 @@ impl HomeView {
 
     /// The viewer, `None` while closed.
     pub(crate) fn gallery_layer(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if let Some((instance, ids)) = self.gallery.as_ref()?.moderation.as_ref() {
+            if self.moderation_gallery_scope().is_none_or(|(current, visible)| {
+                current != *instance || !visible.starts_with(ids.as_slice())
+            }) {
+                self.close_gallery(window, cx);
+                return None;
+            }
+        }
         let (items, index) = {
             let gallery = self.gallery.as_ref()?;
             (gallery.items.clone(), gallery.index)
@@ -212,9 +224,9 @@ impl HomeView {
                 )
                 .into_any_element()
         } else {
-            let ext: String = att.filename.rsplit_once('.').map(|(_, e)| e.to_uppercase()).unwrap_or_default();
+            let name = crate::download::display_name(&att.filename);
+            let ext: String = name.rsplit_once('.').map(|(_, e)| e.to_uppercase()).unwrap_or_default();
             let url = att.url.clone();
-            let name = att.filename.clone();
             div()
                 .w(px(400.0))
                 .h(px(64.0))
@@ -254,7 +266,7 @@ impl HomeView {
                                 .text_size(px(14.0))
                                 .font(crate::theme::inter(FontWeight::MEDIUM))
                                 .text_color(tw::white())
-                                .child(SharedString::from(att.filename.clone())),
+                                .child(SharedString::from(name.clone())),
                         )
                         .child(div().text_size(px(12.0)).text_color(alpha(tw::white(), 0.6)).child(SharedString::from(size_text(att.size)))),
                 )
@@ -279,7 +291,7 @@ impl HomeView {
             .map(|time| crate::dates::date_time(&time.with_timezone(&chrono::Local), crate::dates::DateStyle::Short))
             .unwrap_or_default();
         let subtitle = if count > 1 { format!("{posted} · {}/{count}", index + 1) } else { posted };
-        let title = att.filename.clone();
+        let title = crate::download::display_name(&att.filename);
         let round_button = |id: &'static str, svg: &'static str| {
             div()
                 .id(id)

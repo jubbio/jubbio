@@ -107,7 +107,9 @@ impl HomeView {
         let Some(draft) = self.settings.as_ref().and_then(|s| s.profile.as_ref()) else {
             return div().into_any_element();
         };
+        let compact = !self.settings_profile_columns();
         let theme = draft.theme.clone();
+        let effect_edit = draft.effects.clone();
         let banner = draft.banner.clone();
         let (editing, status_input, status_emoji) = (draft.status_editing, draft.status_input.clone(), draft.status_emoji.clone());
         let typed_name = draft.display_name.read(cx).text().trim().to_owned();
@@ -127,9 +129,12 @@ impl HomeView {
         }) else {
             return div().into_any_element();
         };
+        let mut effects = if crate::profile_effects::enabled() {
+            effect_edit.preview(crate::name_style::effects(user_id))
+        } else { Default::default() };
+        if draft.decorations && matches!(effect_edit.tab, Some(0 | 1)) { effects.0[2] = None; }
         let palette = Palette::new(Some(theme.as_str()).filter(|t| !t.is_empty()));
         let display = if typed_name.is_empty() { username.clone() } else { typed_name };
-        let letters: String = display.split(' ').filter_map(|w| w.chars().next()).take(2).collect::<String>().to_uppercase();
 
         let cover = self.profile_preview_cover(Some(&banner), banner_pick.as_ref(), cx);
 
@@ -137,7 +142,7 @@ impl HomeView {
         let url = if avatar_removed { None } else { avatar_url.as_deref() };
         let face = if let Some(image) = avatar_pick {
             img(image).size_full().rounded_full().object_fit(gpui::ObjectFit::Cover).into_any_element()
-        } else { self.avatar(url, &letters, 60.0, 20.0, cx) };
+        } else { self.avatar(url, &display, if effects.0[1].is_some() { 68. } else { 60. }, 18.0, cx) };
         let status_value = self.status;
         let avatar = div()
             .relative()
@@ -146,13 +151,15 @@ impl HomeView {
                 div()
                     .size(px(68.0))
                     .rounded_full()
-                    .border_4()
+                    .when(effects.0[1].is_none(), |photo| photo.border_4())
                     .border_color(if palette.themed { alpha(palette.raised, 0.95) } else { alpha(Theme::surface_raised(), 0.95) })
                     .bg(Theme::surface_raised())
                     .shadow_lg()
                     .overflow_hidden()
+                    .text_color(Theme::text_secondary())
                     .child(face),
             )
+            .children(crate::profile_effects::frame(effects, 68.0, true))
             .child(
                 div()
                     .absolute()
@@ -165,19 +172,24 @@ impl HomeView {
                     .flex()
                     .items_center()
                     .justify_center()
-                    .child(crate::ui::presence::presence_badge(status_value as i32, false, 16.0, 1.0, palette.raised)),
+                    .child(if matches!(status_value as i32, 1..=3) {
+                        crate::ui::presence::presence_badge(status_value as i32, false, 16.0, 1.0, palette.raised)
+                    } else {
+                        div().size(px(16.)).rounded_full().bg(Theme::border_default()).border_1()
+                            .border_color(palette.raised).into_any_element()
+                    }),
             );
 
         // ---- custom status bubble ----
         let bubble_bg = palette.status_background();
-        let bubble = self.profile_status_bubble(
+        let bubble = (!compact).then(|| self.profile_status_bubble(
             StatusSurface::Settings,
             status.as_ref(),
             editing.then_some((status_input, status_emoji)),
             bubble_bg,
             palette.themed,
             cx,
-        );
+        ));
 
         let name_row = div()
             .mt(px(12.0))
@@ -199,7 +211,7 @@ impl HomeView {
                     .text_color(palette.tertiary())
                     .child(SharedString::from(format!("@{username}"))),
             )
-            .children(crate::profile_theme::pronouns(Some(&pronouns), palette.ink));
+            .when(!compact, |row| row.children(crate::profile_theme::pronouns(Some(&pronouns), palette.ink)));
         let date = chrono::DateTime::parse_from_rfc3339(&created)
             .ok()
             .map(|d| crate::dates::date(&d.with_timezone(&chrono::Local), crate::dates::DateStyle::Short))
@@ -220,13 +232,17 @@ impl HomeView {
                             .mt(px(-40.0))
                             .flex()
                             .items_start()
+                            .when(effects.0[1].is_some(), |d| d.pl(px(5.)).pb(px(5.)))
                             .child(avatar)
-                            .child(div().flex_1().min_w_0().mt(px(28.0)).ml(px(16.0)).child(bubble)),
+                            .when_some(bubble, |row, bubble| row.child(
+                                div().flex_1().min_w_0().mt(px(28.0))
+                                    .ml(px(if effects.0[1].is_some() { 24. } else { 16. })).child(bubble),
+                            )),
                     )
                     .child(name_row)
-                    .children(self.profile_preview_badges(&palette)),
+                    .when(!compact, |card| card.children(self.profile_preview_badges(&palette))),
             )
-            .children((!bio.is_empty()).then(|| {
+            .children((!compact && !bio.is_empty()).then(|| {
                 div()
                     .px(px(16.0))
                     .pb(px(8.0))
@@ -238,10 +254,10 @@ impl HomeView {
                             .line_height(px(16.0))
                             .text_color(palette.tertiary())
                             .child(crate::chat::text::pre_line(self, cx, "settings-profile-preview-bio", &crate::server_settings::decode_entities(&bio),
-                                crate::chat::text::Style { size: 12.0, color: palette.tertiary(), link_color: Some(palette.link), flat_headers: true, ..crate::chat::text::Style::body() }, 16.0)),
+                                crate::chat::text::Style { size: 12.0, color: palette.tertiary(), link_color: Some(palette.link), ..crate::chat::text::Style::bio() }, 16.0)),
                     )
             }))
-            .child(
+            .when(!compact, |card| card.child(
                 div()
                     .px(px(16.0))
                     .pb(px(12.0))
@@ -257,7 +273,12 @@ impl HomeView {
                             .text_color(palette.secondary())
                             .child(SharedString::from(date)),
                     ),
-            );
+            ))
+            .relative()
+            .children(crate::profile_effects::opening(
+                effects, user_id, "preview", effect_edit.replay,
+                gpui::Corners::all(px(crate::ui::setting_panel::PREVIEW_INNER_RADIUS)),
+            ));
         crate::ui::setting_panel::preview_card(body, &palette)
     }
 
@@ -278,7 +299,8 @@ impl HomeView {
             input.update(cx, |input, _| input.set_colors(ink, placeholder));
             let button = if matches!(surface, StatusSurface::Popover) { "popover-status-emoji" } else { "status-emoji-button" };
             let picture = self.profile_status_emoji(&emoji, cx);
-            let can_save = !input.read(cx).text().trim().is_empty();
+            let clear = !crate::profile_suggestions::has_status(input.read(cx).text(), &emoji);
+            let can_save = !clear || crate::profile_store::has_status_text(status);
             return div()
                 .rounded(px(16.0))
                 .overflow_hidden()
@@ -294,6 +316,7 @@ impl HomeView {
                         .child(
                             div()
                                 .id(button)
+                                .debug_selector(move || button.into())
                                 .relative()
                                 .size(px(28.0))
                                 .flex_none()
@@ -316,7 +339,17 @@ impl HomeView {
                                     }
                                 })),
                         )
-                        .child(div().flex_1().min_w_0().h(px(28.0)).child(input.clone())),
+                        .child(div().debug_selector(|| "profile-status-entry".into()).flex_1().min_w_0().h(px(28.0)).child(input.clone()))
+                        .when(!emoji.is_empty(), |d| d.child(div().id("status-remove-emoji").debug_selector(|| "status-remove-emoji".into()).cursor_pointer()
+                            .child(icon("icons/lucide-x.svg", 12.0, ink))
+                            .on_click(cx.listener(move |this,_,_,cx| {
+                                if in_popover {
+                                    if let Some((_,emoji)) = this.user_popover.as_mut().and_then(|s| s.status_editor.as_mut()) { emoji.clear(); }
+                                } else if let Some(draft) = this.settings.as_mut().and_then(|s|s.profile.as_mut()) {
+                                    draft.status_emoji.clear();
+                                }
+                                cx.notify();
+                            })))),
                 )
                 .child(
                     div()
@@ -345,7 +378,7 @@ impl HomeView {
                         )
                         .child(
                             div()
-                                .id("status-save")
+                                .id("status-save").debug_selector(|| "status-save".into())
                                 .flex_1()
                                 .h(px(24.0))
                                 .flex()
@@ -361,9 +394,11 @@ impl HomeView {
                                 })
                                 .when(can_save, |d| d.cursor_pointer().hover(|s| s.bg(Theme::accent_primary_hover())))
                                 .when(!can_save, |d| d.opacity(0.4))
-                                .child(SharedString::from(crate::i18n::tr("userProfileMenu.save").to_owned()))
+                                .child(SharedString::from(crate::i18n::tr(if clear { "profileExtras.clearStatus" } else { "userProfileMenu.save" })))
                                 .on_click(cx.listener(move |this, _, _, cx| {
-                                    if can_save {
+                                    if can_save && clear {
+                                        if this.commit_self_custom_status(None, cx) { surface.cancel(this, cx); }
+                                    } else if can_save {
                                         surface.submit(this, cx);
                                     }
                                 })),
@@ -371,12 +406,12 @@ impl HomeView {
                 )
                 .into_any_element();
         }
-        if let Some(status) = status.filter(|status| status["text"].as_str().is_some_and(|text| !text.is_empty())) {
+        if let Some(status) = status.filter(|s| crate::profile_store::has_status_text(Some(*s))) {
             let text = status["text"].as_str().unwrap_or_default().to_owned();
             let emoji = status["emoji"].as_str().unwrap_or_default();
             let picture = self.profile_status_emoji(emoji, cx);
             return div()
-                .id("status-bubble")
+                .id("status-bubble").debug_selector(|| "status-bubble".into())
                 .group("status-bubble")
                 .flex()
                 .items_start()
@@ -492,20 +527,33 @@ impl HomeView {
     }
 
     pub(crate) fn profile_status_submit(&mut self, cx: &mut Context<Self>) {
-        let Some(draft) = self.settings.as_ref().and_then(|settings| settings.profile.as_ref()) else { return };
-        let status = (draft.status_input.read(cx).text().trim().to_owned(), draft.status_emoji.clone());
-        if self.commit_self_custom_status(Some(status), cx) {
+        let Some(draft) = self.settings.as_ref().and_then(|settings| settings.profile.as_ref())
+            .filter(|draft| draft.status_editing) else { return };
+        let (input, emoji) = (draft.status_input.clone(), draft.status_emoji.clone());
+        if self.commit_profile_status_draft(&input, &emoji, cx) {
             self.profile_status_cancel(cx);
         }
     }
 
     pub(crate) fn profile_status_emoji(&mut self, emoji: &str, cx: &mut Context<Self>) -> Option<AnyElement> {
         if emoji.is_empty() { return None; }
-        let url = crate::friends::status::emoji_url(emoji);
-        let picture = self.images.get_fit_animated(&url, 16, cx).map(|image| {
-            crate::media::picture(image, "profile-status-emoji").size(px(16.0)).object_fit(gpui::ObjectFit::Contain)
-        });
-        Some(div().size(px(16.0)).flex_none().children(picture).into_any_element())
+        let image = if cfg!(test) || crate::bench::requested().is_some() {
+            None
+        } else {
+            self.images.get_fit_animated(&crate::friends::status::emoji_url(emoji), 16, cx)
+        };
+        let picture = if let Some(image) = image {
+            crate::media::picture(image, "profile-status-emoji").size(px(16.)).object_fit(gpui::ObjectFit::Contain)
+                .into_any_element()
+        } else if emoji.starts_with("<:") || emoji.starts_with("<a:") {
+            icon("icons/solar-emoji-funny-circle-bold.svg", 16., Theme::text_secondary()).into_any_element()
+        } else {
+            // Keep an emoji-only status readable while the CDN artwork loads.
+            use unicode_segmentation::UnicodeSegmentation;
+            div().text_size(px(14.)).line_height(px(16.)).whitespace_nowrap()
+                .child(emoji.graphemes(true).next().unwrap_or_default().to_owned()).into_any_element()
+        };
+        Some(div().size(px(16.)).flex_none().flex().items_center().justify_center().child(picture).into_any_element())
     }
 }
 

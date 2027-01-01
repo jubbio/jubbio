@@ -2,6 +2,7 @@
 use serde_json::Value;
 
 pub const ADMINISTRATOR: u64 = 1 << 3;
+pub const MANAGE_ROLES: u64 = 1 << 41;
 pub const MANAGE_CHANNELS: u64 = 1 << 4;
 pub const MANAGE_THREADS: u64 = 1 << 47;
 pub const CREATE_INSTANT_INVITE: u64 = 1;
@@ -11,10 +12,11 @@ pub const USE_EXTERNAL_STICKERS: u64 = 1 << 52;
 pub const SEND_STICKERS: u64 = 1 << 51;
 pub const VIEW_CHANNEL: u64 = 1 << 10;
 pub const CONNECT: u64 = 1 << 20;
+pub const USE_ACTIVITIES: u64 = 1 << 39;
 pub const MUTE_MEMBERS: u64 = 1 << 22;
 pub const MOVE_MEMBERS: u64 = 1 << 24;
 pub const SETTINGS_PERMISSIONS: u64 =
-    MANAGE_GUILD | (1 << 42) | (1 << 41) | (1 << 4) | (1 << 13) | (1 << 1) | (1 << 2) | (1 << 7) | (1 << 33);
+    MANAGE_GUILD | (1 << 42) | MANAGE_ROLES | (1 << 4) | (1 << 13) | (1 << 1) | (1 << 2) | (1 << 7) | (1 << 33);
 pub const ALL: u64 = i64::MAX as u64;
 
 pub fn mask(value: &Value) -> Option<u64> {

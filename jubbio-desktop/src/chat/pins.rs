@@ -52,11 +52,12 @@ impl HomeView {
         cx.notify();
     }
     pub(crate) fn load_pins(&mut self, cx: &mut Context<Self>) {
+        if !self.can_read_chat_history() { self.message_pins = Default::default(); return; }
         let Some(scope) = self.open_scope() else { return };
         let Some(session) = self.data().map(|d| d.session.clone()) else {
             return;
         };
-        self.message_pins.generation = self.message_pins.generation.wrapping_add(1);
+        self.message_pins.generation = crate::navigation::next_request_epoch();
         let request = self.message_pins.generation;
         self.message_pins.scope = Some(scope.clone());
         let generation = self.realtime.generation;
@@ -70,19 +71,27 @@ impl HomeView {
         });
         cx.spawn(async move |this, cx| {
             let result = work.await;
-            let _ = this.update(cx, |this, cx| {
+            let _ = this.update(cx, |this, cx| this.in_pane(Some(&scope.1), |this| {
                 if this.realtime.generation != generation
                     || this.open_scope().as_ref() != Some(&scope)
                     || this.message_pins.generation != request
                 {
                     return;
                 }
+                if !this.can_read_chat_history() {
+                    this.message_pins = Default::default();
+                    return;
+                }
+                this.reset_pin_tick();
                 this.message_pins.rows = match result {
-                    Ok(rows) => Fetch::Ready(rows),
+                    Ok(mut rows) => {
+                        rows.retain(|row| row.channel_id == scope.1 && super::suggestions::active_pin(row));
+                        Fetch::Ready(rows)
+                    },
                     Err(error) => Fetch::Failed(error.message),
                 };
                 cx.notify();
-            });
+            }));
         })
         .detach();
     }

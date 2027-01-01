@@ -308,7 +308,8 @@ impl HomeView {
         } else {
             birth.message.clone()
         };
-        let (date, error, busy) = (birth.date, birth.error.clone(), birth.busy);
+        let (date, busy) = (birth.date, birth.busy);
+        let error = date.and_then(dates::birth_error).unwrap_or_default();
         let valid = date.is_some() && error.is_empty();
 
         Dialog::new("gbirth-dialog")

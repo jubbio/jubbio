@@ -3288,6 +3288,9 @@ impl Window {
                 content_mask,
                 tile,
                 opacity,
+                turn: [0.; 9],
+                fade: [0.; 4],
+                end: 0,
             });
         }
         Ok(())
@@ -3373,7 +3376,7 @@ impl Window {
             return Ok(());
         };
         let index = self.next_frame.scene.len();
-        self.paint_image_with_bounds(bounds, corner_radii, data.clone(), frame_index, grayscale)?;
+        let _ = self.paint_image_with_bounds(bounds, corner_radii, data.clone(), frame_index, grayscale)?;
         // Only the static path needs a lease. Streams own their source via
         // ImagePlayback, and planar surfaces already hold their image.
         if matches!(self.next_frame.scene.paint_operations.get(index),
@@ -3382,6 +3385,20 @@ impl Window {
             self.next_frame.scene.still_images.insert(index, data);
         }
         Ok(())
+    }
+
+    /// JUBBIO PATCH: paints an image larger than its container and rounds the corners of the `visible` part.
+    pub fn paint_image_cropped(
+        &mut self,
+        bounds: Bounds<Pixels>,
+        visible: Bounds<Pixels>,
+        corner_radii: Corners<Pixels>,
+        data: Arc<RenderImage>,
+    ) -> Result<()> {
+        self.image_visible = Some(visible);
+        let painted = self.paint_image(bounds, corner_radii, data, 0, false);
+        self.image_visible = None;
+        painted
     }
 
     fn image_paint_bounds(&self, bounds: Bounds<Pixels>) -> Option<Bounds<ScaledPixels>> {
@@ -3406,7 +3423,7 @@ impl Window {
         data: Arc<RenderImage>,
         frame_index: usize,
         grayscale: bool,
-    ) -> Result<()> {
+    ) -> Result<Option<image_animation::ImageCrop>> {
         let scale_factor = self.scale_factor();
         #[cfg(target_os = "windows")]
         if data.planar().is_some() {
@@ -3419,14 +3436,14 @@ impl Window {
                 opacity: self.element_opacity(),
                 grayscale,
             });
-            return Ok(());
+            return Ok(None);
         }
         let params = RenderImageParams {
             image_id: data.id,
             frame_index,
         };
 
-        let tile = self
+        let mut tile = self
             .sprite_atlas
             .get_or_insert_with(&params.into(), &mut || {
                 Ok(Some((
@@ -3439,27 +3456,22 @@ impl Window {
             })?
             .expect("Callback above only returns Some");
         // JUBBIO PATCH: crop the sprite to the visible part (see `image_visible`).
-        let (bounds, tile) = match self.image_visible.take() {
-            Some(visible) => {
-                let clipped = bounds.intersect(&visible.scale(scale_factor));
-                if clipped.is_empty() || clipped == bounds || bounds.size.width.0 <= 0.0 || bounds.size.height.0 <= 0.0 {
-                    (bounds, tile)
-                } else {
-                    let u0 = (clipped.origin.x.0 - bounds.origin.x.0) / bounds.size.width.0;
-                    let u1 = u0 + clipped.size.width.0 / bounds.size.width.0;
-                    let v0 = (clipped.origin.y.0 - bounds.origin.y.0) / bounds.size.height.0;
-                    let v1 = v0 + clipped.size.height.0 / bounds.size.height.0;
-                    let (tw, th) = (tile.bounds.size.width.0 as f32, tile.bounds.size.height.0 as f32);
-                    let mut cropped = tile.clone();
-                    cropped.bounds.origin.x.0 += (u0 * tw).round() as i32;
-                    cropped.bounds.origin.y.0 += (v0 * th).round() as i32;
-                    cropped.bounds.size.width.0 = (((u1 - u0) * tw).round() as i32).max(1);
-                    cropped.bounds.size.height.0 = (((v1 - v0) * th).round() as i32).max(1);
-                    (clipped, cropped)
-                }
+        let mut crop = None;
+        let mut bounds = bounds;
+        if let Some(visible) = self.image_visible.take() {
+            let clipped = bounds.intersect(&visible.scale(scale_factor));
+            if !clipped.is_empty() && clipped != bounds && bounds.size.width.0 > 0.0 && bounds.size.height.0 > 0.0 {
+                let region = image_animation::ImageCrop {
+                    left: (clipped.origin.x.0 - bounds.origin.x.0) / bounds.size.width.0,
+                    top: (clipped.origin.y.0 - bounds.origin.y.0) / bounds.size.height.0,
+                    width: clipped.size.width.0 / bounds.size.width.0,
+                    height: clipped.size.height.0 / bounds.size.height.0,
+                };
+                region.apply(&mut tile);
+                crop = Some(region);
+                bounds = clipped;
             }
-            None => (bounds, tile),
-        };
+        }
         let content_mask = self.content_mask().scale(scale_factor);
         let corner_radii = corner_radii.scale(scale_factor);
         let opacity = self.element_opacity();
@@ -3473,8 +3485,11 @@ impl Window {
             corner_radii,
             tile,
             opacity,
+            turn: [0.; 9],
+            fade: [0.; 4],
+            end: 0,
         });
-        Ok(())
+        Ok(crop)
     }
 
     /// Paint a surface into the scene for the next frame at the current z-index.

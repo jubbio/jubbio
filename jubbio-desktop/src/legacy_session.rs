@@ -57,6 +57,11 @@ pub(crate) fn electron_dir() -> Option<PathBuf> {
 /// Imports the Electron app's accounts when this is the first start after the update. Blocks on the network, so it
 /// belongs on the startup background thread.
 pub fn import_once() {
+    // Electron's credentials and one-time import marker belong to the default
+    // gateway. A local debug account must never import or consume either.
+    if crate::api::base_url() != crate::api::DEFAULT_BASE_URL {
+        return;
+    }
     #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
     flow::import();
 }

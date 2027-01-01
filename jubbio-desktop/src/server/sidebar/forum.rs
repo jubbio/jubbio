@@ -99,11 +99,21 @@ impl HomeView {
             .filter(|thread| !thread.is_archived || active == Some(thread.thread_channel_id.as_str()))
             .cloned()
             .collect();
+        self.sidebar_thread_rows(channel, active, threads, true, cx)
+    }
+
+    pub(super) fn sidebar_thread_rows(
+        &mut self,
+        channel: &str,
+        active: Option<&str>,
+        threads: Vec<SubscribedForumThread>,
+        forum: bool,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
         if threads.is_empty() {
             return None;
         }
         let last = threads.len() - 1;
-        let branch = alpha(crate::theme::tw::white(), 0.1);
         let mut rows = div().ml(px(24.0)).py(px(2.0)).flex().flex_col();
         for (index, thread) in threads.into_iter().enumerate() {
             let is_active = active == Some(thread.thread_channel_id.as_str());
@@ -111,85 +121,37 @@ impl HomeView {
             let topic_badge = self.forum_topic_badge(&thread.thread_channel_id, cx);
             let channel_id = channel.to_owned();
             let menu_channel = channel.to_owned();
-            let post = thread.post_id.clone();
+            let post = thread.post_id;
             let menu_post = post.clone();
-            rows = rows.child(
-                div()
-                    .id(SharedString::from(format!("forum-thread-{}", thread.thread_channel_id)))
-                    .flex()
-                    .items_center()
-                    .h(px(30.0))
-                    .gap(px(2.0))
-                    .on_mouse_down(
-                        MouseButton::Right,
-                        cx.listener(move |this, e: &gpui::MouseDownEvent, window, cx| {
-                            cx.stop_propagation();
-                            let entries = this.sidebar_thread_entries(&menu_post);
-                            this.show_menu(
-                                crate::menus::Owner::SidebarForumThread(menu_channel.clone(), menu_post.clone()),
-                                entries,
-                                vec![],
-                                e.position,
-                                window,
-                                cx,
-                            );
-                        }),
-                    )
-                    .child(
-                        div()
-                            .relative()
-                            .w(px(20.0))
-                            .h_full()
-                            .flex_none()
-                            .child(
-                                div()
-                                    .absolute()
-                                    .left(px(9.0))
-                                    .top_0()
-                                    .w(px(1.5))
-                                    .h(px(if index == last { 16.0 } else { 30.0 }))
-                                    .bg(branch),
-                            )
-                            .child(
-                                div()
-                                    .absolute()
-                                    .left(px(9.0))
-                                    .top(px(15.0))
-                                    .w(px(10.0))
-                                    .h(px(1.5))
-                                    .bg(branch),
-                            ),
-                    )
-                    .child(
-                        div()
-                            .id("open")
-                            .flex_1()
-                            .min_w_0()
-                            .rounded(px(6.0))
-                            .px(px(8.0))
-                            .py(px(4.0))
-                            .truncate()
-                            .text_xs()
-                            .cursor_pointer()
-                            .font_weight(if is_active || unread {
-                                FontWeight::SEMIBOLD
-                            } else {
-                                FontWeight::MEDIUM
-                            })
-                            .text_color(if is_active || unread {
-                                Theme::text_primary()
-                            } else {
-                                Theme::text_muted()
-                            })
-                            .when(is_active, |el| el.bg(Theme::interactive_active()))
-                            .when(!is_active, |el| el.hover(|s| s.bg(alpha(Theme::surface_inset(), 0.4))))
-                            .child(thread.name.clone())
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                this.open_sidebar_thread(channel_id.clone(), post.clone(), cx)
-                            })),
-                    )
-                    .children(topic_badge),
-            );
+            rows = rows.child(super::thread_row::thread_row(
+                &thread.thread_channel_id,
+                thread.name,
+                is_active,
+                unread,
+                index == last,
+                topic_badge,
+                cx.listener(move |this, _, _, cx| {
+                    this.open_sidebar_thread(channel_id.clone(), post.clone(), cx)
+                }),
+                cx.listener(move |this, e: &gpui::MouseDownEvent, window, cx| {
+                    cx.stop_propagation();
+                    let entries = if forum {
+                        this.sidebar_thread_entries(&menu_post)
+                    } else {
+                        vec![MenuEntry::item("leave-thread", tr("conversation.leave"))
+                            .icon("icons/solar-logout-2-bold-duotone.svg")
+                            .destructive()]
+                    };
+                    this.show_menu(
+                        crate::menus::Owner::SidebarForumThread(menu_channel.clone(), menu_post.clone()),
+                        entries,
+                        vec![],
+                        e.position,
+                        window,
+                        cx,
+                    );
+                }),
+            ));
         }
         Some(rows.into_any_element())
     }
@@ -203,10 +165,22 @@ impl HomeView {
     }
 
     fn open_forum_topic_with_layout(&mut self, channel: String, post_id: String, jump: Option<(String, String)>, expanded: bool, cx: &mut Context<Self>) {
+        let target = channel.clone();
+        let post = post_id.clone();
+        let message = jump.clone();
+        if self.guard_selected_room(&channel, move |this, cx| this.open_forum_topic_with_layout(target, post, message, expanded, cx), cx) { return; }
         self.nav.message_request = None;
         let Some(guild) = self.channel_sidebar_guild() else { return };
         if let Some(forum) = self.server.as_mut().and_then(|state| state.forum.as_mut()) {
             forum.pending_sidebar_post = None;
+        }
+        if self.current_room(&guild, &channel).is_some_and(|room| matches!(room.channel_type.as_str(), "text" | "announcement")) {
+            let Some(row) = self.joined_threads(&guild, &channel).iter().find(|row| row.thread.post_id == post_id).cloned() else {
+                self.message_destination_error(None, cx);
+                return;
+            };
+            self.open_joined_thread(guild, channel, row, jump, cx);
+            return;
         }
         let same_forum = self
             .server
@@ -289,7 +263,7 @@ impl HomeView {
                         "forum.pin"
                     }),
                 )
-                .icon("icons/solar-pin-bold-duotone.svg"),
+                .icon("icons/solar-pin-bold.svg"),
                 MenuEntry::item(
                     "lock",
                     tr(if post.as_ref().is_some_and(|post| post.is_locked) {
@@ -298,7 +272,7 @@ impl HomeView {
                         "forum.lock"
                     }),
                 )
-                .icon("icons/solar-lock-bold-duotone.svg"),
+                .icon(crate::ui::action_icons::LOCK),
                 MenuEntry::separator(),
                 MenuEntry::item("open", tr("forum.status.open")).icon("icons/solar-check-circle-bold-duotone.svg").icon_color(crate::theme::tw::green_400()),
                 MenuEntry::item("closed", tr("forum.status.closed")).icon("icons/lucide-circle-x.svg").icon_color(crate::theme::tw::red_400()),
@@ -336,6 +310,15 @@ impl HomeView {
         let Some(guild) = self.channel_sidebar_guild() else {
             return;
         };
+        if action == "leave-thread" {
+            let Some(row) = self.joined_threads(&guild, &channel).iter().find(|r| r.thread.post_id == post_id) else {
+                return;
+            };
+            let source = row.source_message_id.clone();
+            let child = row.thread.thread_channel_id.clone();
+            self.set_message_thread_membership((guild, channel, source), child, false, cx);
+            return;
+        }
         let post = self.forum_find_post(&post_id);
         let moderator = self.resolved_guild_access(&guild).has(MANAGE_THREADS);
         let author = post

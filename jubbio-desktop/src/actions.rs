@@ -1,9 +1,9 @@
 //! Message actions (web `MessageItem` toolbar and context menu): reply, edit, delete, copy and
 //! reactions. Reactions travel over the gateway like on the web; the rest uses REST.
-use crate::app_api::{AppApi, Message};
+use crate::app_api::Message;
 use crate::chat::emoji;
 use crate::home::{Fetch, HomeView};
-use gpui::{AppContext, Context};
+use gpui::Context;
 use serde_json::json;
 
 /// A message being replied to.
@@ -36,6 +36,9 @@ impl HomeView {
         self.reaction_hover.dismiss();
         self.reply = None;
         self.editing = None;
+        self.stop_message_audio();
+        self.message_ui.tools.discussion = None;
+        self.message_ui.tools.thread_index = Default::default();
         self.draft_scope = scope;
         self.restore_composer_draft(cx);
         // Restoring a draft is not typing.
@@ -44,6 +47,11 @@ impl HomeView {
 
     /// (server, channel) of the open channel, or (None, channel) of the open conversation.
     pub fn open_scope(&self) -> Option<(Option<String>, String)> {
+        // Never route a shortcut, file drop or read receipt to the channel
+        // underneath the temporary role view.
+        if self.is_role_preview() {
+            return None;
+        }
         match (&self.server, &self.dm) {
             (Some(state), _) => self
                 .data()
@@ -186,6 +194,7 @@ impl HomeView {
     // ---- reply, edit, delete ----
 
     pub fn start_reply(&mut self, message: &Message, cx: &mut Context<Self>) {
+        if crate::chat::conversation_tools::is_private(message) { return; }
         let author = message.author.clone().unwrap_or_default();
         let name = author
             .display_name
@@ -215,6 +224,7 @@ impl HomeView {
     }
 
     pub fn start_edit(&mut self, message: &Message, cx: &mut Context<Self>) {
+        if crate::chat::conversation_tools::is_private(message) { return; }
         self.editing = Some(message.id.clone());
         self.reply = None;
         let text = crate::chat::emoji::parse_shortcodes(&message.content);
@@ -339,88 +349,7 @@ impl HomeView {
     // ---- poll voting ----
 
     pub(crate) fn apply_poll_event(&mut self, kind: &str, data: &serde_json::Value, cx: &mut Context<Self>) {
-        if let Some(channel) = crate::wire::id(&data["channel_id"]) {
-            if !self.open_scope().is_some_and(|(_, current)| current == channel) { return; }
-        }
-        let Some(id) = crate::wire::id(&data["message_id"]) else { return };
-        let me = self.data().map(|data| data.me.id.to_string());
-        let voter = crate::wire::id(&data["user_id"]);
-        let Some(poll) = self.open_rows_mut().and_then(|rows| rows.iter_mut().find(|row| row.id == id))
-            .and_then(|row| row.poll.as_mut()) else { return };
-        if let (Some(answers), Some(counts)) = (poll["answers"].as_array_mut(), data["answer_counts"].as_array()) {
-            for answer in answers {
-                let id = crate::wire::id(&answer["id"]);
-                if let Some(count) = counts.iter().find(|count| crate::wire::id(&count["id"]) == id)
-                    .and_then(|count| crate::wire::id(&count["vote_count"]))
-                    .and_then(|count| count.parse::<i64>().ok())
-                {
-                    answer["vote_count"] = json!(count);
-                }
-            }
-        }
-        if let Some(total) = crate::wire::id(&data["total_votes"]).and_then(|total| total.parse::<i64>().ok()) {
-            poll["total_votes"] = json!(total);
-        }
-        if let Some(minimum) = crate::wire::uint(&data["min_votes_to_reveal"]) {
-            poll["min_votes_to_reveal"] = json!(minimum);
-        }
-        if kind == "poll_ended" {
-            poll["is_finalized"] = json!(true);
-        } else if voter.is_some() && voter == me {
-            if let Some(answer) = crate::wire::id(&data["answer_id"]) {
-                let mut votes = poll["my_votes"].as_array().cloned().unwrap_or_default();
-                votes.retain(|vote| crate::wire::id(vote).as_deref() != Some(answer.as_str()));
-                if kind == "poll_vote_add" { votes.push(json!(answer)); }
-                poll["my_votes"] = json!(votes);
-            }
-        }
-        cx.notify();
-    }
-
-    /// Toggle the current user's vote on a poll answer (React `PollRenderer.handleVote`): vote when
-    /// not yet selected, unvote when already selected. Polls live in guild channels, so this is a
-    /// no-op in DMs. On success the returned poll replaces the message's `poll` JSON in place.
-    pub fn vote_poll(&mut self, message_id: String, answer_id: String, remove: bool, cx: &mut Context<Self>) {
-        // Polls only exist in guild channels — React requires both guildId and channelId.
-        let Some((Some(guild), channel)) = self.open_scope() else {
-            return;
-        };
-        if !self.guard_message_moderation(Some(&guild), cx) { return; }
-        let Some(session) = self.data().map(|data| data.session.clone()) else {
-            return;
-        };
-        let (target, answer) = (message_id.clone(), answer_id.clone());
-        if !self.message_ui.polls_voting.insert(message_id.clone()) { return; }
-        let origin = (Some(guild.clone()), channel.clone());
-        let generation = self.realtime.generation;
-        let work = cx.background_spawn(async move {
-            let api = AppApi::for_session(session, 0)?;
-            if remove {
-                crate::rest::polls::unvote_poll(&api, &guild, &channel, &target, &answer)
-            } else {
-                crate::rest::polls::vote_poll(&api, &guild, &channel, &target, &answer)
-            }
-        });
-        cx.spawn(async move |this, cx| {
-            let result = work.await;
-            let _ = this.update(cx, |this, cx| {
-                if this.realtime.generation != generation { return; }
-                this.message_ui.polls_voting.remove(&message_id);
-                if this.open_scope().as_ref() != Some(&origin) { return; }
-                if let Ok(poll) = result {
-                    if let Ok(value) = serde_json::to_value(&poll) {
-                        if let Some(rows) = this.open_rows_mut() {
-                            if let Some(row) = rows.iter_mut().find(|row| row.id == message_id) {
-                                row.poll = Some(value);
-                            }
-                        }
-                    }
-                    cx.notify();
-                }
-            });
-        })
-        .detach();
-        cx.notify();
+        self.apply_guild_poll_event(kind, data, cx);
     }
 
 }

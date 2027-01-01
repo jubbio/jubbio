@@ -9,7 +9,7 @@ use image::Frame;
 #[cfg(test)]
 const PIXEL_BUDGET: u64 = 16_000_000;
 
-pub(super) fn frames<'a>(
+pub(crate) fn frames<'a>(
     reader: impl BufRead + Seek + 'a,
     format: ImageFormat,
 ) -> ImageResult<Option<Frames<'a>>> {
@@ -37,7 +37,7 @@ pub(super) fn frames<'a>(
 }
 
 #[cfg(test)]
-fn decode(bytes: &[u8], max_side: u32, aspect: Option<(u32, u32)>) -> Option<Vec<Frame>> {
+pub(super) fn decode(bytes: &[u8], max_side: u32, aspect: Option<(u32, u32)>) -> Option<Vec<Frame>> {
     let frames = frames(std::io::Cursor::new(bytes), image::guess_format(bytes).ok()?).ok()??;
     fit_frames(frames, max_side, aspect, PIXEL_BUDGET)
 }

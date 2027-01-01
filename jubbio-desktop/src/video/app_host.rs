@@ -300,7 +300,7 @@ mod imp {
             f32::from(area.size.width),
             f32::from(area.size.height),
         );
-        let cuts = crate::video::overlay_cuts(area, false);
+        let cuts = crate::video::overlay_cuts(area, true);
         let unchanged = LAST.with(|last| last.borrow().as_ref().is_some_and(|(s, r, c, v)| *s == session && *r == rect && *c == cuts && *v == visible));
         if unchanged {
             return;
@@ -632,7 +632,7 @@ mod other {
             f32::from(area.size.width),
             f32::from(area.size.height),
         );
-        let cuts = crate::video::overlay_cuts(area, false);
+        let cuts = crate::video::overlay_cuts(area, true);
         if LAST.with(|last| last.borrow().as_ref().is_some_and(|(s, r, c, v)| *s == session && *r == rect && *c == cuts && *v == visible)) {
             return;
         }

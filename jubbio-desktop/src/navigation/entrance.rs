@@ -35,8 +35,8 @@ impl RouteMotion {
         };
     }
 
-    // Start on the first frame of real content, even if the network took longer than
-    // the progress bar. Reading history, typing and switching tabs don't reset this.
+    // Start on the first frame of real content, however long
+    // the network took. Reading history, typing and switching tabs don't reset this.
     fn elapsed(&mut self, duration: Duration) -> Option<Duration> {
         if matches!(self.phase, Phase::Idle) {
             return None;
@@ -73,12 +73,7 @@ impl RouteMotion {
         GuideFrame(self.elapsed(duration))
     }
 
-    pub(super) fn progress_visible(&mut self) {
-        self.next_frame = true;
-    }
-
-    // Coalesce progress bar + content into the same frame request. No timer or
-    // animation wrapper remains active once the last pending frame has painted.
+    // No timer or animation wrapper remains active once the last pending frame has painted.
     pub(crate) fn schedule(&mut self, window: &gpui::Window) {
         if std::mem::take(&mut self.next_frame) {
             window.request_animation_frame();

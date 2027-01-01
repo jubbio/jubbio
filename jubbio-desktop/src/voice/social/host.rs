@@ -197,7 +197,7 @@ fn serve(bridge: &Bridge, request: Request<Vec<u8>>) -> Reply {
     Response::builder()
         .header("Content-Type", mime)
         .header("X-Content-Type-Options", "nosniff")
-        .header("Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; media-src 'self' blob:; font-src 'self' data:; connect-src 'self' https: wss: blob: data:; worker-src 'self' blob:; object-src 'none'; frame-src 'none'; base-uri 'none'; form-action 'none'")
+        .header("Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; media-src 'self' blob:; font-src 'self' data:; connect-src 'self' https: wss: blob: data:; worker-src 'self' blob:; object-src 'none'; frame-src https://www.youtube.com/embed/; base-uri 'none'; form-action 'none'")
         .body(Cow::Borrowed(bytes)).unwrap()
 }
 

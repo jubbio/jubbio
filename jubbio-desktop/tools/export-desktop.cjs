@@ -38,6 +38,29 @@ const files = new Set([...tracked,
   'src/os/global_hook/macos.rs',
   'tools/electron-bridge-feed.cjs',
   'tools/export-desktop.cjs',
+  'tools/character-files.cjs',
+  'tools/watch-together.test.mjs',
+  // Locally added native modules must be available in a fresh standalone
+  // build before they have been staged. Keep the supplement explicit.
+  'src/auth/qr.rs',
+  'src/chat/character_emoji.rs',
+  'src/device_alerts.rs',
+  'src/user_settings/app_icon.rs',
+  'src/voice/desktop_audio/virtual_source.rs',
+  'src/voice/dm_social.rs',
+  'src/voice/dm_social/policy.rs',
+  'src/voice/share_sound.rs',
+  'src/voice/roster_order.rs',
+  'src/voice/suggestions_voice.rs',
+  'src/shared_guild_actions/game-integration.test.cjs',
+  'src/voice/capture/pen_overlay.cpp',
+  'src/voice/engine/drawing.rs',
+  'src/voice/panel/screen_pen.rs',
+  'src/voice/pen.rs',
+  'src/voice/pen_overlay.rs',
+  'src/activity/processes/unix.rs',
+  ...['.SRCINFO.in', '.gitattributes', 'PKGBUILD.in', 'README.md', 'preflight.sh', 'prepare.cjs', 'prepare.test.cjs']
+    .map(file => 'packaging/aur/' + file),
   'tools/social/assets.rs',
   'tools/social/bench.js',
   'src/voice/capture/gpu.rs',
@@ -70,6 +93,41 @@ const files = new Set([...tracked,
   'tools/update-sign.cjs',
   'updater/Cargo.lock',
 ])
+const desktopModules = {
+  'src': ['account_suggestions', 'developer_actions', 'guild_admin_tools', 'guild_community', 'guild_suggestions', 'profile_suggestions', 'shared_guild_actions'],
+  'src/developer_actions': ['model', 'model_tests', 'view'],
+  'src/account_suggestions': ['family', 'identity', 'model', 'model_tests', 'rewards', 'year'],
+  'src/chat/conversation_tools': ['group', 'mod', 'model', 'private_photo', 'viewer'],
+  'src/chat/message_tools': ['discussion', 'media', 'media_policy', 'mod', 'model', 'reading'],
+  'src/chat/suggestions': ['mod', 'pictures', 'policy', 'poll_wire', 'polls', 'search', 'timed'],
+  'src/guild_admin_tools': ['display', 'grant', 'model', 'model_tests', 'options'],
+  'src/guild_community': ['appeals', 'entry', 'feed', 'model', 'quiz', 'rewards', 'tests'],
+  'src/guild_community/entry': ['visibility'],
+  'src/guild_suggestions': ['events', 'model', 'model_tests', 'preview'],
+  'src/navigation/message/tests': ['suggestions', 'suggestions_chat', 'suggestions_desktop', 'suggestions_developer', 'suggestions_guilds', 'suggestions_profile'],
+  'src/os': ['app_icon'],
+  'src/os/app_icon': ['art', 'tests', 'windows'],
+  'src/overlay': ['direct_messages'],
+  'src/overlay/direct_messages': ['desktop', 'policy'],
+  'src/profile_suggestions': ['accounts', 'bio', 'cards', 'editor', 'history', 'model', 'model_tests'],
+  'src/shared_guild_actions': ['board', 'choices', 'model', 'model_tests'],
+}
+for (const [folder, names] of Object.entries(desktopModules)) {
+  for (const name of names) files.add(folder + '/' + name + '.rs')
+}
+// Cargo resolves the local GLib patch even when preparing the package on Windows.
+// Include only crate sources, tests and notices in a working-tree export.
+for (const file of ['Cargo.toml', 'Cargo.toml.orig', 'COPYRIGHT', 'LICENSE', 'README.md', 'JUBBIO-PATCH.md', 'Gir.toml', 'Gir_GObject.toml', 'src/auto/versions.txt']) {
+  files.add('vendor/glib/' + file)
+}
+function addGlibSource(folder) {
+  for (const entry of fs.readdirSync(path.join(native, folder), { withFileTypes: true })) {
+    const relative = folder + '/' + entry.name
+    if (entry.isDirectory()) addGlibSource(relative)
+    else if (entry.isFile() && /\.(?:rs|stderr)$/.test(entry.name)) files.add(relative)
+  }
+}
+for (const folder of ['src', 'tests', 'benches']) addGlibSource('vendor/glib/' + folder)
 for (const file of files) {
   if (/\.(pem|p12|pfx|key)$/i.test(file) || /(^|\/)(\.env(?:\.|\/|$)|credentials\.json$)/i.test(file)) {
     throw new Error(`Refusing to export a credential path: ${file}`)
@@ -87,6 +145,11 @@ for (const file of files) {
 }
 fs.cpSync(path.join(monorepo, 'src/i18n/locales'), path.join(output, 'shared/i18n/locales'), { recursive: true })
 fs.cpSync(path.join(monorepo, 'src/data/stickers'), path.join(output, 'shared/data/stickers'), { recursive: true })
+const characters = require('./character-files.cjs')
+fs.mkdirSync(path.join(output, 'shared/assets/characters'), { recursive: true })
+for (const file of characters) {
+  fs.copyFileSync(path.join(monorepo, 'src/assets/characters', file), path.join(output, 'shared/assets/characters', file))
+}
 fs.mkdirSync(path.join(output, 'shared/data/legal'), { recursive: true })
 for (const name of ['terms-of-service.json', 'privacy-policy.json']) {
   fs.copyFileSync(path.join(monorepo, 'src/data/legal', name), path.join(output, 'shared/data/legal', name))

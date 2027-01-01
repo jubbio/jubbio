@@ -33,7 +33,7 @@ impl HomeView {
                 };
                 match result {
                     Ok(response) => {
-                        if !(response.url.starts_with("https://") || response.url.starts_with("http://localhost")) {
+                        if !(response.url.starts_with("https://") || (cfg!(debug_assertions) && response.url.starts_with("http://localhost"))) {
                             c.connecting = None;
                             c.error = Some(crate::i18n::tr("connections.connectError").to_owned());
                             cx.notify();

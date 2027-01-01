@@ -1,4 +1,8 @@
 //! Shared OAuth consent for the store and desktop deep links.
+pub(crate) mod installations;
+mod management;
+mod notice;
+pub(crate) mod targets;
 use crate::{
     app_api::GuildSummary,
     home::{Fetch, HomeView},
@@ -22,7 +26,7 @@ pub(crate) struct StoreOAuth {
     selected: String,
     query: Entity<TextInput>,
     pending: Option<OAuth2AuthorizeRequestAction>,
-    error: Option<String>,
+    error: Option<notice::Failure>,
     scroll: ScrollHandle,
 }
 impl StoreOAuth {
@@ -91,55 +95,42 @@ fn request(client: String, guild: Option<String>, approve: bool) -> OAuth2Author
 }
 impl HomeView {
     pub(crate) fn clear_idle_store_oauth_on_navigation(&mut self) {
+        if self.bot_consent.as_ref().is_some_and(installations::Consent::can_dismiss) {
+            self.bot_consent = None;
+        }
         if self.store_oauth.as_ref().is_some_and(|state| state.link.is_none() && state.pending.is_none()) {
             self.store_oauth = None;
         }
     }
 
     pub(crate) fn oauth_consent_open(&self) -> bool {
-        self.store_oauth.as_ref().is_some_and(|state| state.generation == self.realtime.generation)
+        self.bot_consent.as_ref().is_some_and(|state| state.generation == self.realtime.generation)
+            || self.store_oauth.as_ref().is_some_and(|state| state.generation == self.realtime.generation)
     }
 
     pub(crate) fn oauth_link_open(&self, link: &crate::os::deep_link::OAuthLink) -> bool {
         self.oauth_consent_open() && self.store_oauth.as_ref().and_then(|state| state.link.as_ref()) == Some(link)
     }
 
-    pub(crate) fn open_store_oauth(&mut self, cx: &mut Context<Self>) {
-        if self.oauth_consent_open() {
-            return;
+    pub(crate) fn store_bot_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(Fetch::Ready(app)) = self.store_detail.as_ref().map(|s| &s.app) {
+            self.bot_install_menu(app.id.clone(), None, window, cx);
         }
-        let Some(client) = self.store_detail.as_ref().and_then(|state| {
-            if let Fetch::Ready(app) = &state.app {
-                Some(
-                    app.client_id
-                        .clone()
-                        .filter(|id| !id.is_empty())
-                        .unwrap_or_else(|| app.id.clone()),
-                )
-            } else {
-                None
-            }
-        }) else {
-            return;
-        };
-        self.open_oauth(client, None, None, cx);
     }
 
     pub(crate) fn open_link_oauth(&mut self, link: crate::os::deep_link::OAuthLink, cx: &mut Context<Self>) {
         self.open_oauth(link.client_id.clone(), Some(link), None, cx);
     }
 
-    pub(crate) fn open_bot_profile_oauth(&mut self, client: String, guilds: Vec<String>, cx: &mut Context<Self>) {
-        if self.oauth_consent_open() || guilds.is_empty() || client.is_empty() { return; }
-        self.close_user_popover(cx);
-        self.close_profile_modal(cx);
-        self.open_oauth(client, None, Some(guilds), cx);
-    }
-
     fn open_oauth(&mut self, client: String, link: Option<crate::os::deep_link::OAuthLink>, profile_guilds: Option<Vec<String>>, cx: &mut Context<Self>) {
         if self.store_oauth.as_ref().is_some_and(|state| state.pending.is_some()) {
             return;
         }
+        self.store_oauth = Some(self.new_store_oauth(client, link, profile_guilds, cx));
+        self.load_store_oauth(false, cx);
+        cx.notify();
+    }
+    fn new_store_oauth(&self, client: String, link: Option<crate::os::deep_link::OAuthLink>, profile_guilds: Option<Vec<String>>, cx: &mut Context<Self>) -> StoreOAuth {
         let query = cx.new(|cx| TextInput::new(tr("oauth2.searchServer"), false, cx));
         cx.subscribe(&query, |_, _, _: &Edited, cx| cx.notify()).detach();
         cx.subscribe(&query, |this, _, _: &crate::input::Cancel, cx| {
@@ -147,7 +138,7 @@ impl HomeView {
         })
         .detach();
         let id = self.next_store_oauth_id();
-        self.store_oauth = Some(StoreOAuth {
+        StoreOAuth {
             id,
             generation: self.realtime.generation,
             client,
@@ -160,9 +151,7 @@ impl HomeView {
             pending: None,
             error: None,
             scroll: ScrollHandle::new(),
-        });
-        self.load_store_oauth(false, cx);
-        cx.notify();
+        }
     }
     fn next_store_oauth_id(&self) -> u64 {
         static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
@@ -242,6 +231,9 @@ impl HomeView {
         cx.notify();
     }
     fn submit_store_oauth(&mut self, approve: bool, cx: &mut Context<Self>) {
+        if !self.store_oauth.as_ref().is_some_and(|state| state.generation == self.realtime.generation && state.pending.is_none()) {
+            return;
+        }
         if let Some(state) = self.store_oauth.as_ref().filter(|_| approve) {
             let action = if state.needs_guild() { crate::moderation_ui::Action::BotManage } else { crate::moderation_ui::Action::AppManage };
             let guild = state.needs_guild().then(|| state.selected.clone());
@@ -253,9 +245,6 @@ impl HomeView {
         let Some(state) = self.store_oauth.as_mut() else {
             return;
         };
-        if state.pending.is_some() {
-            return;
-        }
         if approve
             && (!matches!(state.info, Fetch::Ready(_))
                 || state.needs_guild()
@@ -269,8 +258,10 @@ impl HomeView {
         state.pending = Some(body.action.clone());
         state.error = None;
         let work = cx.background_spawn(async move {
-            crate::app_api::AppApi::for_session(session, 0)
-                .and_then(|api| developer::submit_oauth2_authorize(&api, &body))
+            let api = crate::app_api::AppApi::for_session(session, 0)
+                .map_err(|error| notice::Failure::Message(error.message))?;
+            developer::submit_oauth2_authorize(&api, &body)
+                .map_err(|error| notice::Failure::from_api(&api, body.guild_id.as_deref(), error))
         });
         cx.spawn(async move |this, cx| {
             let result = work.await;
@@ -295,12 +286,13 @@ impl HomeView {
                         if installed {
                             this.stores.profiles.invalidate_bot_installs();
                             this.ensure_open_profile_sections(cx);
+                            this.guild_commands_changed(None, cx);
                         }
                     }
                     Err(error) if approve => {
                         if let Some(state) = this.store_oauth.as_mut() {
                             state.pending = None;
-                            state.error = Some(error.message);
+                            state.error = Some(error);
                         }
                     }
                     Err(_) => this.store_oauth = None,
@@ -317,6 +309,7 @@ impl HomeView {
             return None;
         }
         let this = cx.entity();
+        let consent_id = state.id;
         let needs_guild = state.needs_guild();
         let requested_scopes: Vec<String> = state.scope().split_whitespace().map(str::to_owned).collect();
         let redirect_host = state.link.as_ref().and_then(|link| link.redirect_uri.as_deref())
@@ -470,7 +463,8 @@ impl HomeView {
             .on_change(move |value, _, cx| {
                 let id = value.to_string();
                 pick.update(cx, |view, cx| {
-                    if let Some(state) = view.store_oauth.as_mut() {
+                    if let Some(state) = view.store_oauth.as_mut().filter(|state| state.id == consent_id && state.pending.is_none()) {
+                        state.error = None;
                         state.selected = id;
                         state.query.update(cx, |input, cx| input.set_text("", cx));
                         cx.notify();
@@ -635,7 +629,7 @@ impl HomeView {
             .flex()
             .flex_col()
             .gap(px(12.0))
-            .children(error.map(|error| div().text_size(px(12.0)).text_color(Theme::danger()).child(error)))
+            .children(error.map(|error| error.render(consent_id, cx)))
             .child(
                 div()
                     .flex()
@@ -826,6 +820,39 @@ impl HomeView {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[gpui::test]
+    fn launcher_approval_carries_the_registered_callback_and_never_requests_a_guild(cx: &mut gpui::TestAppContext) {
+        let server = crate::navigation::SuggestionServer::with_response(crate::navigation::suggestion_response);
+        let (view, cx) = crate::navigation::suggestion_fixture(cx, &server);
+        view.update(cx, |home, cx| {
+            home.open_link_oauth(crate::os::deep_link::OAuthLink {
+                client_id: "501".into(),
+                scope: "rpc.activities.write".into(),
+                redirect_uri: Some("http://127.0.0.1:4411/return".into()),
+                permissions: None,
+                state: Some("launcher-state".into()),
+                response_type: Some("code".into()),
+                code_challenge: Some("fixture-challenge".into()),
+                code_challenge_method: Some("S256".into()),
+            }, cx);
+            let state = home.store_oauth.as_ref().unwrap();
+            assert!(!state.needs_guild());
+            assert!(matches!(&state.guilds, Fetch::Ready(rows) if rows.is_empty()));
+            let approve = state.authorization_body(true);
+            assert_eq!(approve.scope, "rpc.activities.write");
+            assert_eq!(approve.state.as_deref(), Some("launcher-state"));
+            assert_eq!(approve.redirect_uri.as_deref(), Some("http://127.0.0.1:4411/return"));
+            assert_eq!(approve.code_challenge_method.as_deref(), Some("S256"));
+            assert_eq!(approve.code_challenge.as_deref(), Some("fixture-challenge"));
+            assert!(approve.guild_id.is_none());
+            let deny = state.authorization_body(false);
+            assert!(deny.code_challenge.is_none() && deny.permissions.is_none() && deny.guild_id.is_none());
+            home.dismiss_store_oauth(cx);
+        });
+        cx.run_until_parked();
+        assert!(!server.saw("/api/v1/guilds"));
+    }
+
     #[test]
     fn store_consent_uses_bot_zero_permissions_and_valid_guild_filter() {
         let body = serde_json::to_value(request("client".into(), Some("guild".into()), true)).unwrap();

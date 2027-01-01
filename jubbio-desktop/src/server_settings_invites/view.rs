@@ -417,6 +417,16 @@ impl HomeView {
             )
             .child(actions);
 
+        let sections = div()
+            .w_full()
+            .flex()
+            .flex_col()
+            .gap(px(32.0))
+            .child(vanity_section)
+            .when_some(self.owner_settings_section(cx), |page, widget| {
+                page.child(crate::server_settings::separator()).child(widget)
+            })
+            .child(crate::server_settings::separator());
         let mut codes = div().child(heading);
         let s = self.server_settings.as_ref().unwrap();
         let i = s.invites.as_ref().unwrap();
@@ -478,13 +488,7 @@ impl HomeView {
             .bg(alpha(Theme::surface_raised(), 0.4))
             .overflow_hidden();
         if let Some(error) = i.error.clone() {
-            return div()
-                .w_full()
-                .flex()
-                .flex_col()
-                .gap(px(32.0))
-                .child(vanity_section)
-                .child(div().w_full().h(px(1.0)).bg(alpha(Theme::surface_overlay(), 0.7)))
+            return sections
                 .child(
                     codes.child(
                         frame.child(
@@ -507,13 +511,7 @@ impl HomeView {
                 .into_any_element();
         }
         let Some(rows) = i.invites.as_ref() else {
-            return div()
-                .w_full()
-                .flex()
-                .flex_col()
-                .gap(px(32.0))
-                .child(vanity_section)
-                .child(div().w_full().h(px(1.0)).bg(alpha(Theme::surface_overlay(), 0.7)))
+            return sections
                 .child(codes.child(frame.child(
                     div().p(px(32.0)).flex().justify_center().child(crate::ui::spinner("ss-invites-loading", 24.0, Theme::text_tertiary())),
                 )))
@@ -847,14 +845,6 @@ impl HomeView {
             }
             section = section.child(info);
         }
-        div()
-            .w_full()
-            .flex()
-            .flex_col()
-            .gap(px(32.0))
-            .child(vanity_section)
-            .child(div().w_full().h(px(1.0)).bg(alpha(Theme::surface_overlay(), 0.7)))
-            .child(section)
-            .into_any_element()
+        sections.child(section).into_any_element()
     }
 }

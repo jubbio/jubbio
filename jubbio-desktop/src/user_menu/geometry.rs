@@ -37,16 +37,17 @@ pub(crate) fn max_height(trigger: Rect, match_width: bool, viewport_height: f32)
     }
 }
 
-/// Opens beside the parent, flipping to the left and sliding up at the window edges.
-pub(crate) fn submenu(parent: Rect, trigger_y: f32, content_height: f32, viewport: (f32, f32)) -> Rect {
+/// Use the reading direction when both sides fit. Flip at the window edges.
+pub(crate) fn submenu(parent: Rect, trigger_y: f32, content_height: f32, viewport: (f32, f32), rtl: bool) -> Rect {
     let (vw, vh) = viewport;
     let width = 288.0_f32.min((vw - 16.0).max(1.0));
     let height = content_height.min((vh - 16.0).max(1.0));
     let right = parent.x + parent.width + 8.0;
-    let x = (if right + width <= vw - 8.0 {
-        right
+    let left = parent.x - width - 8.0;
+    let x = (if (rtl && left >= 8.0) || right + width > vw - 8.0 {
+        left
     } else {
-        parent.x - width - 8.0
+        right
     })
     .clamp(8.0, (vw - width - 8.0).max(8.0));
     let y = trigger_y.clamp(8.0, (vh - height - 8.0).max(8.0));
@@ -137,9 +138,23 @@ mod tests {
             width: 250.0,
             height: 400.0,
         };
-        let sub = submenu(parent, 460.0, 260.0, (600.0, 500.0));
+        let sub = submenu(parent, 460.0, 260.0, (600.0, 500.0), false);
         assert_eq!(sub.x, 34.0);
         assert_eq!(sub.y, 232.0);
         assert!(sub.x + sub.width < parent.x);
+    }
+    #[test]
+    fn arabic_submenu_prefers_left_and_flips_at_the_left_edge() {
+        let mut parent = Rect {
+            x: 430.,
+            y: 40.,
+            width: 300.,
+            height: 220.,
+        };
+        let position = |rect, rtl| submenu(rect, 120., 260., (1200., 800.), rtl).x;
+        assert_eq!(position(parent, true), 134.);
+        assert_eq!(position(parent, false), 738.);
+        parent.x = 12.;
+        assert_eq!(position(parent, true), 320.);
     }
 }

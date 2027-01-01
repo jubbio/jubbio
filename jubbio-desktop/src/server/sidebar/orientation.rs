@@ -27,6 +27,52 @@ pub(crate) struct OrientationPanel {
 }
 
 impl HomeView {
+    pub(crate) fn sidebar_shortcut(
+        key: &'static str, icon: &'static str, active: bool,
+    ) -> gpui::Stateful<gpui::Div> {
+        div()
+            .id(key)
+            .flex()
+            .items_center()
+            .gap(px(12.0))
+            .relative()
+            .flex_none()
+            .h(px(CHANNEL_ROW))
+            .px(px(CHANNEL_ROW_HORIZONTAL_PADDING))
+            .py(px(4.0))
+            .rounded(px(CHANNEL_ROW_RADIUS))
+            .cursor_pointer()
+            .text_sm()
+            .font_weight(FontWeight::MEDIUM)
+            .text_color(if active {
+                Theme::text_primary()
+            } else {
+                Theme::text_tertiary()
+            })
+            .when(active, |el| el.bg(alpha(Theme::surface_overlay(), 0.8)))
+            .when(active, |el| {
+                el.child(crate::ui::raised_edge(CHANNEL_ROW_RADIUS).active())
+            })
+            .when(!active, |el| {
+                el.hover(|s| {
+                    s.bg(alpha(Theme::surface_overlay(), 0.5))
+                        .text_color(Theme::text_secondary())
+                })
+            })
+            .child(
+                div()
+                    .size(px(CHANNEL_TILE))
+                    .flex_none()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .rounded_sm()
+                    .bg(alpha(Theme::surface_inset(), 0.5))
+                    .child(crate::ui::icon(icon, 16.0, Theme::text_tertiary())),
+            )
+            .child(div().flex_1().min_w_0().truncate().child(tr(key)))
+    }
+
     pub(super) fn sidebar_orientation_links(&self, guild: &str, cx: &mut Context<Self>) -> Option<AnyElement> {
         let summary = self.stores.onboarding.get(guild);
         let enabled = summary.is_some_and(|summary| summary["enabled"] == true);
@@ -35,7 +81,7 @@ impl HomeView {
         }
         let guide_enabled = enabled && summary.is_some_and(|summary| summary["guide_enabled"] == true);
         let state = self.server.as_ref()?;
-        let mut links = div().mx(px(12.0)).mt(px(4.0)).flex().flex_col().gap(px(2.0));
+        let mut links = div().mx(px(12.0)).mt(px(2.0)).flex().flex_col().gap(px(2.0));
         for (guide, key, icon) in [
             (true, "orientation.guide", "icons/solar-book-bookmark-bold-duotone.svg"),
             (false, "orientation.title", "icons/solar-compass-bold-duotone.svg"),
@@ -60,47 +106,7 @@ impl HomeView {
                     format!("{complete}/{}", data.config.guide.tasks.len())
                 });
             links = links.child(
-                div()
-                    .id(key)
-                    .flex()
-                    .items_center()
-                    .gap(px(12.0))
-                    .relative()
-                    .flex_none()
-                    .h(px(CHANNEL_ROW))
-                    .px(px(CHANNEL_ROW_HORIZONTAL_PADDING))
-                    .py(px(4.0))
-                    .rounded(px(CHANNEL_ROW_RADIUS))
-                    .cursor_pointer()
-                    .text_sm()
-                    .font_weight(FontWeight::MEDIUM)
-                    .text_color(if active {
-                        Theme::text_primary()
-                    } else {
-                        Theme::text_tertiary()
-                    })
-                    .when(active, |el| el.bg(alpha(Theme::surface_overlay(), 0.8)))
-                    .when(active, |el| {
-                        el.child(crate::ui::raised_edge(CHANNEL_ROW_RADIUS).active())
-                    })
-                    .when(!active, |el| {
-                        el.hover(|s| {
-                            s.bg(alpha(Theme::surface_overlay(), 0.5))
-                                .text_color(Theme::text_secondary())
-                        })
-                    })
-                    .child(
-                        div()
-                            .size(px(CHANNEL_TILE))
-                            .flex_none()
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .rounded_sm()
-                            .bg(alpha(Theme::surface_inset(), 0.5))
-                            .child(crate::ui::icon(icon, 16.0, Theme::text_tertiary())),
-                    )
-                    .child(div().flex_1().min_w_0().truncate().child(tr(key)))
+                Self::sidebar_shortcut(key, icon, active)
                     .when_some(progress, |el, text| {
                         el.child(div().text_size(px(11.0)).font(crate::theme::tabular(crate::theme::inter(FontWeight::NORMAL))).text_color(Theme::text_muted()).child(text))
                     })
@@ -111,7 +117,27 @@ impl HomeView {
         Some(links.into_any_element())
     }
 
+    pub(crate) fn open_orientation_target(&mut self, guide: bool, browse: bool, cx: &mut Context<Self>) {
+        // Channels and onboarding questions share the same route. A shortcut
+        // can switch tabs without discarding an in-progress selection.
+        if !guide {
+            if let Some(panel) = self.server.as_mut().and_then(|s| s.orientation.as_mut())
+                .filter(|p| !p.guide && !matches!(p.data, Fetch::Failed(_))) {
+                if !panel.saving {
+                    panel.browse = browse || matches!(&panel.data, Fetch::Ready(data) if !data.config.enabled);
+                    cx.notify();
+                }
+                return;
+            }
+        }
+        self.open_orientation_at(guide, true, browse, cx);
+    }
+
     pub(crate) fn open_sidebar_orientation(&mut self, guide: bool, record: bool, cx: &mut Context<Self>) {
+        self.open_orientation_at(guide, record, false, cx);
+    }
+
+    fn open_orientation_at(&mut self, guide: bool, record: bool, browse: bool, cx: &mut Context<Self>) {
         let Some(guild) = self.channel_sidebar_guild() else {
             return;
         };
@@ -134,7 +160,7 @@ impl HomeView {
         let Some(state) = self.server.as_mut() else { return };
         state.orientation = Some(OrientationPanel {
             guide,
-            browse: false,
+            browse,
             data: Fetch::Loading,
             answers: Default::default(),
             selected: Default::default(),
@@ -177,7 +203,7 @@ impl HomeView {
                             .cloned()
                             .collect();
                         panel.hidden = data.state.hidden_channel_ids.iter().flatten().cloned().collect();
-                        panel.browse = !data.config.enabled;
+                        panel.browse = panel.browse || !data.config.enabled;
                         let welcome_author = data.config.guide.welcome_author_id.clone();
                         if !welcome_author.is_empty() && data.config.guide.enabled {
                             fetch_author = Some((response_guild2.clone(), welcome_author));

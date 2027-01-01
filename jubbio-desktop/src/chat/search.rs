@@ -235,6 +235,11 @@ impl HomeView {
 
     pub(crate) fn open_search_result(&mut self, channel: &str, message: &str, window: &mut Window, cx: &mut Context<Self>) {
         let Some((guild, _)) = self.message_search.scope.clone() else { return };
+        let Some(Fetch::Ready(results)) = &self.message_search.search else { return };
+        if !results.messages.iter().any(|hit| hit.message.channel_id == channel
+            && hit.message.id == message && self.search_row_allowed(&hit.message)) {
+            return;
+        }
         self.close_search(cx);
         window.focus(&self.focus_handle);
         self.open_message_destination(guild, channel.to_owned(), Some(message.to_owned()), cx);

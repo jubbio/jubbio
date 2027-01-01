@@ -357,7 +357,7 @@ impl HomeView {
         self.stores.guild_fuel.insert("qa-guild".into(), serde_json::json!({"boost_tier":3}));
         self.ss_bans_fixture(cx); self.ss_audit_fixture(cx); self.ss_emojis_fixture(cx);
         self.ss_roles_ensure_loaded(cx);
-        if let Some(rs) = self.server_settings.as_mut().and_then(|s|s.roles.as_mut()) { rs.request = crate::navigation::next_request_epoch(); rs.roles = Some(vec![crate::server_settings_roles::Role { icon: None, id: "everyone".into(), name: "all".into(), color: 0, position: 0, permissions: 1024, hoist: false, mentionable: false, is_default: true, is_primary: false }]); }
+        if let Some(rs) = self.server_settings.as_mut().and_then(|s|s.roles.as_mut()) { rs.request = crate::navigation::next_request_epoch(); rs.roles = Some(vec![crate::server_settings_roles::Role { icon: None, id: "everyone".into(), name: "all".into(), color: 0, position: 0, permissions: 1024, hoist: false, mentionable: false, is_default: true }]); }
         self.server_settings.as_mut().unwrap().community = Some(crate::server_settings_community::CommunityState { loaded: true, error: None, text_channels: Vec::new(), rules_channel: None, is_community: false, system_channel_id: None, system_flags: 0, boost_channel_id: None, base_is_community: false, base_system_channel_id: None, base_system_flags: 0, base_boost_channel_id: None, saving: false });
     }
     /// Opens the server settings panel for `guild_id` on the General tab and loads its data.
@@ -643,6 +643,7 @@ impl HomeView {
         };
         let frame = self.server_settings.as_mut()?.motion.frame(dirty);
         let mut panel = crate::ui::setting_panel::SettingPanelLayout::new(crate::ui::setting_panel::labels())
+            .rtl(crate::i18n::rtl())
             .title(title)
             .title_icon(title_icon)
             .entity_id(guild_id)
@@ -740,6 +741,13 @@ impl HomeView {
             }
         }
         Some(panel.render(cx))
+    }
+
+    /// Width of the content column in this window. The scroll handle's bounds belong to the previous frame, so a page
+    /// that picks its layout from them keeps the old one after a resize. Mirrors `SettingPanelLayout`: 16px margins,
+    /// a 1px card border, navigation and a column of at most 896px with 24px padding.
+    pub(crate) fn ss_content_width(&self) -> f32 {
+        crate::ui::setting_panel::body_width(self.viewport_w).min(848.)
     }
 
     /// True (with the shared panel's shake and a warning) while the tab is saving or has unsaved edits.

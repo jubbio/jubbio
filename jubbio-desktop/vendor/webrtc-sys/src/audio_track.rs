@@ -14,6 +14,8 @@
 
 #[path = "voice_activity_gate.rs"]
 mod voice_activity_gate;
+#[path = "voice_levels.rs"]
+pub mod microphone_levels;
 
 use cxx::type_id;
 use cxx::ExternType;
@@ -136,12 +138,15 @@ fn note_unsupported_microphone_frame() {
 
 struct MicrophoneDenoiser {
     gate: voice_activity_gate::VoiceActivityGate,
+    /// Level of the block entering suppression, until its processing finishes.
+    input_level: Option<u16>,
     state: Box<nnnoiseless::DenoiseState<'static>>,
 }
 
 fn new_microphone_denoiser() -> Box<MicrophoneDenoiser> {
     Box::new(MicrophoneDenoiser {
         gate: voice_activity_gate::VoiceActivityGate::new(),
+        input_level: None,
         state: nnnoiseless::DenoiseState::new(),
     })
 }
@@ -154,15 +159,20 @@ pub fn configure_microphone_activity(enabled: bool, threshold: f32, auto_gain: b
 impl MicrophoneDenoiser {
     fn process_microphone_activity(&mut self, pcm: &mut [i16], gain: u32) {
         let config = MICROPHONE_ACTIVITY.load(Relaxed);
+        let input = self.input_level.take().or_else(|| microphone_levels::before(pcm));
         self.gate.apply_input_gain(pcm, gain);
         self.gate.process(pcm, config & (1 << 32) != 0, f32::from_bits(config as u32));
         self.gate.auto_level(pcm, config & (1 << 33) != 0);
+        if let Some(input) = input {
+            microphone_levels::after(input, pcm);
+        }
     }
     fn process_microphone_frame(&mut self, pcm: &mut [i16]) {
         let Ok(pcm) = <&mut [i16; nnnoiseless::DenoiseState::FRAME_SIZE]>::try_from(pcm) else {
             return;
         };
         let input = pcm.map(f32::from);
+        self.input_level = microphone_levels::before(pcm);
         let mut output = [0.0; nnnoiseless::DenoiseState::FRAME_SIZE];
         self.state.process_frame(&mut output, &input);
         for (sample, filtered) in pcm.iter_mut().zip(output) {

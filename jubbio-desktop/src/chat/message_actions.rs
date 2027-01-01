@@ -237,13 +237,14 @@ impl HomeView {
             [item] => Some(item.clone()),
             _ => None,
         };
-        self.show_sticker_message_menu(message, target, at, window, cx);
+        self.show_targeted_message_menu(message, target, None, at, window, cx);
     }
 
-    pub(super) fn show_sticker_message_menu(
+    pub(super) fn show_targeted_message_menu(
         &mut self,
         mut message: Message,
         target: Option<crate::app_api::stickers::Sticker>,
+        emoji_id: Option<&str>,
         at: Point<Pixels>,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -274,7 +275,7 @@ impl HomeView {
         } else {
             Vec::new()
         };
-        let entries = self.message_menu_entries(&message, target.as_ref());
+        let entries = self.message_menu_entries(&message, target.as_ref(), emoji_id);
         self.show_menu(crate::menus::Owner::Message(message, target), entries, quick, at, window, cx);
     }
 
@@ -286,7 +287,12 @@ impl HomeView {
         }
     }
 
-    fn message_menu_entries(&self, message: &Message, sticker: Option<&crate::app_api::stickers::Sticker>) -> Vec<MenuEntry> {
+    fn message_menu_entries(
+        &self,
+        message: &Message,
+        sticker: Option<&crate::app_api::stickers::Sticker>,
+        emoji_id: Option<&str>,
+    ) -> Vec<MenuEntry> {
         use crate::i18n::tr;
         let own = self.message_own(message);
         let editing = self.editing.as_deref() == Some(&message.id);
@@ -296,36 +302,59 @@ impl HomeView {
             self.add_message_delete_entries(message, &mut entries);
             return entries;
         }
+        // Nothing here may carry a one-time photo elsewhere.
+        if super::conversation_tools::is_private(message) {
+            self.add_message_delete_entries(message, &mut entries);
+            if !own {
+                entries.push(MenuEntry::item("report", tr("chat.reportMessage")).icon("icons/solar-flag-bold-duotone.svg"));
+            }
+            return entries;
+        }
+        if let Some(id) = emoji_id.filter(|id| {
+            !editing && self.can_copy_guild_emoji(&message.guild_id)
+                && self.stores.guild_emojis.get(&message.guild_id)
+                    .and_then(|items| items.get(*id))
+                    .is_some_and(|item| item["available"].as_bool().unwrap_or(true))
+        }) {
+            entries.extend([
+                MenuEntry::item(format!("add-emoji:{id}"), tr("guildTools.copy")).icon(crate::ui::action_icons::EMOJI),
+                MenuEntry::separator(),
+            ]);
+        }
         if !editing
             && self.message_ui.selection.involves(&message.id)
             && !self.selected_message_text().trim().is_empty()
         {
             entries.extend([
-                MenuEntry::item("copy-selected", tr("chat.copySelectedText")).icon("icons/solar-copy-bold-duotone.svg"),
+                MenuEntry::item("copy-selected", tr("chat.copySelectedText")).icon(crate::ui::action_icons::COPY),
                 MenuEntry::separator(),
             ]);
+        }
+        // Same order as the web's MessageContextMenu: the thread comes before reply and forward.
+        if !editing && self.can_discuss(message) {
+            entries.push(MenuEntry::item("discussion", tr("conversation.openThread")).icon(crate::ui::action_icons::DISCUSSION));
         }
         if self.message_channel_permission(SEND_MESSAGES) {
             entries
                 .push(MenuEntry::item("reply", tr("chat.replyToMessage")).icon("icons/solar-reply-bold-duotone.svg"));
         }
         if !message.guild_id.is_empty() {
-            entries.push(MenuEntry::item("forward", tr("chat.forwardMessage")).icon("icons/lucide-forward.svg"));
+            entries.push(MenuEntry::item("forward", tr("chat.forwardMessage")).icon("icons/solar-forward-bold-duotone.svg"));
         }
         if own {
-            entries.push(MenuEntry::item("edit", tr("chat.editMessageCtx")).icon("icons/solar-pen-bold-duotone.svg"));
+            entries.push(MenuEntry::item("edit", tr("chat.editMessageCtx")).icon(crate::ui::action_icons::EDIT));
         }
         if self.message_can_pin() {
             entries.push(
                 MenuEntry::item(
-                    if message.is_pinned { "unpin" } else { "pin" },
-                    tr(if message.is_pinned {
+                    if super::suggestions::active_pin(message) { "unpin" } else { "pin" },
+                    tr(if super::suggestions::active_pin(message) {
                         "chat.unpinMessage"
                     } else {
                         "chat.pinMessageCtx"
                     }),
                 )
-                .icon("icons/solar-pin-bold-duotone.svg"),
+                .icon(crate::ui::action_icons::PIN),
             );
         }
         if self.message_can_mark_answer() {
@@ -347,13 +376,13 @@ impl HomeView {
                 .icon(if marked {
                     "icons/lucide-x.svg"
                 } else {
-                    "icons/lucide-check.svg"
+                    crate::ui::action_icons::CHECK
                 }),
             );
         }
         if !editing {
             entries.push(
-                MenuEntry::item("bookmark", tr("chat.saveMessage")).icon("icons/solar-bookmark-bold-duotone.svg"),
+                MenuEntry::item("bookmark", tr("chat.saveMessage")).icon(crate::ui::action_icons::BOOKMARK),
             );
         }
         let can_copy = !editing && (!message_text(message).is_empty() || !message.attachments.is_empty());
@@ -368,10 +397,10 @@ impl HomeView {
             entries.extend(self.sticker_menu_entries(item));
         }
         if can_copy {
-            entries.push(MenuEntry::item("copy", tr("chat.copyMessageText")).icon("icons/solar-copy-bold-duotone.svg"));
+            entries.push(MenuEntry::item("copy", tr("chat.copyMessageText")).icon(crate::ui::action_icons::COPY));
         }
         if audio {
-            entries.push(MenuEntry::item("download", tr("chat.downloadFile")).icon("icons/lucide-download.svg"));
+            entries.push(MenuEntry::item("download", tr("chat.downloadFile")).icon("icons/solar-download-bold-duotone.svg"));
         }
         self.add_message_delete_entries(message, &mut entries);
         if !own {
@@ -393,18 +422,18 @@ impl HomeView {
         }) {
             entries.extend([
                 MenuEntry::separator(),
-                MenuEntry::item("copy-id", tr("chat.copyMessageId")).icon("icons/solar-copy-bold-duotone.svg"),
+                MenuEntry::item("copy-id", tr("chat.copyMessageId")).icon(crate::ui::action_icons::COPY),
             ]);
             let emojis = guild_emojis(&message.content);
             if emojis.len() == 1 {
                 entries.push(
                     MenuEntry::item(format!("copy-emoji:{}", emojis[0].0), tr("chat.copyEmojiId"))
-                        .icon("icons/lucide-smile.svg"),
+                        .icon(crate::ui::action_icons::EMOJI),
                 );
             } else if !emojis.is_empty() {
                 entries.push(
                     MenuEntry::item("emoji-ids", tr("chat.copyEmojiIds"))
-                        .icon("icons/lucide-smile.svg")
+                        .icon(crate::ui::action_icons::EMOJI)
                         .submenu(
                             emojis
                                 .into_iter()
@@ -422,7 +451,7 @@ impl HomeView {
         if !self.message_can_delete(message) { return; }
         if !entries.is_empty() { entries.push(MenuEntry::separator()); }
         if self.can_select_message(message) {
-            entries.push(MenuEntry::item("select", tr("chat.selectMessage")).icon("icons/lucide-list-checks.svg"));
+            entries.push(MenuEntry::item("select", tr("chat.selectMessage")).icon(crate::ui::action_icons::SELECT_MESSAGE));
         }
         entries.push(
             MenuEntry::item("delete", tr("chat.deleteMessageCtx"))
@@ -453,6 +482,12 @@ impl HomeView {
         menu: &Entity<Menu>,
         cx: &mut Context<Self>,
     ) {
+        if super::conversation_tools::is_private(&message)
+            && !matches!(action, "select" | "delete" | "report")
+            && !action.starts_with("quick:")
+        {
+            return;
+        }
         if !self.open_scope().is_some_and(|(guild, channel)| {
             channel == message.channel_id && guild.unwrap_or_default() == message.guild_id
         }) {
@@ -461,6 +496,7 @@ impl HomeView {
         match action {
             "reply" if self.message_channel_permission(SEND_MESSAGES) => self.start_reply(&message, cx),
             "forward" => self.open_forward(&message, cx),
+            "discussion" => self.open_discussion(&message,cx),
             "edit" if self.message_own(&message) => self.start_edit(&message, cx),
             "copy" => self.copy_message(&message, cx),
             "copy-selected" => {
@@ -501,6 +537,9 @@ impl HomeView {
             ),
             "moderate" => self.open_message_moderation(&message, cx),
             other => {
+                if let Some(id) = other.strip_prefix("add-emoji:") {
+                    self.open_guild_emoji_copy(&message.guild_id, Some(id.to_owned()), cx);
+                }
                 if let Some(id) = other.strip_prefix("copy-emoji:") {
                     self.copy_message_value(id.to_owned(), "chat.emojiIdCopied", cx);
                 }
@@ -525,6 +564,7 @@ impl HomeView {
     }
 
     fn copy_message(&mut self, message: &Message, cx: &mut Context<Self>) {
+        if super::conversation_tools::is_private(message) { return; }
         if message.message_type == "invite" {
             if let Ok(value) = serde_json::from_str::<serde_json::Value>(&message.content) {
                 if let Some(url) = value["invite_url"].as_str() {
@@ -578,7 +618,7 @@ impl HomeView {
                 .timeout(std::time::Duration::from_secs(15))
                 .build()
                 .ok()?;
-            let mut response = client.get(url).send().ok()?.error_for_status().ok()?;
+            let mut response = crate::http_log::LoggedSend::send_logged(client.get(url)).ok()?.error_for_status().ok()?;
             let mut bytes = Vec::new();
             response
                 .by_ref()
@@ -627,48 +667,6 @@ impl HomeView {
             });
         })
         .detach();
-    }
-
-    pub(crate) fn set_message_pin(&mut self, message: &Message, pinned: bool, cx: &mut Context<Self>) {
-        let (guild, channel, id) = (message.guild_id.clone(), message.channel_id.clone(), message.id.clone());
-        let scope = (!guild.is_empty()).then_some(guild.as_str());
-        let action = if scope.is_some() { crate::moderation_ui::Action::MessageSend } else { crate::moderation_ui::Action::DmSend };
-        if !self.guard_moderation(action, scope, cx) { return; }
-        let (origin, target) = ((guild.clone(), channel.clone()), id.clone());
-        self.run_in_background(
-            move |api| {
-                if guild.is_empty() {
-                    if pinned {
-                        crate::rest::dm::pin_dm_message(&api, &channel, &id)
-                    } else {
-                        crate::rest::dm::unpin_dm_message(&api, &channel, &id)
-                    }
-                    .map(|_| ())
-                } else if pinned {
-                    api.pin_message(&guild, &channel, &id)
-                } else {
-                    api.unpin_message(&guild, &channel, &id)
-                }
-            },
-            move |this, result, cx| {
-                if result.is_ok()
-                    && this
-                        .open_scope()
-                        .is_some_and(|(guild, channel)| (guild.unwrap_or_default(), channel) == origin)
-                {
-                    if let Some(rows) = this.open_rows_mut() {
-                        if let Some(row) = rows.iter_mut().find(|row| row.id == target) {
-                            row.is_pinned = pinned;
-                        }
-                    }
-                    if this.message_pins.open {
-                        this.load_pins(cx);
-                    }
-                    cx.notify();
-                }
-            },
-            cx,
-        );
     }
 
     pub(crate) fn message_can_mark_answer(&self) -> bool {

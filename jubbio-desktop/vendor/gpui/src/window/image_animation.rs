@@ -5,9 +5,34 @@ use crate::scene::{PaintOperation, Primitive};
 use crate::{AtlasTile, ImageId};
 use std::sync::Mutex;
 
+// Normalized coordinates belong to a single painted instance. The next
+// frame may occupy a different atlas tile, even when the source is shared.
+#[derive(Clone, Copy)]
+pub(super) struct ImageCrop {
+    pub(super) left: f32,
+    pub(super) top: f32,
+    pub(super) width: f32,
+    pub(super) height: f32,
+}
+
+impl ImageCrop {
+    pub(super) fn apply(self, tile: &mut AtlasTile) {
+        let bounds = &mut tile.bounds;
+        let width = bounds.size.width.0 as f32;
+        let height = bounds.size.height.0 as f32;
+        let w = ((self.width * width).round() as i32).max(1);
+        let h = ((self.height * height).round() as i32).max(1);
+        bounds.origin.x.0 += ((self.left * width).round() as i32).min(bounds.size.width.0 - w);
+        bounds.origin.y.0 += ((self.top * height).round() as i32).min(bounds.size.height.0 - h);
+        bounds.size.width.0 = w;
+        bounds.size.height.0 = h;
+    }
+}
+
 #[derive(Clone)]
 pub(crate) struct ImagePlayback {
     state: Arc<Mutex<Playback>>,
+    crop: Option<ImageCrop>,
     pub(crate) play_during_scroll: bool,
 }
 
@@ -208,7 +233,19 @@ mod tests {
                     .size(px(20.0)),
                 )
                 .when(self.show, |root| {
-                    root.child(img(self.image.clone()).id("animation").size(px(32.0)))
+                    use crate::StyledImage;
+                    let picture = img(self.image.clone()).id("animation");
+                    if self.image.planar().is_some() {
+                        root.child(picture.size(px(32.0)))
+                    } else {
+                        // Mirror an absolute profile overlay. The host, not the
+                        // intrinsic aspect ratio of the image, owns the viewport.
+                        root.child(
+                            div().relative().w(px(32.0)).h(px(16.0)).overflow_hidden().child(
+                                picture.absolute().inset_0().size_full().object_fit(crate::ObjectFit::Cover),
+                            ),
+                        )
+                    }
                 })
         }
     }
@@ -244,9 +281,14 @@ mod tests {
             replayed.replay(0..window.rendered_frame.scene.len(), &window.rendered_frame.scene);
             replayed.finish();
             assert_eq!(replayed.image_animations.len(), 1, "cached scene replay keeps playback");
+            // A 4x4 frame covering a 32x16 box uses only the middle two rows.
+            assert_eq!(sprite.tile.bounds.size, size(crate::DevicePixels(4), crate::DevicePixels(2)),
+                "expected the center crop in {:?}", sprite.bounds);
             window.rendered_frame.scene = replayed;
             for _ in 0..40 {
                 window.advance_image_animations(now);
+                let tile = &window.rendered_frame.scene.polychrome_sprites[0].tile;
+                assert_eq!(tile.bounds, sprite.tile.bounds, "a new frame must keep the crop");
                 window.clean_image_animation_textures();
                 now += Duration::from_millis(30);
             }
@@ -395,7 +437,7 @@ impl ImagePlayback {
             next_frame: None,
             sampled_id: None,
         }));
-        Self { state, play_during_scroll: false }
+        Self { state, crop: None, play_during_scroll: false }
     }
 
     fn can_play(&self, active: bool, scrolling: bool) -> bool {
@@ -454,6 +496,7 @@ impl ImagePlayback {
 #[derive(Default)]
 pub(super) struct ImageAnimations {
     task: Option<(Instant, Task<()>)>,
+    frame_requested: bool,
     // Stream frames are single-use atlas uploads. Keep only textures referenced by the current scene.
     textures: FxHashMap<ImageId, (Arc<RenderImage>, AtlasTile)>,
 }
@@ -463,7 +506,7 @@ impl Window {
         &mut self,
         bounds: Bounds<Pixels>,
         radii: Corners<Pixels>,
-        playback: ImagePlayback,
+        mut playback: ImagePlayback,
         grayscale: bool,
     ) -> Result<()> {
         self.invalidator.debug_assert_paint();
@@ -475,7 +518,7 @@ impl Window {
         let playing = !self.image_animations_paused() || playback.play_during_scroll || playback.is_live_video();
         let (image, frame) = playback.sample(Instant::now(), playing);
         let start = self.next_frame.scene.len();
-        self.paint_image_with_bounds(bounds, radii, image.clone(), frame, grayscale)?;
+        playback.crop = self.paint_image_with_bounds(bounds, radii, image.clone(), frame, grayscale)?;
         if self.next_frame.scene.len() > start {
             let index = self.next_frame.scene.len() - 1;
             if let PaintOperation::Primitive(Primitive::PolychromeSprite(sprite)) =
@@ -531,7 +574,21 @@ impl Window {
             .filter(|animation| animation.can_play(active, scrolling))
             .filter_map(ImagePlayback::deadline)
             .min();
-        let paint_deadline = (active && !scrolling && !self.rendered_frame.scene.paint_animations.is_empty())
+        // JUBBIO PATCH: motions follow the display. A timer's uneven steps are visible as judder.
+        let now = Instant::now();
+        let moving = self.rendered_frame.scene.paint_animations.values().any(|animation| animation.moving(now));
+        if moving && !std::mem::replace(&mut self.image_animations.frame_requested, true) {
+            self.on_next_frame(|window, cx| {
+                window.image_animations.frame_requested = false;
+                // A pending draw samples the motions itself and schedules the next step.
+                if !window.invalidator.is_dirty() {
+                    window.advance_image_animations(Instant::now());
+                    window.schedule_image_animations(cx);
+                }
+            });
+        }
+        let paint_deadline = (active && !scrolling && !moving
+            && self.rendered_frame.scene.paint_animations.values().any(|animation| animation.loops()))
             .then(|| Instant::now() + Duration::from_millis(16));
         let Some(deadline) = image_deadline.into_iter().chain(paint_deadline).min() else {
             self.image_animations.task = None;
@@ -599,7 +656,10 @@ impl Window {
                     Cow::Borrowed(image.as_bytes(frame).expect("valid animation frame")),
                 )))
             });
-            let Ok(Some(tile)) = tile else { continue };
+            let Ok(Some(mut tile)) = tile else { continue };
+            if let Some(crop) = animation.crop {
+                crop.apply(&mut tile);
+            }
             if let PaintOperation::Primitive(Primitive::PolychromeSprite(sprite)) =
                 &mut self.rendered_frame.scene.paint_operations[index]
             {

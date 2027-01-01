@@ -5,6 +5,7 @@
 mod actions;
 mod drafts;
 mod name_style;
+mod profile_effects;
 mod overlay;
 mod updater;
 #[cfg(test)]
@@ -48,6 +49,11 @@ mod gateway;
 mod google;
 mod guild_channels;
 mod guild_preview;
+mod guild_suggestions;
+mod guild_admin_tools;
+mod shared_guild_actions;
+mod developer_actions;
+mod guild_community;
 mod invite_modal;
 mod app_bridge;
 mod app_channel;
@@ -59,12 +65,14 @@ mod folder_modal;
 mod timeout_modal;
 mod moderation_ui;
 mod banners;
+mod device_alerts;
 mod changelog_ui;
 mod guild_update;
 mod dm_call;
 mod gw_events;
 mod gw_stores;
 mod home;
+mod http_log;
 mod home_data;
 mod i18n;
 mod scroll_cull {
@@ -84,6 +92,8 @@ mod panes;
 mod platform;
 mod profile_modal;
 mod profile_store;
+mod profile_suggestions;
+mod account_suggestions;
 mod profile_theme;
 mod rail;
 mod permissions;
@@ -395,10 +405,23 @@ fn install_shell(window: &gpui::WindowHandle<home::HomeView>, cx: &mut App) {
             if let Ok(handle) = HasWindowHandle::window_handle(window) {
                 if let RawWindowHandle::Win32(win) = handle.as_raw() {
                     os::tray::set_main_window(win.hwnd.get());
+                    os::app_icon::install(win.hwnd.get() as usize);
                     os::taskbar::install(win.hwnd.get());
                 }
             }
         }
+        #[cfg(target_os = "linux")]
+        {
+            use wry::raw_window_handle::{HasWindowHandle, RawWindowHandle};
+            let handle = HasWindowHandle::window_handle(window).ok().map(|h| h.as_raw());
+            os::app_icon::install(match handle {
+                Some(RawWindowHandle::Xcb(xcb)) => xcb.window.get() as usize,
+                Some(RawWindowHandle::Xlib(xlib)) => xlib.window as usize,
+                _ => 0,
+            });
+        }
+        #[cfg(not(any(windows, target_os = "linux")))]
+        os::app_icon::install(0);
         // The status item of macOS must be created on this (main) thread.
         os::tray::install();
         window.on_window_should_close(cx, |window, _| {

@@ -130,7 +130,8 @@ fn tab(
     on_click: OnClick,
 ) -> AnyElement {
     div()
-        .id(id)
+        .id(id.clone())
+        .debug_selector(|| id.to_string())
         .flex_none()
         .flex()
         .items_center()

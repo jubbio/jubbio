@@ -800,6 +800,8 @@ pub struct GetPublicApplicationsResponse {
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct PublicApplication {
+    #[serde(default, deserialize_with = "crate::rest::lenient::opt_bool")]
+    pub bot_verified: Option<bool>,
     #[serde(deserialize_with = "crate::rest::lenient::string")]
     pub id: String,
     #[serde(

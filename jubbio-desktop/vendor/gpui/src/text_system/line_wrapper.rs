@@ -181,6 +181,14 @@ impl LineWrapper {
         // Cyrillic for Russian, Ukrainian, etc.
         // https://en.wikipedia.org/wiki/Cyrillic_script_in_Unicode
         matches!(c, '\u{0400}'..='\u{04FF}') ||
+        // Latin Extended Additional, Greek, Hebrew and Arabic (with their presentation forms), and the
+        // combining marks: these scripts separate words with spaces, so no line may break inside one.
+        matches!(c, '\u{0300}'..='\u{036F}' | '\u{1E00}'..='\u{1EFF}') ||
+        matches!(c, '\u{0370}'..='\u{03FF}' | '\u{1F00}'..='\u{1FFF}') ||
+        matches!(c, '\u{0590}'..='\u{06FF}' | '\u{0750}'..='\u{077F}' | '\u{08A0}'..='\u{08FF}') ||
+        matches!(c, '\u{FB1D}'..='\u{FDFF}' | '\u{FE70}'..='\u{FEFC}') ||
+        // Typographic apostrophes, including the Uzbek letters: `Jubbio’ya`, `oʻzbek`.
+        matches!(c, '\u{2018}' | '\u{2019}' | '\u{02BB}' | '\u{02BC}') ||
         // Some other known special characters that should be treated as word characters,
         // e.g. `a-b`, `var_name`, `I'm`, '@mention`, `#hashtag`, `100%`, `3.1415`,
         // `2^3`, `a~b`, `a=1`, `Self::new`, etc.
@@ -635,6 +643,10 @@ mod tests {
         }
 
         assert_word("Hello123");
+        assert_word("الخاصة");
+        assert_word("Ρυθμίσεις");
+        assert_word("Jubbio’ya");
+        assert_word("oʻzbek");
         assert_word("non-English");
         assert_word("var_name");
         assert_word("123456");

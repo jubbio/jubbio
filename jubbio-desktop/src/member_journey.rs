@@ -738,7 +738,7 @@ impl HomeView {
                             Self::role_chips(&v.roles, &chosen_roles)
                         },
                     ))
-                    .child(section("icons/solar-hashtag-linear.svg", tr("orientation.yourChannels"), rows.len(), list.into_any_element()))
+                    .child(section("icons/lucide-hash.svg", tr("orientation.yourChannels"), rows.len(), list.into_any_element()))
                     .into_any_element()
             };
             let hint: AnyElement = if current.is_some() && !current_roles.is_empty() {
@@ -1331,7 +1331,7 @@ impl HomeView {
 
         let tabs: Vec<(usize, &str, &'static str)> = [
             Some((0, tr("orientation.customize"), "icons/solar-tuning-2-bold-duotone.svg")),
-            Some((1, tr("orientation.browse"), "icons/solar-hashtag-bold-duotone.svg")),
+            Some((1, tr("orientation.browse"), "icons/lucide-hash.svg")),
             guide.enabled.then(|| (2, tr("orientation.guide"), "icons/solar-book-bookmark-bold-duotone.svg")),
         ]
         .into_iter()

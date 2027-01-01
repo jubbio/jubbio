@@ -141,6 +141,10 @@ impl HomeView {
                     apps.rows.retain(|row| row.id != id);
                     apps.total = total.max(0) as usize;
                     this.stores.pending_applications.insert(guild, apps.total as u64);
+                } else if let Err(error) = result {
+                    if let Some(notice) = crate::rest::guilds::JoinRequirements::from_error(&error) {
+                        this.toast(crate::auth::ToastKind::Error, tr("guildTools.joinTitle"), notice.reviewer_message(), cx);
+                    }
                 }
                 cx.notify();
             },

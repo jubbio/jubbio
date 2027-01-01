@@ -28,7 +28,7 @@ fn category_icon(category: &str) -> &'static str {
     match category {
         "member" => "icons/solar-users-group-rounded-bold-duotone.svg",
         "role" => "icons/solar-shield-bold-duotone.svg",
-        "channel" => "icons/solar-hashtag-bold-duotone.svg",
+        "channel" => "icons/lucide-hash.svg",
         "forum_post" => "icons/solar-archive-bold.svg",
         "invite" => "icons/solar-link-bold-duotone.svg",
         "webhook" => "icons/solar-programming-bold-duotone.svg",

@@ -43,6 +43,9 @@ for (const file of fs.readdirSync(path.join(web, 'i18n/locales'))) {
 for (const file of fs.readdirSync(path.join(web, 'data/stickers'))) {
   mirror(path.join(web, 'data/stickers', file), path.join(output, 'shared/data/stickers', file))
 }
+for (const file of require('./character-files.cjs')) {
+  mirror(path.join(web, 'assets/characters', file), path.join(output, 'shared/assets/characters', file))
+}
 for (const file of ['terms-of-service.json', 'privacy-policy.json']) {
   mirror(path.join(web, 'data/legal', file), path.join(output, 'shared/data/legal', file))
 }

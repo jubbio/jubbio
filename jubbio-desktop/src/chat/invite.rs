@@ -53,13 +53,14 @@ impl HomeView {
         if !self.message_ui.read_only {
             let label = tr(if already_member { "invite.modal.goToServer" } else { "invite.modal.joinServer" });
             let key = SharedString::from(format!("message-invite-join-{}", message.id));
+            let name = name.to_owned();
             let button = Btn::new(key, label).kind(if already_member { BtnKind::Secondary } else { BtnKind::Default })
                 .height(40.0).loading(joining)
                 .on_click(cx.listener(move |this, _, _, cx| {
                     if already_member {
                         if let Some(id) = &id { this.navigate_to_joined_guild(id.clone(), 0, cx); }
                     } else {
-                        this.join_message_invite(code.clone(), id.clone(), cx);
+                        this.join_message_invite(code.clone(), id.clone(), name.clone(), cx);
                     }
                 }));
             detail = detail.child(div().w_full().child(button));
@@ -67,7 +68,7 @@ impl HomeView {
         Some(card.child(frame.child(banner).child(detail)).into_any_element())
     }
 
-    fn join_message_invite(&mut self, code: String, guild: Option<String>, cx: &mut Context<Self>) {
+    fn join_message_invite(&mut self, code: String, guild: Option<String>, name: String, cx: &mut Context<Self>) {
         if !self.guard_moderation(crate::moderation_ui::Action::GuildJoin, guild.as_deref(), cx) { return; }
         if !self.message_ui.joining_invites.insert(code.clone()) { return; }
         let generation = self.realtime.generation;
@@ -78,13 +79,24 @@ impl HomeView {
                 if this.realtime.generation != generation { return; }
                 this.message_ui.joining_invites.remove(&code);
                 match response {
-                    Ok(response) if response.application_required == Some(true) => this.open_invite_modal(code, cx),
+                    Ok(response) if response.application_required == Some(true) => this.open_invite_result(code, Some(response), cx),
                     Ok(response) => {
                         if let Some(id) = response.guild_id.filter(|id| !id.is_empty()).or(guild) {
                             this.navigate_to_joined_guild(id, 0, cx);
                         }
                     }
-                    Err(_) => this.toast(crate::auth::ToastKind::Error, tr("invite.modal.inviteCodeInvalid"), "", cx),
+                    Err(error) => {
+                        if let Some(notice) = crate::rest::guilds::JoinRequirements::from_error(&error) {
+                            let source = crate::rest::types::discovery::DiscoveryGuild {
+                                id: guild.unwrap_or_default(),
+                                name,
+                                ..Default::default()
+                            };
+                            this.show_join_requirements(source, notice, false, cx);
+                        } else {
+                            this.toast(crate::auth::ToastKind::Error, tr("invite.modal.inviteCodeInvalid"), "", cx);
+                        }
+                    }
                 }
                 cx.notify();
             }, cx,

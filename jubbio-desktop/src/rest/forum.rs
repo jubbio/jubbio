@@ -67,6 +67,7 @@ pub struct SubscribedForumThread {
     pub has_unread: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub last_read_message_id: Option<String>,
+    #[serde(default)]
     pub is_archived: bool,
 }
 

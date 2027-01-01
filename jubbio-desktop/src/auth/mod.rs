@@ -4,6 +4,7 @@
 //! saved accounts); `view.rs` the screens; `dialogs.rs` the OTP / 2FA / Google / legal / calendar
 //! dialogs. Reset-password and e-mail-verification screens (opened from links) are not ported yet.
 mod dialogs;
+mod qr;
 mod view;
 
 use crate::api::{Api, ApiError, GoogleOutcome, LoginOutcome, RegisterOutcome};
@@ -74,7 +75,6 @@ struct TwoFa {
 struct GBirth {
     message: String,
     date: Option<Ymd>,
-    error: String,
     busy: bool,
 }
 
@@ -110,6 +110,9 @@ pub struct AuthUi {
     /// Amber banner when the server expired a live session (not a manual logout).
     pub session_expired: bool,
     accounts: Vec<store::Account>,
+    /// Only while adding an account. Back can resume the live session even
+    /// when the OS credential store is unavailable or the device is offline.
+    add_account_from: Option<Box<(crate::C, crate::api::Me)>>,
     expired: HashSet<i64>,
     busy_account: Option<i64>,
     /// The expired account whose re-login password field is currently shown. Only ONE expired row
@@ -117,6 +120,7 @@ pub struct AuthUi {
     relogin_account: Option<i64>,
     busy: bool,
     google_attempt: Option<Arc<AtomicBool>>,
+    qr: qr::Flow,
 
     l_email: Entity<TextInput>,
     l_password: Entity<TextInput>,
@@ -135,7 +139,6 @@ pub struct AuthUi {
     r_email_error: String,
     r_username_error: String,
     r_referral_error: String,
-    r_date_error: String,
     f_submitted: bool,
     hosted: Option<String>,
     newsletter: bool,
@@ -311,11 +314,13 @@ impl AuthUi {
             step: Step::Accounts,
             session_expired: false,
             accounts: Vec::new(),
+            add_account_from: None,
             expired: HashSet::new(),
             busy_account: None,
             relogin_account: None,
             busy: false,
             google_attempt: None,
+            qr: Default::default(),
             l_email,
             l_password,
             relogin,
@@ -332,7 +337,6 @@ impl AuthUi {
             r_email_error: String::new(),
             r_username_error: String::new(),
             r_referral_error: String::new(),
-            r_date_error: String::new(),
             f_submitted: false,
             hosted: None,
             newsletter: false,
@@ -383,6 +387,9 @@ impl AuthUi {
         self.calendar = None;
         self.legal = None;
         self.f_submitted = false;
+        self.login_password.clear();
+        self.login_email.clear();
+        self.google_id_token = None;
         for input in [
             &self.l_password,
             &self.relogin,
@@ -457,15 +464,16 @@ impl AuthUi {
         if !self.r_username_error.is_empty() {
             errors.push(crate::i18n::tr("auth.usernameInvalid").to_owned());
         }
-        if !self.r_date_error.is_empty() {
-            errors.push(self.r_date_error.clone());
+        let date_error = self.reg_date.and_then(dates::birth_error);
+        if let Some(error) = date_error.as_ref() {
+            errors.push(error.clone());
         }
         let mut seen = HashSet::new();
         errors.retain(|e| seen.insert(e.clone()));
         let disabled = !missing.is_empty()
             || !self.r_email_error.is_empty()
             || !self.r_username_error.is_empty()
-            || !self.r_date_error.is_empty()
+            || date_error.is_some()
             || !password_valid;
         (errors, disabled)
     }
@@ -480,9 +488,51 @@ impl AuthUi {
 }
 
 impl HomeView {
+    /// A fresh login screen owns one QR challenge, shared by both login views.
+    pub(crate) fn show_login(&mut self, cx: &mut Context<Self>) {
+        self.auth.show_accounts(cx);
+        // Registration and password recovery return to the same add-account form.
+        if self.auth.add_account_from.is_some() {
+            self.auth.open_login_form();
+        }
+        self.begin_qr(cx);
+    }
+
     pub(crate) fn open_add_account_login(&mut self, cx: &mut Context<Self>) {
+        if self.bench.is_some() || self.user_menu_state.account_busy { return; }
+        let Some(current) = self.data() else { return };
+        let origin = Box::new((current.session.clone(), current.me.clone()));
         self.sign_out_screen(cx);
+        self.auth.add_account_from = Some(origin);
+        self.auth.session_expired = false;
+        self.auth.l_email.update(cx, |input, cx| input.clear(cx));
+        self.auth.l_email_error.clear();
         self.auth.open_login_form();
+    }
+
+    pub(crate) fn reauthenticate_menu_account(&mut self, user: i64, cx: &mut Context<Self>) {
+        // An expired target must not strand the user outside the active account.
+        self.open_add_account_login(cx);
+        if let Some(account) = self.auth.accounts.iter().find(|a| a.user_id == user) {
+            self.auth.expired.insert(user);
+            if !account.email.is_empty() {
+                self.auth.l_email.update(cx, |input, cx| input.set_text(&account.email, cx));
+                self.auth.focus_next = Some(Field::LPassword);
+            }
+        }
+    }
+
+    fn login_form_back(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.auth.busy { return; }
+        self.auth.return_to_accounts(cx);
+        if let Some(origin) = self.auth.add_account_from.take() {
+            let (session, me) = *origin;
+            self.auth.l_email.update(cx, |input, cx| input.clear(cx));
+            self.auth.l_email_error.clear();
+            self.auth_next(Next::Home(load_data(session, me), None), cx);
+        }
+        window.focus(&self.focus_handle);
+        cx.notify();
     }
 
     // ----- plumbing ---------------------------------------------------------------------------
@@ -493,6 +543,9 @@ impl HomeView {
         done: impl FnOnce(&mut HomeView, T, &mut Context<HomeView>) + 'static,
         cx: &mut Context<Self>,
     ) {
+        // The offline benchmark can render the login card, but may not
+        // perform account lookups or start an authentication request.
+        if self.bench.is_some() { return; }
         let task = cx.background_spawn(async move { work() });
         cx.spawn(async move |this, cx| {
             let value = task.await;
@@ -516,6 +569,7 @@ impl HomeView {
         target: (Option<String>, String),
         cx: &mut Context<Self>,
     ) {
+        if !self.room_preview_allowed(target.0.as_deref(), &target.1) { return; }
         let name = if display_name.is_empty() { &username } else { &display_name };
         let mut content: String = message.content.replace(['\n', '\r'], " ").chars().take(140).collect();
         if content.trim().is_empty() || content.starts_with("https://tenor.com") {
@@ -531,9 +585,11 @@ impl HomeView {
         let home = cx.weak_entity();
         let generation = self.realtime.generation;
         let message = message.clone();
+        let preview_target = target.clone();
         let preview = move |cx: &mut gpui::App| {
             home.update(cx, |home, cx| {
-                if home.realtime.generation != generation {
+                if home.realtime.generation != generation
+                    || !home.room_preview_allowed(preview_target.0.as_deref(), &preview_target.1) {
                     return gpui::div().into_any_element();
                 }
                 home.notification_preview_body(&message, cx)
@@ -758,12 +814,19 @@ impl HomeView {
     fn auth_next(&mut self, next: Next, cx: &mut Context<Self>) {
         match next {
             Next::Home(result, newsletter) => {
+                self.auth.qr.clear(cx);
+                self.auth.add_account_from = None;
+                self.auth.login_password.clear();
+                self.auth.google_id_token = None;
                 self.auth.otp = None;
                 self.auth.tfa = None;
                 self.auth.gbirth = None;
                 self.auth.glink = None;
                 self.auth.cancel_google();
                 self.auth.busy = false;
+                if let Ok(data) = &result {
+                    self.auth.expired.remove(&data.me.id);
+                }
                 self.begin(gpui::Task::ready(result), cx);
                 if let Some(newsletter) = newsletter {
                     let user_id = newsletter.user_id;
@@ -949,6 +1012,7 @@ impl HomeView {
     // ----- Google -----------------------------------------------------------------------------
 
     pub(super) fn google_start_or_cancel(&mut self, cx: &mut Context<Self>) {
+        if self.bench.is_some() { return; }
         if self.auth.google_attempt.is_some() {
             self.auth.cancel_google();
             cx.notify();
@@ -1039,14 +1103,11 @@ impl HomeView {
                     }
                     G::Birth(message) => {
                         this.auth.google_id_token = Some(login_token);
-                        let date = this.auth.gbirth.as_ref().and_then(|g| g.date);
                         this.auth.gbirth = Some(GBirth {
                             message,
                             date: None,
-                            error: String::new(),
                             busy: false,
                         });
-                        let _ = date;
                     }
                     G::Link(user, message) => {
                         this.auth.google_id_token = Some(login_token);
@@ -1375,13 +1436,10 @@ impl HomeView {
     pub(super) fn pick_date(&mut self, year: i32, month: u32, day: u32, cx: &mut Context<Self>) {
         let Some(cal) = self.auth.calendar.take() else { return };
         let date = Ymd { y: year, m: month, d: day };
-        let error = dates::birth_error(date).unwrap_or_default();
         if cal.target == 0 {
             self.auth.reg_date = Some(date);
-            self.auth.r_date_error = error;
         } else if let Some(g) = self.auth.gbirth.as_mut() {
             g.date = Some(date);
-            g.error = error;
         }
         cx.notify();
     }
@@ -1390,6 +1448,68 @@ impl HomeView {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn register_and_google_share_the_utc_fifteenth_birthday() {
+        use chrono::Datelike;
+        let now = chrono::Utc::now().date_naive();
+        let oldest_allowed = now.checked_sub_months(chrono::Months::new(15 * 12)).unwrap();
+        let ymd = |d: chrono::NaiveDate| dates::Ymd { y: d.year(), m: d.month(), d: d.day() };
+        assert_eq!(dates::max_birth_date(), ymd(oldest_allowed));
+        assert_eq!(dates::birth_error(ymd(oldest_allowed)), None);
+        assert!(dates::birth_error(ymd(oldest_allowed.succ_opt().unwrap())).is_some());
+    }
+
+    #[gpui::test]
+    fn registration_recomputes_age_even_if_the_date_did_not_come_from_the_picker(cx: &mut gpui::TestAppContext) {
+        cx.update(|app| {
+            jubbio_ui::init(app);
+            crate::input::bind_keys(app);
+            let home = app.new(|cx| HomeView::create(cx, false));
+            home.update(app, |view, cx| {
+                let limit = dates::max_birth_date();
+                view.auth.reg_date = Some(dates::Ymd { y: limit.y + 1, m: 1, d: 1 });
+                let (errors, disabled) = view.auth.register_errors(cx);
+                assert!(disabled);
+                assert!(errors.iter().any(|s| s == crate::i18n::tr("auth.ageRestriction")));
+                view.auth.reg_date = Some(limit);
+                let (errors, _) = view.auth.register_errors(cx);
+                assert!(errors.iter().all(|s| s != crate::i18n::tr("auth.ageRestriction")));
+            });
+        });
+    }
+
+    #[gpui::test]
+    fn add_account_back_resumes_live_session_without_a_saved_account(cx: &mut gpui::TestAppContext) {
+        cx.update(|app| {
+            jubbio_ui::init(app);
+            crate::input::bind_keys(app);
+        });
+        let session: crate::C = Arc::new(crate::bench::OfflineSession);
+        let (home, cx) = cx.add_window_view(|_, cx| {
+            let mut home = HomeView::create(cx, false);
+            home.load = crate::home::Load::SignedOut;
+            let me = crate::api::Me { id: 42, username: "previous".into(), ..Default::default() };
+            home.auth.add_account_from = Some(Box::new((session.clone(), me)));
+            home.auth.open_login_form();
+            home.auth.l_email.update(cx, |input, cx| input.set_text("other@example.test", cx));
+            home.auth.l_password.update(cx, |input, cx| input.set_text("test-only", cx));
+            home
+        });
+        cx.simulate_resize(gpui::size(gpui::px(1200.), gpui::px(800.)));
+        cx.update(|window, app| window.draw(app).clear());
+        cx.simulate_keystrokes("shift-tab");
+        cx.simulate_event(gpui::KeyUpEvent { keystroke: gpui::Keystroke::parse("enter").unwrap() });
+        cx.run_until_parked();
+        home.read_with(cx, |home, app| {
+            let data = home.data().expect("Back should resume the previous account");
+            assert_eq!(data.me.id, 42);
+            assert!(Arc::ptr_eq(&data.session, &session));
+            assert!(home.auth.add_account_from.is_none());
+            assert!(home.auth.l_email.read(app).text().is_empty());
+            assert!(home.auth.l_password.read(app).text().is_empty());
+        });
+    }
 
     #[gpui::test]
     fn signed_out_login_tabs_between_email_and_password(cx: &mut gpui::TestAppContext) {

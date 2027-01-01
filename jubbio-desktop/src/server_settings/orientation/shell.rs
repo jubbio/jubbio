@@ -568,7 +568,7 @@ impl HomeView {
         let rows: Vec<(usize, &'static str, String, String, &'static str)> = vec![
             (
                 0,
-                "icons/solar-hashtag-bold-duotone.svg",
+                "icons/lucide-hash.svg",
                 tr("orientation.stepDefaultsTitle").to_owned(),
                 t_count(
                     "orientation.reviewDefaultsDesc",

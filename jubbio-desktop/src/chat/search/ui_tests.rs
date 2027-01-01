@@ -10,6 +10,12 @@ fn search_fixture(cx: &mut TestAppContext) -> (Entity<HomeView>, &mut VisualTest
         let mut view = HomeView::create(cx, false);
         view.bench_start("chat-search".into(), cx);
         view.bench = None;
+        // Catch a stale READY or missing channel permission at the fixture
+        // boundary, before debugging selectors on an intentionally hidden row.
+        let Some(crate::home::Fetch::Ready(results)) = &view.message_search.search else {
+            panic!("missing search fixture");
+        };
+        assert!(view.search_row_allowed(&results.messages[0].message));
         view
     });
     cx.simulate_resize(size(px(1280.0), px(800.0)));
@@ -264,6 +270,42 @@ fn keyboard_reveals_the_result_and_opens_its_message(cx: &mut TestAppContext) {
         assert!(!view.search_visible());
         assert_eq!(view.server.as_ref().unwrap().pagination.highlight.as_ref().map(|entry| entry.0.as_str()), Some("12"));
     });
+}
+
+#[gpui::test]
+fn keyboard_skips_hidden_results_and_cached_hits_stop_opening_after_disconnect(cx: &mut TestAppContext) {
+    let (view, cx) = search_fixture(cx);
+    view.update(cx, |view, cx| {
+        let Some(crate::home::Fetch::Ready(results)) = &mut view.message_search.search else {
+            panic!("missing search fixture");
+        };
+        results.messages[0].message.guild_id = "other-guild".into();
+        results.messages[2].message.channel_id = "removed-channel".into();
+        results.messages[1].before[0].channel_id = "removed-channel".into();
+        cx.notify();
+    });
+    cx.update(|window, cx| window.draw(cx).clear());
+    assert!(cx.debug_bounds("search-result-0").is_none());
+    assert!(cx.debug_bounds("search-result-1").is_some());
+    assert!(cx.debug_bounds("search-preview-1-0").is_none());
+    assert!(cx.debug_bounds("search-preview-1-1").is_some());
+    for (key, expected) in [("down", 1), ("down", 3), ("up", 1), ("up", 1)] {
+        cx.simulate_keystrokes(key);
+        view.read_with(cx, |view, _| assert_eq!(view.message_search.active_result, Some(expected)));
+    }
+    cx.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            view.realtime.status = crate::gateway::ConnectionStatus::Disconnected;
+            view.open_search_result("qa-lobby", "1", window, cx);
+            assert!(view.search_visible());
+            assert!(view.server.as_ref().unwrap().pagination.highlight.is_none());
+            cx.notify();
+        });
+        window.draw(cx).clear();
+    });
+    assert!(cx.debug_bounds("search-result-1").is_none());
+    cx.simulate_keystrokes("down");
+    view.read_with(cx, |view, _| assert!(view.message_search.active_result.is_none()));
 }
 
 #[gpui::test]

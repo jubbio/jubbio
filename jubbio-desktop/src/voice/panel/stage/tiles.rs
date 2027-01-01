@@ -139,7 +139,8 @@ impl HomeView {
         let key = format!("stage-user-{user}");
         let can_manage = moderator && !person.mine;
         let user_menu = user.clone();
-        card.id(SharedString::from(key.clone()))
+        use crate::ui::GifHover;
+        card.id(SharedString::from(key.clone())).gif_hover(key.clone())
             .debug_selector(move || key.clone())
             .on_mouse_down(
                 MouseButton::Right,
@@ -239,6 +240,7 @@ impl HomeView {
     ) -> AnyElement {
         let (width, avatar, font) = speaker_size(self.stage_width(), available, n, strip);
         let speaking = tile.speaking && !tile.muted;
+        let animate = speaking || crate::ui::gif::hovered(&format!("stage-user-{}", tile.user_id));
         let mut card = div()
             .relative()
             .flex_none()
@@ -288,7 +290,7 @@ impl HomeView {
                             .border(px(3.))
                             .border_color(Theme::accent_primary())
                     })
-                    .child(self.avatar(tile.avatar_url.as_deref(), &tile.name, avatar, font, cx)),
+                    .child(crate::profile_effects::avatar(tile.user_id.parse().unwrap_or_default(), avatar, self.voice_avatar(tile.avatar_url.as_deref(), &tile.name, avatar, font, animate, cx), self.voice.prefs.avatar_animation.playing(animate))),
             );
         }
         let label = caption(8.)
@@ -321,6 +323,7 @@ impl HomeView {
         for person in people {
             let member = &room.members[&person.user_id];
             let raised = member.hand_raised_at.is_some();
+            let animate = crate::ui::gif::hovered(&format!("stage-user-{}", person.user_id));
             let face = center(52.)
                 .relative()
                 .rounded_full()
@@ -334,7 +337,7 @@ impl HomeView {
                             .border_color(tw::amber_400()),
                     )
                 })
-                .child(self.avatar(person.avatar_url.as_deref(), &person.name, 52., 18., cx))
+                .child(crate::profile_effects::avatar(person.user_id.parse().unwrap_or_default(), 52., self.voice_avatar(person.avatar_url.as_deref(), &person.name, 52., 18., animate, cx), self.voice.prefs.avatar_animation.playing(animate)))
                 .when(raised, |d| {
                     d.child(
                         center(22.)
@@ -428,7 +431,7 @@ impl HomeView {
                     .rounded(px(8.))
                     .bg(Theme::surface_overlay())
                     .p(px(8.))
-                    .child(self.avatar(person.avatar_url.as_deref(), &person.name, 32., 14., cx))
+                    .child(crate::profile_effects::avatar(person.user_id.parse().unwrap_or_default(), 32., self.avatar(person.avatar_url.as_deref(), &person.name, 32., 14., cx), false))
                     .child(
                         div()
                             .min_w_0()

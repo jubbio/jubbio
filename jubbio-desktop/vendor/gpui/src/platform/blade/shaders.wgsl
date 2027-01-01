@@ -1214,6 +1214,10 @@ struct PolychromeSprite {
     content_mask: Bounds,
     corner_radii: Corners,
     tile: AtlasTile,
+    // JUBBIO PATCH: see `PolychromeSprite` in scene.rs. `pad` holds the flags.
+    turn: array<f32, 9>,
+    fade: array<f32, 4>,
+    end: u32,
 }
 var<storage, read> b_poly_sprites: array<PolychromeSprite>;
 
@@ -1234,6 +1238,16 @@ fn vs_poly_sprite(@builtin(vertex_index) vertex_id: u32, @builtin(instance_index
     out.tile_position = to_tile_position(unit_vertex, sprite.tile);
     out.sprite_id = instance_id;
     out.clip_distances = distance_from_clip_rect(unit_vertex, sprite.bounds, sprite.content_mask);
+    if ((sprite.pad & 1u) != 0u) {
+        let corner = vec3<f32>(sprite.turn[0], sprite.turn[1], sprite.turn[2])
+            + unit_vertex.x * vec3<f32>(sprite.turn[3], sprite.turn[4], sprite.turn[5])
+            + unit_vertex.y * vec3<f32>(sprite.turn[6], sprite.turn[7], sprite.turn[8]);
+        let device = corner.xy / globals.viewport_size * vec2<f32>(2.0, -2.0) + vec2<f32>(-1.0, 1.0) * corner.z;
+        out.position = vec4<f32>(device, 0.0, corner.z);
+        let start = corner.xy - sprite.content_mask.origin * corner.z;
+        let finish = (sprite.content_mask.origin + sprite.content_mask.size) * corner.z - corner.xy;
+        out.clip_distances = vec4<f32>(start.x, finish.x, start.y, finish.y);
+    }
     return out;
 }
 
@@ -1246,14 +1260,23 @@ fn fs_poly_sprite(input: PolySpriteVarying) -> @location(0) vec4<f32> {
     }
 
     let sprite = b_poly_sprites[input.sprite_id];
-    let distance = quad_sdf(input.position.xy, sprite.bounds, sprite.corner_radii);
+    var distance = -1.0;
+    if ((sprite.pad & 1u) == 0u) {
+        distance = quad_sdf(input.position.xy, sprite.bounds, sprite.corner_radii);
+    }
+    var visible = 1.0;
+    if ((sprite.pad & 6u) != 0u) {
+        let at = select(input.position.y, input.position.x, (sprite.pad & 4u) != 0u);
+        visible = saturate((at - sprite.fade[0]) / max(sprite.fade[1] - sprite.fade[0], 0.001))
+            * saturate((sprite.fade[3] - at) / max(sprite.fade[3] - sprite.fade[2], 0.001));
+    }
 
     var color = sample;
     if ((sprite.grayscale & 0xFFu) != 0u) {
         let grayscale = dot(color.rgb, GRAYSCALE_FACTORS);
         color = vec4<f32>(vec3<f32>(grayscale), sample.a);
     }
-    return blend_color(color, sprite.opacity * saturate(0.5 - distance));
+    return blend_color(color, sprite.opacity * saturate(0.5 - distance) * visible);
 }
 
 // --- surfaces --- //

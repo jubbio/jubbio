@@ -64,7 +64,10 @@ impl HomeView {
         let back_to_manage = (matches!(view, NexusView::Plans) && current.is_some())
             .then(|| back_link("settings-nexus-manage", tr("subscription.backToManage"), NexusView::Manage, cx));
         let prepaid = self.nexus_prepaid_dialog(cx);
-        div().w_full().min_w_0().flex().flex_col().children(back_to_manage).child(body).children(prepaid).into_any_element()
+        div().w_full().min_w_0().flex().flex_col().children(back_to_manage)
+            .when(matches!(view, NexusView::Plans) && !gift_open, |page|
+                page.children(self.optional_reward_panel(true, cx).map(|p| div().mb(px(20.0)).child(p))))
+            .child(body).children(prepaid).into_any_element()
     }
 
     /// The plans view of the settings: hero, packages, comparison, gift code.
@@ -118,9 +121,11 @@ impl HomeView {
                     .child(hero::heading(tr("nexus.heroAccent"), 30.0, Some(accent.into())))
                     .child(
                         div()
+                            .debug_selector(|| "nexus-settings-intro".into())
                             .mt(px(12.0))
-                            .w_full()
-                            .max_w(px(448.0))
+                            .w(px((self.viewport_w - 392.).clamp(120., 448.)))
+                            .max_w(gpui::relative(1.))
+                            .min_w_0()
                             .whitespace_normal()
                             .text_center()
                             .text_size(px(14.0))

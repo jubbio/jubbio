@@ -6,6 +6,8 @@ use image::{AnimationDecoder, ImageDecoder};
 use std::io::{Cursor, Read};
 use std::sync::Arc;
 
+// SimpleTooltip also updates the GIF hover state using the same key.
+const ROLE_EMOJI: &str = "ss-role-icon-emoji";
 const MAX_BYTES: usize = 512 * 1024;
 const MAX_SIDE: u32 = 256;
 const MAX_FRAMES: usize = 24;
@@ -69,8 +71,8 @@ impl RoleForm {
         if self.orig.as_ref().is_some_and(Role::is_all) || !self.icon_dirty() {
             return (None, None);
         }
-        if let Some((file, _)) = &self.icon_upload {
-            return (None, Some(file.clone()));
+        if let Some(upload) = &self.icon_upload {
+            return (None, Some(upload.file.clone()));
         }
         match &self.icon {
             Some(RoleIcon::Emoji(value)) => (Some(value.clone()), None),
@@ -80,7 +82,13 @@ impl RoleForm {
     }
 }
 
-fn read_icon(path: &std::path::Path, animated: bool) -> Option<(Upload, Arc<gpui::Image>)> {
+pub(crate) struct RoleIconUpload {
+    file: Upload,
+    preview: Arc<gpui::Image>,
+    poster: Option<Arc<gpui::Image>>,
+}
+
+fn read_icon(path: &std::path::Path, animated: bool) -> Option<RoleIconUpload> {
     let ext = path.extension()?.to_str()?.to_ascii_lowercase();
     let mut bytes = Vec::new();
     std::fs::File::open(path)
@@ -90,10 +98,18 @@ fn read_icon(path: &std::path::Path, animated: bool) -> Option<(Upload, Arc<gpui
         .ok()?;
     let format = check_icon(&bytes, &ext, animated)?;
     let preview = Arc::new(gpui::Image::from_bytes(format, bytes.clone()));
-    Some((
-        Upload::new(format!("icon.{ext}"), format!("image/{ext}"), bytes),
+    let poster = if animated {
+        let mut png = Cursor::new(Vec::new());
+        image::load_from_memory(&bytes).ok()?.write_to(&mut png, image::ImageFormat::Png).ok()?;
+        Some(Arc::new(gpui::Image::from_bytes(gpui::ImageFormat::Png, png.into_inner())))
+    } else {
+        None
+    };
+    Some(RoleIconUpload {
+        file: Upload::new(format!("icon.{ext}"), format!("image/{ext}"), bytes),
         preview,
-    ))
+        poster,
+    })
 }
 
 fn check_icon(bytes: &[u8], ext: &str, animated: bool) -> Option<gpui::ImageFormat> {
@@ -152,7 +168,7 @@ fn ranked_icon<'a>(
                 return None;
             }
             let icon = RoleIcon::new(role["unicode_emoji"].as_str(), role["icon_url"].as_str())?;
-            Some(((position, role["is_primary"] != true, id), icon, role))
+            Some(((position, id.len(), id), icon, role))
         })
         .min_by_key(|(rank, _, _)| *rank)
         .map(|(_, icon, role)| {
@@ -161,6 +177,10 @@ fn ranked_icon<'a>(
                 crate::server_settings::decode_entities(role["name"].as_str().unwrap_or_default()),
             )
         })
+}
+
+fn play_role_icon(row: &str) -> bool {
+    (crate::profile_effects::role_icon_autoplay() || crate::ui::gif::hovered(row)) && crate::navigation::animations_enabled()
 }
 
 impl HomeView {
@@ -180,32 +200,39 @@ impl HomeView {
                 .flex_none()
                 .size(px(16.0))
                 .simple_tooltip(key, name)
-                .child(self.role_icon_image(&icon, 16.0, crate::ui::gif::hovered(row), cx))
+                .child(self.role_icon_image(&icon, 16.0, row, cx))
                 .into_any_element(),
         )
     }
 
-    pub(crate) fn role_icon_picture(&mut self, icon: &RoleIcon, size: f32, cx: &mut Context<Self>) -> AnyElement {
-        self.role_icon_image(icon, size, true, cx)
-    }
-
-    fn role_icon_image(&mut self, icon: &RoleIcon, size: f32, playing: bool, cx: &mut Context<Self>) -> AnyElement {
-        match icon {
-            RoleIcon::Emoji(value) => self.emoji_picture(value, size, cx),
-            RoleIcon::Image(url) => div()
-                .size(px(size))
-                .flex_none()
-                .children(
-                    self.images
-                        .get_fit_playing(url, (size * 2.0) as u32, playing && url.ends_with(".gif"), cx)
-                        .map(|image| {
-                            crate::media::picture(image, url)
-                                .size_full()
-                                .object_fit(gpui::ObjectFit::Contain)
-                        }),
-                )
-                .into_any_element(),
-        }
+    pub(super) fn role_icon_image(&mut self, icon: &RoleIcon, size: f32, row: &str, cx: &mut Context<Self>) -> AnyElement {
+        let emoji_url;
+        let url = match icon {
+            RoleIcon::Emoji(value) if value.starts_with("<a:") => {
+                let id = value.trim_end_matches('>').rsplit(':').next().unwrap_or_default();
+                if id.is_empty() || !id.bytes().all(|b| b.is_ascii_digit()) {
+                    return div().size(px(size)).into_any_element();
+                }
+                emoji_url = crate::chat::emoji::guild_emoji_url(id, true);
+                emoji_url.as_str()
+            }
+            RoleIcon::Emoji(value) => return self.emoji_picture(value, size, cx),
+            RoleIcon::Image(url) => url.as_str(),
+        };
+        let playing = url.ends_with(".gif") && play_role_icon(row);
+        div()
+            .size(px(size))
+            .flex_none()
+            .children(
+                self.images
+                    .get_fit_playing(url, (size * 2.0) as u32, playing, cx)
+                    .map(|image| {
+                        crate::media::picture(image, url)
+                            .size_full()
+                            .object_fit(gpui::ObjectFit::Contain)
+                    }),
+            )
+            .into_any_element()
     }
 
     pub(crate) fn ss_role_set_emoji(&mut self, editor: gpui::EntityId, value: String, cx: &mut Context<Self>) {
@@ -296,13 +323,14 @@ impl HomeView {
         };
         let editor = form.name.entity_id();
         let has_icon = form.icon_upload.is_some() || form.icon.is_some();
-        let preview = if let Some((_, image)) = &form.icon_upload {
+        let preview = if let Some(upload) = &form.icon_upload {
+            let image = upload.poster.as_ref().filter(|_| !play_role_icon(ROLE_EMOJI)).unwrap_or(&upload.preview);
             gpui::img(image.clone())
                 .size(px(28.0))
                 .object_fit(gpui::ObjectFit::Contain)
                 .into_any_element()
         } else if let Some(value) = form.icon.clone() {
-            self.role_icon_picture(&value, 28.0, cx)
+            self.role_icon_image(&value, 28.0, ROLE_EMOJI, cx)
         } else {
             icon(
                 "icons/solar-emoji-funny-circle-bold-duotone.svg",
@@ -312,7 +340,8 @@ impl HomeView {
             .into_any_element()
         };
         let emoji_button = div()
-            .id("ss-role-icon-emoji")
+            .id(ROLE_EMOJI)
+            .debug_selector(|| ROLE_EMOJI.into())
             .relative()
             .size(px(48.0))
             .flex_none()
@@ -325,8 +354,8 @@ impl HomeView {
             .bg(alpha(Theme::surface_inset(), 0.5))
             .cursor_pointer()
             .hover(|s| s.border_color(Theme::accent_primary()).bg(Theme::accent_subtle()))
-            .simple_tooltip("ss-role-emoji-tip", tr("roles.chooseEmoji"))
-            .child(crate::ui::anchor::probe("ss-role-icon-emoji"))
+            .simple_tooltip(ROLE_EMOJI, tr("roles.chooseEmoji"))
+            .child(crate::ui::anchor::probe(ROLE_EMOJI))
             .child(preview)
             .child(
                 div()
@@ -347,7 +376,7 @@ impl HomeView {
                     )),
             )
             .on_click(cx.listener(|this, _, _, cx| {
-                if let Some(anchor) = crate::ui::anchor::bounds("ss-role-icon-emoji") {
+                if let Some(anchor) = crate::ui::anchor::bounds(ROLE_EMOJI) {
                     this.open_role_icon_emoji(anchor, cx);
                 }
             }));

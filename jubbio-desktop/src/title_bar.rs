@@ -188,7 +188,7 @@ impl HomeView {
             Route::Guild(id, _) => {
                 let guild = self.data().and_then(|data| data.guilds.iter().find(|guild| guild.id == id));
                 let title = guild.map(|g| g.name.clone()).unwrap_or_default();
-                return ("icons/solar-hashtag-bold-duotone.svg", title.into(), guild);
+                return ("icons/lucide-hash.svg", title.into(), guild);
             }
             Route::GuildOrientation(_, guide) => (
                 if guide { "icons/solar-book-bookmark-bold-duotone.svg" } else { "icons/solar-compass-bold-duotone.svg" },
@@ -199,7 +199,7 @@ impl HomeView {
                 crate::i18n::tr("app.errorBoundary.homePage").to_owned(),
             ),
             Route::Tasks => (
-                "icons/solar-checklist-minimalistic-bold-duotone.svg",
+                crate::ui::action_icons::CHECKLIST,
                 crate::i18n::tr("nav.tasks").to_owned(),
             ),
             Route::Feed => (
@@ -289,8 +289,13 @@ impl HomeView {
                 .into_any_element();
         }
 
-        let (page_icon, page_title, guild) = self.page_header();
-        let tag = guild.and_then(|g| crate::server_tag::guild_style(&g.id));
+        // A public guild has its own identity, but stays outside the joined guild list.
+        let visitor = self.discovery_sidebar_guild();
+        let (page_icon, page_title, guild) = match visitor.as_ref() {
+            Some(guild) => ("icons/lucide-hash.svg", guild.name.clone().into(), Some(guild)),
+            None => self.page_header(),
+        };
+        let tag = guild.filter(|_| visitor.is_none()).and_then(|g| crate::server_tag::guild_style(&g.id));
         let page_face = guild
             .map(|g| g.avatar_url.clone())
             .map(|url| self.avatar_shaped(url.as_deref(), &page_title, 20.0, 10.0, Some(6.0), cx));
@@ -334,7 +339,7 @@ impl HomeView {
                     .justify_center()
                     .gap(px(8.0))
                     .child(match page_face {
-                        Some(face) => div().flex_none().child(face).into_any_element(),
+                        Some(face) => div().flex_none().debug_selector(|| "title-bar-guild-avatar".into()).child(face).into_any_element(),
                         None => icon(page_icon, 16.0, Theme::text_tertiary()).into_any_element(),
                     })
                     .child(
@@ -362,6 +367,7 @@ impl HomeView {
                     .child(
                         div()
                             .id(ElementId::Name("feedback-button".into()))
+                            .debug_selector(|| "feedback-button".into())
                             .size(px(28.0))
                             .flex_none()
                             .rounded(px(6.0))

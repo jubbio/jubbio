@@ -1,6 +1,7 @@
 //! Microphone recording for voice messages (React `VoiceRecorder`): captures the selected input
 //! device to mono 16-bit PCM and encodes it as a WAV file when stopped.
-use cpal::traits::{DeviceTrait, StreamTrait};
+use crate::voice::devices;
+use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use cpal::{FromSample, Sample, SampleFormat, SizedSample};
 use std::sync::{
     atomic::{AtomicBool, Ordering},
@@ -16,10 +17,33 @@ const BAR_MS: u32 = 60;
 struct Shared {
     samples: Vec<i16>,
     bars: Vec<f32>,
+    bar_sum: f32,
+    bar_count: usize,
+}
+
+impl Shared {
+    fn push(&mut self, value: f32, bar_len: usize) {
+        self.samples.push((value * i16::MAX as f32) as i16);
+        self.bar_sum += value * value;
+        self.bar_count += 1;
+        if self.bar_count >= bar_len {
+            let rms = (self.bar_sum / self.bar_count as f32).sqrt();
+            // Same loudness curve as the web recorder, so quiet voices still show.
+            self.bars.push((rms.powf(0.55) * 1.4).clamp(0.1, 1.0));
+            self.bar_sum = 0.0;
+            self.bar_count = 0;
+        }
+    }
+}
+
+enum Input {
+    Cpal(cpal::Stream),
+    #[cfg(target_os = "linux")]
+    Pulse(devices::pulse::Capture),
 }
 
 pub struct Recorder {
-    stream: cpal::Stream,
+    stream: Input,
     shared: Arc<Mutex<Shared>>,
     paused: Arc<AtomicBool>,
     rate: u32,
@@ -27,14 +51,34 @@ pub struct Recorder {
 
 impl Recorder {
     pub fn start(input: &str) -> Result<Self, String> {
-        let device = crate::voice::devices::recording_input(input).ok_or("no input device")?;
+        let selected = devices::selected_recording_input(input);
+        let shared = Arc::new(Mutex::new(Shared::default()));
+        let paused = Arc::new(AtomicBool::new(false));
+        #[cfg(target_os = "linux")]
+        if selected.is_none() {
+            if let Some(source) = devices::pulse_source(input) {
+                let state = shared.clone();
+                let pause = paused.clone();
+                let bar_len = (TARGET_RATE * BAR_MS / 1000) as usize;
+                let capture = devices::pulse::Capture::start(&source, TARGET_RATE, move |bytes| {
+                    if pause.load(Ordering::SeqCst) { return; }
+                    let Ok(mut state) = state.lock() else { return };
+                    for sample in bytes.chunks_exact(2) {
+                        let pcm = i16::from_le_bytes([sample[0], sample[1]]);
+                        state.push(f32::from_sample(pcm), bar_len);
+                    }
+                });
+                if let Some(capture) = capture {
+                    return Ok(Self { stream: Input::Pulse(capture), shared, paused, rate: TARGET_RATE });
+                }
+            }
+        }
+        let device = selected.or_else(|| cpal::default_host().default_input_device()).ok_or("no input device")?;
         let config = device.default_input_config().map_err(|error| error.to_string())?;
         let device_rate = config.sample_rate().0;
         let channels = config.channels() as usize;
         let factor = (device_rate / TARGET_RATE).max(1) as usize;
         let rate = device_rate / factor as u32;
-        let shared = Arc::new(Mutex::new(Shared::default()));
-        let paused = Arc::new(AtomicBool::new(false));
         let stream_config: cpal::StreamConfig = config.clone().into();
         let stream = match config.sample_format() {
             SampleFormat::F32 => build::<f32>(&device, &stream_config, channels, factor, rate, &shared, &paused),
@@ -43,11 +87,21 @@ impl Recorder {
             other => Err(format!("unsupported sample format {other:?}")),
         }?;
         stream.play().map_err(|error| error.to_string())?;
-        Ok(Self { stream, shared, paused, rate })
+        Ok(Self { stream: Input::Cpal(stream), shared, paused, rate })
     }
 
     pub fn set_paused(&self, paused: bool) {
         self.paused.store(paused, Ordering::SeqCst);
+    }
+
+    // A source can disappear between enumeration and the asynchronous
+    // PulseAudio connection. Don't send an empty file in that case.
+    pub fn input_failed(&self) -> bool {
+        match &self.stream {
+            Input::Cpal(_) => false,
+            #[cfg(target_os = "linux")]
+            Input::Pulse(capture) => capture.ended(),
+        }
     }
 
     pub fn seconds(&self) -> u32 {
@@ -64,8 +118,11 @@ impl Recorder {
 
     /// Stops the microphone and returns the recording as a WAV file.
     pub fn finish(self) -> Vec<u8> {
-        let _ = self.stream.pause();
-        drop(self.stream);
+        match self.stream {
+            Input::Cpal(stream) => { let _ = stream.pause(); }
+            #[cfg(target_os = "linux")]
+            Input::Pulse(capture) => drop(capture),
+        }
         let samples = self.shared.lock().map(|shared| shared.samples.clone()).unwrap_or_default();
         wav(&samples, self.rate)
     }
@@ -86,9 +143,8 @@ where
 {
     let (shared, paused) = (shared.clone(), paused.clone());
     let bar_len = (rate * BAR_MS / 1000).max(1) as usize;
-    // Frames of a decimation group and of a level bar that were cut by the previous callback.
+    // Keep partial decimation groups across callbacks.
     let (mut group_sum, mut group_count) = (0.0f32, 0usize);
-    let (mut bar_sum, mut bar_count) = (0.0f32, 0usize);
     device
         .build_input_stream(
             config,
@@ -107,16 +163,7 @@ where
                     let value = (group_sum / group_count as f32).clamp(-1.0, 1.0);
                     group_sum = 0.0;
                     group_count = 0;
-                    shared.samples.push((value * i16::MAX as f32) as i16);
-                    bar_sum += value * value;
-                    bar_count += 1;
-                    if bar_count >= bar_len {
-                        let rms = (bar_sum / bar_count as f32).sqrt();
-                        // Same loudness curve as the web recorder, so quiet voices still show.
-                        shared.bars.push((rms.powf(0.55) * 1.4).clamp(0.1, 1.0));
-                        bar_sum = 0.0;
-                        bar_count = 0;
-                    }
+                    shared.push(value, bar_len);
                 }
             },
             |error| eprintln!("voice recorder stream error: {error}"),
@@ -148,6 +195,16 @@ fn wav(samples: &[i16], rate: u32) -> Vec<u8> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn level_bars_cover_complete_intervals_across_input_blocks() {
+        let mut audio = super::Shared::default();
+        for sample in [0.0, 0.0, 0.0, 1.0, -1.0] { audio.push(sample, 3); }
+        assert_eq!(audio.bars, [0.1]);
+        audio.push(1.0, 3);
+        assert_eq!(audio.bars, [0.1, 1.0]);
+        assert_eq!(audio.samples, [0, 0, 0, 32767, -32767, 32767]);
+    }
+
     #[test]
     fn wav_header_matches_the_data() {
         let bytes = super::wav(&[1, -1, 2], 24_000);

@@ -69,7 +69,7 @@ impl HomeView {
             .iter()
             .filter(|r| !r.managed && !r.is_default)
             .map(|r| Item {
-                icon: "icons/solar-hashtag-linear.svg",
+                icon: "icons/lucide-hash.svg",
                 id: r.id.clone(),
                 name: r.name.clone(),
                 color: Some(r.color),
@@ -613,7 +613,7 @@ impl HomeView {
                             .rounded_full()
                             .bg(if color != 0 { gpui::rgb(color as u32) } else { Theme::text_muted() })
                             .into_any_element(),
-                        None => icon(items.iter().find(|i| &i.id == value).map_or("icons/solar-hashtag-linear.svg", |i| i.icon), 14.0, Theme::text_primary()).into_any_element(),
+                        None => icon(items.iter().find(|i| &i.id == value).map_or("icons/lucide-hash.svg", |i| i.icon), 14.0, Theme::text_primary()).into_any_element(),
                     })
                     .child(div().truncate().child(SharedString::from(name)))
                     .child(

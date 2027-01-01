@@ -11,7 +11,7 @@ fn type_icon(kind: &str) -> &'static str {
         "url" => crate::url_channel::ICON,
         "forum" => "icons/solar-chat-round-dots-bold-duotone.svg",
         "rules" => "icons/solar-checklist-minimalistic-bold-duotone.svg",
-        _ => "icons/solar-hashtag-linear.svg",
+        _ => "icons/lucide-hash.svg",
     }
 }
 
@@ -189,6 +189,7 @@ impl HomeView {
             tabs = tabs.child(
                 div()
                     .id(SharedString::from(format!("cr-tab-{target}")))
+                    .debug_selector(|| format!("orientation-tab-{target}-active-{active}"))
                     .pt(px(18.0))
                     .pb(px(12.0))
                     .mb(px(-1.0))

@@ -206,8 +206,9 @@ impl HomeView {
         let (vw, vh) = (f32::from(viewport.width), f32::from(viewport.height));
 
         let card_w = 896.0_f32.min(vw - 32.0);
-        let form_w = 440.0_f32.min(card_w * 0.55 - 80.0);
-        let register = self.auth.step == Step::Register && self.auth.hosted.is_none();
+        let login = matches!(self.auth.step, Step::Form | Step::Accounts);
+        let form_padding = if login { 32.0 } else { 40.0 };
+        let form_w = (card_w * 0.55 - 2.0 * form_padding - 2.0).min(if login { 384.0 } else { 440.0 });
         let card_h = if self.auth.step == Step::Register {
             562.0_f32.max((vh * 0.8).min(vh - 32.0))
         } else {
@@ -220,7 +221,6 @@ impl HomeView {
             Step::Register => self.register_view(window, cx),
             Step::ForgotPassword => self.forgot_view(window, cx),
         };
-        let _ = register;
 
         // Static decoration lives in its own view, repainted only when the window size changes
         // (moving the window or typing does not rebuild its ~700 icons).
@@ -272,15 +272,24 @@ impl HomeView {
                     ),
             );
 
+        let side = if login {
+            self.qr_login_view(card_w * 0.45, cx)
+        } else {
+            branding.into_any_element()
+        };
         let form = div()
             .id("auth-form-scroll")
             .flex_1()
             .h_full()
             .overflow_y_scroll()
             .child(
-                div().w_full().p(px(40.0)).flex().justify_center().child(
-                    div().w(px(form_w)).flex().flex_col().gap(px(24.0)).child(content),
-                ),
+                div()
+                    .w_full()
+                    .flex()
+                    .justify_center()
+                    .when(login, |form| form.min_h(px(card_h - 2.0)).items_center())
+                    .p(px(form_padding))
+                    .child(div().w(px(form_w)).flex().flex_col().gap(px(24.0)).child(content)),
             );
 
         let card = div()
@@ -299,7 +308,8 @@ impl HomeView {
                 blur_radius: px(50.0),
                 spread_radius: px(0.0),
             }])
-            .child(branding)
+            .when(login && crate::i18n::rtl(), |card| card.flex_row_reverse())
+            .child(side)
             .child(form);
 
         div()
@@ -344,7 +354,7 @@ impl HomeView {
             .flex()
             .flex_col()
             .gap(px(10.0))
-            .when(!self.auth.accounts.is_empty(), |header| {
+            .when(self.auth.add_account_from.is_some() || !self.auth.accounts.is_empty(), |header| {
                 header.child(
                     div().flex().child(
                         crate::ui::Button::new("login-back-to-accounts", crate::i18n::tr("common.back"))
@@ -352,17 +362,17 @@ impl HomeView {
                             .size(crate::ui::ButtonSize::Sm)
                             .icon("icons/lucide-arrow-left.svg")
                             .disabled(self.auth.busy)
-                            .on_click(cx.listener(|this, _, window, cx| {
-                                this.auth.return_to_accounts(cx);
-                                window.focus(&this.focus_handle);
-                                cx.notify();
-                            })),
+                            .on_click(cx.listener(|this, _, window, cx| this.login_form_back(window, cx))),
                     ),
                 )
             })
             .child(auth_header(crate::i18n::tr("auth.login"), crate::i18n::tr("auth.loginDescription")));
         let forgot = Link::new("forgot", crate::i18n::tr("auth.forgotPasswordLink")).on_click(cx.listener(
             |this, _, _, cx| {
+                if this.auth.busy {
+                    return;
+                }
+                this.auth.qr.clear(cx);
                 this.auth.cancel_google();
                 this.auth.f_submitted = false;
                 this.auth.step = Step::ForgotPassword;
@@ -402,9 +412,9 @@ impl HomeView {
                     .children((!self.auth_form_error().is_empty()).then(|| form_error(&self.auth_form_error())))
                     .child(
                         Btn::new("login-submit", crate::i18n::tr("auth.login"))
-                            .disabled(!errors.is_empty())
+                            .disabled(self.auth.busy || !errors.is_empty())
                             .disabled_reason(crate::i18n::tr("auth.loginFormErrorDesc"))
-                            .loading(self.auth.busy)
+                            .loading(self.auth.busy && !self.auth.qr.completing)
                             .errors(
                                 crate::i18n::tr("auth.completeForm"),
                                 crate::i18n::tr("auth.loginFormErrorDesc"),
@@ -424,6 +434,10 @@ impl HomeView {
                     .child(s(crate::i18n::tr("auth.noAccount")))
                     .child(Link::new("go-register", crate::i18n::tr("auth.register")).on_click(cx.listener(
                         |this, _, _, cx| {
+                            if this.auth.busy {
+                                return;
+                            }
+                            this.auth.qr.clear(cx);
                             this.auth.cancel_google();
                             this.auth.step = Step::Register;
                             cx.notify();
@@ -589,9 +603,9 @@ impl HomeView {
                         .child(Field::new(("relogin-field", user as u64), &self.auth.relogin).icon("icons/solar-lock-password-bold-duotone.svg").password())
                         .child(
                             Btn::new(SharedString::from(format!("relogin-submit-{user}")), crate::i18n::tr("auth.login"))
-                                .disabled(relogin_empty)
+                                .disabled(busy || relogin_empty)
                                 .disabled_reason(crate::i18n::tr("auth.passwordRequired"))
-                                .loading(busy)
+                                .loading(busy && !self.auth.qr.completing)
                                 .on_click(cx.listener(move |this, _, _, cx| this.relogin_submit(user, cx))),
                         ),
                 );
@@ -723,7 +737,7 @@ impl HomeView {
                             }),
                     ),
             )
-            .children((!self.auth.r_date_error.is_empty()).then(|| form_error(&self.auth.r_date_error)));
+            .children(self.auth.reg_date.and_then(crate::dates::birth_error).map(|message| form_error(&message)));
 
         let newsletter_row = div()
             .w_full()
@@ -876,7 +890,7 @@ impl HomeView {
                     .text_size(px(14.0))
                     .child(s(crate::i18n::tr("auth.hasAccount")))
                     .child(Link::new("go-login", crate::i18n::tr("auth.login")).on_click(cx.listener(|this, _, _, cx| {
-                        this.auth.show_accounts(cx);
+                        this.show_login(cx);
                         cx.notify();
                     }))),
             )
@@ -936,7 +950,7 @@ impl HomeView {
             .child(
                 div().w_full().flex().justify_center().child(
                     Link::new("forgot-back", crate::i18n::tr("auth.backToLogin")).on_click(cx.listener(|this, _, _, cx| {
-                        this.auth.show_accounts(cx);
+                        this.show_login(cx);
                         cx.notify();
                     })),
                 ),
@@ -960,8 +974,8 @@ impl Render for Backdrop {
                 svg()
                     .path(DOODLE_ICONS[doodle.idx as usize % DOODLE_ICONS.len()])
                     .absolute()
-                    .left(px(vw * doodle.xp / 100.0))
-                    .top(px(vh * doodle.yp / 100.0))
+                    .left(px(vw.max(1152.0) * doodle.xp / 100.0))
+                    .top(px(vh.max(760.0) * doodle.yp / 100.0))
                     .size(px(32.0))
                     .text_color(alpha(Theme::text_primary(), 0.08))
                     .with_transformation(Transformation::rotate(gpui::radians(doodle.rot.to_radians()))),

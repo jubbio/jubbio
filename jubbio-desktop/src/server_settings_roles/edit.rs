@@ -4,7 +4,7 @@
 //! members of the role, the member assigner, the bulk remove dialog).
 use super::*;
 use crate::rest::guilds::GuildMemberListItem;
-use crate::ui::{Button, ButtonSize, ButtonVariant, Checkbox, ConfirmDialog, Dialog, Input, SimpleTooltip, Switch};
+use crate::ui::{Button, ButtonSize, ButtonVariant, Checkbox, ConfirmDialog, Dialog, Input, Switch};
 use std::collections::HashSet;
 
 /// `CATEGORY_KEYS` of the web: the permission groups in the order the pills and the sections use.
@@ -29,6 +29,7 @@ pub struct MemberAssigner {
     pub search: Entity<TextInput>,
     pub results: Vec<GuildMemberListItem>,
     pub loading: bool,
+    pub error: bool,
     pub assigning: Option<i64>,
     pub request: u64,
 }
@@ -42,6 +43,23 @@ pub struct BulkRemove {
 /// `PRESET_COLORS` of the web.
 const NAME_MAX: usize = ROLE_NAME_MAX;
 const PAGE_SIZE: i64 = 50;
+
+fn role_member_page<T>(rows: &[T], page: i64) -> &[T] {
+    let pages = (rows.len() as i64 + PAGE_SIZE - 1) / PAGE_SIZE;
+    let offset = ((page.clamp(1, pages.max(1)) - 1) * PAGE_SIZE) as usize;
+    &rows[offset..(offset + PAGE_SIZE as usize).min(rows.len())]
+}
+
+#[cfg(test)]
+#[test]
+fn role_member_page_slices_locally_and_clamps_after_removal() {
+    let rows: Vec<_> = (1..=101).collect();
+    assert_eq!(role_member_page(&rows, 1), &rows[..50]);
+    assert_eq!(role_member_page(&rows, 2), &rows[50..100]);
+    assert_eq!(role_member_page(&rows, 3), &[101]);
+    assert_eq!(role_member_page(&rows[..100], 3), &rows[50..100]);
+    assert!(role_member_page(&rows[..0], 1).is_empty());
+}
 
 fn text_input(placeholder: &str, cx: &mut Context<HomeView>) -> Entity<TextInput> {
     let input = cx.new(|cx| TextInput::new(placeholder.to_owned(), false, cx).with_placeholder_alpha(1.0));
@@ -85,12 +103,13 @@ impl HomeView {
         if !position_zero {
             tabs.push(("members", tr("roles.membersFull")));
         }
-        let mut tab_bar = div().flex().gap(px(4.0)).border_b_1().border_color(Theme::border_default());
+        let mut tab_bar = div().flex().flex_wrap().gap(px(4.0)).border_b_1().border_color(Theme::border_default());
         for (id, label) in tabs {
             let active = tab == id;
             tab_bar = tab_bar.child(
                 div()
                     .id(SharedString::from(format!("ss-role-tab-{id}")))
+                    .debug_selector(|| format!("ss-role-tab-{id}"))
                     .px(px(16.0))
                     .py(px(10.0))
                     .rounded_t(px(8.0))
@@ -113,6 +132,7 @@ impl HomeView {
                         let mut load = None;
                         if let Some(f) = this.ss_role_form_mut() {
                             f.tab = id;
+                            f.color_picker = None;
                             if id == "members" && f.members.is_none() {
                                 load = f.editing_id.clone();
                             }
@@ -229,7 +249,7 @@ impl HomeView {
 
     /// `RoleSettingItem`: a clickable row with a gradient from the right while on, and the switch.
     #[allow(clippy::too_many_arguments)]
-    fn ss_role_setting_item(
+    pub(super) fn ss_role_setting_item(
         &self,
         id: &'static str,
         title: &str,
@@ -246,13 +266,14 @@ impl HomeView {
             if disabled {
                 return;
             }
-            if let Some(form) = this.ss_role_form_mut() {
+            if let Some(form) = this.ss_role_form_mut().filter(|f| !f.deleting && !f.saving) {
                 set(form, !checked);
                 cx.notify();
             }
         };
         let mut row = div()
             .id(SharedString::from(format!("ss-role-item-{id}")))
+            .debug_selector(|| format!("ss-role-item-{id}"))
             .w_full()
             .flex()
             .items_center()
@@ -322,15 +343,18 @@ impl HomeView {
         let rs = self.server_settings.as_ref().and_then(|s| s.roles.as_ref()).expect("roles");
         let form = rs.form.as_ref().expect("form");
         let is_all = form.orig.as_ref().is_some_and(|o| o.is_all());
-        let color = form.color;
         let name_input = form.name.clone();
-        let name_len = name_input.read(cx).text().chars().count();
-        let (hoist, mentionable, is_default, is_primary) = (form.hoist, form.mentionable, form.is_default, form.is_primary);
+        let name_len = name_input.read(cx).text().encode_utf16().count();
+        let (hoist, mentionable, is_default) = (form.hoist, form.mentionable, form.is_default);
         let editing_role = form.orig.clone().filter(|_| form.editing_id.is_some());
         let editing_id = form.editing_id.clone();
         let picker = form.color_picker.as_ref().map(|(at, input)| (*at, input.clone()));
         let picker_hue = form.color_hue;
-        let picker_color = form.color;
+        let picker_color = form.current_color();
+        let picker_anchor = if form.picking_secondary { "ss-role-secondary-box" } else { "ss-role-color-preview-box" };
+        let color_card = self.role_colors(form, cx);
+        let fuel = self.role_fuel(form, cx);
+        let tools_status = self.role_tools_status(form, cx);
         let deleting = form.deleting;
 
         // the name: `flex items-center gap-1 bg-surface-overlay/40 border rounded-md px-2.5` with the emoji button
@@ -338,7 +362,7 @@ impl HomeView {
         let focus = name_input.clone();
         let emoji_target = name_input.clone();
         let name_box = div()
-            .id("ss-role-name-box")
+            .id("ss-role-name-box").debug_selector(|| "ss-role-name-box".into())
             .relative()
             .flex()
             .items_center()
@@ -411,125 +435,6 @@ impl HomeView {
             None,
         );
 
-        // the colour: the preview square (opens the picker), its hex and the presets
-        let tint = rgb_u32(color);
-        let swatch = div()
-            .id("ss-role-color-preview")
-            .group("ss-role-color-preview")
-            .child(crate::ui::anchor::surface_probe("ss-role-color-preview-box"))
-            .relative()
-            .size(px(64.0))
-            .rounded(px(12.0))
-            .border_2()
-            .border_color(alpha(tw::white(), 0.2))
-            .bg(tint)
-            .overflow_hidden()
-            .shadow(vec![gpui::BoxShadow {
-                color: alpha(tint, 0.25).into(),
-                offset: gpui::point(px(0.0), px(4.0)),
-                blur_radius: px(20.0),
-                spread_radius: px(0.0),
-            }])
-            .when(is_all, |s| s.opacity(0.5))
-            .when(!is_all, |s| {
-                s.cursor_pointer().on_click(cx.listener(|this, event: &gpui::ClickEvent, window, cx| {
-                    let hex = this.ss_role_form_mut().map(|f| f.color).unwrap_or(0x5865F2);
-                    let input = text_input("#rrggbb", cx);
-                    input.update(cx, |input, cx| input.set_text(&format!("#{hex:06X}"), cx));
-                    cx.subscribe(&input, |this, input, _: &Edited, cx| {
-                        let text = input.read(cx).text().trim().trim_start_matches('#').to_owned();
-                        if text.len() == 6 {
-                            if let (Ok(value), Some(form)) = (u32::from_str_radix(&text, 16), this.ss_role_form_mut()) {
-                                if form.color != value {
-                                    let (h, s, _) = crate::ui::rgb_to_hsv(((value >> 16 & 255) as f32 / 255.0, (value >> 8 & 255) as f32 / 255.0, (value & 255) as f32 / 255.0));
-                                    // a grey keeps the hue the picker already has
-                                    if s > 0.0 { form.color_hue = h; }
-                                    form.color = value;
-                                }
-                            }
-                        }
-                        cx.notify();
-                    })
-                    .detach();
-                    input.read(cx).focus(window);
-                    if let Some(form) = this.ss_role_form_mut() {
-                        let (h, s, _) = crate::ui::rgb_to_hsv(((hex >> 16 & 255) as f32 / 255.0, (hex >> 8 & 255) as f32 / 255.0, (hex & 255) as f32 / 255.0));
-                        if s > 0.0 { form.color_hue = h; }
-                        form.color_picker = Some((event.position(), input));
-                    }
-                    cx.notify();
-                }))
-            })
-            .when(!is_all, |s| {
-                s.child(
-                    div()
-                        .absolute()
-                        .inset_0()
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .bg(alpha(tw::black(), 0.2))
-                        .opacity(0.0)
-                        .group_hover("ss-role-color-preview", |style| style.opacity(1.0))
-                        .child(icon("icons/solar-pallete-2-bold-duotone.svg", 24.0, tw::white())),
-                )
-            });
-        let mut presets = div().mt(px(16.0)).flex().flex_wrap().justify_center().gap(px(6.0));
-        for &preset in PRESET_COLORS {
-            let selected = preset == color;
-            presets = presets.child(
-                div()
-                    .id(SharedString::from(format!("ss-role-col-{preset:06x}")))
-                    .size(px(28.0))
-                    .rounded(px(8.0))
-                    .bg(rgb_u32(preset))
-                    .cursor_pointer()
-                    .when(selected, |d| d.border_2().border_color(alpha(tw::white(), 0.4)))
-                    .when(!selected, |d| d.hover(|s| s.border_1().border_color(alpha(tw::white(), 0.2))))
-                    .simple_tooltip(SharedString::from(format!("ss-role-col-tip-{preset:06x}")), format!("#{preset:06X}"))
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        if let Some(form) = this.ss_role_form_mut() {
-                            form.color = preset;
-                            cx.notify();
-                        }
-                    })),
-            );
-        }
-        let color_body = div()
-            .p(px(16.0))
-            .flex()
-            .flex_col()
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .items_center()
-                    .gap(px(12.0))
-                    .child(swatch)
-                    .child(
-                        div()
-                            .text_size(px(12.0))
-                            .line_height(px(16.0))
-                            .font_family("Consolas")
-                            .text_color(Theme::text_muted())
-                            .child(SharedString::from(format!("#{color:06X}"))),
-                    ),
-            )
-            .when(is_all, |body| {
-                body.child(
-                    div()
-                        .mt(px(12.0))
-                        .text_center()
-                        .text_size(px(12.0))
-                        .line_height(px(16.0))
-                        .text_color(Theme::text_muted())
-                        .child(tr("roles.allRoleColorInfo")),
-                )
-            })
-            .when(!is_all, |body| body.child(presets))
-            .into_any_element();
-        let color_card = self.ss_role_card(tr("roles.roleColor"), tr("roles.roleColorDescription"), color_body, Some(tint));
-
         // the setting rows
         let rows = div()
             .flex()
@@ -567,21 +472,10 @@ impl HomeView {
                 tr("roles.allRoleDefaultDisabled"),
                 tw::violet_500(),
                 |f, v| f.is_default = v,
-                false,
+                fuel.is_none(),
                 cx,
             ))
-            .child(self.ss_role_setting_item(
-                "is_primary",
-                tr("roles.isPrimaryTitle"),
-                tr("roles.isPrimaryDescription"),
-                is_primary,
-                is_all,
-                tr("roles.allRolePrimaryDisabled"),
-                tw::orange_500(),
-                |f, v| f.is_primary = v,
-                true,
-                cx,
-            ))
+            .children(fuel)
             .into_any_element();
         let settings_card = self.ss_role_card(tr("roles.roleSettingsLabel"), tr("roles.roleSettingsDescription"), rows, None);
 
@@ -645,7 +539,7 @@ impl HomeView {
         let picker_layer = picker.map(|(at, input)| {
             let close = cx.entity();
             let change = cx.entity().downgrade();
-            let position = crate::ui::anchor::bounds("ss-role-color-preview-box")
+            let position = crate::ui::anchor::bounds(picker_anchor)
                 .map(|b| gpui::point(b.left(), b.bottom() + px(6.0)))
                 .unwrap_or_else(|| gpui::point(at.x - px(24.0), at.y + px(16.0)));
             let hsv = {
@@ -689,7 +583,7 @@ impl HomeView {
                                     let _ = change.update(cx, |this, cx| {
                                         if let Some(form) = this.ss_role_form_mut() {
                                             form.color_hue = h;
-                                            form.color = value;
+                                            form.change_color(value);
                                         }
                                         input.update(cx, |input, cx| input.set_text(&text, cx));
                                         cx.notify();
@@ -708,6 +602,7 @@ impl HomeView {
             .child(name_card)
             .child(color_card)
             .child(settings_card)
+            .children(tools_status)
             .children(danger)
             .children(picker_layer)
             .into_any_element()
@@ -729,6 +624,7 @@ impl HomeView {
         };
         div()
             .id(SharedString::from(format!("ss-perm-row-{}", p.key)))
+            .debug_selector(|| format!("ss-perm-row-{}", p.key))
             .w_full()
             .flex()
             .items_center()
@@ -841,7 +737,9 @@ impl HomeView {
             .icon("icons/solar-magnifer-bold-duotone.svg")
             .focused(search_input.read(cx).is_focused(window))
             .on_press(move |_, window, cx| focus.read(cx).focus(window))
-            .child(search_input.clone());
+            .child(search_input.clone())
+            .into_div()
+            .debug_selector(|| "ss-perm-search".into());
 
         // granted summary
         let granted: Vec<&'static perms::Perm> = if is_admin {
@@ -921,7 +819,14 @@ impl HomeView {
                 )
             })
             .collect();
-        let no_results = searching && filtered.iter().all(|(_, list)| list.is_empty());
+        let mut extras = std::collections::HashMap::new();
+        for (cat, _) in &filtered {
+            if let Some(extra) = self.role_privileges(cat.key, form, &query, cx) {
+                extras.insert(cat.key, extra);
+            }
+        }
+        let tools_status = self.role_tools_status(form, cx);
+        let no_results = searching && extras.is_empty() && filtered.iter().all(|(_, list)| list.is_empty());
 
         // which pill is lit: the last section whose top passed 60px under the list's top
         let top = f32::from(scroll.bounds().origin.y);
@@ -935,7 +840,7 @@ impl HomeView {
         }
         let mut pills = div().py(px(8.0)).flex().flex_wrap().gap(px(6.0));
         for (cat, list) in &filtered {
-            if searching && list.is_empty() {
+            if searching && list.is_empty() && !extras.contains_key(cat.key) {
                 continue;
             }
             let lit = active == cat.key;
@@ -943,6 +848,7 @@ impl HomeView {
             let scroll_for = scroll.clone();
             pills = pills.child(
                 Button::frame(SharedString::from(format!("ss-perm-pill-{key}")))
+                    .debug_selector(|| format!("ss-perm-pill-{key}"))
                     .px(px(12.0))
                     .py(px(6.0))
                     .rounded(px(6.0))
@@ -966,17 +872,16 @@ impl HomeView {
                     }))
                     .child(SharedString::from(tr_label(cat)))
                     .when(searching, |p| {
-                        p.child(div().ml(px(4.0)).opacity(0.7).child(SharedString::from(format!("({})", list.len()))))
+                        p.child(div().ml(px(4.0)).opacity(0.7).child(SharedString::from(format!("({})", list.len() + usize::from(extras.contains_key(cat.key))))))
                     }),
             );
         }
 
         let mut sections = div().flex().flex_col().gap(px(24.0));
         for (cat, list) in &filtered {
-            if list.is_empty() {
-                continue;
-            }
-            sections = sections.child(self.ss_perm_section(cat, list, mask, is_admin, cx));
+            let extra = extras.remove(cat.key);
+            if list.is_empty() && extra.is_none() { continue; }
+            sections = sections.child(self.ss_perm_section(cat, list, mask, is_admin, extra, cx));
         }
         if no_results {
             sections = sections.child(
@@ -1009,6 +914,7 @@ impl HomeView {
             .flex_col()
             .gap(px(16.0))
             .child(admin_card)
+            .children(tools_status)
             .child(search)
             .children(granted_box)
             .child(pills)
@@ -1031,6 +937,7 @@ impl HomeView {
         list: &[&'static perms::Perm],
         mask: u64,
         is_admin: bool,
+        extra: Option<AnyElement>,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let tr = crate::i18n::tr;
@@ -1068,7 +975,7 @@ impl HomeView {
                 .child(SharedString::from(label.to_owned()))
         };
         let actions = (!is_admin && non_admin.len() > 1).then(|| {
-            let mut row = div().flex().items_center().gap(px(4.0)).flex_none();
+            let mut row = div().flex().flex_wrap().items_center().gap(px(4.0)).min_w_0();
             if all_checked {
                 row = row.child(bulk("ss-perm-none", tr("roles.removeAll"), false, true, bits.clone(), cx));
             } else {
@@ -1079,7 +986,16 @@ impl HomeView {
             }
             row
         });
+        // Match the web CategorySection: the category-specific control comes first.
         let mut rows = div().flex().flex_col();
+        if let Some(extra) = extra {
+            rows = rows.child(
+                div()
+                    .w_full()
+                    .when(!list.is_empty(), |row| row.border_b_1().border_color(alpha(Theme::border_default(), 0.5)))
+                    .child(extra),
+            );
+        }
         for (index, p) in list.iter().enumerate() {
             rows = rows.child(self.ss_perm_item(
                 p,
@@ -1145,8 +1061,14 @@ impl HomeView {
         else {
             return;
         };
+        if form.members_loading {
+            form.members_refresh_pending = true;
+            return;
+        }
         let token = form.name.entity_id();
-        form.members = None;
+        form.members_loading = true;
+        form.members_refresh_queued = 0;
+        form.members_error = false;
         let (target, include) = (guild.clone(), role_id.clone());
         // React: `getGuildMembers(serverId, { include: role.id, force: true, flat: true })`
         self.run_in_background(
@@ -1170,10 +1092,19 @@ impl HomeView {
                 else {
                     return;
                 };
-                form.members_page = 1;
-                let mut members = result.map(|page| page.members.unwrap_or_default()).unwrap_or_default();
-                members.retain(|m| !this.stores.profiles.deleted_bots.contains(&m.user_id));
-                form.members = Some(members);
+                form.members_loading = false;
+                let refresh = std::mem::take(&mut form.members_refresh_pending);
+                if let Ok(page) = result {
+                    let mut members = page.members.unwrap_or_default();
+                    members.retain(|m| !this.stores.profiles.deleted_bots.contains(&m.user_id));
+                    form.members_page = form.members_page.min((members.len() as i64 + PAGE_SIZE - 1) / PAGE_SIZE).max(1);
+                    form.members = Some(members);
+                } else {
+                    form.members_error = true;
+                }
+                if refresh {
+                    this.ss_role_load_members(role_id, cx);
+                }
                 cx.notify();
             },
             cx,
@@ -1364,6 +1295,7 @@ impl HomeView {
             );
         }
         let removing = form.removing;
+        let failed = form.members_error;
         let page = form.members_page;
         let members = form.members.clone();
         let count = members.as_ref().map_or(0, |rows| rows.len());
@@ -1454,6 +1386,7 @@ impl HomeView {
                                         search,
                                         results: Vec::new(),
                                         loading: false,
+                                        error: false,
                                         assigning: None,
                                         request: 0,
                                     });
@@ -1466,6 +1399,15 @@ impl HomeView {
             );
 
         let body = match members {
+            _ if failed => div().py(px(20.)).flex().flex_col().items_center().gap(px(8.))
+                .text_size(px(13.)).text_color(Theme::text_tertiary())
+                .child(tr("roles.roleMembersLoadError"))
+                .child(Button::frame("ss-role-members-retry")
+                    .h(px(30.)).px(px(12.)).rounded(px(8.)).cursor_pointer()
+                    .bg(Theme::surface_overlay()).text_color(Theme::text_primary())
+                    .child(tr("common.retry"))
+                    .on_click(cx.listener(move |this, _, _, cx| this.ss_role_load_members(role_id.clone(), cx))))
+                .into_any_element(),
             None => div()
                 .py(px(48.0))
                 .flex()
@@ -1479,7 +1421,7 @@ impl HomeView {
             Some(rows) => {
                 let total_pages = (rows.len() as i64 + PAGE_SIZE - 1) / PAGE_SIZE;
                 let mut list = div().w_full().flex().flex_col().gap(px(12.0));
-                for m in &rows {
+                for m in role_member_page(&rows, page) {
                     list = list.child(self.ss_role_member_row(m, removing, cx));
                 }
                 if total_pages > 1 {
@@ -1500,12 +1442,9 @@ impl HomeView {
                                 b.cursor_pointer()
                                     .hover(|s| s.bg(alpha(Theme::surface_overlay(), 0.6)))
                                     .on_click(cx.listener(move |this, _, _, cx| {
-                                        let role = this.ss_role_form_mut().and_then(|f| {
-                                            f.members_page = (f.members_page + delta).max(1);
-                                            f.editing_id.clone()
-                                        });
-                                        if let Some(role) = role {
-                                            this.ss_role_load_members_keep_page(role, cx);
+                                        if let Some(form) = this.ss_role_form_mut() {
+                                            form.members_page = (form.members_page + delta).clamp(1, total_pages);
+                                            cx.notify();
                                         }
                                     }))
                             })
@@ -1587,16 +1526,6 @@ impl HomeView {
             .into_any_element()
     }
 
-    /// React refetches the same list when the page changes; the page number is only displayed.
-    fn ss_role_load_members_keep_page(&mut self, role_id: String, cx: &mut Context<Self>) {
-        let page = self.ss_role_form_mut().map(|f| f.members_page).unwrap_or(1);
-        self.ss_role_load_members(role_id, cx);
-        // the answer resets the page to 1 in `ss_role_load_members`; the pager keeps the one asked for
-        if let Some(form) = self.ss_role_form_mut() {
-            form.members_page = page;
-        }
-    }
-
     /// `InlineMemberAssigner`: typing three characters searches the guild's members who do not have the role yet;
     /// a click gives the role at once.
     fn ss_role_search_members(&mut self, query: String, cx: &mut Context<Self>) {
@@ -1607,8 +1536,9 @@ impl HomeView {
         let Some(assigner) = form.member_assigner.as_mut() else { return };
         assigner.request = crate::navigation::next_request_epoch();
         let request = assigner.request;
+        assigner.error = false;
+        assigner.results.clear();
         if query.chars().count() < 3 {
-            assigner.results.clear();
             assigner.loading = false;
             cx.notify();
             return;
@@ -1633,7 +1563,10 @@ impl HomeView {
                     return;
                 };
                 assigner.loading = false;
-                assigner.results = result.unwrap_or_default();
+                match result {
+                    Ok(rows) => assigner.results = rows,
+                    Err(_) => assigner.error = true,
+                }
                 cx.notify();
             },
             cx,
@@ -1642,19 +1575,22 @@ impl HomeView {
     }
 
     fn ss_role_assign_member(&mut self, member: GuildMemberListItem, cx: &mut Context<Self>) {
-        let Some(state) = self.server_settings.as_ref() else { return };
+        let Some(state) = self.server_settings.as_ref().filter(|s| s.active == "roles") else { return };
         let (guild, instance) = (state.guild_id.clone(), state.instance);
+        if !self.resolved_guild_access(&guild).has(crate::permissions::MANAGE_ROLES) { return; }
         let Some(form) = self.ss_role_form_mut() else { return };
         let Some(role_id) = form.editing_id.clone() else { return };
-        let Some(assigner) = form.member_assigner.as_mut().filter(|a| a.assigning.is_none()) else { return };
+        if form.tab != "members" || form.deleting || form.saving || form.orig.as_ref().is_none_or(Role::is_all) { return; }
+        let token = form.name.entity_id();
+        let Some(assigner) = form.member_assigner.as_mut().filter(|a| {
+            a.assigning.is_none() && !a.loading && !a.error && a.results.iter().any(|m| m.user_id == member.user_id)
+        }) else { return };
         assigner.assigning = Some(member.user_id);
         let (target, role, user) = (guild.clone(), role_id.clone(), member.user_id);
         self.run_in_background(
             move |api| crate::rest::guilds::assign_role_to_members(&api, &target, &role, &[user]).map(|_| ()),
             move |this, result, cx| {
                 let ok = result.is_ok();
-                if let Err(_) = result {
-                }
                 let mut reload = None;
                 if let Some(form) = this
                     .server_settings
@@ -1662,6 +1598,7 @@ impl HomeView {
                     .filter(|s| s.guild_id == guild && s.instance == instance)
                     .and_then(|s| s.roles.as_mut())
                     .and_then(|r| r.form.as_mut())
+                    .filter(|f| f.editing_id.as_ref() == Some(&role_id) && f.name.entity_id() == token)
                 {
                     if let Some(assigner) = form.member_assigner.as_mut() {
                         assigner.assigning = None;
@@ -1672,6 +1609,11 @@ impl HomeView {
                     if ok {
                         reload = form.editing_id.clone();
                     }
+                } else {
+                    return;
+                }
+                if let Err(error) = result {
+                    this.toast(crate::auth::ToastKind::Error, crate::i18n::tr("roles.membersAddError"), &error.message, cx);
                 }
                 if let Some(role) = reload {
                     this.ss_role_load_members(role, cx);
@@ -1688,7 +1630,9 @@ impl HomeView {
         let assigner = rs.form.as_ref()?.member_assigner.as_ref()?;
         let (at, search, assigning, loading) = (assigner.at, assigner.search.clone(), assigner.assigning, assigner.loading);
         let results = assigner.results.clone();
-        let query_len = search.read(cx).text().trim().chars().count();
+        let query = search.read(cx).text().trim().to_owned();
+        let query_len = query.chars().count();
+        let failed = assigner.error;
         let focus = search.clone();
         let header = div().p(px(8.0)).border_b_1().border_color(Theme::border_default()).child(
             div()
@@ -1716,9 +1660,17 @@ impl HomeView {
                     Theme::text_muted(),
                 )),
             );
+        } else if failed {
+            list = list.child(div().py(px(10.)).flex().flex_col().items_center().gap(px(6.))
+                .text_size(px(12.)).text_color(Theme::text_muted())
+                .child(crate::i18n::tr("serverSettings.members.loadError"))
+                .child(Button::frame("ss-role-search-retry").h(px(30.)).px(px(12.))
+                    .rounded(px(8.)).cursor_pointer().bg(Theme::surface_raised()).text_color(Theme::text_primary())
+                    .child(crate::i18n::tr("common.retry"))
+                    .on_click(cx.listener(move |this, _, _, cx| this.ss_role_search_members(query.clone(), cx)))));
         } else if results.is_empty() {
             let hint = if query_len > 0 && query_len < 3 {
-                "En az 3 karakter girin"
+                crate::i18n::tr("serverSettings.members.minChars")
             } else if query_len >= 3 {
                 crate::i18n::tr("serverSettings.members.noSearchResult")
             } else {
@@ -1826,21 +1778,21 @@ impl HomeView {
 
     /// Removes the given users from the open role, then reloads the members (`handleRemoveMembersFromRole`).
     fn ss_role_remove_members(&mut self, users: Vec<i64>, cx: &mut Context<Self>) {
-        let Some(state) = self.server_settings.as_ref() else { return };
+        let Some(state) = self.server_settings.as_ref().filter(|s| s.active == "roles") else { return };
         let (guild, instance) = (state.guild_id.clone(), state.instance);
-        if !self.resolved_guild_access(&guild).has(1 << 41) {
+        if users.is_empty() || !self.resolved_guild_access(&guild).has(crate::permissions::MANAGE_ROLES) {
             return;
         }
         let Some(form) = self.ss_role_form_mut().filter(|f| !f.removing) else { return };
         let Some(role_id) = form.editing_id.clone() else { return };
+        if form.tab != "members" || form.deleting || form.saving || form.orig.as_ref().is_none_or(Role::is_all) { return; }
+        let token = form.name.entity_id();
         form.removing = true;
         let (target, role) = (guild.clone(), role_id.clone());
         self.run_in_background(
             move |api| crate::rest::guilds::remove_role_from_members(&api, &target, &role, &users),
             move |this, result, cx| {
                 let ok = result.is_ok();
-                if let Err(_) = result {
-                }
                 let mut reload = None;
                 if let Some(form) = this
                     .server_settings
@@ -1848,6 +1800,7 @@ impl HomeView {
                     .filter(|s| s.guild_id == guild && s.instance == instance)
                     .and_then(|s| s.roles.as_mut())
                     .and_then(|r| r.form.as_mut())
+                    .filter(|f| f.editing_id.as_ref() == Some(&role_id) && f.name.entity_id() == token)
                 {
                     form.removing = false;
                     if ok {
@@ -1855,6 +1808,11 @@ impl HomeView {
                         form.bulk_remove = None;
                         reload = form.editing_id.clone();
                     }
+                } else {
+                    return;
+                }
+                if let Err(error) = result {
+                    this.toast(crate::auth::ToastKind::Error, crate::i18n::tr("roles.membersRemoveError"), &error.message, cx);
                 }
                 if let Some(role) = reload {
                     this.ss_role_load_members(role, cx);

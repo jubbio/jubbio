@@ -1,39 +1,58 @@
-use crate::{
-    home::HomeView, i18n::tr, input::{Edited, TextInput},
-    rest::message::{PollPayload, PollPayloadAnswers, SendMessagePayload},
-    theme::Theme, ui::{Btn, Dialog, Select, Switch}};
 use crate::theme::{alpha, tw};
-use crate::ui::icon;
+use crate::ui::{action_icons, icon, SimpleTooltip, SwitchSize};
+use crate::{
+    home::HomeView,
+    i18n::tr,
+    input::{Edited, TextInput},
+    theme::Theme,
+    ui::{Btn, Dialog, Select, Switch},
+};
 use gpui::{div, prelude::*, px, AnyElement, Context, Entity, FontWeight, SharedString, Window};
 
-const DURATIONS: [i64; 9] = [5, 15, 30, 60, 360, 720, 1440, 4320, 10080];
+use super::suggestions::poll_wire::{group_message_matches, permitted, DURATIONS};
 const SEND_POLLS: u64 = 1 << 50;
 
+#[cfg(debug_assertions)]
+mod bench;
+
 pub(super) struct PollCreator {
-    scope: (String, String),
+    scope: (Option<String>, String),
+    pub(super) pictures: super::suggestions::PollPictures,
     question: Entity<TextInput>,
-    answers: Vec<Entity<TextInput>>,
+    pub(super) answers: Vec<Entity<TextInput>>,
     duration: i64,
     options: [bool; 3],
-    request: u64,
-    busy: bool,
+    pub(super) request: u64,
+    pub(super) busy: bool,
     focus_question: std::cell::Cell<bool>,
-}
-
-fn valid_text(text: &str, limit: usize) -> bool {
-    !text.is_empty() && text.chars().count() <= limit && text.len() <= limit * 4
 }
 
 impl HomeView {
     pub(super) fn can_create_poll(&self) -> bool {
-        self.open_scope().is_some_and(|(guild, _)| guild.is_some())
-            && self.message_channel_permission(SEND_POLLS)
-            && !self.composer_is_restricted()
+        self.open_scope().is_some_and(|(guild, channel)| {
+            permitted(
+                guild.as_deref(),
+                self.message_channel_permission(SEND_POLLS),
+                self.group_poll_channel(&channel),
+                self.composer_is_restricted(),
+            )
+        })
     }
 
-    fn poll_input(&self, placeholder: impl Into<SharedString>, limit: usize, cx: &mut Context<Self>) -> Entity<TextInput> {
+    fn poll_input(
+        &self,
+        placeholder: impl Into<SharedString>,
+        limit: usize,
+        cx: &mut Context<Self>,
+    ) -> Entity<TextInput> {
         let placeholder = placeholder.into();
-        let input = cx.new(|cx| TextInput::new(placeholder, false, cx).with_max_len(limit).with_text_size(14.0));
+        let input = cx.new(|cx| {
+            TextInput::new(placeholder, false, cx)
+                .with_max_len(limit)
+                .with_text_size(14.0)
+                .with_multiline()
+                .with_colors(Theme::text_primary(), Theme::text_tertiary())
+        });
         cx.subscribe(&input, |_, _, _: &Edited, cx| cx.notify()).detach();
         input
     }
@@ -43,10 +62,13 @@ impl HomeView {
     }
 
     pub(super) fn open_poll_creator(&mut self, cx: &mut Context<Self>) {
-        if !self.can_create_poll() { return; }
-        let Some((Some(guild), channel)) = self.open_scope() else { return };
+        if !self.can_create_poll() {
+            return;
+        }
+        let Some(scope) = self.open_scope() else { return };
         self.message_ui.poll_creator = Some(PollCreator {
-            scope: (guild, channel),
+            scope,
+            pictures: Default::default(),
             question: self.poll_input(tr("poll.questionPlaceholder"), 300, cx),
             answers: vec![self.poll_answer_input(0, cx), self.poll_answer_input(1, cx)],
             duration: 1440,
@@ -59,7 +81,9 @@ impl HomeView {
     }
 
     pub(super) fn dismiss_poll_creator(&mut self, cx: &mut Context<Self>) -> bool {
-        let Some(creator) = &self.message_ui.poll_creator else { return false };
+        let Some(creator) = &self.message_ui.poll_creator else {
+            return false;
+        };
         if !creator.busy {
             self.message_ui.poll_creator = None;
             cx.notify();
@@ -67,50 +91,73 @@ impl HomeView {
         true
     }
 
-    fn poll_payload(&self, creator: &PollCreator, cx: &Context<Self>) -> Option<PollPayload> {
-        let question = creator.question.read(cx).text().trim();
-        if !valid_text(question, 300) { return None; }
-        let answers = creator.answers.iter().map(|input| input.read(cx).text().trim())
-            .filter(|answer| !answer.is_empty()).collect::<Vec<_>>();
-        if answers.len() < 2 || answers.iter().any(|answer| !valid_text(answer, 100)) {
-            return None;
-        }
-        Some(PollPayload {
-            question: question.to_owned(),
-            answers: answers.into_iter().map(|answer| PollPayloadAnswers { text: answer.to_owned(), ..Default::default() }).collect(),
-            duration_minutes: creator.duration,
-            allow_multiselect: Some(creator.options[0]),
-            is_anonymous: Some(creator.options[1]),
-            hide_results_until_vote: Some(creator.options[2]),
-            ..Default::default()
-        })
+    fn poll_payload(&self, creator: &PollCreator, cx: &Context<Self>) -> Option<serde_json::Value> {
+        creator.pictures.payload(
+            creator.question.read(cx).text(),
+            &creator.answers,
+            creator.duration,
+            creator.options,
+            cx,
+        )
     }
 
     fn submit_poll(&mut self, cx: &mut Context<Self>) {
-        if !self.can_create_poll() || self.composer_retry_remaining().is_some() { return; }
-        let Some(creator) = self.message_ui.poll_creator.as_ref().filter(|creator| !creator.busy) else { return };
-        let (guild, channel) = creator.scope.clone();
-        if self.open_scope() != Some((Some(guild.clone()), channel.clone())) { return; }
-        let Some(poll) = self.poll_payload(creator, cx) else { return };
+        if !self.can_create_poll() || self.composer_retry_remaining().is_some() {
+            return;
+        }
+        let Some(creator) = self.message_ui.poll_creator.as_ref().filter(|creator| !creator.busy) else {
+            return;
+        };
+        let scope = creator.scope.clone();
+        if self.open_scope().as_ref() != Some(&scope) {
+            return;
+        }
+        let Some(poll) = self.poll_payload(creator, cx) else {
+            return;
+        };
         let request = creator.request;
+        if !self.guard_message_moderation(scope.0.as_deref(), cx) {
+            return;
+        }
+        let origin = scope.clone();
         let generation = self.realtime.generation;
-        if let Some(creator) = &mut self.message_ui.poll_creator { creator.busy = true; }
+        if let Some(creator) = &mut self.message_ui.poll_creator {
+            creator.busy = true;
+        }
         self.run_in_background(
-            move |api| crate::rest::message::send_channel_message(&api, &guild, &channel, &SendMessagePayload {
-                poll: Some(poll), ..Default::default()
-            }),
+            move |api| super::suggestions::create_poll(&api, &scope, poll),
             move |this, result, cx| {
-                if this.realtime.generation != generation { return; }
-                let same_dialog = this.message_ui.poll_creator.as_ref().is_some_and(|creator| creator.request == request);
+                if this.realtime.generation != generation {
+                    return;
+                }
+                let same_dialog = this
+                    .message_ui
+                    .poll_creator
+                    .as_ref()
+                    .is_some_and(|creator| creator.request == request);
                 match result {
                     Ok(message) => {
-                        if same_dialog { this.message_ui.poll_creator = None; }
-                        if let Ok(value) = serde_json::to_value(message) {
-                            this.apply(vec![crate::gateway::parse_event("message_created", value)], cx);
+                        let matches = if origin.0.is_some() {
+                            crate::wire::id(&message["channel_id"]).as_ref() == Some(&origin.1)
+                        } else {
+                            this.group_poll_channel(&origin.1) && group_message_matches(&message, &origin.1)
+                        };
+                        if matches {
+                            if same_dialog {
+                                this.message_ui.poll_creator = None;
+                            }
+                            this.apply(vec![crate::gateway::parse_event("message_created", message)], cx);
+                        } else if same_dialog {
+                            if let Some(creator) = &mut this.message_ui.poll_creator {
+                                creator.busy = false;
+                            }
+                            this.toast(crate::auth::ToastKind::Error, tr("common.error"), "", cx);
                         }
                     }
                     Err(_) if same_dialog => {
-                        if let Some(creator) = &mut this.message_ui.poll_creator { creator.busy = false; }
+                        if let Some(creator) = &mut this.message_ui.poll_creator {
+                            creator.busy = false;
+                        }
                     }
                     Err(_) => {}
                 }
@@ -124,171 +171,273 @@ impl HomeView {
     /// `CreatePollDialog.tsx`.
     pub(super) fn poll_creator_layer(&self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         let creator = self.message_ui.poll_creator.as_ref()?;
-        let (guild, channel) = &creator.scope;
-        if self.open_scope().as_ref() != Some(&(Some(guild.clone()), channel.clone())) { return None; }
+        if self.open_scope().as_ref() != Some(&creator.scope) || !self.can_create_poll() {
+            return None;
+        }
         if creator.focus_question.replace(false) {
             let view = cx.entity().downgrade();
             let question = creator.question.clone();
             window.on_next_frame(move |window, cx| {
                 let Some(view) = view.upgrade() else { return };
-                if view.read(cx).message_ui.poll_creator.as_ref().is_some_and(|open| open.question == question) {
+                if view
+                    .read(cx)
+                    .message_ui
+                    .poll_creator
+                    .as_ref()
+                    .is_some_and(|open| open.question == question)
+                {
                     question.read(cx).focus(window);
                 }
             });
         }
-        let question_ok = valid_text(creator.question.read(cx).text().trim(), 300);
-        let filled = creator.answers.iter().filter(|input| !input.read(cx).text().trim().is_empty()).count();
-        let answers_ok = filled >= 2
-            && creator.answers.iter().all(|input| {
-                let text = input.read(cx).text().trim();
-                text.is_empty() || valid_text(text, 100)
-            });
-        let valid = self.poll_payload(creator, cx).is_some() && self.composer_retry_remaining().is_none();
-        let reason = if !question_ok {
-            SharedString::from(tr("poll.reasonQuestion"))
-        } else if !answers_ok {
-            SharedString::from(tr("poll.reasonOptions"))
-        } else {
-            SharedString::default()
-        };
+        let reason = creator.pictures.invalid_reason(
+            creator.question.read(cx).text(), &creator.answers, creator.duration, cx,
+        );
+        let valid = reason.is_none() && self.composer_retry_remaining().is_none();
+        let reason = reason.map(|key| SharedString::from(tr(key))).unwrap_or_default();
         let busy = creator.busy;
         let view = cx.entity();
-        let caption = |text: &str| div().mb(px(6.0)).text_size(px(12.0)).line_height(px(16.0)).text_color(Theme::text_muted()).child(SharedString::from(text.to_owned()));
-        let counter = |chars: usize, limit: usize| {
-            SharedString::from(format!("{chars}/{limit} {}", tr("poll.characterUnit")))
+        let width = (f32::from(window.viewport_size().width) - 32.).clamp(200., 500.);
+        let compact = f32::from(window.viewport_size().width) < 640.;
+        let short = f32::from(window.viewport_size().height) <= 480.;
+        let inset = if compact { 16. } else { 20. };
+        let content_width = width - 2. * inset;
+        let measured = |input: &Entity<TextInput>, size: f32, line: f32, room: f32, cx: &Context<Self>| {
+            let text = input.read(cx).text();
+            if text.is_empty() {
+                return line;
+            }
+            crate::ui::wrapped_height(
+                window,
+                &SharedString::from(text.to_owned()),
+                size,
+                line,
+                room.max(40.),
+                if size == 14. { FontWeight::MEDIUM } else { FontWeight::NORMAL },
+            )
+            .clamp(line, line * 6.)
         };
-        // `h-11 rounded-xl bg-surface-inset/40 border border-border-subtle`, the border turning accent while it is typed in
-        let shell = |input: &Entity<TextInput>, height: f32, window: &Window, cx: &Context<Self>| {
-            let focused = input.read(cx).is_focused(window);
-            div()
-                .flex()
-                .items_center()
-                .gap(px(8.0))
-                .h(px(height))
-                .px(px(if height > 40.0 { 16.0 } else { 12.0 }))
-                .rounded(px(12.0))
-                .border_1()
-                .border_color(if focused { alpha(Theme::accent_primary(), 0.5) } else { Theme::border_subtle() })
-                .bg(alpha(Theme::surface_inset(), 0.4))
-        };
-
-        // the counter sits inside the field's right edge and warns near the limit
-        let counter_tag = |chars: usize, limit: usize| {
+        let count_label = |chars: usize, limit: usize| {
             div()
                 .flex_none()
                 .whitespace_nowrap()
-                .text_size(px(10.0))
-                .line_height(px(14.0))
-                .text_color(if chars * 10 >= limit * 9 { Theme::danger() } else { Theme::text_muted() })
-                .child(counter(chars, limit))
+                .font(crate::theme::tabular(crate::theme::inter(FontWeight::NORMAL)))
+                .text_size(px(11.))
+                .line_height(px(16.))
+                .text_color(Theme::text_tertiary())
+                .child(format!("{chars}/{limit}"))
+        };
+        let caption = |text: &'static str, chars: usize, limit: usize| {
+            div()
+                .mb(px(6.))
+                .flex()
+                .items_center()
+                .justify_between()
+                .child(
+                    div()
+                        .text_size(px(13.))
+                        .line_height(px(19.5))
+                        .font(crate::theme::inter(FontWeight::SEMIBOLD))
+                        .text_color(Theme::text_primary())
+                        .child(text),
+                )
+                .child(count_label(chars, limit))
+        };
+        let shell = |focused: bool| {
+            div()
+                .w_full()
+                .min_w_0()
+                .flex()
+                .items_center()
+                .rounded(px(12.))
+                .border_1()
+                .border_color(if focused {
+                    alpha(Theme::accent_primary(), 0.65)
+                } else {
+                    Theme::border_default()
+                })
+                .bg(alpha(Theme::surface_inset(), 0.4))
         };
 
-        // ── Question ──
-        let question_chars = creator.question.read(cx).text().trim().chars().count();
+        let input = creator.question.clone();
+        let question_height = measured(&input, 14., 20., content_width - 26., cx);
         let question = div()
-            .child(caption(tr("poll.question")))
+            .flex_none()
+            .child(caption(
+                tr("poll.question"),
+                input.read(cx).text().trim().chars().count(),
+                300,
+            ))
             .child(
-                shell(&creator.question, 48.0, window, cx)
-                    .child(div().flex_1().min_w_0().child(creator.question.clone()))
-                    .child(counter_tag(question_chars, 300)),
+                shell(input.read(cx).is_focused(window))
+                    .id("poll-question")
+                    .debug_selector(|| "poll-question-input".into())
+                    .px(px(12.))
+                    .py(px(11.))
+                    .when(!input.read(cx).text().is_empty(), |d| d.font(crate::theme::inter(FontWeight::MEDIUM)))
+                    .child(div().flex_1().min_w_0().h(px(question_height)).child(input.clone()))
+                    .on_click(move |_, window, cx| input.read(cx).focus(window)),
             );
 
-        // ── Answers ──
-        let mut rows = div().flex().flex_col().gap(px(8.0));
+        let count = creator.answers.len();
+        let mut rows = div().w_full().flex().flex_col().gap(px(8.));
         for (index, answer) in creator.answers.iter().enumerate() {
             let chars = answer.read(cx).text().trim().chars().count();
-            let removable = creator.answers.len() > 2;
-            rows = rows.child(
-                shell(answer, 44.0, window, cx)
+            let removable = count > 2;
+            let (picker, description) = self.poll_picture_controls(answer, index, compact, cx);
+            let focused = answer.read(cx).is_focused(window)
+                || description
+                    .as_ref()
+                    .is_some_and(|input| input.read(cx).is_focused(window));
+            let preview_width = if description.is_none() {
+                36.
+            } else if compact {
+                76.
+            } else {
+                96.
+            };
+            let room = content_width - preview_width - 28. - if removable { 38. } else { 0. };
+            let text_height = measured(answer, 14., 20., room - if chars >= 80 { 52. } else { 0. }, cx);
+            let title = answer.clone();
+            let mut fields = div().flex_1().min_w_0().flex().flex_col().child(
+                div()
+                    .id(("poll-answer", index))
+                    .debug_selector(|| format!("poll-answer-input-{index}"))
                     .w_full()
-                    .pl(px(10.0))
-                    .pr(px(if removable { 6.0 } else { 12.0 }))
-                    .child(
-                        div()
-                            .size(px(22.0))
-                            .flex_none()
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .rounded_full()
-                            .bg(alpha(Theme::surface_overlay(), 0.7))
-                            .text_size(px(11.0))
-                            .font(crate::theme::inter(FontWeight::MEDIUM))
-                            .text_color(Theme::text_tertiary())
-                            .child(SharedString::from((index + 1).to_string())),
-                    )
-                    .child(div().flex_1().min_w_0().child(answer.clone()))
-                    .child(counter_tag(chars, 100))
+                    .min_w_0()
+                    .py(px(6.))
+                    .flex()
+                    .items_center()
+                    .gap(px(4.))
+                    .when(chars > 0, |d| d.font(crate::theme::inter(FontWeight::MEDIUM)))
+                    .child(div().flex_1().min_w_0().h(px(text_height)).child(title.clone()))
+                    .when(chars >= 80, |field| field.child(count_label(chars, 100)))
+                    .on_click(move |_, window, cx| title.read(cx).focus(window)),
+            );
+            if let Some(input) = description {
+                let height = measured(&input, 12., 16., room, cx);
+                fields = fields.child(
+                    div()
+                        .id(("image-alt", index))
+                        .debug_selector(|| format!("poll-image-alt-{index}"))
+                        .w_full()
+                        .min_w_0()
+                        .border_t_1()
+                        .border_color(Theme::border_default())
+                        .pt(px(7.))
+                        .pb(px(8.))
+                        .child(div().w_full().min_w_0().h(px(height)).child(input.clone()))
+                        .on_click(move |_, window, cx| input.read(cx).focus(window)),
+                );
+            }
+            let row =
+                shell(focused)
+                    .debug_selector(|| format!("poll-option-{index}"))
+                    .flex_none()
+                    .p(px(6.))
+                    .pr(px(10.))
+                    .gap(px(10.))
+                    .child(picker)
+                    .child(fields)
                     .when(removable, |row| {
                         row.child(
                             div()
                                 .id(("poll-remove", index))
-                                .size(px(28.0))
+                                .debug_selector(|| format!("poll-remove-{index}"))
+                                .size(px(28.))
                                 .flex_none()
                                 .flex()
                                 .items_center()
                                 .justify_center()
-                                .rounded(px(8.0))
+                                .rounded(px(8.))
+                                .child(icon(action_icons::REMOVE, 17., Theme::text_tertiary()))
+                                .simple_tooltip(format!("poll-remove-option-{index}"), tr("common.delete"))
                                 .when(!busy, |button| {
+                                    let removed_answer = answer.clone();
                                     button
                                         .cursor_pointer()
+                                        .tab_index(0)
+                                        .focus(|style| style.bg(alpha(tw::red_500(), 0.1)))
                                         .hover(|style| style.bg(alpha(tw::red_500(), 0.1)))
                                         .on_click(cx.listener(move |this, _, _, cx| {
                                             if let Some(creator) = &mut this.message_ui.poll_creator {
-                                                if !creator.busy && creator.answers.len() > 2 && index < creator.answers.len() {
-                                                    creator.answers.remove(index);
+                                                if !creator.busy
+                                                    && creator.answers.len() > 2
+                                                    && creator.answers.get(index) == Some(&removed_answer)
+                                                {
+                                                    let removed = creator.answers.remove(index);
+                                                    creator.pictures.remove(&removed);
+                                                    for (i, input) in creator.answers.iter().enumerate().skip(index) {
+                                                        input.update(cx, |input, cx| {
+                                                            input.set_placeholder(
+                                                                format!("{} {}", tr("poll.option"), i + 1),
+                                                                cx,
+                                                            )
+                                                        });
+                                                    }
                                                 }
                                             }
                                             cx.notify();
                                         }))
-                                })
-                                .child(icon("icons/lucide-x.svg", 14.0, Theme::text_muted())),
+                                }),
                         )
+                    });
+            rows = rows.child(
+                div().w_full().flex_none().child(row)
+                    .when(creator.pictures.failed(answer), |item| {
+                        item.child(div().debug_selector(|| format!("poll-image-error-{index}"))
+                            .mt(px(4.)).text_size(px(12.)).line_height(px(16.))
+                            .text_color(Theme::status_error()).child(tr("conversation.imageFailed")))
                     }),
             );
         }
-        let count = creator.answers.len();
         let answers = div()
-            .child(div().mb(px(6.0)).flex().items_center().gap(px(4.0)).text_size(px(12.0)).line_height(px(16.0)).text_color(Theme::text_muted())
-                .child(tr("poll.options"))
-                .child(div().text_color(alpha(Theme::text_muted(), 0.4)).child(SharedString::from(format!("({count}/10)")))))
+            .flex_none()
+            .child(caption(tr("poll.answers"), count, 10))
             .child(rows)
             .when(count < 10, |block| {
                 block.child(
                     div()
                         .id("poll-add-option")
-                        .mt(px(8.0))
+                        .debug_selector(|| "poll-add-option".into())
+                        .mt(px(8.))
                         .w_full()
-                        .h(px(40.0))
+                        .h(px(36.))
                         .flex()
                         .items_center()
                         .justify_center()
-                        .gap(px(6.0))
-                        .rounded(px(12.0))
+                        .gap(px(6.))
+                        .rounded(px(12.))
                         .border_1()
                         .border_dashed()
-                        .border_color(Theme::border_default())
-                        .text_size(px(13.0))
-                        .line_height(px(18.0))
-                        .text_color(Theme::text_muted())
+                        .border_color(Theme::border_strong())
+                        .font(crate::theme::inter(FontWeight::MEDIUM))
+                        .text_size(px(13.))
+                        .line_height(px(18.))
+                        .text_color(Theme::text_secondary())
                         .when(!busy, |button| {
                             button
                                 .cursor_pointer()
+                                .tab_index(0)
+                                .focus(|style| style.border_color(Theme::accent_primary()))
                                 .hover(|style| {
                                     style
                                         .text_color(Theme::accent_primary_text())
                                         .border_color(alpha(Theme::accent_primary(), 0.5))
                                         .bg(Theme::accent_subtle())
                                 })
-                                .on_click(cx.listener(move |this, _, _, cx| {
+                                .on_click(cx.listener(move |this, _, window, cx| {
                                     let answer = this.poll_answer_input(count, cx);
                                     if let Some(creator) = &mut this.message_ui.poll_creator {
-                                        if !creator.busy && creator.answers.len() < 10 { creator.answers.push(answer); }
+                                        if !creator.busy && creator.answers.len() < 10 {
+                                            answer.read(cx).focus(window);
+                                            creator.answers.push(answer);
+                                        }
                                     }
                                     cx.notify();
                                 }))
                         })
-                        .child(icon("icons/lucide-plus.svg", 14.0, Theme::text_muted()))
+                        .child(icon("icons/lucide-plus.svg", 16., Theme::text_secondary()))
                         .child(tr("poll.addOption")),
                 )
             });
@@ -296,135 +445,251 @@ impl HomeView {
         // ── Duration ──
         let format_duration = |minutes: i64| -> String {
             if minutes < 60 {
-                return format!("{minutes} {}", tr("time.minutes"));
+                return format!("{minutes} {}", tr("poll.minutesFull"));
             }
             let hours = minutes / 60;
             if hours < 24 {
-                return format!("{hours} {}", tr("time.hours"));
+                return format!("{hours} {}", tr("poll.hours"));
             }
             let (days, rest) = (hours / 24, hours % 24);
             if rest == 0 {
-                format!("{days} {}", tr("time.days"))
+                format!("{days} {}", tr("poll.days"))
             } else {
-                format!("{days} {} {rest} {}", tr("time.days"), tr("time.hours"))
+                format!("{days} {} {rest} {}", tr("poll.days"), tr("poll.hours"))
             }
         };
         let mut duration = Select::new("poll-duration", Some(SharedString::from(creator.duration.to_string())))
-            .full_width()
-            .height(44.0)
+            .min_width(112.)
+            .small()
+            .height(32.)
             .disabled(busy)
             .on_change({
                 let view = view.clone();
-                move |value, _, cx| view.update(cx, |this, cx| {
-                    if let Some(creator) = &mut this.message_ui.poll_creator {
-                        if let Ok(duration) = value.as_str().parse::<i64>() {
-                            if DURATIONS.contains(&duration) && !creator.busy { creator.duration = duration; }
+                move |value, _, cx| {
+                    view.update(cx, |this, cx| {
+                        if let Some(creator) = &mut this.message_ui.poll_creator {
+                            if let Ok(duration) = value.as_str().parse::<i64>() {
+                                if DURATIONS.contains(&duration) && !creator.busy {
+                                    creator.duration = duration;
+                                }
+                            }
                         }
-                    }
-                    cx.notify();
-                })
+                        cx.notify();
+                    })
+                }
             });
         for minutes in DURATIONS {
-            duration = duration.option(minutes.to_string(), format_duration(minutes)).option_icon("icons/lucide-clock.svg");
+            duration = duration.option(minutes.to_string(), format_duration(minutes));
         }
-        let duration = div().child(caption(tr("poll.duration"))).child(duration);
+        let duration = div()
+            .flex_none()
+            .w_full()
+            .pt(px(14.))
+            .border_t_1()
+            .border_color(Theme::border_default())
+            .flex()
+            .items_center()
+            .gap(px(10.))
+            .child(icon(action_icons::DURATION, 18., Theme::text_tertiary()))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .font(crate::theme::inter(FontWeight::MEDIUM))
+                    .text_size(px(13.))
+                    .text_color(Theme::text_primary())
+                    .child(tr("poll.duration")),
+            )
+            .child(duration);
 
-        // ── Settings: clickable rows ──
         let settings = [
-            ("icons/lucide-list-checks.svg", tr("poll.multiselect"), tr("poll.multiselectDesc")),
-            ("icons/lucide-lock.svg", tr("poll.anonymousLabel"), tr("poll.anonymousDesc")),
-            ("icons/lucide-eye-off.svg", tr("poll.hideResults"), tr("poll.hideResultsDesc")),
+            (
+                action_icons::CHECKLIST,
+                tr("poll.multiselect"),
+                tr("poll.multiselectDesc"),
+            ),
+            (action_icons::LOCK, tr("poll.anonymousLabel"), tr("poll.anonymousDesc")),
+            (action_icons::HIDDEN, tr("poll.hideResults"), tr("poll.hideResultsDesc")),
         ];
-        let mut list = div().flex().flex_col().rounded(px(12.0)).border_1().border_color(Theme::border_default()).bg(alpha(Theme::surface_overlay(), 0.3)).overflow_hidden();
+        let mut list = div().flex_none().w_full().flex().flex_col();
         for (index, (path, title, description)) in settings.into_iter().enumerate() {
             let checked = creator.options[index];
             list = list.child(
                 div()
                     .id(("poll-option-row", index))
+                    .debug_selector(|| format!("poll-setting-{index}"))
                     .w_full()
                     .flex()
                     .items_center()
-                    .gap(px(12.0))
-                    .px(px(12.0))
-                    .py(px(12.0))
-                    .when(index < 2, |row| row.border_b_1().border_color(Theme::border_default()))
+                    .gap(px(10.))
+                    .py(px(6.))
+                    .rounded(px(8.))
                     .when(!busy, |row| {
                         row.cursor_pointer()
+                            .tab_index(0)
+                            .focus(|style| style.bg(Theme::interactive_hover()))
                             .hover(|style| style.bg(Theme::interactive_muted()))
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 if let Some(creator) = &mut this.message_ui.poll_creator {
-                                    if !creator.busy { creator.options[index] = !creator.options[index]; }
+                                    if !creator.busy {
+                                        creator.options[index] = !creator.options[index];
+                                    }
                                 }
                                 cx.notify();
                             }))
                     })
+                    .child(icon(path, 18., Theme::text_tertiary()))
                     .child(
-                        div().size(px(32.0)).flex_none().flex().items_center().justify_center().rounded(px(8.0)).bg(alpha(Theme::surface_overlay(), 0.7))
-                            .child(icon(path, 16.0, Theme::text_secondary())),
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .child(
+                                div()
+                                    .text_size(px(13.))
+                                    .line_height(px(18.))
+                                    .font(crate::theme::inter(FontWeight::MEDIUM))
+                                    .text_color(Theme::text_primary())
+                                    .child(title),
+                            )
+                            .child(
+                                div()
+                                    .text_size(px(12.))
+                                    .line_height(px(16.))
+                                    .text_color(Theme::text_tertiary())
+                                    .child(description),
+                            ),
                     )
                     .child(
-                        div().flex_1().min_w_0()
-                            .child(div().text_size(px(13.0)).line_height(px(19.5)).font(crate::theme::inter(FontWeight::MEDIUM)).text_color(Theme::text_secondary()).child(title))
-                            .child(div().text_size(px(11.0)).line_height(px(16.5)).text_color(Theme::text_muted()).child(description)),
-                    )
-                    // a click on the switch is a click on the row
-                    .child(Switch::new(("poll-option", index), checked).disabled(busy)),
+                        Switch::new(("poll-option", index), checked)
+                            .size(SwitchSize::Sm)
+                            .pressed(false)
+                            .disabled(busy),
+                    ),
             );
         }
-        let settings = div().child(caption(tr("nav.settings"))).child(list);
 
         let header = div()
-            .flex_none()
             .flex()
             .items_center()
-            .gap(px(12.0))
-            .px(px(16.0))
-            .py(px(16.0))
+            .gap(px(12.))
+            .pl(px(inset))
+            .pr(px(56.))
+            .py(px(if short { 10. } else { 17. }))
             .border_b_1()
             .border_color(Theme::border_subtle())
             .child(
-                div().size(px(40.0)).flex_none().flex().items_center().justify_center().rounded(px(12.0)).bg(Theme::accent_subtle())
-                    .child(icon("icons/lucide-bar-chart-3.svg", 20.0, Theme::accent_primary_text())),
+                div()
+                    .size(px(40.))
+                    .flex_none()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .rounded(px(12.))
+                    .bg(Theme::accent_subtle())
+                    .child(icon(action_icons::POLL, 22., Theme::accent_primary_text())),
             )
             .child(
-                div().flex_1().min_w_0()
-                    .child(div().text_size(px(18.0)).line_height(px(28.0)).font(crate::theme::inter(FontWeight::SEMIBOLD)).text_color(Theme::text_primary()).child(tr("poll.createTitle")))
-                    .child(div().mt(px(2.0)).text_size(px(14.0)).line_height(px(20.0)).text_color(Theme::text_muted()).child(tr("poll.createDescription"))),
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .child(
+                        div()
+                            .text_size(px(17.))
+                            .line_height(px(24.))
+                            .font(crate::theme::inter(FontWeight::SEMIBOLD))
+                            .text_color(Theme::text_primary())
+                            .child(tr("poll.createTitle")),
+                    )
+                    .when(!compact && !short, |s| {
+                        s.child(
+                            div()
+                                .mt(px(2.))
+                                .text_size(px(12.))
+                                .line_height(px(16.))
+                                .text_color(Theme::text_tertiary())
+                                .child(tr("poll.createDescription")),
+                        )
+                    }),
             );
         let body = div()
             .id("poll-creator-fields")
-            .flex_1()
-            .min_h_0()
-            .overflow_y_scroll()
-            .px(px(16.0))
-            .py(px(16.0))
+            .w_full()
+            .flex_none()
+            .px(px(inset))
+            .py(px(16.))
             .flex()
             .flex_col()
-            .gap(px(20.0))
+            .gap(px(16.))
             .child(question)
             .child(answers)
-            .child(duration)
-            .child(settings);
-        // the submit button of the kit, with the reason it is off on hover
+            .child(div().flex().flex_col().gap(px(10.)).child(duration).child(list));
+
+        let submit_width = (crate::ui::tooltip::text_width(window, tr("poll.create"), 14., FontWeight::SEMIBOLD)
+            + 48.)
+            .max(112.).min(content_width * 0.6);
         let footer = div()
-            .flex_none()
-            .px(px(16.0))
-            .py(px(12.0))
+            .flex()
+            .items_center()
+            .justify_end()
+            .gap(px(8.))
+            .px(px(inset))
+            .py(px(if short { 8. } else { 12. }))
             .border_t_1()
-            .border_color(Theme::border_subtle())
+            .border_color(Theme::border_default())
             .child(
-                Btn::new("poll-submit", tr(if busy { "common.creating" } else { "server.create" }))
-                    .icon("icons/lucide-bar-chart-3.svg")
-                    .loading(busy)
-                    .disabled(!valid)
-                    .disabled_reason(reason)
-                    .on_click(cx.listener(|this, _, _, cx| this.submit_poll(cx))),
+                div()
+                    .id("poll-cancel")
+                    .debug_selector(|| "poll-cancel".into())
+                    .h(px(40.))
+                    .when(compact, |button| button.flex_1())
+                    .px(px(if compact { 12. } else { 20. }))
+                    .font(crate::theme::inter(FontWeight::MEDIUM))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .rounded(px(12.))
+                    .text_size(px(14.))
+                    .text_color(Theme::text_secondary())
+                    .child(tr("poll.cancel"))
+                    .when(!busy, |button| {
+                        button
+                            .cursor_pointer()
+                            .tab_index(0)
+                            .focus(|style| style.bg(Theme::interactive_hover()))
+                            .hover(|style| style.bg(Theme::interactive_muted()))
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.dismiss_poll_creator(cx);
+                            }))
+                    }),
+            )
+            .child(
+                div()
+                    .debug_selector(|| "poll-submit-area".into())
+                    .map(|s| if compact { s.flex_1() } else { s.w(px(submit_width)) })
+                    .child(
+                        Btn::new("poll-submit", tr(if busy { "poll.creating" } else { "poll.create" }))
+                            .height(40.)
+                            .loading(busy)
+                            .disabled(!valid)
+                            .disabled_reason(reason)
+                            .on_click(cx.listener(|this, _, _, cx| this.submit_poll(cx))),
+                    ),
             );
         let dismiss = cx.entity();
-        Some(Dialog::new("poll-creator")
-            .max_width(448.0)
-            .on_dismiss(move |_, cx| dismiss.update(cx, |this, cx| { this.dismiss_poll_creator(cx); }))
-            .child(div().flex().flex_col().max_h(gpui::relative(0.85)).child(header).child(body).child(footer))
-            .into_any_element())
+        Some(
+            Dialog::new("poll-creator")
+                .max_width(500.)
+                .corner_radius(16.)
+                .show_close(!busy)
+                .on_dismiss(move |_, cx| {
+                    dismiss.update(cx, |this, cx| {
+                        this.dismiss_poll_creator(cx);
+                    })
+                })
+                .header(header)
+                .child(body)
+                .footer(footer)
+                .into_any_element(),
+        )
     }
 }

@@ -1,4 +1,5 @@
 //! A seekable reader over a growing disk cache. Temporary lack of bytes is never reported as EOF.
+use crate::http_log::LoggedSend as _;
 use super::{cache_file, Pool};
 use std::{
     collections::HashMap,
@@ -120,7 +121,7 @@ impl Downloads {
                 let result = (|| -> Result<(), String> {
                     let mut response = client
                         .get(&url)
-                        .send()
+                        .send_logged()
                         .map_err(|e| e.to_string())?
                         .error_for_status()
                         .map_err(|e| e.to_string())?;

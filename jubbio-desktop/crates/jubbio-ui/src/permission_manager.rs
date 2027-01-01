@@ -19,7 +19,6 @@ pub struct PermissionTarget {
     pub avatar: Option<Arc<RenderImage>>,
     pub color: Rgba,
     pub owner: bool,
-    pub primary: bool,
     pub removable: bool,
     pub allow: u64,
     pub deny: u64,
@@ -428,9 +427,6 @@ impl<T: 'static> PermissionManager<T> {
                                             })
                                             .child(SharedString::from(target.name.clone())),
                                     )
-                                    .when(target.primary, |d| {
-                                        d.child(icon("icons/solar-star-bold-duotone.svg", 12.0, tw::orange_400()))
-                                    })
                                     .when(target.owner, |d| {
                                         d.child(icon("icons/solar-crown-bold-duotone.svg", 12.0, tw::amber_400()))
                                     }),

@@ -39,6 +39,8 @@ pub const CHAT_MAX_VISIBLE: usize = 30;
 pub const CHAT_FADE: Duration = Duration::from_secs(15);
 
 pub struct State {
+    pub(super) writes: std::sync::Arc<futures_util::lock::Mutex<()>>,
+    pub(crate) direct: super::direct_messages::Alerts,
     pub chat_messages: std::collections::VecDeque<ChatMessage>,
     chat_lease: Option<((String, String), crate::gateway::SubscriptionLease)>,
     /// The server card of the interactive overlay and its composer.
@@ -63,7 +65,7 @@ pub struct State {
 
 impl Default for State {
     fn default() -> Self {
-        Self { chat_messages: Default::default(), chat_lease: None, card: None, prefs: Prefs::default(), positions: Positions::default(), mode: Mode::Hidden, interactive: false, main_active: true, social_fullscreen: false, main_hwnd: None, window: None, opening: false, timer: None,
+        Self { writes: Default::default(), direct: Default::default(), chat_messages: Default::default(), chat_lease: None, card: None, prefs: Prefs::default(), positions: Positions::default(), mode: Mode::Hidden, interactive: false, main_active: true, social_fullscreen: false, main_hwnd: None, window: None, opening: false, timer: None,
             #[cfg(target_os = "macos")]
             shortcut_monitor: None,
         }
@@ -214,7 +216,7 @@ impl HomeView {
         people
     }
 
-    fn overlay_apply(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn overlay_apply(&mut self, cx: &mut Context<Self>) {
         // Recheck on the existing timer as well as on activation. Owned popups
         // can lose focus to another program without a second GPUI event.
         #[cfg(windows)]
@@ -226,7 +228,9 @@ impl HomeView {
         }
         let active = self.overlay_app_active();
         let has_participants = (!active || self.overlay.social_fullscreen) && !self.overlay_participants().is_empty();
-        let has_chat = self.overlay.prefs.chat.enabled && self.overlay.prefs.chat.channel_id.is_some();
+        if self.overlay_direct_refresh() { cx.notify(); }
+        let has_chat = (self.overlay.prefs.chat.enabled && self.overlay.prefs.chat.channel_id.is_some())
+            || self.overlay.direct.key().is_some();
         let mode = wanted(&self.overlay.prefs, self.overlay.interactive, active, self.overlay.social_fullscreen, has_participants, has_chat);
         if self.overlay.opening || (mode == self.overlay.mode && (mode == Mode::Hidden) == self.overlay.window.is_none()) {
             return;
@@ -355,26 +359,19 @@ impl HomeView {
         let mut next = self.overlay.prefs.clone();
         next.chat = chat;
         let patch = next.patch(&self.overlay.prefs);
-        let Some(session) = self.data().map(|data| data.session.clone()) else { return };
-        cx.spawn(async move |this, cx| {
-            let work = cx.background_spawn(async move {
-                let api = crate::app_api::AppApi::for_session(session, 0)?;
-                let body = crate::rest::settings_model::UserSettingsPatch { overlay: Some(patch), ..Default::default() };
-                crate::rest::settings::update_settings(&api, &body, None)
-            });
-            let ok = work.await.is_ok();
-            let _ = this.update(cx, |this, cx| {
-                if ok {
-                    if let Some(data) = this.data_mut() {
-                        next.write_settings(&mut data.me.settings);
-                    }
-                    this.overlay_prefs_changed(cx);
-                } else {
-                }
-                cx.notify();
-            });
-        })
-        .detach();
+        self.submit_overlay_change(patch, None, cx);
+    }
+
+    /// Cancel queued work and discard previews before another account loads.
+    pub(crate) fn overlay_reset_account(&mut self, cx: &mut Context<Self>) {
+        self.overlay.writes = Default::default();
+        self.overlay.prefs = Prefs::default();
+        self.overlay.timer = None;
+        self.overlay.chat_messages.clear();
+        self.overlay.chat_lease = None;
+        self.overlay.direct = Default::default();
+        self.overlay.social_fullscreen = false;
+        self.overlay_close(cx);
     }
 
     /// The mic / camera / screen quality chevrons and the server icons: the overlay closes and the main window comes forward.
@@ -436,6 +433,7 @@ impl HomeView {
 
     /// The chat widget's subscription is dropped (its gateway is gone); the next tick subscribes again on the new one.
     pub(crate) fn overlay_chat_release(&mut self) {
+        self.overlay.direct.clear();
         self.overlay.chat_lease = None;
     }
 
@@ -492,7 +490,7 @@ pub fn parse_chat_raw(raw: &serde_json::Value) -> Option<ChatMessage> {
                 list.iter()
                     .map(|attachment| {
                         (
-                            text(&attachment["filename"]).unwrap_or_else(|| "file".into()),
+                            crate::download::display_name(attachment["filename"].as_str().filter(|s| !s.is_empty()).unwrap_or("file")),
                             text(&attachment["url"]).unwrap_or_default(),
                             attachment["content_type"].as_str().is_some_and(|kind| kind.starts_with("image/")),
                         )
@@ -512,6 +510,16 @@ pub fn parse_chat_raw(raw: &serde_json::Value) -> Option<ChatMessage> {
 #[cfg(test)]
 mod chat_tests {
     use super::plain_content;
+
+    #[test]
+    fn overlay_attachment_labels_keep_extensions_and_empty_name_fallback() {
+        let raw = serde_json::json!({
+            "attachments": [{"filename": "not\u{2067}lar.pdf"}, {"filename": ""}]
+        });
+        let message = super::parse_chat_raw(&raw).unwrap();
+        assert_eq!(message.attachments[0].0, "not_lar.pdf");
+        assert_eq!(message.attachments[1].0, "file");
+    }
 
     #[test]
     fn a_guild_emoji_reads_as_its_shortcode() {

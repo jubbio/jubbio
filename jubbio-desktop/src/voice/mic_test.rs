@@ -87,10 +87,12 @@ impl Test {
         f32::from_bits(self.shared.level_db.load(Ordering::Relaxed))
     }
 
+    #[cfg(test)]
     pub fn sample_rate(&self) -> u32 {
         self.shared.sample_rate
     }
 
+    #[allow(dead_code)]
     pub fn clipping(&self) -> bool {
         self.shared.clipping.load(Ordering::Relaxed)
     }

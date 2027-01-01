@@ -76,6 +76,7 @@ impl HomeView {
         );
         let g = state.general.clone();
         let saving = state.saving;
+        let (drawing, drawing_pending) = (state.screen_drawing, state.drawing_pending);
         let initial = name
             .read(cx)
             .text()
@@ -229,7 +230,7 @@ impl HomeView {
             .child(
                 div()
                     .w_full()
-                    .child(crate::ui::SectionHeader::new(tr("serverSettings.channelSettings.channelName")).icon("icons/solar-hashtag-bold-duotone.svg").description(&crate::i18n::format("serverSettings.channelSettings.channelNameDesc", &[("max", "50")])).mb(8.0).element())
+                    .child(crate::ui::SectionHeader::new(tr("serverSettings.channelSettings.channelName")).icon("icons/lucide-hash.svg").description(&crate::i18n::format("serverSettings.channelSettings.channelNameDesc", &[("max", "50")])).mb(8.0).element())
                     .child(
                         Field::new("channel-name", &name)
                             .label(tr("serverSettings.channelSettings.nameLabel"))
@@ -282,7 +283,7 @@ impl HomeView {
                     cx.notify();
                 }))),
         );
-        // React's NSFW and auto-archive sections are commented out; do not expose extra fields.
+        // Age and password controls share the community section below.
         if matches!(g.channel_type.as_str(), "voice" | "stage") {
             let mut bitrate = Select::new("channel-bitrate", Some(SharedString::from(g.bitrate.to_string())))
                 .full_width()
@@ -362,6 +363,16 @@ impl HomeView {
                     .flex_col()
                     .gap(px(24.0))
                     .child(crate::ui::SectionHeader::new(tr("serverSettings.channelSettings.voiceSettings")).icon(crate::server::channel_type_icon(&g.channel_type)).description(tr("serverSettings.channelSettings.voiceSettingsDesc")).mb(8.0).element())
+                    .children(drawing.map(|enabled| div().flex().items_center().gap(px(12.))
+                        .child(icon("icons/solar-pen-bold-duotone.svg", 20., Theme::text_secondary()))
+                        .child(div().flex_1().min_w_0()
+                            .child(div().text_size(px(16.)).font(crate::theme::inter(FontWeight::SEMIBOLD))
+                                .text_color(Theme::text_secondary()).child(tr("screenPen.setting")))
+                            .child(div().text_size(px(14.)).line_height(px(19.)).text_color(Theme::text_muted())
+                                .child(tr("screenPen.description"))))
+                        .child(crate::ui::Switch::new("cs-screen-drawing", enabled)
+                            .disabled(drawing_pending || saving)
+                            .on_toggle(cx.listener(move |this, _, _, cx| this.cs_screen_drawing(Some(!enabled), cx))))))
                     .child(
                         div()
                             .child(settings_label(tr("serverSettings.channelSettings.bitrate")))
@@ -407,7 +418,7 @@ impl HomeView {
                     ),
             );
         }
-        content.into_any_element()
+        content.children(self.community_channel_fields(cx)).into_any_element()
     }
 
     fn cs_choose_avatar(&mut self, cx: &mut Context<Self>) {

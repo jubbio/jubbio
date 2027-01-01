@@ -130,7 +130,7 @@ impl SimpleTooltip for Stateful<gpui::Div> {
             window.refresh();
         });
         let move_change = change.clone();
-        self.on_hover(move |over, window, cx| change(*over, window, cx))
+        self.on_hover_with_layout(move |over, window, cx| change(*over, window, cx))
         .on_mouse_move(move |event, window, cx| {
             if event.pressed_button.is_none()
                 && window.is_window_hovered()
@@ -152,8 +152,10 @@ impl SimpleTooltip for Stateful<gpui::Div> {
                 },
                 |_, _, _, _| {},
             )
+            // An absolute child without insets can start below its sibling icon.
+            // Match the trigger itself, including non-flex and padded buttons.
             .absolute()
-            .size_full(),
+            .inset_0(),
         )
     }
 }

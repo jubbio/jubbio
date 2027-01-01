@@ -1,9 +1,15 @@
 //! Audio device lists from LiveKit's platform ADM (the same device set the media session uses), so a
 //! saved id can actually be selected in `engine.rs`.
+
+#[cfg(any(target_os = "linux", test))]
+pub(crate) mod pulse;
+
 #[derive(Clone, Default)]
 pub struct Devices {
     pub inputs: Vec<(String, String)>,
     pub outputs: Vec<(String, String)>,
+    #[cfg(target_os = "linux")]
+    pulse_sources: Vec<(String, String)>,
 }
 
 impl Devices {
@@ -34,6 +40,9 @@ pub fn enumerate() -> Result<Devices, ()> {
             .playout_devices()
             .map(|device| (device.id.as_str().to_owned(), device.name))
             .collect(),
+        // Resolve PulseAudio descriptions during device discovery, off the recording hot path.
+        #[cfg(target_os = "linux")]
+        pulse_sources: pulse::sources(),
     };
     *CACHE.lock().unwrap_or_else(|e| e.into_inner()) = Some(devices.clone());
     Ok(devices)
@@ -58,12 +67,21 @@ fn preferred_name(input: bool, id: &str) -> Option<String> {
     enumerate().ok()?.name(input, id).map(str::to_owned)
 }
 
-pub fn recording_input(id: &str) -> Option<cpal::Device> {
+/// Try the selected ALSA/CPAL input first. The recorder applies the system
+/// default only after checking for a PulseAudio-only device on Linux.
+pub fn selected_recording_input(id: &str) -> Option<cpal::Device> {
     use cpal::traits::HostTrait;
     let host = cpal::default_host();
     preferred_name(true, id)
         .and_then(|name| super::mic_test::pick(host.input_devices().ok(), Some(&name)))
-        .or_else(|| host.default_input_device())
+}
+
+#[cfg(target_os = "linux")]
+pub fn pulse_source(id: &str) -> Option<String> {
+    if id.is_empty() || id == super::prefs::DEFAULT { return None; }
+    let cache = CACHE.lock().unwrap_or_else(|e| e.into_inner());
+    let devices = cache.as_ref()?;
+    pulse::source_named(&devices.pulse_sources, id, devices.name(true, id)?).map(str::to_owned)
 }
 
 pub fn playback_output() -> Option<cpal::Device> {

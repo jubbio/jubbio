@@ -267,6 +267,18 @@ pub(crate) enum Primitive {
 }
 
 impl Primitive {
+    /// JUBBIO PATCH: the clip of everything but surfaces.
+    pub(crate) fn clip_mut(&mut self) -> Option<&mut Bounds<ScaledPixels>> {
+        Some(match self {
+            Primitive::Shadow(p) => &mut p.content_mask.bounds,
+            Primitive::Quad(p) => &mut p.content_mask.bounds,
+            Primitive::Path(p) => &mut p.content_mask.bounds,
+            Primitive::Underline(p) => &mut p.content_mask.bounds,
+            Primitive::MonochromeSprite(p) => &mut p.content_mask.bounds,
+            Primitive::PolychromeSprite(p) => &mut p.content_mask.bounds,
+            Primitive::Surface(_) => return None,
+        })
+    }
     pub(crate) fn order(&self) -> DrawOrder {
         match self {
             Self::Shadow(p) => p.order, Self::Quad(p) => p.order, Self::Path(p) => p.order,
@@ -469,6 +481,9 @@ mod image_batch_tests {
                         content_mask: ContentMask { bounds },
                         corner_radii: Corners::default(),
                         tile,
+                        turn: [0.; 9],
+                        fade: [0.; 4],
+                        end: 0,
                     });
                 }
             }
@@ -970,14 +985,26 @@ impl From<MonochromeSprite> for Primitive {
 #[repr(C)]
 pub(crate) struct PolychromeSprite {
     pub order: DrawOrder,
-    pub pad: u32, // align to 8 bytes
+    pub pad: u32, // `SPRITE_*` flags
     pub grayscale: bool,
     pub opacity: f32,
     pub bounds: Bounds<ScaledPixels>,
     pub content_mask: ContentMask<ScaledPixels>,
     pub corner_radii: Corners<ScaledPixels>,
     pub tile: AtlasTile,
+    /// JUBBIO PATCH: the first corner and the two edges as homogeneous vectors; used when `SPRITE_TURNED`.
+    pub turn: [f32; 9],
+    /// Where the picture starts to appear, is complete, starts to vanish and is gone.
+    pub fade: [f32; 4],
+    pub end: u32, // align to 8 bytes
 }
+
+/// The sprite is drawn through `turn` instead of `bounds`.
+pub(crate) const SPRITE_TURNED: u32 = 1;
+/// `fade` holds vertical positions.
+pub(crate) const SPRITE_FADE_Y: u32 = 2;
+/// `fade` holds horizontal positions.
+pub(crate) const SPRITE_FADE_X: u32 = 4;
 
 impl From<PolychromeSprite> for Primitive {
     fn from(sprite: PolychromeSprite) -> Self {

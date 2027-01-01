@@ -27,10 +27,27 @@ fn key(guild: &str, channel: &str, user: &str) -> String {
 }
 
 impl HomeView {
+    pub(crate) fn clear_stream_previews(&mut self, guild: Option<&str>, channel: Option<&str>) {
+        let prefix = match (guild, channel) {
+            (Some(g), Some(c)) => format!("{g}:{c}:"),
+            (Some(g), None) => format!("{g}:"),
+            _ => String::new(),
+        };
+        self.voice.sidebar_previews.retain(|id, _| !id.starts_with(&prefix));
+        if self.voice.sidebar_preview_active.as_ref().is_some_and(|id| id.starts_with(&prefix)) {
+            self.voice.sidebar_preview_active = None;
+            self.voice.sidebar_preview_task = None;
+        }
+        if self.voice.sidebar_watching.as_ref().is_some_and(|id| id.starts_with(&prefix)) {
+            self.voice.sidebar_watching = None;
+            self.voice.sidebar_watch_task = None;
+        }
+    }
+
     /// The pointer entered or left a streaming participant's row: start or stop refreshing its thumbnail.
     pub(crate) fn sidebar_preview_hover(&mut self, guild: &str, channel: &str, user: &str, hovered: bool, cx: &mut Context<Self>) {
         let id = key(guild, channel, user);
-        if !hovered {
+        if !hovered || !self.stream_preview_allowed(guild, channel) {
             // the card keeps the refresh going while the pointer is on it; the loop ends when nobody is over either
             return;
         }
@@ -44,6 +61,12 @@ impl HomeView {
             let Ok(user_id) = user.parse::<i64>() else { return };
             let mut idle_rounds = 0;
             loop {
+                if !this.update(cx, |this, _| {
+                    this.voice.sidebar_preview_active.as_deref() == Some(id.as_str())
+                        && this.stream_preview_allowed(&guild, &channel)
+                }).unwrap_or(false) {
+                    break;
+                }
                 let (request_session, g, c) = (session.clone(), guild.clone(), channel.clone());
                 let result = cx
                     .background_spawn(async move {
@@ -65,6 +88,10 @@ impl HomeView {
                 let id = key(&guild, &channel, &user);
                 let alive = this
                     .update(cx, |this, cx| {
+                        if this.voice.sidebar_preview_active.as_deref() != Some(id.as_str())
+                            || !this.stream_preview_allowed(&guild, &channel) {
+                            return false;
+                        }
                         this.voice.sidebar_previews.insert(id.clone(), preview);
                         cx.notify();
                         this.voice.sidebar_preview_active.as_deref() == Some(id.as_str())
@@ -91,6 +118,9 @@ impl HomeView {
 
     /// The card's content: the thumbnail (or the note and the watch key), the name and "sharing".
     pub(crate) fn sidebar_preview_card(&mut self, guild: &str, channel: &str, user: &str, name: &str, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        if !self.stream_preview_allowed(guild, channel) {
+            return Vec::new();
+        }
         let id = key(guild, channel, user);
         let preview = self.voice.sidebar_previews.get(&id).cloned().unwrap_or(SidebarPreview { image: None, note: PreviewNote::Loading });
         let watching = self.voice.sidebar_watching.as_deref() == Some(id.as_str());
@@ -192,7 +222,7 @@ impl HomeView {
     /// it and opens the channel page.
     fn sidebar_watch_stream(&mut self, guild: String, channel: String, user: String, cx: &mut Context<Self>) {
         let id = key(&guild, &channel, &user);
-        if self.voice.sidebar_watching.is_some() {
+        if self.voice.sidebar_watching.is_some() || !self.stream_preview_allowed(&guild, &channel) {
             return;
         }
         let Ok(user_id) = user.parse::<i64>() else { return };
@@ -230,10 +260,11 @@ impl HomeView {
             }
             let joined = this
                 .update(cx, |this, cx| {
+                    if !this.stream_preview_allowed(&guild, &channel) { return false; }
                     if !(this.voice.is_in(&channel) && this.voice.status == super::VoiceStatus::Joined) {
                         this.sidebar_join_voice(guild.clone(), channel.clone(), channel_name.clone(), cx);
                     }
-                    this.voice.is_in(&channel)
+                    this.voice.is_in(&channel) || this.pending_voice_entry(&guild, &channel)
                 })
                 .unwrap_or(false);
             if !joined {
@@ -242,15 +273,21 @@ impl HomeView {
             }
             // wait (15 s at most) for the room to be up and the stream to be published
             for _ in 0..150 {
-                let ready = this
+                let (waiting, ready) = this
                     .update(cx, |this, _| {
-                        this.voice.is_in(&channel)
+                        let in_room = this.voice.is_in(&channel);
+                        (in_room || this.pending_voice_entry(&guild, &channel), in_room
                             && this.voice.status == super::VoiceStatus::Joined
-                            && this.voice.snapshot.media.contains(&(user.clone(), true))
+                            && this.voice.snapshot.media.contains(&(user.clone(), true)))
                     })
-                    .unwrap_or(false);
+                    .unwrap_or((false, false));
+                if !waiting { break; }
                 if ready {
                     let _ = this.update(cx, |this, cx| {
+                        if !this.stream_preview_allowed(&guild, &channel) {
+                            finish(this, Some(tr("voice.screenShare.joinForbidden").to_string()), cx);
+                            return;
+                        }
                         this.voice_set_watch(std::iter::once(user.clone()).collect(), cx);
                         this.open_voice_media(cx);
                         finish(this, None, cx);

@@ -14,6 +14,50 @@ fn member(sid: &str) -> Value {
     json!({"user_id":7, "guild_id":"g", "channel_id":"a", "metadata":{"participant_sid":sid}})
 }
 
+#[test]
+fn voice_app_presence_only_changes_existing_participants_in_the_same_room() {
+    let mut stores = GatewayStores::default();
+    // The realtime service currently forwards no SID on app updates.
+    let mut app = json!({"user_id":7,"guild_id":"g","channel_id":"a","voice_app":"tuval"});
+    stores.dispatch("voice_app_update", &app, None);
+    assert!(!stores.voice_states.contains_key("g"));
+    let mut peer = member("PA_1");
+    peer["is_streaming"] = json!(true);
+    stores.dispatch("voice_user_joined", &peer, None);
+    let revision = stores.voice_revision;
+    stores.dispatch("voice_app_update", &app, None);
+    assert_eq!(stores.voice_states["g"]["7"]["voice_app"], "tuval");
+    assert_eq!(stores.voice_revision, revision + 1);
+    stores.dispatch("voice_app_update", &app, None);
+    app["voice_app"] = json!("unknown");
+    stores.dispatch("voice_app_update", &app, None);
+    app["voice_app"] = json!("seyir");
+    app["channel_id"] = json!("other");
+    stores.dispatch("voice_app_update", &app, None);
+    assert_eq!(stores.voice_revision, revision + 1);
+    assert_eq!(stores.voice_states["g"]["7"]["voice_app"], "tuval");
+    app["channel_id"] = json!("a");
+    app["is_streaming"] = json!(false);
+    for id in ["seyir", "social-room", "", "tuval"] {
+        app["voice_app"] = json!(id);
+        stores.dispatch("voice_app_update", &app, None);
+        let row = &stores.voice_states["g"]["7"];
+        assert_eq!(row["voice_app"], id);
+        assert_eq!(row["is_streaming"], true);
+        assert_eq!(row["channel_id"], "a");
+    }
+    let revision = stores.voice_revision;
+    stores.replace_voice_session("g", "7", "a", "PA_1", "PA_2", 0);
+    assert_eq!(stores.voice_revision, revision + 1);
+    assert_eq!(stores.voice_states["g"]["7"]["voice_app"], "");
+    app["participant_sid"] = json!("PA_1");
+    stores.dispatch("voice_app_update", &app, None);
+    assert_eq!(stores.voice_states["g"]["7"]["voice_app"], "");
+    stores.dispatch("voice_user_left", &member("PA_2"), None);
+    stores.dispatch("voice_app_update", &app, None);
+    assert!(stores.voice_states["g"].is_empty());
+}
+
 fn room(view: &mut HomeView, cx: &mut Context<HomeView>, phase: engine::Phase, sid: Option<&str>) {
     let mut next = engine::Snapshot::default();
     next.identity = "1".into();

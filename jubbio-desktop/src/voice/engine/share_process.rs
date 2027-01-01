@@ -25,7 +25,7 @@ struct Start {
     window: bool,
     limits: VideoLimits,
     ceiling: VideoLimits,
-    audio: bool,
+    audio: crate::voice::desktop_audio::Sound,
     gpu: bool,
     mapping: usize,
 }
@@ -264,17 +264,18 @@ impl Worker {
         selection: &Source,
         limits: VideoLimits,
         ceiling: VideoLimits,
-        audio: bool,
+        audio: impl Into<crate::voice::desktop_audio::Sound>,
         gpu: bool,
     ) -> Result<Option<Self>, capture::StartError> {
         let Source::Screen { id, window, .. } = *selection else {
             return Ok(None);
         };
+        let audio = audio.into();
         let setup = move || -> io::Result<_> {
             // Only the silent lifecycle test can use the normal executable.
             // Network tests must always use the synthetic audio producer.
             #[cfg(test)]
-            let test_harness = audio || std::env::var_os("JUBBIO_TEST_NATIVE_SHARE").is_none();
+            let test_harness = audio.enabled() || std::env::var_os("JUBBIO_TEST_NATIVE_SHARE").is_none();
             #[cfg(not(test))]
             let test_harness = false;
             let (mut process, mut slot, mapping) = Process::launch(test_harness)?;
@@ -582,9 +583,9 @@ async fn publish(start: Start, mut commands: mpsc::Receiver<Control>) {
         .local_participant()
         .permission()
         .is_some_and(|p| p.can_publish_sources.contains(&4));
-    let audio = if audio && allowed {
+    let audio = if audio.enabled() && allowed {
         #[cfg(not(test))]
-        let sound = publish_desktop_audio(&client.room, voice_pid).await;
+        let sound = publish_desktop_audio(&client.room, voice_pid, audio).await;
         #[cfg(all(test, not(windows)))]
         let sound: Option<ScreenAudio> = None;
         #[cfg(all(test, windows))]

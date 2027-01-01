@@ -248,3 +248,43 @@ pub(super) fn start(pool: Arc<Pool>, job: Job) {
         super::trace_failure(&format!("stream worker: {error}"), "");
     }
 }
+
+/// Bundled web effects use the same visibility, timing and bounded frame queue as remote media.
+/// No download, disk cache entry, or decoder for a still portrait.
+pub(crate) fn local_still(bytes: &'static [u8]) -> Option<Arc<RenderImage>> {
+    let image = image::load_from_memory_with_format(bytes, image::ImageFormat::WebP).ok()?;
+    Some(Arc::new(RenderImage::new([Frame::new(bgra(image.into_rgba8()))])))
+}
+
+pub(crate) fn local_motion(bytes: &'static [u8], repeat: bool) -> Option<(Arc<dyn ImageStream>, Arc<RenderImage>)> {
+    let open = move || super::animation::frames(std::io::Cursor::new(bytes), image::ImageFormat::WebP).ok().flatten();
+    let convert = |frame: Frame| {
+        let delay = frame.delay();
+        Frame::from_parts(bgra(frame.into_buffer()), 0, 0, delay)
+    };
+    let mut decoder = open()?;
+    let (player, poster) = Player::new(convert(decoder.next()?.ok()?));
+    let shared = player.shared.clone();
+    // image::Frames is not Send. Reopen on the worker and skip the posted frame.
+    std::thread::Builder::new().name("profile-art".into()).spawn(move || {
+        let mut first = true;
+        'decode: loop {
+            let Some(frames) = open() else { break };
+            for frame in frames.skip(usize::from(first)) {
+                let Ok(frame) = frame else { break 'decode };
+                let mut buffer = shared.buffer.lock().unwrap_or_else(|e| e.into_inner());
+                while !buffer.closed && !buffer.can_decode(Instant::now()) {
+                    buffer = shared.changed.wait(buffer).unwrap_or_else(|e| e.into_inner());
+                }
+                if buffer.closed { return; }
+                drop(buffer);
+                let next = packet(convert(frame));
+                shared.buffer.lock().unwrap_or_else(|e| e.into_inner()).push(next);
+            }
+            if !repeat { break; }
+            first = false;
+        }
+        shared.buffer.lock().unwrap_or_else(|e| e.into_inner()).finish();
+    }).ok()?;
+    Some((player, poster))
+}

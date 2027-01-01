@@ -25,7 +25,7 @@ impl HomeView {
     pub(crate) fn search_panel(&mut self, cx: &mut Context<Self>) -> AnyElement {
         let scope = self.open_scope();
         let width = if scope.is_some_and(|(guild, _)| guild.is_none()) {
-            320.0
+            self.dm_side_panel_width()
         } else {
             crate::server::CHANNEL_SIDE_PANEL_WIDTH
         };
@@ -34,7 +34,11 @@ impl HomeView {
         let prefix = editing.then(|| filter_prefix(input)).flatten();
         let filtering = editing && (prefix.is_some() || partial_filter_prefix(input));
         let ready = match &self.message_search.search {
-            Some(Fetch::Ready(results)) => Some((results.total_count, results.messages.is_empty())),
+            Some(Fetch::Ready(results)) => {
+                let visible = results.messages.iter().filter(|r| self.search_row_allowed(&r.message)).count();
+                let count = if visible == results.messages.len() { results.total_count } else { visible as i64 };
+                Some((count, visible == 0 && results.next_offset.is_none()))
+            }
             _ => None,
         };
         let loading = self.message_search.loading;
@@ -383,9 +387,11 @@ impl HomeView {
                 let Some(Fetch::Ready(results)) = &view.message_search.search else {
                     return div().into_any_element();
                 };
-                match results.messages.get(index).cloned() {
+                match results.messages.get(index) {
+                    Some(result) if !view.search_row_allowed(&result.message) => div().into_any_element(),
                     Some(result) => {
                         let active = view.message_search.active_result == Some(index);
+                        let result = result.clone();
                         div()
                             .px(px(8.0))
                             .pt(px(if index == 0 { 8.0 } else { 6.0 }))
@@ -562,6 +568,9 @@ impl HomeView {
         highlighted: bool,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        if !self.search_row_allowed(message) {
+            return div().into_any_element();
+        }
         let author = &message.author;
         let name = author
             .display_name
@@ -570,6 +579,7 @@ impl HomeView {
             .or_else(|| (!author.username.is_empty()).then_some(author.username.as_str()))
             .unwrap_or("?");
         let avatar = self.avatar(author.avatar_url.as_deref(), name, 20.0, 9.0, cx);
+        let avatar = crate::profile_effects::avatar(author.id, 20., avatar, false);
         let time = chrono::DateTime::parse_from_rfc3339(&message.created_at)
             .ok()
             .map(|time| dates::date_time(&time.with_timezone(&chrono::Local), DateStyle::Medium))
@@ -603,8 +613,8 @@ impl HomeView {
                             name.to_owned(),
                         )),
                 )
-                .when(author.is_bot == Some(true) || message.r#type == "bot", |line| {
-                    line.child(
+                .when(message.r#type != "webhook" && (author.is_bot == Some(true) || message.r#type == "bot"), |line| {
+                    line.children(self.bot_name_mark(author.id, &key, 12.0, cx)).child(
                         div()
                             .flex_none()
                             .rounded(px(3.0))

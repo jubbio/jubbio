@@ -5,11 +5,15 @@
 //! React is the single source of truth. A forum channel shows a toolbar (title + post count), an
 //! optional tag chip bar, and the post list (each card: status/pin/lock/tag chips, title, a
 //! two-line content preview, and a footer with the author + relative time on the left and a reply
-//! count chip on the right). Clicking a post opens the detail: a header bar (back arrow, title, a
+//! and view count chip on the right). Clicking a post opens the detail: a header bar (back arrow, title, a
 //! status line with pin/lock/answered icons) above the post thread's chat, which is the existing
 //! chat message view pointed at the post's `thread_channel_id` — exactly as React renders the
 //! `Chat` component with the thread channel id.
 //!
+mod counters;
+mod lengths;
+pub(crate) use counters::post_stats;
+
 const MANAGE_THREADS: u64 = 140_737_488_355_328;
 const SEND_MESSAGES_IN_THREADS: u64 = 281_474_976_710_656;
 const CREATE_THREADS: u64 = 1 << 49;
@@ -18,7 +22,8 @@ use crate::home::{Fetch, HomeView};
 use crate::input::{Edited, TextInput};
 use crate::rest::types::forum::{CreateForumPostPayload, ForumPost, ForumSettings, ForumTag};
 use crate::theme::{alpha, tw, Theme};
-use crate::ui::dialog::{dialog_description, dialog_title, Dialog, DialogButton};
+use crate::ui::dialog::{dialog_description, dialog_title, Dialog};
+use crate::ui::{Button, ButtonSize, ButtonVariant};
 use crate::ui::icon;
 use crate::menus::Owner;
 use crate::ui::menu::{MenuEntry, Quick};
@@ -202,11 +207,13 @@ impl ForumCreateState {
     fn new(channel: String, template: String, saved: Option<crate::drafts::ForumDraft>, cx: &mut Context<HomeView>) -> Self {
         let title = cx.new(|cx| {
             TextInput::new(crate::i18n::tr("forum.postTitlePlaceholder"), false, cx)
+                .with_text_size(18.0)
                 .with_placeholder_alpha(1.0)
-                .with_max_len(100)
         });
         let content = cx.new(|cx| {
             TextInput::new(crate::i18n::tr("forum.postContentPlaceholder"), false, cx)
+                .with_text_size(13.0)
+                .with_multiline_height(21.0)
                 .with_placeholder_alpha(1.0)
                 .with_multiline()
                 .with_max_len(2000)
@@ -278,11 +285,13 @@ impl ForumEditState {
     fn new(channel: String, post: &ForumPost, cx: &mut Context<HomeView>) -> Self {
         let title = cx.new(|cx| {
             TextInput::new(crate::i18n::tr("forum.postTitlePlaceholder"), false, cx)
+                .with_text_size(18.0)
                 .with_placeholder_alpha(1.0)
-                .with_max_len(100)
         });
         let content = cx.new(|cx| {
             TextInput::new(crate::i18n::tr("forum.postContentPlaceholder"), false, cx)
+                .with_text_size(13.0)
+                .with_multiline_height(21.0)
                 .with_placeholder_alpha(1.0)
                 .with_multiline()
                 .with_max_len(2000)
@@ -360,6 +369,8 @@ impl HomeView {
     /// and loads its posts, tags and settings. Clears the chat message list (the forum panel
     /// replaces the chat content).
     pub fn open_forum_channel(&mut self, channel: String, cx: &mut Context<Self>) {
+        let target = channel.clone();
+        if self.guard_selected_room(&channel, move |this, cx| this.open_forum_channel(target, cx), cx) { return; }
         self.remember_server_channel(&channel);
         self.nav.message_request = None;
         self.realtime.history_epoch = self.realtime.history_epoch.wrapping_add(1);
@@ -615,6 +626,13 @@ impl HomeView {
         );
     }
 
+    pub(crate) fn finish_forum_resize(&mut self, cx: &mut Context<Self>) {
+        if let Some(forum) = self.server.as_mut().and_then(|state| state.forum.as_mut()).filter(|f| f.resizing) {
+            forum.resizing = false;
+            cx.notify();
+        }
+    }
+
     /// The forum content region: the post list, or a post's detail (header bar + thread chat).
     pub fn forum_pane(&mut self, cx: &mut Context<Self>) -> AnyElement {
         let open_post = self
@@ -636,6 +654,7 @@ impl HomeView {
                 // `ResizableHandle withHandle`: a 2px line that lights up on hover, with a grip in the middle
                 let handle = div()
                     .id("forum-panel-handle")
+                    .debug_selector(|| "forum-panel-handle".into())
                     .group("forum-panel-handle")
                     .relative()
                     .flex_none()
@@ -644,7 +663,9 @@ impl HomeView {
                     .cursor(gpui::CursorStyle::ResizeLeftRight)
                     .on_mouse_down(
                         gpui::MouseButton::Left,
-                        cx.listener(|this, _: &gpui::MouseDownEvent, _, cx| {
+                        cx.listener(|this, _: &gpui::MouseDownEvent, window, cx| {
+                            window.prevent_default();
+                            cx.stop_propagation();
                             if let Some(forum) = this.server.as_mut().and_then(|state| state.forum.as_mut()) {
                                 forum.resizing = true;
                             }
@@ -675,26 +696,22 @@ impl HomeView {
                     .relative()
                     .child(crate::ui::anchor::probe("forum-split"))
                     .when(resizing, |d| d.cursor(gpui::CursorStyle::ResizeLeftRight))
-                    .on_mouse_move(cx.listener(|this, event: &gpui::MouseMoveEvent, _, cx| {
-                        let Some(forum) = this.server.as_mut().and_then(|state| state.forum.as_mut()).filter(|forum| forum.resizing) else { return };
-                        if let Some(area) = crate::ui::anchor::bounds("forum-split").filter(|area| f32::from(area.size.width) > 0.0) {
-                            let right = f32::from(area.origin.x) + f32::from(area.size.width);
-                            // never narrower than FORUM_PANEL_MIN_WIDTH, nor wider than half of the page
-                            let width = f32::from(area.size.width);
-                            let lowest = (FORUM_PANEL_MIN_WIDTH / width).clamp(0.25, 0.5);
-                            forum.panel = ((right - f32::from(event.position.x)) / width).clamp(lowest, 0.5);
-                            cx.notify();
-                        }
-                    }))
-                    .on_mouse_up(
-                        gpui::MouseButton::Left,
-                        cx.listener(|this, _: &gpui::MouseUpEvent, _, cx| {
-                            if let Some(forum) = this.server.as_mut().and_then(|state| state.forum.as_mut()).filter(|forum| forum.resizing) {
-                                forum.resizing = false;
+                    .child(crate::shell::resize_events(
+                        cx,
+                        |view| view.server.as_ref().and_then(|s| s.forum.as_ref()).is_some_and(|f| f.resizing),
+                        |this, event, _, cx| {
+                            let Some(forum) = this.server.as_mut().and_then(|s| s.forum.as_mut()) else { return };
+                            if let Some(area) = crate::ui::anchor::bounds("forum-split").filter(|area| f32::from(area.size.width) > 0.0) {
+                                let right = f32::from(area.origin.x) + f32::from(area.size.width);
+                                // never narrower than FORUM_PANEL_MIN_WIDTH, nor wider than half of the page
+                                let width = f32::from(area.size.width);
+                                let lowest = (FORUM_PANEL_MIN_WIDTH / width).clamp(0.25, 0.5);
+                                forum.panel = ((right - f32::from(event.position.x)) / width).clamp(lowest, 0.5);
                                 cx.notify();
                             }
-                        }),
-                    )
+                        },
+                        Self::finish_forum_resize,
+                    ))
                     .child(div().flex_1().min_w_0().h_full().flex().child(list))
                     .child(handle)
                     .child(
@@ -1099,27 +1116,28 @@ impl HomeView {
         match &forum.posts {
             Fetch::Failed(error) => body.flex().items_center().gap(px(8.0))
                 .child(div().text_size(px(13.0)).text_color(Theme::text_secondary()).child(error.clone()))
-                .child(DialogButton::new("forum-retry", crate::i18n::tr("common.retry")).compact(28.0, 12.0)
+                .child(Button::new("forum-retry", crate::i18n::tr("common.retry")).size(ButtonSize::Sm).variant(ButtonVariant::Secondary)
                     .on_click(cx.listener(|this, _, _, cx| this.forum_refetch(cx)))).into_any_element(),
             Fetch::Ready(posts) if posts.is_empty() => {
                 let viewport = crate::ui::anchor::bounds("forum-grid").map(|bounds| bounds.size.height).unwrap_or(px(0.0));
                 let toolbar = crate::ui::anchor::bounds("forum-list-controls").map(|bounds| bounds.size.height).unwrap_or(px(34.0));
                 body.min_h((viewport - toolbar - px(24.0)).max(px(0.0))).flex().flex_col().items_center().justify_center()
-                .px(px(32.0)).py(px(28.0)).gap(px(8.0)).text_center()
-                .child(div().mb(px(12.0)).child(icon("icons/solar-ghost-bold-duotone.svg", 80.0, alpha(Theme::text_muted(), 0.6))))
-                .child(div().text_size(px(20.0)).font(crate::theme::inter(FontWeight::BOLD))
+                .p(px(32.0)).text_center()
+                .child(div().mb(px(24.0)).child(icon("icons/solar-ghost-bold-duotone.svg", 80.0, alpha(Theme::text_muted(), 0.6))))
+                .child(div().mb(px(8.0)).text_size(px(20.0)).line_height(px(28.0)).font(crate::theme::inter(FontWeight::BOLD))
                     .text_color(Theme::text_primary()).child(crate::i18n::tr("forum.emptyState.title")))
-                .child(div().max_w(px(320.0)).mb(px(12.0)).text_size(px(14.0))
+                .child(div().max_w(px(320.0)).mb(px(24.0)).text_size(px(14.0)).line_height(px(22.75))
                     .text_color(Theme::text_muted()).child(crate::i18n::tr("forum.emptyState.description")))
-                .when(can_create, |empty| empty.child(DialogButton::new("forum-create-first", crate::i18n::tr("forum.emptyState.createFirst"))
-                    .compact(32.0, 13.0).primary()
-                    .on_click(cx.listener(|this, _, window, cx| this.open_forum_create(window, cx))))).into_any_element()
+                .when(can_create, |empty| empty.child(Button::new("forum-create-first", crate::i18n::tr("forum.emptyState.createFirst"))
+                    .size(ButtonSize::Sm).icon("icons/lucide-plus.svg")
+                    .on_click(cx.listener(|this, _, window, cx| this.open_forum_create(window, cx)))
+                    .into_div().gap(px(8.0)).debug_selector(|| "forum-create-first".into()))).into_any_element()
             }
             _ if forum.has_more => {
                 let label = if forum.page_error { "common.retry" } else { "inbox.loadMore" };
                 body.flex().justify_center().py(px(12.0))
                     .child(div().debug_selector(|| "forum-next-page".to_owned())
-                        .child(DialogButton::new("forum-next-page", crate::i18n::tr(label)).compact(28.0, 12.0)
+                        .child(Button::new("forum-next-page", crate::i18n::tr(label)).size(ButtonSize::Sm).variant(ButtonVariant::Secondary)
                             .on_click(cx.listener(|this, _, _, cx| this.forum_fetch_page(true, cx))))).into_any_element()
             }
             _ => body.h(px(16.0)).into_any_element(),
@@ -1209,6 +1227,7 @@ impl HomeView {
             8.0,
             cx,
         );
+        let avatar = crate::profile_effects::avatar(author_id.unwrap_or_default(), 16., avatar, false);
         let mut footer_left = div().flex().min_w_0().items_center().gap(px(6.0)).child(avatar);
         if !author_name.is_empty() {
             footer_left = footer_left
@@ -1230,26 +1249,7 @@ impl HomeView {
         if post.is_subscribed {
             footer_right = footer_right.child(icon("icons/solar-bell-bold-duotone.svg", 16.0, Theme::accent_primary_text()));
         }
-        // Reply count chip (React `forum.replies`).
-        footer_right = footer_right.child(
-            div()
-                .h(px(28.0))
-                .px(px(8.0))
-                .flex()
-                .items_center()
-                .gap(px(4.0))
-                .rounded_full()
-                .bg(alpha(Theme::surface_inset(), 0.5))
-                .border_1()
-                .border_color(alpha(tw::white(), 0.06))
-                .child(icon("icons/solar-chat-round-dots-bold-duotone.svg", 16.0, Theme::text_muted()))
-                .child(
-                    div()
-                        .font(crate::theme::tabular(crate::theme::inter(FontWeight::SEMIBOLD)))
-                        .text_color(Theme::text_secondary())
-                        .child(s(post.reply_count.to_string())),
-                ),
-        );
+        footer_right = footer_right.child(post_stats(&post.id, post.reply_count, post.view_count));
         // Vote pill (React `ForumVotePill`) when voting is enabled; vertical when downvotes are on.
         // The pill stays visible when voting is enabled; its buttons enforce canVote.
         if settings.is_some_and(|set| set.allow_voting) {
@@ -1260,6 +1260,7 @@ impl HomeView {
         let footer = div()
             .mt(px(10.0))
             .flex()
+            .flex_wrap()
             .items_center()
             .gap(px(8.0))
             .text_size(px(12.0))
@@ -1495,19 +1496,8 @@ impl HomeView {
                 .border_1()
                 .border_color(divider)
         };
-        let mut footer = div().h(px(28.0)).flex_none().mt_auto().flex().items_center().gap(px(12.0)).text_size(px(11.0)).text_color(Theme::text_muted()).child(
-            pill()
-                .gap(px(6.0))
-                .px(px(10.0))
-                .child(icon("icons/solar-chat-round-dots-bold-duotone.svg", 16.0, Theme::text_muted()))
-                .child(
-                    div()
-                        .text_size(px(12.0))
-                        .font(crate::theme::tabular(crate::theme::inter(FontWeight::BOLD)))
-                        .text_color(Theme::text_secondary())
-                        .child(s(post.reply_count.to_string())),
-                ),
-        );
+        let mut footer = div().min_h(px(28.0)).flex_none().mt_auto().flex().items_center().gap(px(12.0))
+            .text_size(px(11.0)).text_color(Theme::text_muted()).child(post_stats(&post.id, post.reply_count, post.view_count));
         if post.is_subscribed {
             footer = footer.child(
                 pill()
@@ -1516,7 +1506,7 @@ impl HomeView {
                     .child(icon("icons/solar-bell-bold-duotone.svg", 14.0, Theme::accent_primary_text())),
             );
         }
-        footer = footer.child(div().ml_auto().text_size(px(12.0)).text_color(Theme::text_muted()).child(s(relative_time(&post.last_activity_at))));
+        footer = footer.child(div().ml_auto().min_w_0().truncate().text_size(px(12.0)).text_color(Theme::text_muted()).child(s(relative_time(&post.last_activity_at))));
 
         let (border, background, hover_border, hover_background) = if is_active {
             (alpha(Theme::border_strong(), 0.6), Theme::interactive_active(), alpha(Theme::border_strong(), 0.6), Theme::interactive_active())
@@ -1600,7 +1590,7 @@ impl HomeView {
     /// The post detail: a header bar (back arrow, title, status line, vote pill) above the thread
     /// chat (the existing chat message view, pointed at the post's thread channel by
     /// `open_forum_post`).
-    fn forum_detail(&mut self, post: ForumPost, expanded: bool, cx: &mut Context<Self>) -> AnyElement {
+    pub(crate) fn forum_detail(&mut self, post: ForumPost, expanded: bool, cx: &mut Context<Self>) -> AnyElement {
         let settings = self
             .server
             .as_ref()
@@ -1742,6 +1732,8 @@ impl HomeView {
         };
         let header = if self.selecting_messages() {
             self.message_selection_header(expanded, cx)
+        } else if let Some(header) = self.message_thread_header(&post, cx) {
+            header
         } else if expanded {
             let mut extra: Vec<AnyElement> = Vec::new();
             match post.status {
@@ -1796,12 +1788,13 @@ impl HomeView {
         if wants_older {
             self.load_older_messages(cx);
         }
-        let placeholder = crate::i18n::format("chat.placeholderChannel", &[("name", &post.title)]);
+        let placeholder = crate::i18n::tr("conversation.reply").to_string();
         self.composer
             .update(cx, |input, cx| input.set_placeholder(placeholder, cx));
         let body = self.chat_body(items, meta, error, list_state, cx);
         // Full page: same floating card as a text channel (m-3 rounded-lg border bg-surface-raised).
         // The side panel already sits inside its own card, so it keeps the bare body.
+        let message_thread = self.active_message_thread(&post);
         let body = if expanded {
             div()
                 .flex_1()
@@ -1811,16 +1804,16 @@ impl HomeView {
                 .flex()
                 .flex_col()
                 .overflow_hidden()
-                .rounded(px(8.0))
-                .border_1()
-                .border_color(Theme::border_subtle())
+                .when(message_thread, |card| card.rounded(px(12.0)))
+                .when(!message_thread, |card| card.rounded(px(8.0)).border_1().border_color(Theme::border_subtle()))
                 .bg(Theme::surface_raised())
+                .children(self.thread_source_strip(&post, cx))
                 .child(body)
                 .into_any_element()
         } else {
             body
         };
-        let search = self.search_visible().then(|| self.search_panel(cx));
+        let search = (!message_thread && self.search_visible()).then(|| self.search_panel(cx));
         // (the member list is added around the whole page by `forum_with_members`)
 
         div()
@@ -1974,26 +1967,7 @@ impl HomeView {
     /// 2000], and a tag chosen when `require_tag`.
     fn forum_create_valid(&self) -> bool {
         let Some(state) = self.forum_create.as_ref() else { return false };
-        let settings = self.server.as_ref().and_then(|st| st.forum.as_ref()).and_then(|f| f.settings.as_ref());
-        let min_title = settings.map(|s| s.min_title_length).unwrap_or(5).max(0) as usize;
-        let max_title = settings.map(|s| s.max_title_length).filter(|v| *v > 0).unwrap_or(100) as usize;
-        let min_content = settings.map(|s| s.min_content_length).unwrap_or(0).max(0) as usize;
-        let require_tag = settings.map(|s| s.require_tag).unwrap_or(false);
-
-        let title_len = state.title_text.trim().chars().count();
-        let title_total = state.title_text.chars().count();
-        let content_trim = state.content_text.trim().chars().count();
-        let content_total = state.content_text.chars().count();
-        if title_len < min_title || title_total > max_title {
-            return false;
-        }
-        if content_trim < min_content.max(1) || content_total > 2000 {
-            return false;
-        }
-        if require_tag && state.selected_tags.is_empty() {
-            return false;
-        }
-        true
+        self.forum_post_valid(&state.title_text, &state.content_text, !state.selected_tags.is_empty())
     }
 
     fn forum_create_toggle_tag(&mut self, tag_id: String, cx: &mut Context<Self>) {
@@ -2249,10 +2223,13 @@ impl HomeView {
 
         // Title field.
         let focus_title = title_input.clone();
-        let title_field = div().pl(px(16.0)).pr(px(52.0)).pt(px(16.0)).child(
+        // As tall as the close button beside it, so the counter below starts under that button.
+        let title_field = div().pl(px(16.0)).pr(px(52.0)).pt(px(12.0)).child(
             div()
                 .id("forum-create-title")
+                .debug_selector(|| "forum-create-title".into())
                 .w_full()
+                .min_h(px(36.0))
                 .flex()
                 .items_center()
                 .when_some(focus_title, |d, input| {
@@ -2298,18 +2275,20 @@ impl HomeView {
             .border_t_1()
             .border_color(Theme::border_subtle())
             .items_center()
+            // React: emoji and attachment share one pill, split by a hairline.
+            .child(div().flex().flex_none().items_center().rounded_full()
+            .bg(alpha(Theme::surface_inset(), 0.5)).border_1().border_color(alpha(tw::white(), 0.06))
             .child(self.forum_emoji_button(false, submitting, cx))
-            .when(self.message_channel_permission(1 << 15), |footer| footer.child(
+            .when(self.message_channel_permission(1 << 15), |pill| pill.child(
                 div()
                     .id("forum-create-attach")
-                    .size(px(32.0))
+                    .w(px(32.0)).h(px(30.0))
                     .flex_none()
                     .flex()
                     .items_center()
                     .justify_center()
-                    .rounded_full()
-                    .bg(alpha(Theme::surface_inset(), 0.5))
-                    .border_1()
+                    .rounded_r_full()
+                    .border_l_1()
                     .border_color(alpha(tw::white(), 0.06))
                     .when(submitting, |d| d.opacity(0.5))
                     .when(!submitting, |d| d.cursor_pointer().hover(|s| s.bg(alpha(Theme::surface_inset(), 0.6))))
@@ -2319,7 +2298,7 @@ impl HomeView {
                             this.forum_create_pick_files(cx)
                         }
                     })),
-            ))
+            )))
             .children(tag_button)
             .child(div().flex_1())
             .when(guidelines.is_some(), |footer| footer.child(
@@ -2335,14 +2314,19 @@ impl HomeView {
                         }
                     })),
             ))
-            .child(div().w(px(96.0)).flex().child(
-                DialogButton::new("forum-create-publish", crate::i18n::tr("forum.publish"))
-                    .compact(32.0, 13.0)
-                    .primary()
-                    .disabled(!valid)
-                    .busy(submitting)
-                    .on_click(cx.listener(|this, _, _, cx| this.forum_create_submit(cx))),
-            ));
+            .child(
+                crate::ui::Button::new(
+                    "forum-create-publish",
+                    crate::i18n::tr(if submitting { "common.loading" } else { "forum.publish" }),
+                )
+                .size(crate::ui::ButtonSize::Sm)
+                .disabled(!valid || submitting)
+                .on_click(cx.listener(|this, _, _, cx| this.forum_create_submit(cx)))
+                .into_div()
+                .px(px(16.0))
+                .text_size(px(13.0))
+                .font(crate::theme::inter(FontWeight::SEMIBOLD)),
+            );
 
         let dismiss = this.clone();
         Some(
@@ -2354,6 +2338,7 @@ impl HomeView {
                     dismiss.update(cx, |view, cx| view.close_forum_create(cx));
                 })
                 .child(title_field)
+                .children(self.forum_create.as_ref().map(|form| self.forum_title_feedback(&form.title_text)))
                 .child(content_field)
                 .when(content_length > 1600, |dialog| dialog.child(
                     div().px(px(16.0)).pb(px(8.0)).text_right().text_size(px(11.0))
@@ -2466,7 +2451,7 @@ impl HomeView {
             // a `w-8 h-8` button with `solar:emoji-funny-circle-bold` (`size-4`, `text-text-muted`)
             .child(div()
                 .id(key)
-                .h(px(32.0))
+                .h(px(if edit { 32.0 } else { 30.0 }))
                 .w(px(32.0))
                 .flex()
                 .flex_none()
@@ -2474,9 +2459,9 @@ impl HomeView {
                 .justify_center()
                 .overflow_hidden()
                 .rounded_full()
-                .bg(alpha(Theme::surface_inset(), 0.5))
-                .border_1()
-                .border_color(alpha(tw::white(), 0.06))
+                .when(edit, |d| {
+                    d.bg(alpha(Theme::surface_inset(), 0.5)).border_1().border_color(alpha(tw::white(), 0.06))
+                })
                 .when(busy, |d| d.opacity(0.5))
                 .when(!busy, |d| d.cursor_pointer().hover(|s| s.bg(alpha(Theme::surface_inset(), 0.6))))
                 .child(icon("icons/solar-emoji-funny-circle-bold.svg", 16.0, Theme::text_muted()))
@@ -3248,32 +3233,13 @@ impl HomeView {
     /// React `isValid` for the edit dialog (same bounds as create).
     fn forum_edit_valid(&self) -> bool {
         let Some(state) = self.forum_edit.as_ref() else { return false };
-        let settings = self.server.as_ref().and_then(|st| st.forum.as_ref()).and_then(|f| f.settings.as_ref());
-        let min_title = settings.map(|s| s.min_title_length).unwrap_or(5).max(0) as usize;
-        let max_title = settings.map(|s| s.max_title_length).filter(|v| *v > 0).unwrap_or(100) as usize;
-        let min_content = settings.map(|s| s.min_content_length).unwrap_or(0).max(0) as usize;
-        let require_tag = settings.map(|s| s.require_tag).unwrap_or(false);
-
-        let title_len = state.title_text.trim().chars().count();
-        let title_total = state.title_text.chars().count();
-        let content_trim = state.content_text.trim().chars().count();
-        let content_total = state.content_text.chars().count();
-        if title_len < min_title || title_total > max_title {
-            return false;
-        }
-        if content_trim < min_content.max(1) || content_total > 2000 {
-            return false;
-        }
-        if require_tag && state.selected_tags.is_empty() {
-            return false;
-        }
-        true
+        self.forum_post_valid(&state.title_text, &state.content_text, !state.selected_tags.is_empty())
     }
 
     /// React `isDirty`: any of title / content / sorted tag ids differs from the original.
     fn forum_edit_dirty(&self) -> bool {
         let Some(state) = self.forum_edit.as_ref() else { return false };
-        state.title_text != state.orig_title
+        state.title_text.trim() != state.orig_title.trim()
             || state.content_text != state.orig_content
             || sorted_tags(&state.selected_tags) != state.orig_tags
     }
@@ -3296,7 +3262,7 @@ impl HomeView {
         let draft = state.title.clone();
         let generation = self.realtime.generation;
 
-        let title = (state.title_text != state.orig_title).then(|| state.title_text.trim().to_owned());
+        let title = (state.title_text.trim() != state.orig_title.trim()).then(|| state.title_text.trim().to_owned());
         let content = (state.content_text != state.orig_content).then(|| state.content_text.trim().to_owned());
         let tag_ids = (sorted_tags(&state.selected_tags) != state.orig_tags).then(|| state.selected_tags.clone());
 
@@ -3369,10 +3335,13 @@ impl HomeView {
         let content_input = self.forum_edit.as_ref().map(|s| s.content.clone());
 
         let focus_title = title_input.clone();
-        let title_field = div().pl(px(16.0)).pr(px(52.0)).pt(px(16.0)).child(
+        // As tall as the close button beside it, so the counter below starts under that button.
+        let title_field = div().pl(px(16.0)).pr(px(52.0)).pt(px(12.0)).child(
             div()
                 .id("forum-edit-title")
+                .debug_selector(|| "forum-edit-title".into())
                 .w_full()
+                .min_h(px(36.0))
                 .flex()
                 .items_center()
                 .when_some(focus_title, |d, input| {
@@ -3421,14 +3390,19 @@ impl HomeView {
             .children(tag_button)
             .child(div().flex_1())
             // React: `Button size="sm" h-8 px-4 text-[13px] font-semibold ml-auto`
-            .child(div().w(px(88.0)).flex().child(
-                DialogButton::new("forum-edit-save", crate::i18n::tr("common.save"))
-                    .compact(32.0, 13.0)
-                    .primary()
-                    .disabled(!valid || !dirty)
-                    .busy(submitting)
-                    .on_click(cx.listener(|this, _, _, cx| this.forum_edit_submit(cx))),
-            ));
+            .child(
+                crate::ui::Button::new(
+                    "forum-edit-save",
+                    crate::i18n::tr(if submitting { "common.loading" } else { "common.save" }),
+                )
+                .size(crate::ui::ButtonSize::Sm)
+                .disabled(!valid || !dirty || submitting)
+                .on_click(cx.listener(|this, _, _, cx| this.forum_edit_submit(cx)))
+                .into_div()
+                .px(px(16.0))
+                .text_size(px(13.0))
+                .font(crate::theme::inter(FontWeight::SEMIBOLD)),
+            );
 
         let dismiss = this.clone();
         Some(
@@ -3440,6 +3414,7 @@ impl HomeView {
                     dismiss.update(cx, |view, cx| view.close_forum_edit(cx));
                 })
                 .child(title_field)
+                .children(self.forum_edit.as_ref().map(|form| self.forum_title_feedback(&form.title_text)))
                 .child(content_field)
                 .child(footer)
                 .when_some(tag_panel, |dialog, panel| dialog.foreground(panel))

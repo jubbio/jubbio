@@ -502,7 +502,7 @@ impl HomeView {
 
     pub(super) fn settings_privacy_page(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         self.privacy_sync(cx);
-        let Some(state) = self.settings.as_ref() else { return div().into_any_element() };
+        let Some(state) = self.settings.as_mut() else { return div().into_any_element() };
         let (resp, draft) = match (state.privacy.as_ref(), state.privacy_draft.as_ref()) {
             (Some(crate::home::Fetch::Ready(resp)), Some(draft)) => (resp.clone(), draft.clone()),
             (Some(crate::home::Fetch::Failed(_)), _) => {
@@ -521,10 +521,12 @@ impl HomeView {
         };
         let saved = PrivacyDraft::from_snapshot(&resp.privacy_settings);
         let data_dirty = draft.analytics != saved.analytics || draft.marketing != saved.marketing;
+        state.scroll_to_requested_section(window, cx);
+        let locate_factor = state.revealing_verification();
+        let exporting = state.privacy_form.as_ref().is_some_and(|form| form.exporting);
         let two_factor = self.privacy_two_factor();
         let me = self.data().map(|data| (data.me.has_password.unwrap_or(false), data.me.google_linked));
         let (has_password, google_linked) = me.unwrap_or((true, false));
-        let exporting = state.privacy_form.as_ref().is_some_and(|form| form.exporting);
 
         // the long page only builds what is on screen (see `cull`)
         let cull = |window: &mut Window, cx: &mut Context<Self>, key: &'static str| super::page::cull(window, cx, key);
@@ -533,7 +535,8 @@ impl HomeView {
             let body = block.visible.then(|| self.privacy_data_section(&draft, data_dirty, exporting, cx));
             div().relative().child(crate::ui::setting_panel::section_anchor("privacy-data")).child(block.wrap(body)).into_any_element()
         };
-        let block = cull(window, cx, "privacy-cull-security");
+        let mut block = cull(window, cx, "privacy-cull-security");
+        block.visible |= locate_factor;
         let security = {
             let body = block.visible.then(|| self.privacy_security_section(&resp, two_factor.clone(), has_password, google_linked, window, cx));
             div().relative().child(crate::ui::setting_panel::section_anchor("security")).child(block.wrap(body)).into_any_element()
@@ -719,7 +722,11 @@ impl HomeView {
         let enabled = two_factor.is_some();
         let (green_text, green_bg) = (if Theme::is_dark() { tw::green_200() } else { tw::green_700() }, alpha(tw::green_500(), 0.2));
         let green_dim = if Theme::is_dark() { alpha(tw::green_400(), 0.8) } else { alpha(tw::green_600(), 0.8) };
-        let mut two = div().w_full().rounded(px(12.0)).overflow_hidden().border_1();
+        let target = self.settings.as_ref().and_then(|s| s.verification.as_ref());
+        let mut two = div().w_full().rounded(px(12.0)).overflow_hidden().border_1()
+            .relative()
+            .when_some(target.filter(|_| enabled), |row, t| row.track_focus(&t.focus))
+            .child(jubbio_ui::anchor::surface_probe("two-factor"));
         two = if enabled {
             two.border_raised().bg(if Theme::is_dark() { alpha(tw::green_900(), 0.2) } else { alpha(tw::green_500(), 0.1) })
                 .border_color(if Theme::is_dark() { alpha(tw::green_400(), 0.36) } else { alpha(tw::green_500(), 0.2) })
@@ -752,6 +759,13 @@ impl HomeView {
             });
         let two_row = div()
             .id("privacy-2fa")
+            .when_some(target.filter(|_| !enabled), |row, t| row.track_focus(&t.focus)
+                .on_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, _, cx| {
+                    if !event.is_held && matches!(event.keystroke.key.as_str(), "enter" | "space") {
+                        cx.stop_propagation();
+                        this.open_2fa_enable(cx);
+                    }
+                })))
             .w_full()
             .flex()
             .items_center()
@@ -817,7 +831,7 @@ impl HomeView {
         div()
             .relative()
             .child(crate::ui::SectionHeader::new(t("privacy.security")).icon("icons/solar-shield-check-bold-duotone.svg").inks(Theme::text_tertiary(), Theme::text_secondary()).description(t("privacy.securityDesc")).mb(24.0).element())
-            .child(div().flex().flex_col().gap(px(12.0)).child(password).child(google).child(two))
+            .child(div().flex().flex_col().gap(px(12.0)).child(password).child(google).child(two.children(target.and_then(|t| t.ring(11.)))))
             .into_any_element()
     }
 

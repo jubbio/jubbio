@@ -844,6 +844,13 @@ impl VisualTestContext {
         self.background_executor.run_until_parked();
     }
 
+    /// Deliver a real platform hover callback before a synthetic mouse move,
+    /// or after the pointer leaves this test window.
+    pub fn simulate_window_hover(&mut self, hovered: bool) {
+        self.test_window(self.window).simulate_hover_status_change(hovered);
+        self.background_executor.run_until_parked();
+    }
+
     /// Simulates the user blurring the window.
     pub fn deactivate_window(&mut self) {
         if Some(self.window) == self.test_platform.active_window() {

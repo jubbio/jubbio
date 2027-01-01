@@ -99,6 +99,14 @@ impl TestWindow {
         self.0.lock().active_status_change_callback = Some(callback);
     }
 
+    pub(crate) fn simulate_hover_status_change(&self, hovered: bool) {
+        let Some(mut callback) = self.0.lock().hover_status_change_callback.take() else {
+            return;
+        };
+        callback(hovered);
+        self.0.lock().hover_status_change_callback = Some(callback);
+    }
+
     pub fn simulate_input(&mut self, event: PlatformInput) -> bool {
         let mut lock = self.0.lock();
         let Some(mut callback) = lock.input_callback.take() else {

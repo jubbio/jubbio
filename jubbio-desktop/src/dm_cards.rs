@@ -6,6 +6,7 @@ pub(crate) mod menu;
 mod notifications;
 pub(crate) use notifications::direct_mention;
 use crate::app_api::DMChannel;
+use crate::chat::emoji::{self, Segment};
 use crate::home::{dm_title, HomeView};
 use crate::theme::{alpha, mix, tw, Theme};
 use crate::ui::presence::{presence_badge, status_color};
@@ -14,7 +15,10 @@ use gpui::{
     div, img, prelude::*, px, AnyElement, Context, ElementId, FontWeight, ObjectFit, Rgba, SharedString,
 };
 use std::cmp::Reverse;
+use std::collections::HashMap;
 use std::rc::Rc;
+
+const PIN_ICON: &str = "icons/solar-pin-bold.svg";
 
 /// ISO string or unix seconds / milliseconds to milliseconds (web: `toMs`).
 pub(crate) fn to_ms(value: &str) -> i64 {
@@ -87,76 +91,118 @@ fn tint(id: &str) -> (Rgba, Rgba) {
     (alpha(gpui::rgb(background), 0.2), gpui::rgb(foreground))
 }
 
-/// `buildLastMessageSubtitle` of `HomeSidebar.tsx` (the "you:" prefix is drawn separately).
 /// The `message_type` a card's last message gets the moment it is deleted: the card says so (`chat.messageDeleted`, in every language)
 /// until the message before it has been fetched. The server never sends this value.
 pub(crate) const DELETED_PREVIEW: &str = "local:deleted";
 
-fn preview(dm: &DMChannel, current_user: Option<i64>, me_name: Option<&str>) -> String {
-    const PREVIEW_CHARS: usize = 50;
-    let Some(message) = &dm.last_message else { return String::new() };
+#[derive(Default)]
+struct DmPreview {
+    sender: String,
+    text: String,
+    mentions: HashMap<String, String>,
+}
+
+impl DmPreview {
+    fn plain(text: impl Into<String>) -> Self {
+        Self { text: text.into(), ..Self::default() }
+    }
+}
+
+fn preview(dm: &DMChannel, current_user: Option<i64>, me_name: Option<&str>) -> DmPreview {
+    let Some(message) = &dm.last_message else { return DmPreview::default() };
     if message.message_type == DELETED_PREVIEW {
-        return crate::i18n::tr("chat.messageDeleted").to_owned();
+        return DmPreview::plain(crate::i18n::tr("chat.messageDeleted"));
     }
     let name = message.author.as_ref().map_or("", |author| {
-        author.display_name.as_deref().filter(|name| !name.is_empty()).unwrap_or(&author.username)
+        author.display_name.as_deref().map(str::trim).filter(|name| !name.is_empty()).unwrap_or(author.username.trim())
     });
     let own = message.author.as_ref().is_some_and(|author| Some(author.id) == current_user);
-    // React `buildLastMessageSubtitle`: "You: " for own messages, "Name: " in groups, else nothing.
-    // The prefix is part of the SAME string / colour as the body (not a separate tinted run).
-    let prefix = if own {
-        format!("{}: ", crate::i18n::tr("dm.you"))
+    let sender = if own {
+        format!("{}:", crate::i18n::tr("dm.you"))
     } else if dm.is_group && !name.is_empty() {
-        format!("{name}: ")
+        format!("{name}:")
     } else {
         String::new()
     };
-    // A system message (pin, call, join…) carries a machine value as its content (the pinned message's id, a call's
-    // duration): show the sentence the chat shows for it instead. (React's sidebar prints the raw content.)
-    if let Some(sentence) = system_preview(message, name) {
-        return sentence;
+    // System messages carry machine values such as the pinned message's id.
+    let author = if name.is_empty() { "???" } else { name };
+    if let Some(sentence) = crate::chat::message_policy::system_text(&message.message_type, &message.content, author) {
+        return DmPreview::plain(sentence);
     }
     if message.message_type == "invite" {
-        return format!("{prefix}{}", crate::i18n::tr("dm.sentInvite"));
+        return DmPreview { sender, ..DmPreview::plain(crate::i18n::tr("dm.sentInvite")) };
     }
-    if message.content.is_empty() {
+    if message.content.trim().is_empty() {
         return if message.has_attachments == Some(true) {
-            format!("{prefix}{}", crate::i18n::tr("chat.file"))
+            DmPreview { sender, ..DmPreview::plain(crate::i18n::tr("chat.file")) }
         } else {
-            String::new()
+            DmPreview::default()
         };
     }
     let users = message.mentions.get("users").unwrap_or(&message.mentions);
-    let mut text = message.content.clone();
-    for user in users.as_array().into_iter().flatten() {
-        let id = user["id"].as_str().map(str::to_owned).or_else(|| user["id"].as_i64().map(|id| id.to_string()));
-        if let (Some(id), Some(username)) = (id, user["username"].as_str()) {
-            text = text.replace(&format!("<@{id}>"), &format!("@{username}"));
+    let mut text = message.content.trim().to_owned();
+    // Pre-upgrade READY previews could stop inside a token after 100 code points.
+    if text.len() >= 100 && text.chars().count() == 100 {
+        static PARTIAL: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
+        let pattern = PARTIAL.get_or_init(|| regex::Regex::new(r"<(?:a?:\w*(?::\d*)?|@!?\d*)$|:(?:jubik|fasul|topalak)_\w*$").unwrap());
+        if let Some(partial) = pattern.find(&text) {
+            text.truncate(partial.start());
+            text.push('…');
         }
     }
-    // The message's own mention list can be missing (a message you just sent): resolve the DM's people too.
-    for person in dm.participant.iter().chain(dm.participants.iter()) {
-        let name = if person.username.is_empty() { &person.display_name } else { &person.username };
-        text = text.replace(&format!("<@{}>", person.user_id), &format!("@{name}"));
+    // Keep the wire token until layout so spaces, Unicode and emoji in a display name
+    // remain part of a single chip. A send response can precede mention enrichment.
+    let mut mentions = HashMap::new();
+    if text.contains("<@") {
+        for person in dm.participant.iter().chain(dm.participants.iter()) {
+            let display = person.display_name.trim();
+            let name = if display.is_empty() { person.username.trim() } else { display };
+            if !name.is_empty() {
+                mentions.insert(person.user_id.to_string(), name.to_owned());
+            }
+        }
+        if let (Some(id), Some(name)) = (current_user, me_name.map(str::trim).filter(|name| !name.is_empty())) {
+            mentions.insert(id.to_string(), name.to_owned());
+        }
+        for user in users.as_array().into_iter().flatten() {
+            let Some(id) = crate::wire::id(&user["user_id"]).or_else(|| crate::wire::id(&user["id"])) else { continue };
+            if let Some(display) = user["display_name"].as_str().map(str::trim).filter(|name| !name.is_empty()) {
+                mentions.insert(id, display.to_owned());
+            } else if let Some(handle) = user["username"].as_str().map(str::trim).filter(|name| !name.is_empty()) {
+                mentions.entry(id).or_insert_with(|| handle.to_owned());
+            }
+        }
     }
-    // ...and the account itself (a DM's participant list names the other side only)
-    if let (Some(id), Some(name)) = (current_user, me_name.filter(|name| !name.is_empty())) {
-        text = text.replace(&format!("<@{id}>"), &format!("@{name}"));
-    }
-    let text: String = crate::chat::emoji::parse_shortcodes(&text).replace(['\r', '\n'], " ");
-    let short: String = text.chars().take(PREVIEW_CHARS).collect();
-    let ellipsis = if short.len() < text.len() { "…" } else { "" };
-    format!("{prefix}{short}{ellipsis}")
+    DmPreview { sender, text: emoji::parse_shortcodes(&text).replace(['\r', '\n'], " "), mentions }
 }
 
-/// The chat's own sentence for a system message, for the card's last-message line.
-fn system_preview(message: &crate::app_api::DMLastMessage, author: &str) -> Option<String> {
-    const PREVIEW_CHARS: usize = 50;
-    let name = if author.is_empty() { "???" } else { author };
-    let text = crate::chat::message_policy::system_text(&message.message_type, &message.content, name)?;
-    let short: String = text.chars().take(PREVIEW_CHARS).collect();
-    let ellipsis = if short.len() < text.len() { "…" } else { "" };
-    Some(format!("{short}{ellipsis}"))
+/// Keep each image atomic. Local characters and native emoji use the same parser as chat.
+fn preview_segments(text: &str) -> Vec<Segment<'_>> {
+    let mut segments = Vec::new();
+    for segment in emoji::segments(text) {
+        let Segment::Text(mut rest) = segment else {
+            segments.push(segment);
+            continue;
+        };
+        let mut offset = 0;
+        while let Some(index) = rest[offset..].find('<') {
+            let at = offset + index;
+            if let Some(len) = emoji::guild_emoji_end(&rest[at..]) {
+                if at > 0 {
+                    segments.push(Segment::Text(&rest[..at]));
+                }
+                segments.push(Segment::Emoji(&rest[at..at + len]));
+                rest = &rest[at + len..];
+                offset = 0;
+            } else {
+                offset = at + 1;
+            }
+        }
+        if !rest.is_empty() {
+            segments.push(Segment::Text(rest));
+        }
+    }
+    segments
 }
 
 /// `formatMessageTime` of `DMItem.tsx`.
@@ -175,7 +221,7 @@ fn time_label(value: &str) -> String {
         1 => crate::i18n::tr("chat.yesterday").into(),
         2..=6 => label(value, DateStyle::WeekdayShort),
         _ if date.year() == now.year() => label(value, DateStyle::DayMonth),
-        _ => label(value, DateStyle::Long),
+        _ => label(value, DateStyle::Medium),
     }
 }
 
@@ -194,8 +240,8 @@ pub(crate) struct Dm {
     blocked: bool,
     bot: bool,
     pinned: bool,
-    notification_icon: Option<&'static str>,
-    subtitle: String,
+    notification: Option<notifications::Indicator>,
+    subtitle: DmPreview,
     /// A game the participant is playing (React DMItem `userActivity`): drawn as the gamepad +
     /// italic row instead of the last-message subtitle. Custom status is never shown in the list.
     activity: bool,
@@ -210,10 +256,12 @@ impl HomeView {
     fn dm_data(&self, index: usize, dm: &DMChannel) -> Dm {
         let person = dm.participant.as_ref();
         let me = self.display_me().map(|me| me.id);
-        let me_name = self.display_me().map(|me| me.username.clone());
+        let me_name = self.display_me().map(|me| {
+            me.display_name.as_deref().map(str::trim).filter(|name| !name.is_empty()).unwrap_or(&me.username)
+        });
         let avatar = if dm.is_group { dm.icon.clone() } else { person.and_then(|p| p.avatar_url.clone()) };
-        let blocked_by_me = person.is_some_and(|p| p.is_blocked_by_me == Some(true));
-        let blocking_me = person.is_some_and(|p| p.is_blocking_me == Some(true));
+        let blocked_by_me = person.is_some_and(|p| p.is_blocked_by_me == Some(true) || p.is_blocked == Some(true) || self.profile_blocked(p.user_id));
+        let blocking_me = person.is_some_and(|p| p.is_blocking_me == Some(true) || p.is_blocked_by == Some(true));
         // Subtitle priority (React DMItem: blocked > activity > last-message preview). A custom
         // status is NOT shown in the DM list, so it never reaches the subtitle here.
         // The activity row is drawn separately (gamepad + italic), like the friend cards.
@@ -224,13 +272,12 @@ impl HomeView {
             })
             .filter(|line| line.activity);
         let subtitle = if blocked_by_me {
-            crate::i18n::tr("dm.blockedUser").to_string()
+            DmPreview::plain(crate::i18n::tr("dm.blockedUser"))
         } else if blocking_me {
-            crate::i18n::tr("friends.userBlockedYou").to_string()
+            DmPreview::plain(crate::i18n::tr("friends.userBlockedYou"))
         } else {
-            preview(dm, me, me_name.as_deref())
+            preview(dm, me, me_name)
         };
-        // React slices the message at 50 chars; apply the same cap to the game name.
         let activity_name = activity
             .as_ref()
             .map(|line| {
@@ -263,8 +310,8 @@ impl HomeView {
             },
             mobile_online: presence.is_some_and(|p| p.mobile_online == Some(true)),
             blocked: blocked_by_me || blocking_me,
-            bot: person.is_some_and(|p| p.is_bot == Some(true)),
-            notification_icon: notifications::indicator(dm.notification_settings.unwrap_or_default()),
+            bot: person.is_some_and(crate::chat::conversation_tools::bot),
+            notification: notifications::indicator(dm.notification_settings.unwrap_or_default()),
             pinned: dm.pinned_at.as_ref().is_some_and(|value| !value.is_empty()),
             subtitle,
             activity: activity.is_some(),
@@ -296,79 +343,70 @@ impl HomeView {
         self.dm.as_ref().map(|state| state.index)
     }
 
-    /// The last-message preview with the web's inline guild emoji and mention chips (`DMItem` `parsedSubtitle`).
-    fn dm_preview(&mut self, text: &str, color: Rgba, k: f32, cx: &mut Context<Self>) -> AnyElement {
+    /// A single line of text, emoji and mention chips, as in DMLastMessage.
+    fn dm_preview(&mut self, preview: &DmPreview, color: Rgba, k: f32, cx: &mut Context<Self>) -> AnyElement {
+        let text = preview.text.as_str();
         let size = 12.0 * k;
-        if !text.contains("<:") && !text.contains("<a:") && !text.contains('@') {
+        let segments = preview_segments(text);
+        if !text.contains('@') && matches!(segments.as_slice(), [Segment::Text(_)]) {
             return div().w_full().truncate().text_size(px(size)).line_height(px(16.0 * k))
                 .text_color(color).child(SharedString::from(text.to_owned())).into_any_element();
         }
         let mut runs: Vec<AnyElement> = Vec::new();
         let plain = |text: String| div().flex_none().child(SharedString::from(text)).into_any_element();
-        // React: `(^|s)(@w+)` (ASCII word characters) becomes
-        // `text-accent-primary-text/70 bg-accent-primary/10 rounded px-0.5 font-medium`.
         let mention_chip = |text: String| div().flex_none().px(px(2.0)).rounded(px(4.0))
-            .bg(alpha(Theme::accent_primary(), 0.1)).text_color(alpha(Theme::accent_primary_text(), 0.7))
+            .bg(alpha(Theme::accent_primary(), 0.1)).text_color(Theme::accent_primary_text())
             .font(crate::theme::inter(gpui::FontWeight::MEDIUM)).child(SharedString::from(text)).into_any_element();
         // splits a stretch without guild emoji into plain text and mention chips
         let push_text = |runs: &mut Vec<AnyElement>, text: &str, at_start: bool| {
             let mut plain_start = 0;
-            let mut previous: Option<char> = None;
-            let mut iter = text.char_indices().peekable();
-            while let Some((at, ch)) = iter.next() {
-                let boundary = match previous { None => at_start, Some(prev) => prev.is_whitespace() };
-                if ch == '@' && boundary {
-                    let end = text[at + 1..].char_indices()
-                        .find(|(_, c)| !(c.is_ascii_alphanumeric() || *c == '_')).map_or(text.len(), |(n, _)| at + 1 + n);
-                    if end > at + 1 {
-                        if plain_start < at { runs.push(plain(text[plain_start..at].to_owned())); }
-                        runs.push(mention_chip(text[at..end].to_owned()));
-                        plain_start = end;
-                        while iter.peek().is_some_and(|(next, _)| *next < end) { iter.next(); }
-                        previous = text[..end].chars().next_back();
-                        continue;
-                    }
-                }
-                previous = Some(ch);
+            static MENTION: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
+            let pattern = MENTION.get_or_init(|| regex::Regex::new(r"<@!?([0-9]+)>|@[A-Za-z0-9_.]+").unwrap());
+            for capture in pattern.captures_iter(text) {
+                let token = capture.get(0).unwrap();
+                let at = token.start();
+                let label = if let Some(id) = capture.get(1) {
+                    let name = preview.mentions.get(id.as_str()).map(String::as_str)
+                        .unwrap_or_else(|| crate::i18n::tr("mention.unknownUser"));
+                    format!("@{name}")
+                } else if text[..at].chars().next_back().map_or(at_start, char::is_whitespace) {
+                    token.as_str().to_owned()
+                } else {
+                    continue;
+                };
+                if plain_start < at { runs.push(plain(text[plain_start..at].to_owned())); }
+                runs.push(mention_chip(label));
+                plain_start = token.end();
             }
             if plain_start < text.len() { runs.push(plain(text[plain_start..].to_owned())); }
         };
-        let mut pending = String::new();
         let mut at_start = true;
-        let mut rest = text;
-        while let Some(at) = rest.find('<') {
-            let (head, tail) = rest.split_at(at);
-            pending.push_str(head);
-            match crate::chat::emoji::guild_emoji(tail) {
-                Some((id, animated, len)) => {
-                    if !pending.is_empty() {
-                        let run = std::mem::take(&mut pending);
-                        push_text(&mut runs, &run, at_start);
-                    }
-                    let url = crate::chat::emoji::guild_emoji_url(id, animated);
-                    runs.push(match self.images.get(&url, size.round() as u32, cx) {
+        let side = 14.0 * k;
+        for segment in segments {
+            if runs.len() >= 48 {
+                runs.push(plain("…".to_owned()));
+                break;
+            }
+            match segment {
+                Segment::Text(part) => push_text(&mut runs, part, at_start),
+                Segment::Emoji(token) => {
+                    let url = match emoji::guild_emoji(token) {
+                        Some((id, animated, _)) => emoji::guild_emoji_url(id, animated),
+                        None => emoji::twemoji_url(token),
+                    };
+                    runs.push(match self.images.get(&url, side.round() as u32, cx) {
                         Some(image) => img(image)
-                            .size(px(size))
+                            .size(px(side))
                             .flex_none()
                             .object_fit(ObjectFit::Contain)
                             .mx(px(1.0))
                             .into_any_element(),
-                        None => div().size(px(size)).flex_none().into_any_element(),
+                        None => icon(crate::ui::action_icons::EMOJI, side, color).flex_none().into_any_element(),
                     });
-                    at_start = false; // an emoji is not whitespace: `emoji@name` is not a mention
-                    rest = &tail[len..];
-                }
-                None => {
-                    pending.push('<');
-                    rest = &tail[1..];
+                    at_start = false;
                 }
             }
         }
-        pending.push_str(rest);
-        if !pending.is_empty() {
-            push_text(&mut runs, &pending, at_start);
-        }
-        // React truncates the string itself, so the row only clips; it does not need to ellipsize.
         div()
             .w_full()
             .overflow_hidden()
@@ -402,7 +440,10 @@ impl HomeView {
         let k = 1.0_f32;
 
         // picture (or the group icon / initial) inside the presence ring
-        let playing = crate::ui::gif::hovered(&row_key);
+        let playing = !dm.blocked && crate::ui::gif::hovered(&row_key);
+        let effects = crate::profile_effects::visible(if dm.group || dm.bot || dm.blocked { 0 } else { dm.person_id.unwrap_or_default() });
+        // Muted words turn a step brighter over a scene, like the web's `.mini-label`.
+        let muted = if effects.0[0].is_some() { Theme::text_secondary() } else { Theme::text_muted() };
         let picture = dm
             .avatar
             .as_deref()
@@ -424,7 +465,8 @@ impl HomeView {
                 .child(crate::home::initial(&dm.name))
                 .into_any_element(),
         };
-        let ring = if !dm.group && !dm.blocked && matches!(dm.presence, 1..=3) {
+        let decorated = effects.0[1].is_some();
+        let ring = if !decorated && !dm.group && !dm.blocked && matches!(dm.presence, 1..=3) {
             status_color(dm.presence, Theme::surface_inset())
         } else {
             Rgba { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
@@ -445,12 +487,12 @@ impl HomeView {
                     .size(px(36.0 * k))
                     .rounded(px(inner_radius * k))
                     .overflow_hidden()
-                    .bg(Theme::surface_overlay())
+                    .when(!decorated, |surface| surface.bg(Theme::surface_overlay()))
                     .flex()
                     .items_center()
                     .justify_center()
-                    .child(face)
-                    .child(
+                    .child(gpui::uniform_scale(face, crate::profile_effects::portrait_scale(effects)))
+                    .when(!decorated, |picture| picture.child(
                         div()
                             .absolute()
                             .top_0()
@@ -459,8 +501,11 @@ impl HomeView {
                             .rounded(px(inner_radius * k))
                             .border_2()
                             .border_color(Theme::surface_raised()),
-                    ),
+                    )),
             )
+            .when_some(crate::profile_effects::frame(effects, 36.0 * k, playing), |avatar, frame| {
+                avatar.child(div().absolute().left(px(2. * k)).top(px(2. * k)).size(px(36. * k)).child(frame))
+            })
             .when(!dm.group && !dm.blocked, |a| {
                 a.child(
                     div()
@@ -489,13 +534,15 @@ impl HomeView {
             });
 
         // name, marks and subtitle
-        let right_gap = if !dm.time.is_empty() || dm.unread > 0 { 64.0 } else { 10.0 };
+        // The arrow keeps its space while hidden. A date of another year is wider than the usual
+        // column; it stays on one line and the texts give way, like on the web.
+        let side_width = if !dm.time.is_empty() || dm.unread > 0 { 50.0 * k } else { 30.0 * k };
         let subtitle_color = if dm.blocked {
             tw::red_400()
         } else if dm.unread > 0 {
             Theme::text_secondary()
         } else {
-            Theme::text_muted()
+            Theme::text_tertiary()
         };
         let staff = dm.staff.as_ref().and_then(|(label, url)| self.images.get_fit(url, 16, cx).map(|image| {
             div().id(gpui::ElementId::Name(format!("dm-staff-{index}").into())).size(px(16.0)).ml(px(4.0)).flex_none()
@@ -519,8 +566,8 @@ impl HomeView {
                     .text_color(if dm.blocked { Theme::text_tertiary() } else { Theme::text_primary() })
                     .child(self.display_name(dm.person_id, dm.name.clone())),
             )
-            .when(dm.bot, |row| {
-                row.child(
+            .when(dm.bot && !dm.blocked, |row| {
+                row.children(dm.person_id.and_then(|id| self.bot_name_mark(id, &format!("dm-card-{}", dm.channel_id), 14. * k, cx))).child(
                     div()
                         .px(px(6.0 * k))
                         .h(px(18.0 * k))
@@ -540,18 +587,18 @@ impl HomeView {
                         ),
                 )
             })
-            .when_some(dm.notification_icon, |row, path| {
-                row.child(icon(path, 14.0 * k, Theme::text_secondary()))
+            .when_some(dm.notification, |row, status| {
+                row.child(status.render(&dm.channel_id, 16.0 * k))
             })
             .when(dm.pinned, |row| {
-                row.child(icon("icons/solar-pin-bold-duotone.svg", 16.0 * k, Theme::text_secondary()))
+                row.child(notifications::Indicator::Pinned.render(&dm.channel_id, 16.0 * k))
             }).children(staff);
         let subtitle: Option<AnyElement> = if !dm.blocked && (dm.typing || dm.call_count.is_some()) {
             let label = if let Some(count) = dm.call_count {
                 crate::i18n::tr(if count == 1 { "dm.soloInCall" } else { "dm.activeInCall" }).to_owned()
             } else { crate::i18n::tr("dm.isTyping").to_owned() };
             Some(div().w_full().truncate().text_size(px(12.0)).line_height(px(16.0))
-                .text_color(if dm.call_count.is_some() { tw::green_500() } else { Theme::text_muted() })
+                .text_color(if dm.call_count.is_some() { tw::green_500() } else { muted })
                 .child(SharedString::from(label)).into_any_element())
         } else if dm.activity {
             // Activity row (React DMItem `userActivity`): gamepad + italic, with the game name
@@ -574,7 +621,7 @@ impl HomeView {
                             .min_w_0()
                             .truncate()
                             .italic()
-                            .child(div().flex_none().text_color(Theme::text_muted()).child(SharedString::from(prefix.to_owned())))
+                            .child(div().flex_none().text_color(muted).child(SharedString::from(prefix.to_owned())))
                             .child(
                                 div()
                                     .min_w_0()
@@ -583,18 +630,21 @@ impl HomeView {
                                     .text_color(Theme::text_tertiary())
                                     .child(SharedString::from(dm.activity_name.clone())),
                             )
-                            .child(div().flex_none().text_color(Theme::text_muted()).child(SharedString::from(suffix.to_owned()))),
+                            .child(div().flex_none().text_color(muted).child(SharedString::from(suffix.to_owned()))),
                     )
                     .into_any_element(),
             )
         } else {
-            (!dm.subtitle.is_empty()).then(|| {
-                // React renders ONE `<p className="truncate">`: the "You:"/author prefix is folded
-                // into the subtitle string (see `preview`), one colour, one line. A single
-                // `w_full` block (not a flex child) gives GPUI's `truncate()` a definite width, so
-                // the ellipsis is laid out on width overflow — matching React's CSS `truncate`.
-                // React renders the preview through `parsedSubtitle` into one truncated line.
-                self.dm_preview(&dm.subtitle, subtitle_color, k, cx)
+            (!dm.subtitle.text.is_empty()).then(|| {
+                let body = self.dm_preview(&dm.subtitle, subtitle_color, k, cx);
+                if dm.subtitle.sender.is_empty() {
+                    return body;
+                }
+                div().w_full().flex().items_center().gap(px(4. * k))
+                    .child(div().max_w(gpui::relative(0.4)).flex_none().truncate()
+                        .text_size(px(12. * k)).line_height(px(16. * k)).text_color(subtitle_color)
+                        .child(SharedString::from(dm.subtitle.sender.clone())))
+                    .child(div().flex_1().min_w_0().overflow_hidden().child(body))
                     .into_any_element()
             })
         };
@@ -605,17 +655,15 @@ impl HomeView {
             .debug_selector(|| {
                 let subtitle = if dm.typing {
                     "typing"
-                } else if !dm.activity && dm.subtitle == crate::i18n::tr("chat.messageDeleted") {
+                } else if !dm.activity && dm.subtitle.text == crate::i18n::tr("chat.messageDeleted") {
                     "deleted-preview"
                 } else {
                     "preview"
                 };
                 format!("dm-card-{}-{subtitle}", dm.channel_id)
             })
-            .absolute()
-            .left(px(56.0 * k))
-            .right(px(right_gap))
-            .top_0()
+            .flex_1()
+            .min_w_0()
             .h(px(52.0 * k))
             .flex()
             .flex_col()
@@ -625,10 +673,8 @@ impl HomeView {
 
         // time, and the unread badge or the arrow that shows on hover
         let side = div()
-            .absolute()
-            .right(px(10.0 * k))
-            .top_0()
-            .w(px(50.0 * k))
+            .flex_none()
+            .min_w(px(side_width))
             .h(px(52.0 * k))
             .flex()
             .flex_col()
@@ -638,9 +684,10 @@ impl HomeView {
             .when(!dm.time.is_empty(), |col| {
                 col.child(
                     div()
+                        .whitespace_nowrap()
                         .text_size(px(11.0 * k))
                         .font(crate::theme::inter(if dm.unread > 0 { FontWeight::MEDIUM } else { FontWeight::NORMAL }))
-                        .text_color(if dm.unread > 0 { Theme::text_secondary() } else { Theme::text_muted() })
+                        .text_color(if dm.unread > 0 { Theme::text_secondary() } else { muted })
                         .child(SharedString::from(dm.time.clone())),
                 )
             })
@@ -700,9 +747,19 @@ impl HomeView {
                         this.open_dm_card_menu(&menu_channel, event.position, window, cx);
                     }))
                     .on_click(cx.listener(move |this, _, _, cx| this.open_dm_by_user(index, cx)))
+                    .children(crate::profile_effects::mini(effects, 52.0, true, playing))
                     .child(avatar)
-                    .child(text)
-                    .child(side)
+                    .child(
+                        div()
+                            .absolute()
+                            .left(px(56.0 * k))
+                            .right(px(10.0 * k))
+                            .top_0()
+                            .flex()
+                            .gap(px(4.0 * k))
+                            .child(text)
+                            .child(side),
+                    )
                     .when(self.startup_shell(), |row| {
                         row.child(self.startup_target(crate::navigation::Route::Dm(dm.channel_id.clone()), cx))
                     }),
@@ -724,8 +781,73 @@ mod deleted_preview_tests {
             last_message: Some(DMLastMessage { id: "9".into(), content: "gizli içerik".into(), message_type: DELETED_PREVIEW.into(), ..Default::default() }),
             ..Default::default()
         };
-        let text = preview(&dm, Some(1), None);
+        let text = preview(&dm, Some(1), None).text;
         assert_eq!(text, crate::i18n::tr("chat.messageDeleted"));
         assert!(!text.contains("gizli"));
+    }
+
+    #[test]
+    fn dm_preview_keeps_all_five_character_images_and_both_kinds_of_guild_emoji() {
+        let content = ":fasul_love::fasul_wow::topalak_wink::topalak_wink::topalak_wink:<:sun:123><a:wave:456>👩‍💻";
+        let dm = DMChannel {
+            last_message: Some(DMLastMessage { content: content.into(), ..Default::default() }),
+            ..Default::default()
+        };
+        let line = preview(&dm, Some(1), None);
+        let segments = preview_segments(&line.text);
+        assert_eq!(segments.len(), 8);
+        assert!(segments.iter().all(|s| matches!(s, Segment::Emoji(_))));
+        assert_eq!(segments[4], Segment::Emoji(":topalak_wink:"));
+        assert_eq!(segments[6], Segment::Emoji("<a:wave:456>"));
+    }
+
+    #[test]
+    fn dm_preview_prefers_participant_names_while_send_metadata_is_partial() {
+        let mut dm = DMChannel {
+            is_group: true,
+            participants: vec![crate::app_api::DMParticipant {
+                user_id: 4, username: "eren_005".into(), display_name: "Eren Soylu".into(), ..Default::default()
+            }],
+            last_message: Some(DMLastMessage {
+                author: Some(crate::app_api::UserMeta { id: 7, username: "ben".into(), ..Default::default() }),
+                content: "<@4> <@!4>\n<@7> <@99> @here".into(),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        for mentions in [serde_json::Value::Null, serde_json::json!([{"id":"4", "username":"eren_005"}]),
+                         serde_json::json!({"users":[{"user_id":4, "display_name": " Eren Soylu "}]})] {
+            dm.last_message.as_mut().unwrap().mentions = mentions;
+            let line = preview(&dm, Some(7), Some("Ada"));
+            assert_eq!(line.sender, format!("{}:", crate::i18n::tr("dm.you")));
+            assert_eq!(line.mentions["4"], "Eren Soylu");
+            assert_eq!(line.mentions["7"], "Ada");
+            assert!(!line.mentions.contains_key("99"));
+            assert!(!line.text.contains('\n'));
+        }
+        let last = dm.last_message.as_mut().unwrap();
+        last.content.clear();
+        last.has_attachments = Some(true);
+        assert_eq!(preview(&dm, Some(7), None).text, crate::i18n::tr("chat.file"));
+        dm.last_message.as_mut().unwrap().message_type = "invite".into();
+        assert_eq!(preview(&dm, Some(7), None).text, crate::i18n::tr("dm.sentInvite"));
+    }
+
+    #[test]
+    fn dm_preview_isolates_long_names_and_handles_legacy_or_empty_rows() {
+        let name = "Ada".repeat(20);
+        let mut dm: DMChannel = serde_json::from_value(serde_json::json!({
+            "is_group": true,
+            "last_message": {
+                "author": {"id": 42, "username": name},
+                "content": format!("{}:fasul_w", "x".repeat(92))
+            }
+        })).unwrap();
+        let line = preview(&dm, Some(1), None);
+        assert_eq!(line.sender, format!("{name}:"));
+        assert_eq!(line.text, format!("{}…", "x".repeat(92)));
+        dm.last_message.as_mut().unwrap().content = "   ".into();
+        let line = preview(&dm, Some(1), None);
+        assert!(line.sender.is_empty() && line.text.is_empty());
     }
 }

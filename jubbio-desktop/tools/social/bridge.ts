@@ -1,6 +1,8 @@
 import { createContext } from 'react'
 import { create } from 'zustand'
 import { ConnectionState, RoomEvent } from 'livekit-client'
+import { registerScreenEls, SCREEN_PX, screenBridge } from '@/components/app/server/voice/watch/screenBridge'
+import { embedUrl, parseYtMessage, YT_ID, ytCommand, ytListen } from '@/components/app/server/voice/watch/youtube'
 
 declare global {
   interface Window {
@@ -41,7 +43,9 @@ type Snapshot = {
   chat: boolean
   fullscreen: boolean
   watching: string[]
+  watchScreen?: Projection | null
 }
+type Projection = { key: number; epoch: number; id: string; pos: number; playing: boolean; captions: boolean }
 type Incoming = Snapshot | { type: 'packet'; id: string; topic: string; bytes: string }
   | { type: 'response'; id: number; data: unknown; status: number }
 type Listener = (...args: any[]) => void
@@ -96,6 +100,116 @@ class NativeRoom {
 }
 
 const room = new NativeRoom()
+// This WebView only projects the media chosen in the native room. It owns
+// neither an authenticated watch API nor controls that can change the session.
+let previousMount = false
+const clip = document.createElement('div')
+const screen = document.createElement('div')
+clip.style.cssText = 'pointer-events:none;visibility:hidden;position:fixed;overflow:hidden;z-index:25'
+screen.style.cssText = 'position:absolute;left:0;top:0;transform-origin:top left;background:black'
+screen.style.width = SCREEN_PX.w + 'px'
+screen.style.height = SCREEN_PX.h + 'px'
+clip.append(screen)
+let projection: Projection | undefined
+let frame: HTMLIFrameElement | undefined
+let handshake: ReturnType<typeof setInterval> | undefined
+let ready = false
+let time = 0
+let duration = 0
+let lastProgress = 0
+
+function releaseScreen() {
+  if (!frame) return
+  clearInterval(handshake)
+  frame.remove()
+  frame = undefined
+  projection = undefined
+  clip.remove()
+  registerScreenEls(null, null)
+}
+
+screenBridge.listeners.add(() => {
+  if (previousMount === screenBridge.mounted) return
+  previousMount = screenBridge.mounted
+  if (!previousMount) releaseScreen()
+  send('watchScene', { mounted: previousMount })
+})
+
+function updateScreen(next: Projection, force: boolean) {
+  const win = frame?.contentWindow
+  if (!win || !ready) return
+  if (force || next.captions !== projection?.captions) {
+    ytCommand(win, next.captions ? 'loadModule' : 'unloadModule', ['captions'])
+  }
+  if (force || projection?.epoch !== next.epoch) {
+    if (force || Math.abs(time - next.pos) > (next.playing ? 1.2 : 0.4)) ytCommand(win, 'seekTo', [next.pos, true])
+    ytCommand(win, next.playing ? 'playVideo' : 'pauseVideo')
+  }
+}
+
+function project(state: Snapshot) {
+  const next = state.watchScreen
+  if (!state.connected || state.isDM || !previousMount || !next || !Number.isSafeInteger(next.key) ||
+    !Number.isSafeInteger(next.epoch) || typeof next.id !== 'string' || !YT_ID.test(next.id) || typeof next.captions !== 'boolean' ||
+    typeof next.playing !== 'boolean' || !Number.isFinite(next.pos) || next.pos < 0 || next.pos >= 172800) {
+    releaseScreen()
+    return
+  }
+  if (next.key === projection?.key && projection.id === next.id) {
+    updateScreen(next, false)
+    projection = next
+    return
+  }
+  releaseScreen()
+  projection = next
+  ready = false
+  time = next.pos
+  duration = lastProgress = 0
+  const player = document.createElement('iframe')
+  frame = player
+  player.title = 'Seyir'
+  player.allow = 'autoplay; encrypted-media'
+  player.referrerPolicy = 'strict-origin-when-cross-origin'
+  player.style.cssText = 'width:100%;height:100%;border:0;pointer-events:none'
+  player.tabIndex = -1
+  player.src = embedUrl(next.id, next.pos, false)
+  player.onload = () => { if (player === frame) ytListen(player.contentWindow) }
+  screen.append(player)
+  document.body.append(clip)
+  registerScreenEls(clip, screen)
+  let tries = 0
+  handshake = setInterval(() => {
+    if (ready || player !== frame) clearInterval(handshake)
+    else if (++tries > 20) {
+      send('watchScreenError', { key: next.key })
+      releaseScreen()
+    }
+    else ytListen(player.contentWindow)
+  }, 700)
+}
+
+window.addEventListener('message', event => {
+  if (!frame || !projection) return
+  const info = parseYtMessage(event, frame.contentWindow)
+  if (!info) return
+  if (info.error !== undefined) {
+    send('watchScreenError', { key: projection.key })
+    releaseScreen()
+    return
+  }
+  if (info.time !== undefined && Number.isFinite(info.time)) time = info.time
+  if (info.duration !== undefined && Number.isFinite(info.duration)) duration = info.duration
+  if (!ready) {
+    ready = true
+    updateScreen(projection, true)
+    lastProgress = performance.now()
+  }
+  if (performance.now() - lastProgress > 500) {
+    lastProgress = performance.now()
+    send('watchProgress', { key: projection.key, epoch: projection.epoch, time: Math.floor(time), duration: Math.floor(duration) })
+  }
+})
+
 export const RoomContext = createContext(room)
 export const useSharedRoom = () => room
 export const useStateSnapshot = create<{ current?: Snapshot }>(() => ({}))
@@ -133,7 +247,11 @@ function deliver(packet: Packet) {
 function sync(state: Snapshot) {
   const previous = useStateSnapshot.getState().current
   if (!previous || previous.generation !== state.generation || previous.channelId !== state.channelId ||
-      previous.guildId !== state.guildId || !state.connected) early = []
+      previous.guildId !== state.guildId || !state.connected) {
+    early = []
+    releaseScreen()
+  }
+  project(state)
   room.state = state.connected ? ConnectionState.Connected : ConnectionState.Reconnecting
   room.localParticipant.update(state.local, state.watching)
   const members = new Set(state.peers.map(p => p.identity))

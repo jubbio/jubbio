@@ -24,7 +24,10 @@ impl TextInput {
                 .disabled(self.content.is_empty()),
         ];
         let menu = Menu::open(event.position, entries, window, cx);
-        menu.update(cx, |menu, _| menu.set_width(210.0));
+        menu.update(cx, |menu, _| {
+            menu.set_rtl(crate::i18n::rtl());
+            menu.set_width(210.0);
+        });
         cx.subscribe_in(&menu, window, |this, menu, event: &MenuEvent, window, cx| {
             if !this
                 .context_menu

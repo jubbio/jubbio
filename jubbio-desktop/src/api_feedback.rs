@@ -105,6 +105,10 @@ pub fn classify(
     if path.trim_end_matches('/').ends_with("/auth/refresh") {
         return None;
     }
+    // Join and review views show localized, account-specific guidance for these errors.
+    if crate::rest::guilds::JoinRequirements::is_error(status, body["code"].as_str()) {
+        return None;
+    }
     let success = (200..300).contains(&status);
     if success
         && path.trim_end_matches('/').ends_with("/auth/login")

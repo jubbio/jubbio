@@ -547,21 +547,22 @@ impl HomeView {
                 cx.notify();
             }
             "call_declined" => {
-                crate::voice::sfx::ring(false);
-                let remaining = number(&data["remaining_count"]);
-                let nobody_left = remaining.is_none() || remaining == Some(0);
-                if let (Some(channel), true) = (&channel, nobody_left) {
-                    self.dm_set_active_call(channel, None);
-                }
-                if matches_incoming(&self.call) {
+                let nobody_left = crate::wire::uint(&data["remaining_count"]).unwrap_or(0) == 0;
+                // A decline can also come from another device of the invitee.
+                // Dismiss that invitation without ending a continuing group call.
+                let declined_by = crate::wire::id(&data["user_id"]).or_else(|| crate::wire::id(&data["declined_by"]));
+                let declined_here = declined_by.is_some() && declined_by == me.map(|id| id.to_string());
+                if matches_incoming(&self.call) && (nobody_left || declined_here) {
                     self.call.dismiss_incoming();
                 }
-                if is_current(&self.call) {
-                    self.call.reset();
-                }
-                // everybody declined: the caller must not stay alone in the room
-                if let (Some(channel), true) = (&channel, nobody_left) {
-                    self.dm_call_leave_room(channel, cx);
+                if nobody_left {
+                    if let Some(channel) = &channel {
+                        self.dm_set_active_call(channel, None);
+                        self.dm_call_leave_room(channel, cx);
+                    }
+                    if is_current(&self.call) {
+                        self.call.reset();
+                    }
                 }
                 cx.notify();
             }

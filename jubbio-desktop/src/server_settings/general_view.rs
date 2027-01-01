@@ -833,7 +833,7 @@ impl HomeView {
                     vec![
                         Choice::new("0", tr("serverSettings.general.notifAllMessages"), ChoiceArt::Icon("icons/solar-chat-round-dots-bold-duotone.svg"))
                             .desc(tr("serverSettings.general.notifAllMessagesDesc")),
-                        Choice::new("1", tr("serverSettings.general.notifOnlyMentions"), ChoiceArt::Icon("icons/lucide-at-sign.svg"))
+                        Choice::new("1", tr("serverSettings.general.notifOnlyMentions"), ChoiceArt::Icon(crate::ui::action_icons::MENTION))
                             .desc(tr("serverSettings.general.notifOnlyMentionsDesc")),
                     ],
                     form.notification_level.to_string(),
@@ -989,6 +989,9 @@ impl HomeView {
             .child(splash)
             .child(separator())
             .child(discovery);
+        if let Some(permissions) = self.owner_settings_section(cx) {
+            rest = rest.child(separator()).child(permissions);
+        }
         for section in self.ss_gen_visibility_sections(&form, cx) {
             rest = rest.child(separator()).child(section);
         }

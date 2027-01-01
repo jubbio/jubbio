@@ -58,6 +58,15 @@ fn text_of(value: &Value) -> Option<String> {
     }
 }
 
+// Same fallback as the web READY handler for old snapshots.
+fn rail_position(row: &Value) -> String {
+    row["position"]
+        .as_str()
+        .filter(|s| !s.is_empty())
+        .unwrap_or("a0")
+        .to_owned()
+}
+
 /// `buildSidebarGuildList`: folders and free servers mixed by position, missing ones last.
 fn sorted_list(stores: &crate::gw_stores::GatewayStores, ids: &[String]) -> Vec<Entry> {
     if stores.guild_positions.is_empty() {
@@ -73,11 +82,7 @@ fn sorted_list(stores: &crate::gw_stores::GatewayStores, ids: &[String]) -> Vec<
             .collect();
     }
     let members: HashSet<&String> = ids.iter().collect();
-    let folders: HashMap<String, &Value> = stores
-        .guild_folders
-        .iter()
-        .map(|(id, folder)| (id.clone(), folder))
-        .collect();
+    let folders = &stores.guild_folders;
     let mut settings: Vec<(String, String, Option<String>)> = Vec::new();
     for row in stores.guild_positions.values() {
         let Some(guild) = text_of(&row["guild_id"]) else {
@@ -87,19 +92,19 @@ fn sorted_list(stores: &crate::gw_stores::GatewayStores, ids: &[String]) -> Vec<
             continue;
         }
         let folder = text_of(&row["folder_id"]).filter(|folder| folders.contains_key(folder));
-        settings.push((guild, row["position"].as_str().unwrap_or_default().to_owned(), folder));
+        settings.push((guild, rail_position(row), folder));
     }
     let mut entries: Vec<Entry> = Vec::new();
-    for (folder_id, folder) in &folders {
+    for (folder_id, folder) in folders {
         let mut children: Vec<&(String, String, Option<String>)> = settings
             .iter()
             .filter(|setting| setting.2.as_deref() == Some(folder_id.as_str()))
             .collect();
-        children.sort_by(|a, b| a.1.cmp(&b.1));
+        children.sort_by(|a, b| a.1.cmp(&b.1).then_with(|| a.0.cmp(&b.0)));
         entries.push(Entry {
             folder: Some(folder_id.clone()),
             guild: None,
-            position: folder["position"].as_str().unwrap_or_default().to_owned(),
+            position: rail_position(folder),
             children: children.iter().map(|child| child.0.clone()).collect(),
         });
     }
@@ -113,7 +118,13 @@ fn sorted_list(stores: &crate::gw_stores::GatewayStores, ids: &[String]) -> Vec<
             });
         }
     }
-    entries.sort_by(|a, b| a.position.cmp(&b.position));
+    // Equal positions are valid. Match the web rail: folders first, then ID, never HashMap order.
+    entries.sort_by(|a, b| {
+        a.position
+            .cmp(&b.position)
+            .then_with(|| a.guild.cmp(&b.guild))
+            .then_with(|| a.folder.cmp(&b.folder))
+    });
     let mut shown: HashSet<String> = entries
         .iter()
         .flat_map(|entry| {
@@ -136,6 +147,48 @@ fn sorted_list(stores: &crate::gw_stores::GatewayStores, ids: &[String]) -> Vec<
         }
     }
     entries
+}
+
+#[cfg(test)]
+#[test]
+fn tied_rail_positions_preserve_folders_previews_and_free_servers() {
+    use serde_json::json;
+
+    let ids: Vec<_> = (1..=6).map(|i| i.to_string()).collect();
+    for reversed in [false, true] {
+        let mut stores = crate::gw_stores::GatewayStores::default();
+        let mut folders = [("90", json!({})), ("91", json!({"position": "a0"}))];
+        let mut settings = [
+            ("1", Some("91"), "a0"),
+            ("2", Some("90"), "a0"),
+            ("3", Some("90"), "a0"),
+            ("4", None, ""),
+            ("5", None, "a0"),
+            ("6", None, "Zz"),
+        ];
+        if reversed {
+            folders.reverse();
+            settings.reverse();
+        }
+        for (id, folder) in folders {
+            stores.guild_folders.insert(id.into(), folder);
+        }
+        for (id, folder, position) in settings {
+            stores.guild_positions.insert(
+                id.into(),
+                json!({"guild_id": id, "folder_id": folder, "position": position}),
+            );
+        }
+
+        let entries = sorted_list(&stores, &ids);
+        let order: Vec<_> = entries
+            .iter()
+            .map(|e| e.folder.as_deref().or(e.guild.as_deref()).unwrap())
+            .collect();
+        assert_eq!(order, ["6", "90", "91", "4", "5"]);
+        assert_eq!(entries[1].children, ["2", "3"]);
+        assert_eq!(entries[2].children, ["1"]);
+    }
 }
 
 // ---- rows ----
@@ -865,6 +918,8 @@ impl HomeView {
                 MouseButton::Right,
                 cx.listener(move |this, event: &gpui::MouseDownEvent, window, cx| {
                     if let Some(index) = target {
+                        // Keep focus on the menu instead of the sortable tile during event bubbling.
+                        window.prevent_default();
                         this.open_rail_menu(index, event.position, window, cx);
                     }
                 }),
@@ -1185,12 +1240,14 @@ impl HomeView {
             return;
         };
         let generation = self.realtime.generation;
+        // The answer belongs to the chat that asked, also when the other one is in use by then.
+        let pane = self.server.as_ref().and_then(|state| state.channel.clone());
         let task = cx.background_spawn(async move { crate::app_api::AppApi::for_session(session, 0).and_then(work) });
         cx.spawn(async move |this, cx| {
             let result = task.await;
             let _ = this.update(cx, |this, cx| {
                 if this.realtime.generation == generation {
-                    done(this, result, cx);
+                    this.in_pane(pane.as_deref(), |this| done(this, result, cx));
                 }
             });
         })

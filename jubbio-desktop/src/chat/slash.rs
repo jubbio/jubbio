@@ -11,6 +11,7 @@ use serde_json::{json, Value};
 use std::{collections::{HashMap, HashSet}, time::{Duration, Instant}};
 
 type Scope = (String, String);
+mod availability;
 mod builtin;
 pub(super) const BUILTIN: &str = "jubbio:builtin";
 
@@ -25,7 +26,15 @@ pub(super) struct State {
     builtin_request: Option<u64>,
 }
 
+/// The command being filled in by a composer that is on screen but not in use.
+#[derive(Default)]
+pub(super) struct ParkedDraft(Option<Draft>);
+
 impl State {
+    pub(super) fn swap_draft(&mut self, parked: &mut ParkedDraft) {
+        std::mem::swap(&mut self.draft, &mut parked.0);
+    }
+
     fn begin_fetch(&mut self, guild: &str) -> Option<u64> {
         if self.commands.get(guild).is_some_and(|(at, _)| at.elapsed() < Duration::from_secs(60))
             || self.fetching.contains_key(guild) { return None; }
@@ -39,7 +48,8 @@ impl State {
         if self.fetching.get(&guild) != Some(&request) { return; }
         self.fetching.remove(&guild);
         if let Some(mut commands) = commands {
-            commands.retain(|command| !self.deleted_apps.contains(&command.application_id));
+            commands.retain(|command| !self.deleted_apps.contains(&command.application_id)
+                && (!guild.starts_with("dm:") || command.dm_permission));
             self.commands.insert(guild, (Instant::now(), command_leaves(commands)));
         }
     }
@@ -427,7 +437,9 @@ impl HomeView {
             this.toast(crate::auth::ToastKind::Error, tr("chat.message.commandUnavailable"), "", cx);
         };
         if command.application_id == BUILTIN || command.application_id.is_empty() || command.id.is_empty()
-            || self.profile_blocked(user) {
+            || command.name.trim().is_empty() || self.profile_blocked(user)
+            || self.stores.profiles.deleted_bots.contains(&user)
+            || self.message_ui.slash.deleted_apps.contains(&command.application_id) {
             return unavailable(self, cx);
         }
         if guild.is_none() {
@@ -458,7 +470,6 @@ impl HomeView {
 
     pub(super) fn open_command_mention(&mut self, id: String, path: String, window: &mut Window, cx: &mut Context<Self>) {
         let Some(scope) = self.command_scope() else { return };
-        if scope.0.is_empty() { return; }
         // Never overwrite text, including text entered while the command list was loading.
         if !self.composer.read(cx).text().is_empty() || self.message_ui.slash.draft.is_some() {
             self.composer.read(cx).focus(window);
@@ -544,9 +555,8 @@ impl HomeView {
         let text = self.composer.read(cx).text();
         if !text.starts_with('/') || text.chars().any(char::is_whitespace) { return; }
         let Some((guild, channel)) = self.command_scope() else { return };
-        if guild.is_empty() { return; }
-        let Some(request) = self.message_ui.slash.begin_fetch(&guild) else { return };
-        let key = guild.clone();
+        let key = availability::cache_key(&guild, &channel);
+        let Some(request) = self.message_ui.slash.begin_fetch(&key) else { return };
         self.run_in_background(
             move |api| list_commands(&api, &UseSlashCommandAutocompleteProps {
                 guild_id: Some(guild), channel_id: Some(channel), enabled: Some(true),
@@ -563,13 +573,14 @@ impl HomeView {
     }
 
     pub(super) fn composer_commands(&self, query: &str) -> Option<(bool, Vec<SlashCommand>)> {
-        let (guild, _) = self.command_scope()?;
+        let (guild, channel) = self.command_scope()?;
         if self.message_ui.slash.draft.is_some() { return None; }
         let mut commands = self.builtin_commands(&guild, query);
-        commands.extend(self.message_ui.slash.commands.get(&guild).into_iter()
+        let key = availability::cache_key(&guild, &channel);
+        commands.extend(self.message_ui.slash.commands.get(&key).into_iter()
             .flat_map(|(_, commands)| commands.iter())
             .filter(|command| command.name.to_lowercase().contains(query)).cloned());
-        Some((commands.is_empty() && self.message_ui.slash.fetching.contains_key(&guild), commands))
+        Some((commands.is_empty() && self.message_ui.slash.fetching.contains_key(&key), commands))
     }
 
     pub(crate) fn clear_composer_command(&mut self) {
@@ -581,6 +592,11 @@ impl HomeView {
 
     pub(super) fn choose_composer_command(&mut self, command: SlashCommand, window: &mut Window, cx: &mut Context<Self>) {
         let Some(scope) = self.command_scope() else { return };
+        if !availability::allowed(&scope.0, &scope.1, &command.application_id, command.dm_permission)
+            || self.message_ui.slash.deleted_apps.contains(&command.application_id) {
+            self.toast(crate::auth::ToastKind::Error, tr("chat.message.commandUnavailable"), "", cx);
+            return;
+        }
         let mut options = Vec::new();
         let request = crate::navigation::next_request_epoch();
         for (index, option) in command.options.iter().flatten().enumerate() {
@@ -831,10 +847,15 @@ impl HomeView {
         }).collect();
         let body = command_body(&draft.scope, &draft.command, options);
         let generation = self.realtime.generation;
+        let scope = draft.scope.clone();
         draft.debounce = Some(cx.spawn(async move |this, cx| {
             cx.background_executor().timer(Duration::from_millis(300)).await;
             let _ = this.update(cx, |this, cx| {
-                if this.realtime.generation != generation { return; }
+                if this.realtime.generation != generation || this.command_scope().as_ref() != Some(&scope)
+                    || !this.message_ui.slash.draft.as_ref().is_some_and(|draft| {
+                        draft.scope == scope && draft.autocomplete.as_ref().is_some_and(|a| a.request == request)
+                            && availability::allowed(&scope.0, &scope.1, &draft.command.application_id, draft.command.dm_permission)
+                    }) { return; }
                 if let Some(guild) = member_guild {
                     this.search_builtin_members(guild, value, request, cx);
                     return;
@@ -880,7 +901,8 @@ impl HomeView {
             self.clear_composer_command();
             return self.try_typed_builtin(cx);
         }
-        if self.command_scope().as_ref() != Some(&draft.scope) || draft.busy || self.composer_retry_remaining().is_some() { return true; }
+        if self.command_scope().as_ref() != Some(&draft.scope) || draft.busy || self.composer_retry_remaining().is_some()
+            || !availability::allowed(&draft.scope.0, &draft.scope.1, &draft.command.application_id, draft.command.dm_permission) { return true; }
         let mut options = Vec::new();
         for (option, input) in draft.command.options.iter().flatten().zip(&draft.options) {
             let text = draft.option_text(&option.name, input.read(cx).text());

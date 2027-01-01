@@ -293,7 +293,7 @@ impl RenderOnce for MessageNotificationToast {
                             .medium()
                             .text_color(Theme::text_muted())
                             .child(icon(
-                                "icons/solar-hashtag-bold-duotone.svg",
+                                "icons/lucide-hash.svg",
                                 12.0,
                                 Theme::text_muted(),
                             ))

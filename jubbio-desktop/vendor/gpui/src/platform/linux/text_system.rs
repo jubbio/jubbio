@@ -453,6 +453,7 @@ impl CosmicTextSystemState {
             descent: layout.max_descent.into(),
             runs,
             len: text.len(),
+            bidi: None,
         }
     }
 }

@@ -9,6 +9,9 @@ mod dialogs;
 mod drag;
 pub(super) use drag::{DragLabel, VoiceDrag};
 mod forum;
+mod joined;
+pub(crate) use joined::{JoinedThread, JoinedRequest};
+mod thread_row;
 mod orientation;
 mod virtual_list;
 pub(crate) use virtual_list::SidebarRowKey;
@@ -22,9 +25,9 @@ pub(crate) use orientation::OrientationPanel;
 const TYPING_AVATAR: f32 = 16.0;
 const TYPING_STEP: f32 = 10.0;
 const PLUS: &str = "icons/lucide-plus.svg";
-const CHECK: &str = "icons/lucide-check-check.svg";
+const CHECK: &str = crate::ui::action_icons::READ;
 const EDIT: &str = "icons/solar-pen-bold-duotone.svg";
-const COPY: &str = "icons/solar-copy-bold-duotone.svg";
+const COPY: &str = crate::ui::action_icons::COPY;
 const DELETE: &str = "icons/solar-trash-bin-trash-bold-duotone.svg";
 
 fn collapse_path(user: i64) -> Option<std::path::PathBuf> {
@@ -250,11 +253,10 @@ impl HomeView {
     }
 
     pub(crate) fn sidebar_join_voice(&mut self, guild: String, id: String, name: String, cx: &mut Context<Self>) {
+        let target = (guild.clone(), id.clone(), name.clone());
+        if self.guard_room(&guild, &id, true, move |this, cx| this.sidebar_join_voice(target.0, target.1, target.2, cx), cx) { return; }
         // the channel's own overrides decide; the server-wide permissions only where they are not known
-        let mask = self
-            .known_channels(&guild)
-            .and_then(|groups| groups.into_iter().flat_map(|group| group.channels).find(|channel| channel.id == id))
-            .and_then(|channel| channel.effective_permissions);
+        let mask = self.current_room(&guild, &id).and_then(|c| c.effective_permissions);
         let allowed = match mask {
             Some(mask) => {
                 crate::chat::message_policy::channel_has_permission(Some(mask), crate::permissions::CONNECT)
@@ -637,7 +639,9 @@ impl HomeView {
                 MouseButton::Right,
                 cx.listener(move |this, e: &gpui::MouseDownEvent, window, cx| {
                     cx.stop_propagation();
-                    this.open_category_menu(id.clone(), name.clone(), e.position, window, cx);
+                    if !this.has_server_preview() {
+                        this.open_category_menu(id.clone(), name.clone(), e.position, window, cx);
+                    }
                 }),
             )
             .child(
@@ -698,6 +702,9 @@ impl HomeView {
     }
 
     fn toggle_sidebar_category(&mut self, id: &str, cx: &mut Context<Self>) {
+        if self.has_server_preview() {
+            return self.toggle_discovery_category(id, cx);
+        }
         let path = self.data().and_then(|data| collapse_path(data.me.id));
         let Some(state) = self.server.as_mut() else { return };
         if !state.collapsed_categories.remove(id) {
@@ -801,6 +808,18 @@ impl HomeView {
             entries.push(MenuEntry::item("clone-channel", tr("server.duplicateChannel.title")).icon(COPY));
             entries.push(MenuEntry::separator());
         }
+        if kind != "url" {
+            entries.push(MenuEntry::item("copy-channel-link", tr("guildTools.copyLink")).icon(COPY));
+            let pinned = self.admin_channel_pinned(channel);
+            // The web offers no pin on stages; one pinned earlier can still be released.
+            if pinned || matches!(kind, "text" | "voice" | "announcement") {
+                entries.push(
+                    MenuEntry::item("personal-pin", tr(if pinned { "guildTools.unpin" } else { "guildTools.pin" }))
+                        .icon(crate::ui::action_icons::PIN)
+                        .description(tr("guildTools.pinHint")),
+                );
+            }
+        }
         if developer {
             entries.push(MenuEntry::item("copy-id", tr("server.copyChannelId")).icon(COPY));
             if manage {
@@ -841,6 +860,8 @@ impl HomeView {
     }
 
     fn open_sidebar_room_chat(&mut self, channel: String, app: bool, cx: &mut Context<Self>) {
+        let target = channel.clone();
+        if self.guard_selected_room(&channel, move |this, cx| this.open_sidebar_room_chat(target, app, cx), cx) { return; }
         if self.open_scope().is_none_or(|(_, open)| open != channel) {
             self.open_channel_by_user(channel, cx);
         }
@@ -850,6 +871,27 @@ impl HomeView {
             self.voice.panel.chat_open = true;
             cx.notify();
         }
+    }
+
+    #[cfg(debug_assertions)]
+    pub(crate) fn bench_sidebar_menu(&mut self, category: bool, cx: &mut Context<Self>) {
+        let view = cx.entity();
+        cx.defer(move |app| {
+            for handle in app.windows() {
+                let _ = handle.update(app, |root, window, app| {
+                    if root.entity_id() != view.entity_id() { return }
+                    view.update(app, |this, cx| {
+                        if category {
+                            this.open_category_menu("481".into(), "Topluluk".into(),
+                                gpui::point(px(218.), px(204.)), window, cx);
+                        } else {
+                            this.open_channel_menu("482".into(), "tasarım".into(), "text".into(),
+                                gpui::point(px(218.), px(276.)), window, cx);
+                        }
+                    });
+                });
+            }
+        });
     }
 
     fn open_category_menu(
@@ -904,6 +946,8 @@ impl HomeView {
             return;
         }
         match action {
+            "copy-channel-link" => self.admin_channel_action(&guild, &id, false, cx),
+            "personal-pin" => self.admin_channel_action(&guild, &id, true, cx),
             "open-voice-chat" if matches!(kind.as_str(), "voice" | "stage") => self.open_sidebar_room_chat(id, false, cx),
             "open-app-chat" if kind == "app" => self.open_sidebar_room_chat(id, true, cx),
             "mark-read" => {

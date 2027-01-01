@@ -11,8 +11,15 @@ use serde_json::{json, Value};
 mod dialogs;
 mod share;
 mod view;
+
+pub(crate) enum WidgetDraft {
+    Selected(String), // An empty code disables the widget on save.
+    Manual(Entity<TextInput>),
+}
+
 pub struct InvitesState {
     pub invites: Option<Vec<Invite>>,
+    pub(crate) widget_draft: Option<WidgetDraft>,
     error: Option<String>,
     request: u64,
     search: Entity<TextInput>,
@@ -34,6 +41,19 @@ pub struct InvitesState {
     search_open: bool,
     share: Option<share::ShareState>,
 }
+impl InvitesState {
+    pub(crate) fn widget_load_failed(&self) -> bool {
+        self.error.is_some()
+    }
+
+    pub(crate) fn widget_codes(&self) -> Option<impl Iterator<Item = &str>> {
+        let rows = self.invites.as_ref().filter(|_| self.error.is_none())?;
+        Some(rows.iter()
+            .filter(|invite| invite.is_active != Some(false) && !expired(invite) && !full(invite))
+            .map(|invite| invite.code.as_str()))
+    }
+}
+
 fn expired(inv: &Invite) -> bool {
     inv.expires_at
         .as_deref()
@@ -78,6 +98,27 @@ fn expiry_option(value: &str) -> Option<Option<String>> {
     }
 }
 impl HomeView {
+    #[cfg(debug_assertions)]
+    pub(crate) fn bench_widget_invite(&mut self, cx: &mut Context<Self>) {
+        self.bench_server_settings("invites", cx);
+        self.install_role_fixture(&[]);
+        self.ss_invites_ensure_loaded(cx);
+        let state = self.server_settings.as_mut().unwrap().invites.as_mut().unwrap();
+        state.request = crate::navigation::next_request_epoch();
+        state.vanity_loaded = true;
+        state.vanity_error = None;
+        state.error = None;
+        state.invites = Some(vec![Invite {
+            id: "521".into(), code: "Studio48".into(), used_count: 14,
+            created_by: crate::rest::invites::InviteCreatedBy2 {
+                id: 42, username: "deniz".into(), display_name: "Deniz".into(),
+                ..Default::default()
+            },
+            created_at: "2026-12-18T10:00:00Z".into(), is_active: Some(true),
+            ..Default::default()
+        }]);
+    }
+
     pub(crate) fn bench_invite_fixture(&mut self, cx: &mut Context<Self>) {
         self.ss_invites_ensure_loaded(cx);
         let state = self.server_settings.as_mut().unwrap().invites.as_mut().unwrap();
@@ -120,6 +161,7 @@ impl HomeView {
         }
         self.server_settings.as_mut().unwrap().invites = Some(InvitesState {
             invites: None,
+            widget_draft: None,
             error: None,
             request: 0,
             search,
@@ -152,7 +194,7 @@ impl HomeView {
         self.ss_invites_load(cx);
         self.ss_invites_vanity_load(cx);
     }
-    fn ss_invites_load(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn ss_invites_load(&mut self, cx: &mut Context<Self>) {
         let Some(s) = self.server_settings.as_mut() else { return };
         let (guild, instance) = (s.guild_id.clone(), s.instance);
         let Some(i) = s.invites.as_mut() else { return };

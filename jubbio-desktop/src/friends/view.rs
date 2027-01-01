@@ -143,6 +143,7 @@ impl HomeView {
         // avatar + presence ring
         let ring = if matches!(card.presence, 1..=3) { status_color(card.presence, Theme::surface_inset()) } else { gpui::Rgba { r: 0.0, g: 0.0, b: 0.0, a: 0.0 } };
         let face = self.card_avatar(&row_key, card.avatar.as_deref(), &card.name, false, cx);
+        let face = crate::profile_effects::avatar(id, 40., face, crate::ui::gif::hovered(&row_key));
         let avatar = div()
             .absolute()
             .left(px(12.0))

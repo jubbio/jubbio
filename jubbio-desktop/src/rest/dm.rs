@@ -1085,6 +1085,36 @@ pub fn remove_group_dm_member(
     response.json()
 }
 
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub struct BlockedGroup {
+    pub channel_id: String,
+    pub name: Option<String>,
+    pub icon: Option<String>,
+}
+
+fn valid_group_id(id: &str) -> bool {
+    id.parse::<u64>().is_ok_and(|n| n != 0 && n.to_string() == id)
+}
+
+/// GET /api/v1/users/@me/blocked-groups
+pub fn get_blocked_groups(api: &AppApi) -> Result<Vec<BlockedGroup>, ApiError> {
+    let response = api.execute_args_body("dm.getBlockedGroups#1", &serde_json::json!({}), Target::Gateway, None)?;
+    let groups: Vec<BlockedGroup> = response.json()?;
+    if groups.iter().any(|g| !valid_group_id(&g.channel_id)) {
+        return Err(ApiError::local(crate::i18n::tr("privacy.blockedGroups.loadError")));
+    }
+    Ok(groups)
+}
+
+/// DELETE /api/v1/users/@me/blocked-groups/{channelId} returns 204 with no JSON.
+pub fn unblock_group(api: &AppApi, channel_id: &str) -> Result<(), ApiError> {
+    if !valid_group_id(channel_id) {
+        return Err(ApiError::local(crate::i18n::tr("privacy.blockedGroups.unblockError")));
+    }
+    let args = serde_json::json!({ "channelId": channel_id });
+    api.execute_args_body("dm.unblockGroup#1", &args, Target::Gateway, None)?.bytes().map(drop)
+}
+
 /// `POST /api/v1/dm/{channelId}/group/leave`
 pub fn leave_group_dm(api: &AppApi, channel_id: &str) -> Result<LeaveGroupDMResponse, ApiError> {
     let mut args = serde_json::Map::new();

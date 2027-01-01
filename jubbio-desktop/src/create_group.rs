@@ -160,7 +160,7 @@ impl HomeView {
         let mut users: Vec<User> = Vec::new();
         for f in &data.friends {
             let m = &f.friend_metadata;
-            if m.id == me {
+            if m.id == me || self.known_group_bot(m.id) {
                 continue;
             }
             users.push(User {
@@ -178,7 +178,7 @@ impl HomeView {
         let mut seen: std::collections::HashSet<i64> = friend_ids.clone();
         let push_participant =
             |p: &crate::app_api::DMParticipant, users: &mut Vec<User>, seen: &mut std::collections::HashSet<i64>| {
-                if p.user_id == me || !seen.insert(p.user_id) {
+                if p.user_id == me || crate::chat::conversation_tools::bot(p) || !seen.insert(p.user_id) {
                     return;
                 }
                 users.push(User {
@@ -463,6 +463,7 @@ impl HomeView {
                 };
                 let uid = *id;
                 let face = self.avatar(user.avatar.as_deref(), &user.name, 20.0, 10.0, cx);
+                let face = crate::profile_effects::avatar(user.id, 20., face, false);
                 wrap = wrap.child(
                     div()
                         .id(SharedString::from(format!("cg-pill-{id}")))
@@ -661,6 +662,7 @@ impl HomeView {
         let (tint_bg, tint_fg) = tint(user.id);
         let id = user.id;
         let face = self.avatar(user.avatar.as_deref(), &user.name, 36.0, 14.0, cx);
+        let face = crate::profile_effects::avatar(user.id, 36., face, false);
         let group_name = SharedString::from(format!("cg-row-{id}"));
         div()
             .id(SharedString::from(format!("cg-row-click-{id}")))
@@ -918,6 +920,7 @@ impl HomeView {
                 continue;
             };
             let face = self.avatar(user.avatar.as_deref(), &user.name, 32.0, 12.0, cx);
+            let face = crate::profile_effects::avatar(user.id, 32., face, false);
             member_rows = member_rows.child(
                 div()
                     .h(px(53.0))

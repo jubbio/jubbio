@@ -21,6 +21,7 @@ pub(crate) struct State {
     reading: HashSet<String>,
     pins: HashMap<String, DMPinState>,
     leave: Option<(String, String)>,
+    block_readd: bool,
 }
 
 impl HomeView {
@@ -41,7 +42,7 @@ impl HomeView {
         let person = dm.participant.as_ref();
         let mut rows = vec![
             MenuEntry::item("read", crate::i18n::tr("dm.markAsRead"))
-                .icon("icons/lucide-check-check.svg")
+                .icon(crate::ui::action_icons::READ)
                 .accent()
                 .disabled(self.unread.channel(channel).unread == 0 || self.dm_menu.reading.contains(channel)),
             MenuEntry::item(
@@ -52,9 +53,8 @@ impl HomeView {
                     "dm.pinConversation"
                 }),
             )
-            .icon("icons/solar-pin-bold-duotone.svg")
+            .icon(super::PIN_ICON)
             .disabled(self.dm_menu.pin_busy),
-            MenuEntry::separator(),
         ];
         let (choices, mute) = self.dm_notification_entries(&dm);
         rows.push(MenuEntry::item("dm-notifications", crate::i18n::tr("notifications.settings"))
@@ -112,7 +112,7 @@ impl HomeView {
                     "copy",
                     crate::i18n::tr(if dm.is_group { "dm.copyGroupId" } else { "dm.copyDmId" }),
                 )
-                .icon("icons/solar-copy-bold-duotone.svg"),
+                .icon(crate::ui::action_icons::COPY),
             );
             rows.push(MenuEntry::separator());
         }
@@ -125,7 +125,7 @@ impl HomeView {
         if dm.is_group {
             rows.push(
                 MenuEntry::item("leave", crate::i18n::tr("dm.leaveGroup"))
-                    .icon("icons/lucide-log-out.svg")
+                    .icon("icons/solar-logout-2-bold-duotone.svg")
                     .destructive()
                     .disabled(self.dm_menu.busy.contains(channel)),
             );
@@ -141,7 +141,7 @@ impl HomeView {
             "profile" if !dm.is_group => {
                 if let Some(person) = dm.participant {
                     let own = self.data().is_some_and(|data| data.me.id == person.user_id);
-                    self.open_profile_modal_for(person.user_id, person.is_bot == Some(true), own, cx);
+                    self.open_profile_modal_for(person.user_id, crate::chat::conversation_tools::bot(&person), own, cx);
                 }
             }
             "copy" => {
@@ -165,6 +165,7 @@ impl HomeView {
                 if self.data().is_some_and(|data| dm.owner_id == Some(data.me.id)) {
                     self.toast(ToastKind::Error, crate::i18n::tr("dm.ownerMustTransfer"), "", cx);
                 } else {
+                    self.dm_menu.block_readd = false;
                     self.dm_menu.leave = Some((channel, dm_title(&dm)));
                 }
             }
@@ -306,11 +307,13 @@ impl HomeView {
         if !self.dm_menu.busy.insert(channel.clone()) {
             return;
         }
+        let block = self.dm_menu.block_readd && self.dm_menu.leave.as_ref().is_some_and(|(id, _)| id == &channel);
         let target = channel.clone();
         self.run_in_background(
             move |api| {
                 if leave {
-                    crate::rest::dm::leave_group_dm(&api, &target).map(|_| ())
+                    let url = crate::chat::conversation_tools::leave_url(&target, block);
+                    api.request_json::<serde_json::Value>(reqwest::Method::POST, &url, &serde_json::json!({})).map(|_| ())
                 } else {
                     crate::rest::dm::close_dm(&api, &target).map(|_| ())
                 }
@@ -322,6 +325,8 @@ impl HomeView {
                     if this.dm_menu.leave.as_ref().is_some_and(|(id, _)| id == &channel) {
                         this.dm_menu.leave = None;
                     }
+                } else {
+                    this.toast(ToastKind::Error, crate::i18n::tr("dm.operationFailed"), "", cx);
                 }
                 cx.notify();
             },
@@ -331,6 +336,8 @@ impl HomeView {
     }
 
     pub(crate) fn remove_dm_card(&mut self, channel: &str, cx: &mut Context<Self>) {
+        if self.edit_group.as_ref().is_some_and(|editor| editor.channel == channel) { self.close_edit_group(cx); }
+        self.forget_chat_suggestions(channel, cx);
         if self.dm_card_menu_open(channel) {
             self.open_menu = None;
         }
@@ -381,7 +388,19 @@ impl HomeView {
                     gpui::div()
                         .text_size(gpui::px(13.0))
                         .text_color(crate::theme::Theme::text_muted())
-                        .child(gpui::SharedString::from(crate::i18n::tr("groupDM.leaveGroupWarning"))),
+                        .child(gpui::SharedString::from(crate::i18n::tr("groupDM.leaveGroupWarning")))
+                        .child(gpui::div().id("dm-block-readd").debug_selector(|| "dm-block-readd".into()).mt(gpui::px(10.)).p(gpui::px(8.))
+                            .rounded(gpui::px(8.)).bg(crate::theme::Theme::surface_inset())
+                            .text_color(crate::theme::Theme::text_primary())
+                            .flex().items_center().gap(gpui::px(6.))
+                            .child(crate::ui::icon(crate::ui::action_icons::choice(self.dm_menu.block_readd), 16., crate::theme::Theme::text_secondary()))
+                            .child(crate::i18n::tr("groupAccess.block"))
+                            .when(busy, |row| row.opacity(0.55))
+                            .when(!busy, |row| row.cursor_pointer().hover(|style| style.bg(crate::theme::Theme::interactive_hover()))
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                this.dm_menu.block_readd = !this.dm_menu.block_readd;
+                                cx.notify();
+                            })))),
                 )
                 .confirm_label(crate::i18n::tr(if busy {
                     "dm.leaving"

@@ -78,7 +78,7 @@ impl Sticker {
         self.source_guild().zip(guild).is_some_and(|(source, target)| source != target)
     }
 
-    fn bundled(&self) -> bool {
+    pub(crate) fn bundled(&self) -> bool {
         self.standard && standard(&self.id).is_some()
     }
 
@@ -139,7 +139,7 @@ fn sticker_sound(item: &Sticker, allow_personal: bool) -> Option<String> {
     }
 }
 
-fn standard_png(id: &str) -> Option<Vec<u8>> {
+pub(crate) fn standard_png(id: &str) -> Option<Vec<u8>> {
     let mut rgba = match standard(id)?.art {
         Artwork::Apng(bytes) => return Some(bytes.to_vec()),
         Artwork::Svg(bytes) => crate::media::rasterize_svg(bytes, 320)?,
@@ -376,7 +376,7 @@ impl HomeView {
                 let message = message.clone();
                 card = card.on_mouse_down(gpui::MouseButton::Right, cx.listener(move |this, e: &gpui::MouseDownEvent, window, cx| {
                     cx.stop_propagation();
-                    this.show_sticker_message_menu(message.clone(), Some(target.clone()), e.position, window, cx);
+                    this.show_targeted_message_menu(message.clone(), Some(target.clone()), None, e.position, window, cx);
                 }));
             }
             if !self.message_ui.read_only {

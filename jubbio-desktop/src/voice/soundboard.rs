@@ -1,4 +1,5 @@
 //! Bounded soundboard decoder and local output. Only a validated sound reference crosses LiveKit.
+use crate::http_log::LoggedSend as _;
 use cpal::traits::{DeviceTrait, StreamTrait};
 use cpal::{FromSample, SampleFormat, SizedSample};
 use std::sync::{
@@ -71,7 +72,7 @@ fn load_clip(sound: &GuildSound) -> Option<Clip> {
         let mut data = Vec::new();
         client
             .get(&sound.sound_url)
-            .send()
+            .send_logged()
             .ok()?
             .error_for_status()
             .ok()?

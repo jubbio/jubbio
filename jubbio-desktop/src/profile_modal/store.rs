@@ -2,6 +2,32 @@ use super::*;
 use crate::profile_store::{Section, Update};
 
 impl HomeView {
+    /// Message, search and member rows share the open profile's badge cache.
+    pub(crate) fn bot_name_mark(
+        &mut self, user: i64, key: &str, size: f32, cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        if self.stores.profiles.needs_bot_badges(user) && !self.profile_blocked(user) {
+            self.ensure_profile_sections(user, vec![Section::Badges], cx);
+        }
+        self.stores.profiles.verified_bot(user)
+            .then(|| crate::ui::user_badges::verified_bot_mark(key, size))
+    }
+
+    /// Revalidate only the affected server profile. Closed cards fetch on next open.
+    pub(crate) fn refresh_member_roles(
+        &mut self, user: i64, guild: &str, snapshot: Option<&[serde_json::Value]>, cx: &mut Context<Self>,
+    ) {
+        self.stores.profiles.member_roles_changed(user, guild, snapshot, self.stores.guild_roles.get(guild));
+        let open = self.user_popover.as_ref().is_some_and(|card| {
+            card.user_id == user && card.member_guild.as_deref() == Some(guild)
+        }) || self.profile_modal.as_ref().is_some_and(|modal| {
+            modal.user_id == user && modal.guild_id.as_deref() == Some(guild)
+        });
+        if open {
+            self.ensure_profile_sections(user, vec![Section::MemberDetails(guild.to_owned())], cx);
+        }
+    }
+
     pub(crate) fn ensure_open_profile_sections(&mut self, cx: &mut Context<Self>) {
         let mut targets: std::collections::HashMap<i64, Vec<Section>> = Default::default();
         if let Some(state) = &self.profile_modal {
@@ -153,7 +179,7 @@ impl HomeView {
                     Section::Guilds => crate::rest::guilds::get_mutual_guilds(&api, user)
                         .map(|r| Update::Guilds(r.mutual_guilds, r.count)),
                     Section::Connections => crate::rest::connections::get_user_public_connections(&api, user)
-                        .map(|rows| Update::Connections(rows.into_iter().filter(|row| row.is_visible).collect())),
+                        .map(Update::Connections),
                     Section::Note => crate::rest::friends::get_friend_note(&api, user).map(|r| Update::Note(r.note)),
                     Section::MemberDetails(guild) => {
                         crate::rest::guilds::get_guild_member_detail(&api, guild, &user.to_string(), None)
@@ -186,6 +212,7 @@ impl HomeView {
         let badges_allowed = !self.profile_blocked(user);
         let cache = self.stores.profiles.users.get(&user).cloned().unwrap_or_default();
         let loading = |section: Section| self.stores.profiles.loading(user, &section);
+        let display_badges = cache.display_badges();
         let badges_loading = badges_allowed && cache.badges.is_none() && loading(Section::Badges);
         let mutual_loading = allowed && cache.friends.is_none() && loading(Section::Friends);
         let guilds_loading = allowed && cache.guilds.is_none() && loading(Section::Guilds);
@@ -197,7 +224,7 @@ impl HomeView {
             state.guilds_loading = guilds_loading;
             state.connections_loading = connections_loading;
             if badges_allowed {
-                if let Some(rows) = &cache.badges {
+                if let Some(rows) = &display_badges {
                     state.badges = rows.clone();
                 }
             } else {
@@ -257,7 +284,7 @@ impl HomeView {
             state.badges_loading = badges_loading;
             state.mutual_loading = mutual_loading;
             if badges_allowed {
-                if let Some(rows) = &cache.badges {
+                if let Some(rows) = &display_badges {
                     state.badges = rows.clone();
                 }
             } else {
@@ -292,7 +319,7 @@ impl HomeView {
             state.badges_loading = badges_loading;
             state.mutual_loading = mutual_loading;
             if badges_allowed {
-                if let Some(rows) = &cache.badges {
+                if let Some(rows) = &display_badges {
                     state.badges = rows.clone();
                 }
             } else {

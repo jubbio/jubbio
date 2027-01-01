@@ -13,6 +13,7 @@ use wry::Rect;
 #[cfg(windows)]
 use wry::{WebView, WebViewBuilder};
 pub(crate) mod app_host;
+pub(crate) mod audio;
 pub(crate) mod sticker_preview;
 pub(crate) mod stream_scroll;
 #[cfg(target_os = "macos")]
@@ -260,6 +261,7 @@ fn serve_local(request: &wry::http::Request<Vec<u8>>, id: &str) -> Response<Cow<
     if file.seek(SeekFrom::Start(start)).is_err() || file.read_exact(&mut bytes).is_err() { return not_found() }
     let mime = match path.extension().and_then(|ext| ext.to_str()).unwrap_or("").to_ascii_lowercase().as_str() {
         "webm" => "video/webm",
+        "wav" => "audio/wav",
         "mov" => "video/quicktime",
         "mkv" => "video/x-matroska",
         "avi" => "video/x-msvideo",
@@ -279,7 +281,7 @@ fn page(request: &wry::http::Request<Vec<u8>>) -> Response<Cow<'static, [u8]>> {
     if let Some(key) = path.strip_prefix("watch-state/").and_then(|key| key.parse::<u64>().ok()) {
         return Response::builder().header("Content-Type", "application/json")
             .header("Cache-Control", "no-store")
-            .body(Cow::Owned(crate::voice::watch_together::player_state(key).to_string().into_bytes()))
+            .body(Cow::Owned(crate::voice::watch_together::player_state(key, request.body()).to_string().into_bytes()))
             .unwrap_or_default();
     }
     if let Some(key) = path.strip_prefix("sticker-preview/").and_then(|id| id.parse().ok()) {
@@ -306,6 +308,10 @@ fn page(request: &wry::http::Request<Vec<u8>>) -> Response<Cow<'static, [u8]>> {
     }
     if let Some(key) = source.strip_prefix("chat-watch:").and_then(|key| key.parse::<u64>().ok()) {
         let html = include_str!("../tools/watch-together.html").replace("__WATCH_KEY__", &key.to_string());
+        return Response::builder().header("Content-Type", "text/html; charset=utf-8")
+            .header("Cache-Control", "no-store").body(Cow::Owned(html.into_bytes())).unwrap_or_default();
+    }
+    if let Some(html) = source.strip_prefix("audio-engine:").and_then(audio::html) {
         return Response::builder().header("Content-Type", "text/html; charset=utf-8")
             .header("Cache-Control", "no-store").body(Cow::Owned(html.into_bytes())).unwrap_or_default();
     }
@@ -583,6 +589,7 @@ pub(crate) fn hide_local_preview() {
 
 pub(crate) fn finish_chat_media_frame() {
     finish_watch_media_frame();
+    audio::finish_frame();
     if CHAT_MEDIA_PAINTED.with(|painted| painted.replace(false)) {
         return;
     }
@@ -994,6 +1001,8 @@ enum Cmd {
     Hide,
     /// The app channel's view (`app_host.rs`) shares this thread.
     App(app_host::AppCmd),
+    /// The sound of voice messages (`audio.rs`), never shown.
+    Audio(audio::Command),
 }
 
 #[cfg(windows)]
@@ -1061,6 +1070,7 @@ fn run_host(commands: std::sync::mpsc::Receiver<Cmd>, app_owner: bool) {
             }
             Ok(Cmd::Hide) => hide_now(),
             Ok(Cmd::App(command)) => app_host::run(command),
+            Ok(Cmd::Audio(command)) => audio::apply(command),
             Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
             Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
         }

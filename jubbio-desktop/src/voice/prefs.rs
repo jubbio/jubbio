@@ -6,6 +6,28 @@ use serde_json::Value;
 
 pub const DEFAULT: &str = "default";
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum AvatarAnimation {
+    #[default]
+    Speaking,
+    Always,
+    Never,
+}
+
+impl AvatarAnimation {
+    pub fn parse(value: &str) -> Self {
+        match value { "always" => Self::Always, "never" => Self::Never, _ => Self::Speaking }
+    }
+
+    pub fn name(self) -> &'static str {
+        match self { Self::Always => "always", Self::Never => "never", Self::Speaking => "speaking" }
+    }
+
+    pub fn playing(self, speaking: bool) -> bool {
+        self == Self::Always || (self == Self::Speaking && speaking)
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Prefs {
     pub input_device: String,
@@ -22,6 +44,7 @@ pub struct Prefs {
     pub auto_gain: bool,
     pub noise_suppression: bool,
     pub input_sensitivity: f32,
+    pub avatar_animation: AvatarAnimation,
 }
 
 impl Default for Prefs {
@@ -41,6 +64,7 @@ impl Default for Prefs {
             auto_gain: false,
             noise_suppression: true,
             input_sensitivity: -45.0,
+            avatar_animation: AvatarAnimation::Speaking,
         }
     }
 }
@@ -75,6 +99,7 @@ impl Prefs {
             auto_gain: flag(voice, "autoGainControl", false),
             noise_suppression: flag(voice, "noiseSuppression", true),
             input_sensitivity: number(voice, "inputSensitivity").unwrap_or(-45.0).clamp(-100.0, 0.0),
+            avatar_animation: AvatarAnimation::parse(voice["avatarAnimation"].as_str().unwrap_or_default()),
         }
     }
 
@@ -127,6 +152,9 @@ impl Prefs {
         if self.input_sensitivity != original.input_sensitivity {
             patch.input_sensitivity = Some(f64::from(self.input_sensitivity));
         }
+        if self.avatar_animation != original.avatar_animation {
+            patch.extensions.insert("avatarAnimation".into(), self.avatar_animation.name().into());
+        }
         patch
     }
 
@@ -164,6 +192,7 @@ impl Prefs {
         set("autoGainControl", self.auto_gain.into());
         set("noiseSuppression", self.noise_suppression.into());
         set("inputSensitivity", (self.input_sensitivity as f64).into());
+        set("avatarAnimation", self.avatar_animation.name().into());
     }
 }
 
@@ -281,6 +310,24 @@ pub fn input_name(code: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn voice_display_choices_use_web_keys_and_gif_speech_is_independent_of_hover() {
+        let old = Prefs::default();
+        assert!(!old.avatar_animation.playing(false));
+        assert!(old.avatar_animation.playing(true));
+        assert!(AvatarAnimation::Always.playing(false));
+        assert!(!AvatarAnimation::Never.playing(true));
+        assert_eq!(AvatarAnimation::parse("legacy"), AvatarAnimation::Speaking);
+        let settings = serde_json::json!({"voice":{"avatarAnimation":"never"}});
+        let next = Prefs::from_settings(&settings);
+        assert_eq!(serde_json::to_value(next.patch(&old)).unwrap(), settings["voice"]);
+        let mut local = serde_json::json!({"voice":{"other":42}});
+        next.write_settings(&mut local);
+        assert_eq!(Prefs::from_settings(&local), next);
+        assert_eq!(local["voice"]["other"], 42);
+        assert_eq!(serde_json::to_value(next.patch(&next)).unwrap(), serde_json::json!({}));
+    }
 
     #[test]
     fn parses_and_prints_the_web_combo_format() {

@@ -1,7 +1,8 @@
 <!doctype html>
 <html lang="tr">
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; connect-src 'self'; frame-src https://www.youtube.com; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; base-uri 'none'; connect-src 'self'; frame-src https://www.youtube.com; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
+<meta name="referrer" content="no-referrer">
 <style>
   html, body, iframe { margin: 0; border: 0; width: 100%; height: 100%; background: #000; }
   body { overflow: hidden; }
@@ -15,57 +16,118 @@
   const origin = 'https://www.youtube.com'
   const frame = document.querySelector('iframe')
   const error = document.querySelector('#error')
-  let id, revision, desired, ready = false, time = 0, playing = false
+  let id, revision, desired, ready = false, time = 0, duration = 0, playing = false
+  let guarded = 0, observed = 0, change, seek = false, lastEpoch
   const send = (object) => frame.contentWindow?.postMessage(JSON.stringify(object), origin)
   const command = (func, args = []) => send({ event: 'command', func, args })
   const listen = () => send({ event: 'listening', id: 1, channel: 'widget' })
-  function apply(force = false) {
+  function apply(force = false, playbackChanged = false) {
     if (!ready || !desired) return
-    if (force || Math.abs(time - desired.pos) > (desired.playing ? 2 : 0.5)) {
+    guarded = Date.now() + 900
+    if (force || Math.abs(time - desired.pos) > (desired.playing ? 1.2 : 0.4)) {
       command('seekTo', [desired.pos, true])
     }
-    if (force || desired.playing !== playing) {
+    if (force || playbackChanged || desired.playing !== playing) {
       command(desired.playing ? 'playVideo' : 'pauseVideo')
     }
   }
-  frame.addEventListener('load', listen)
+  frame.addEventListener('load', () => { if (id && /^[\w-]{11}$/.test(id)) listen() })
+  let retired = false
+  function clear() {
+    retired = true
+    if (id) {
+      frame.removeAttribute('src')
+    }
+    id = desired = revision = undefined
+    ready = false
+    frame.hidden = true
+  }
   window.addEventListener('message', (event) => {
     if (event.origin !== origin || event.source !== frame.contentWindow || typeof event.data !== 'string') return
     let data
     try { data = JSON.parse(event.data) } catch { return }
+    if (!id || retired || !data) return
     if (data.event === 'onError') error.hidden = false
-    if (data.event !== 'infoDelivery' || !data.info) return
-    if (Number.isFinite(data.info.currentTime)) time = data.info.currentTime
-    if (Number.isFinite(data.info.playerState)) playing = data.info.playerState === 1 || data.info.playerState === 3
+    const info = data.event === 'onStateChange' ? { playerState: data.info }
+      : data.event === 'infoDelivery' ? data.info : null
+    if (!info || typeof info !== 'object') return
+    const now = Date.now()
+    const local = desired?.controls && ready && now >= guarded
+    if (Number.isFinite(info.duration) && info.duration > 0 && info.duration < 172800) duration = info.duration
+    if (Number.isFinite(info.currentTime) && info.currentTime >= 0 && info.currentTime < 172800) {
+      if (local && observed && Math.abs(info.currentTime - time - (playing ? (now - observed) / 1000 : 0)) > 2.5) {
+        change = playing
+        seek = true
+      }
+      time = info.currentTime
+      observed = now
+    }
+    if ([0, 1, 2].includes(info.playerState)) {
+      const next = info.playerState === 1
+      if (local && next !== playing) change = next
+      playing = next
+    }
     if (!ready) {
       ready = true
+      if (desired?.captions) command('loadModule', ['captions'])
       apply(true)
     }
   })
   async function sync() {
     try {
-      const next = await (await fetch('/watch-state/__WATCH_KEY__', { cache: 'no-store' })).json()
-      if (!next || !/^[\w-]{11}$/.test(next.id) || !Number.isFinite(next.pos) || typeof next.playing !== 'boolean') return
+      const options = { cache: 'no-store' }
+      if (ready && observed && lastEpoch === revision && Date.now() >= guarded) {
+        options.method = 'POST'
+        options.body = JSON.stringify({ epoch: revision, time: Math.floor(time), duration: Math.floor(duration),
+          change: desired?.controls ? change : undefined, seek })
+        change = undefined
+        seek = false
+      }
+      const next = await (await fetch('/watch-state/__WATCH_KEY__', options)).json()
+      if (retired) return
+      // A new video gets its own player key.
+      if (typeof next?.id !== 'string' || !/^[\w-]{11}$/.test(next.id) || (id && id !== next.id) ||
+          !Number.isSafeInteger(next.epoch) || (next.controls !== undefined && typeof next.controls !== 'boolean') ||
+          !Number.isFinite(next.pos) || next.pos < 0 || next.pos >= 172800 || typeof next.playing !== 'boolean') {
+        clear()
+        return
+      }
+      if (typeof next.error === 'string') error.textContent = next.error
+      if (typeof next.title === 'string') frame.title = next.title
+      if (ready && Boolean(desired?.captions) !== Boolean(next.captions)) {
+        command(next.captions ? 'loadModule' : 'unloadModule', ['captions'])
+      }
+      if (frame.style) frame.style.pointerEvents = next.controls ? 'auto' : 'none'
+      frame.tabIndex = next.controls ? 0 : -1
+      // An earlier play or pause command may still be awaiting its iframe update.
+      const playbackChanged = desired?.playing !== next.playing
+      const controlsChanged = Boolean(desired?.controls) !== Boolean(next.controls)
+      lastEpoch = revision
       desired = next
-      if (id !== next.id) {
+      if (id !== next.id || controlsChanged) {
         id = next.id
         ready = false
+        duration = observed = 0
+        change = undefined
+        seek = false
         error.hidden = true
+        frame.hidden = false
         const params = new URLSearchParams({
-          enablejsapi: '1', autoplay: '0', controls: '0', disablekb: '1', rel: '0',
+          enablejsapi: '1', autoplay: '0', controls: next.controls ? '1' : '0',
+          disablekb: next.controls ? '0' : '1', rel: '0',
           playsinline: '1', start: String(Math.floor(next.pos)),
         })
         if (/^https?:$/.test(location.protocol)) params.set('origin', location.origin)
         frame.src = origin + '/embed/' + id + '?' + params
       } else if (revision !== next.epoch) {
-        apply()
+        apply(false, playbackChanged)
       }
       revision = next.epoch
       if (!ready) listen()
     } catch {
-      // The native host can be replaced when the room view changes.
+      // A transient host reload should not restart the current video.
     } finally {
-      setTimeout(sync, 400)
+      if (!retired) setTimeout(sync, 400)
     }
   }
   sync()

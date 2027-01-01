@@ -158,10 +158,21 @@ impl AccountFile {
 }
 
 fn credential_service(base: &str) -> Option<String> {
+    credential_service_for(base, cfg!(debug_assertions))
+}
+
+fn credential_service_for(base: &str, development: bool) -> Option<String> {
     use sha2::{Digest, Sha256};
 
     let url = reqwest::Url::parse(base).ok()?;
-    if url.scheme() != "https" || !url.username().is_empty() || url.password().is_some() {
+    // The local debug gateway uses HTTP. Keep its account list and keyring
+    // entries scoped to its exact endpoint, including the port.
+    let local_dev = development
+        && url.scheme() == "http"
+        && url.host_str().is_some_and(|host| {
+            matches!(host, "localhost" | "[::1]") || host.parse::<std::net::Ipv4Addr>().is_ok_and(|ip| ip.is_loopback())
+        });
+    if !(url.scheme() == "https" || local_dev) || !url.username().is_empty() || url.password().is_some() {
         return None;
     }
     if base == crate::api::DEFAULT_BASE_URL {
@@ -450,6 +461,22 @@ mod session_tests {
         assert_eq!(reopened.accounts[1].user_id, 770);
         assert!(reopened.activate(770));
         assert_eq!(reopened.active_user, Some(770));
+    }
+
+    #[test]
+    fn debug_accounts_only_allow_http_on_loopback_and_stay_separate() {
+        let local = "http://localhost:5000";
+        let scope = credential_service_for(local, true).unwrap();
+        assert_ne!(scope, SERVICE);
+        assert_ne!(scope, credential_service_for("http://localhost:5001", true).unwrap());
+        assert_ne!(scope, credential_service_for("https://localhost:5000", true).unwrap());
+        for base in [local, "http://127.0.0.1:5000", "http://[::1]:5000"] {
+            assert!(credential_service_for(base, true).is_some());
+            assert!(credential_service_for(base, false).is_none());
+        }
+        for base in ["http://localhost.example", "http://192.168.1.10", "http://test@localhost", "http://localhost@other.test", "ws://localhost"] {
+            assert!(credential_service_for(base, true).is_none());
+        }
     }
 
     #[test]

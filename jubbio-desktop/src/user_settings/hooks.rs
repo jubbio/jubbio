@@ -23,6 +23,9 @@ impl Tab {
 impl HomeView {
     /// Runs every frame before the page is built: derives the tab's "unsaved changes" state from its live editors.
     pub(super) fn settings_tab_sync(&mut self, tab: Tab, cx: &mut Context<Self>) {
+        if tab == Tab::Profile {
+            self.profile_sync_effect_access();
+        }
         let dirty = match tab {
             Tab::Profile => self.settings.as_ref().and_then(|state| state.profile.as_ref()).map(|profile| {
                 profile.display_name.read(cx).text() != profile.orig_display_name
@@ -30,6 +33,7 @@ impl HomeView {
                     || profile.pronouns.read(cx).text().trim() != profile.orig_pronouns
                     || profile.banner != profile.orig_banner
                     || profile.theme != profile.orig_theme
+                    || profile.effects.dirty()
                     || profile.avatar_removed
                     || profile.avatar_upload.is_some()
                     || profile.banner_removed
@@ -47,6 +51,10 @@ impl HomeView {
                 self.privacy_sync(cx);
                 None
             }
+            Tab::Connections => self.settings.as_mut().map(|state| {
+                state.saving = state.sharing.saving();
+                state.sharing.dirty()
+            }),
             _ => None,
         };
         if let (Some(dirty), Some(state)) = (dirty, self.settings.as_mut()) {
@@ -85,7 +93,8 @@ impl HomeView {
                         false,
                         cx,
                     )
-                    .with_max_len(50);
+                    .with_max_len(50)
+                    .with_char_filter(|c| c.is_alphanumeric() || " ._-".contains(c));
                     input.set_text(&name, cx);
                     input
                 });
@@ -116,6 +125,8 @@ impl HomeView {
                     .unwrap_or_default();
                 if let Some(state) = self.settings.as_mut() {
                     state.profile = Some(ProfileDraft {
+                        decorations: false,
+                        effects: Default::default(),
                         display_name: name_input,
                         bio: bio_input,
                         pronouns: pronouns_input,
@@ -151,6 +162,7 @@ impl HomeView {
             Tab::Fuel => self.settings_fetch_fuel(cx),
             Tab::DeletedServers => self.settings_fetch_deleted(session, epoch, cx),
             Tab::WhatsNew => self.settings_fetch_whats_new(None, cx),
+            Tab::Family => self.load_account_family(cx),
             Tab::Privacy => {
                 let session2 = session.clone();
                 if let Some(state) = self.settings.as_mut() {
@@ -225,6 +237,7 @@ impl HomeView {
                 .detach();
             }
             Tab::Voice => self.settings_fetch_voice_devices(epoch, cx),
+            Tab::Subscription => self.fetch_optional_rewards(true, cx),
             _ => {}
         }
     }
@@ -278,6 +291,10 @@ impl HomeView {
                 let dev = pointer("/appearance/developerMode").as_bool().unwrap_or(false);
                 let sug = crate::home_data::show_friend_suggestions(&settings);
                 state.developer = DeveloperDraft {
+                    effects: crate::profile_effects::enabled(),
+                    orig_effects: crate::profile_effects::enabled(),
+                    role_icon_autoplay: crate::profile_effects::role_icon_autoplay(),
+                    orig_role_icon_autoplay: crate::profile_effects::role_icon_autoplay(),
                     developer_mode: dev,
                     show_friend_suggestions: sug,
                     orig_developer_mode: dev,
@@ -316,6 +333,7 @@ impl HomeView {
             Tab::LanguageTime => state.language_time.is_dirty(),
             Tab::Voice => state.voice.is_dirty(),
             Tab::Overlay => state.overlay.is_dirty(),
+            Tab::Connections => state.sharing.dirty(),
             _ => false,
         }
     }
@@ -324,6 +342,7 @@ impl HomeView {
     pub(super) fn settings_tab_save(&mut self, session: crate::C, cx: &mut Context<Self>) {
         let Some(state) = self.settings.as_ref() else { return };
         match state.active {
+            Tab::Connections => self.save_profile_sharing(cx),
             Tab::Appearance => {
                 let d = state.appearance.clone();
                 if !d.is_dirty() {
@@ -363,7 +382,23 @@ impl HomeView {
                 let developer = (d.developer_mode != d.orig_developer_mode).then_some(d.developer_mode);
                 let suggestions = (d.show_friend_suggestions != d.orig_show_friend_suggestions)
                     .then_some(d.show_friend_suggestions);
-                self.settings_persist_developer(session, developer, suggestions, cx);
+                if d.effects != d.orig_effects || d.role_icon_autoplay != d.orig_role_icon_autoplay {
+                    if crate::profile_effects::set_preferences(d.effects, d.role_icon_autoplay).is_err() {
+                        self.toast(crate::auth::ToastKind::Error, tr("settings.saveError").as_ref(), "", cx);
+                        return;
+                    }
+                    if let Some(state) = self.settings.as_mut() {
+                        state.developer.orig_effects = state.developer.effects;
+                        state.developer.orig_role_icon_autoplay = state.developer.role_icon_autoplay;
+                    }
+                    self.settings_recompute_dirty();
+                    self.invalidate_home_panes(cx);
+                    cx.refresh_windows();
+                    cx.notify();
+                }
+                if developer.is_some() || suggestions.is_some() {
+                    self.settings_persist_developer(session, developer, suggestions, cx);
+                }
             }
             Tab::LanguageTime => {
                 let d = state.language_time.clone();
@@ -407,6 +442,7 @@ impl HomeView {
             // section; the three pages below are mounted there until their dedicated port.
             Tab::Profile => self.settings_profile_page(_window, cx),
             Tab::ServerProfiles => self.settings_server_profiles_page(_window, cx),
+            Tab::Family => self.account_family_panel(cx),
             Tab::BlockedUsers => self.settings_blocked_page(cx),
             Tab::Privacy => self.settings_privacy_page(_window, cx),
             Tab::Referrals => self.settings_referral_page(_window, cx),
@@ -437,6 +473,7 @@ impl HomeView {
             if let Some(profile) = self.settings.as_mut().and_then(|s| s.profile.as_mut()) {
                 profile.banner = profile.orig_banner.clone();
                 profile.theme = profile.orig_theme.clone();
+                profile.effects.reset();
                 profile.avatar_removed = false;
                 profile.avatar_upload = None;
                 profile.avatar_preview = None;
@@ -450,6 +487,7 @@ impl HomeView {
             self.settings_revert_server_profile(cx);
         } else if let Some(state) = self.settings.as_mut() {
             match state.active {
+                Tab::Connections => state.sharing.revert(),
                 Tab::Appearance => {
                     let o = state.appearance.original.clone();
                     crate::theme::apply(&o.theme, o.accent_color.clone().and_then(|hue| hue.parse().ok()), &o.color_mode, &o.color_intensity, crate::theme::system_is_light(cx.window_appearance()));
@@ -463,6 +501,8 @@ impl HomeView {
                     state.appearance.color_intensity = o.color_intensity;
                 }
                 Tab::Developer => {
+                    state.developer.effects = state.developer.orig_effects;
+                    state.developer.role_icon_autoplay = state.developer.orig_role_icon_autoplay;
                     state.developer.developer_mode = state.developer.orig_developer_mode;
                     state.developer.show_friend_suggestions = state.developer.orig_show_friend_suggestions;
                 }
@@ -471,6 +511,14 @@ impl HomeView {
                     state.language_time.clock_format = state.language_time.orig_clock_format.clone();
                 }
                 _ => {}
+            }
+        }
+        if active == Some(Tab::LanguageTime) {
+            if let Some(state) = self.settings.as_ref() {
+                if crate::i18n::set_language(&state.language_time.language) {
+                    self.thaw_shell();
+                    cx.refresh_windows();
+                }
             }
         }
         if active == Some(Tab::Voice) {
@@ -483,6 +531,19 @@ impl HomeView {
 
     /// What a tab cleans up when the user moves to `next`.
     pub(super) fn settings_tab_leave(&mut self, next: Tab) {
+        if let Some(state) = self.settings.as_mut() {
+            if state.active == Tab::Connections && next != Tab::Connections {
+                if state.sharing.saving() {
+                    state.saving = false;
+                }
+                state.sharing = Default::default();
+            }
+        }
+        if next != Tab::Developer {
+            if let Some(state) = self.settings.as_mut() {
+                state.developer_actions = None;
+            }
+        }
         let Some(state) = self.settings.as_ref() else { return };
         if state.active == Tab::Overlay && next != Tab::Overlay {
             if let Some(state) = self.settings.as_mut() {

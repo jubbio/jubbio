@@ -39,6 +39,7 @@ fn row(
         .w_full()
         .flex_none()
         .min_h(px(48.0))
+        .when(crate::i18n::rtl(), |d| d.flex_row_reverse())
         .px(px(12.0))
         .py(px(10.0))
         .flex()
@@ -59,6 +60,7 @@ fn row(
                         .line_height(px(20.0))
                         .font(crate::theme::inter(FontWeight::MEDIUM))
                         .text_color(style.ink)
+                        .when(crate::i18n::content_rtl(title.as_ref()), |d| d.text_right())
                         .truncate()
                         .child(title),
                 )
@@ -67,6 +69,7 @@ fn row(
                         .text_size(px(11.0))
                         .line_height(px(16.0))
                         .text_color(style.desc)
+                        .when(crate::i18n::content_rtl(d.as_ref()), |d| d.text_right())
                         .truncate()
                         .child(d)
                 })),
@@ -76,7 +79,72 @@ fn row(
 mod profile;
 mod submenus;
 
+fn account_badge(id: String, count: u64, label: String) -> gpui::Stateful<gpui::Div> {
+    div()
+        .id(SharedString::from(id.clone()))
+        .flex_none()
+        .rounded_full()
+        .shadow_lg()
+        .simple_tooltip(format!("{id}-tip"), label)
+        .debug_selector(move || id)
+        .child(crate::ui::UnreadBadge::mention(count).cap(99))
+}
+
 impl HomeView {
+    fn account_avatar(&mut self, account: &crate::store::Account, trigger: bool, cx: &mut Context<Self>) -> AnyElement {
+        let size = if trigger { 24.0 } else { 32.0 };
+        let face = if let Some(url) = account.avatar_url.as_deref().filter(|url| !url.is_empty()) {
+            self.avatar_animated(Some(url), &account.username, size, if trigger { 10.0 } else { 12.0 }, cx)
+        } else {
+            let initial = account.username.chars().next().unwrap_or('?').to_uppercase().to_string();
+            div()
+                .size(px(size))
+                .flex_none()
+                .rounded_full()
+                .flex()
+                .items_center()
+                .justify_center()
+                .when(trigger, |d| {
+                    d.bg(Theme::surface_overlay())
+                        .text_color(Theme::text_secondary())
+                        .font(crate::theme::inter(FontWeight::SEMIBOLD))
+                        .text_size(px(10.0))
+                })
+                .when(!trigger, |d| {
+                    d.bg(gpui::linear_gradient(
+                        135.0,
+                        gpui::linear_color_stop(tw::slate_600(), 0.0),
+                        gpui::linear_color_stop(tw::slate_700(), 1.0),
+                    ))
+                    .text_color(Theme::text_primary())
+                    .font(crate::theme::inter(FontWeight::MEDIUM))
+                    .text_size(px(12.0))
+                })
+                .child(initial)
+                .into_any_element()
+        };
+        let face = if trigger {
+            face
+        } else {
+            div()
+                .relative()
+                .size(px(size))
+                .flex_none()
+                .child(
+                    div()
+                        .absolute()
+                        .left(px(-2.0))
+                        .top(px(-2.0))
+                        .size(px(size + 4.0))
+                        .rounded_full()
+                        .bg(Theme::border_default()),
+                )
+                .child(face)
+                .into_any_element()
+        };
+        crate::profile_effects::avatar(account.user_id, size, face, false)
+    }
+
     fn user_menu_actions(&mut self, cx: &mut Context<Self>) -> AnyElement {
         let palette = Palette::new(self.data().and_then(|d| d.me.profile_theme.as_deref()));
         // The actions sit at the bottom of the card; React samples the gradient there, not at the
@@ -87,6 +155,7 @@ impl HomeView {
         let line = palette.line_soft;
         let soft = palette.secondary();
         let me = self.data().map(|d| d.me.id);
+        let unread_total = if self.user_menu_state.account_busy { None } else { self.menu_unread_total() };
         let first_account = self
             .user_menu_state
             .accounts
@@ -94,10 +163,9 @@ impl HomeView {
             .find(|a| Some(a.user_id) != me)
             .cloned();
         let account_picture = if let Some(account) = first_account {
-            self.avatar(account.avatar_url.as_deref(), &account.title(), 24.0, 10.0, cx)
+            self.account_avatar(&account, true, cx)
         } else {
-            icon("icons/solar-users-group-rounded-bold-duotone.svg", 24.0, soft)
-            .into_any_element()
+            icon("icons/solar-users-group-two-rounded-bold-duotone.svg", 24.0, soft).into_any_element()
         };
         let current = STATUSES.iter().find(|s| s.0 == self.status).unwrap_or(&STATUSES[3]);
         let action_row = |id: &'static str, title, description, image: AnyElement, active| {
@@ -106,12 +174,14 @@ impl HomeView {
                 .child(
                     div()
                         .absolute()
-                        .left(px(12.0))
+                        .when(crate::i18n::rtl(), |d| d.right(px(12.0)))
+                        .when(!crate::i18n::rtl(), |d| d.left(px(12.0)))
                         .top(gpui::relative(0.5))
                         .mt(px(-12.0))
                         .child(image),
                 )
-                .pl(px(48.0))
+                .when(crate::i18n::rtl(), |d| d.pr(px(48.0)))
+                .when(!crate::i18n::rtl(), |d| d.pl(px(48.0)))
         };
         let trigger = |id: &'static str, title, description, image: AnyElement, sub: Submenu| {
             let active = self.user_menu_state.sub == Some(sub)
@@ -186,7 +256,14 @@ impl HomeView {
             tr("userProfileMenu.switchAccountDesc"),
             account_picture,
             Submenu::Accounts,
-        );
+        )
+        .py(px(12.0))
+        .gap(px(8.0))
+        .when(crate::i18n::rtl(), |d| d.pr(px(44.0)))
+        .when(!crate::i18n::rtl(), |d| d.pl(px(44.0)))
+        .when_some(unread_total, |row, (count, label)| {
+            row.child(account_badge("account-unread-total".into(), count, label))
+        });
         let actions = div()
             .p(px(10.0))
             .flex()
@@ -247,9 +324,13 @@ impl HomeView {
                 },
             )
             .bg(alpha(tw::red_500(), 0.1))
-                .pl(px(44.0))
-                .child(div().absolute().left(px(12.0)).top(px(14.0)).child(icon(
-                    "icons/lucide-log-out.svg",
+                .when(crate::i18n::rtl(), |d| d.pr(px(44.0)))
+                .when(!crate::i18n::rtl(), |d| d.pl(px(44.0)))
+                .child(div().absolute()
+                    .when(crate::i18n::rtl(), |d| d.right(px(12.0)))
+                    .when(!crate::i18n::rtl(), |d| d.left(px(12.0)))
+                    .top(px(14.0)).child(icon(
+                    "icons/solar-logout-2-bold-duotone.svg",
                     20.0,
                     tw::red_400(),
                 )))
@@ -434,7 +515,7 @@ impl HomeView {
     }
 }
 
-fn icon_button(id: impl Into<SharedString>, path: &'static str, color: gpui::Rgba) -> gpui::Stateful<gpui::Div> {
+fn icon_button(id: impl Into<SharedString>, path: &'static str, size: f32, color: gpui::Rgba) -> gpui::Stateful<gpui::Div> {
     crate::ui::Button::frame(id.into())
         .size(px(28.0))
         .flex_none()
@@ -443,6 +524,5 @@ fn icon_button(id: impl Into<SharedString>, path: &'static str, color: gpui::Rgb
         .justify_center()
         .rounded(px(6.0))
         .cursor_pointer()
-        .hover(|s| s.bg(Theme::interactive_hover()))
-        .child(icon(path, 14.0, color))
+        .child(icon(path, size, color))
 }

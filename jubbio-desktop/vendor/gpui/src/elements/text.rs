@@ -326,6 +326,7 @@ impl IntoElement for StyledText {
 pub struct TextLayout(Rc<RefCell<Option<TextLayoutInner>>>);
 
 struct TextLayoutInner {
+    alignment: crate::TextAlign,
     len: usize,
     lines: SmallVec<[WrappedLine; 1]>,
     line_height: Pixels,
@@ -389,6 +390,7 @@ impl TextLayout {
 
                 if let Some(text_layout) = element_state.0.borrow().as_ref()
                     && text_layout.size.is_some()
+                    && text_layout.alignment == text_style.text_align
                     // An unconstrained intrinsic pass must not reuse a previous narrow wrap.
                     // Flex layout can alternate between these constraints in the same frame.
                     && wrap_width == text_layout.wrap_width
@@ -426,6 +428,7 @@ impl TextLayout {
                     .log_err()
                 else {
                     element_state.0.borrow_mut().replace(TextLayoutInner {
+                        alignment: text_style.text_align,
                         lines: Default::default(),
                         len: 0,
                         line_height,
@@ -445,6 +448,7 @@ impl TextLayout {
                 }
 
                 element_state.0.borrow_mut().replace(TextLayoutInner {
+                    alignment: text_style.text_align,
                     lines,
                     len,
                     line_height,
@@ -524,11 +528,14 @@ impl TextLayout {
         let mut line_start_ix = 0;
         for line in &element_state.lines {
             let line_bottom = line_origin.y + line.size(line_height).height;
-            if position.y > line_bottom {
+            if position.y >= line_bottom {
                 line_origin.y = line_bottom;
                 line_start_ix += line.len() + 1;
             } else {
-                let position_within_line = position - line_origin;
+                let mut position_within_line = position - line_origin;
+                position_within_line.x -= line.alignment_offset(
+                    position_within_line.y, line_height, bounds.size.width, element_state.alignment,
+                );
                 match line.index_for_position(position_within_line, line_height) {
                     Ok(index_within_line) => return Ok(line_start_ix + index_within_line),
                     Err(index_within_line) => return Err(line_start_ix + index_within_line),
@@ -558,11 +565,14 @@ impl TextLayout {
         let mut line_start_ix = 0;
         for line in &element_state.lines {
             let line_bottom = line_origin.y + line.size(line_height).height;
-            if position.y > line_bottom {
+            if position.y >= line_bottom {
                 line_origin.y = line_bottom;
                 line_start_ix += line.len() + 1;
             } else {
-                let position_within_line = position - line_origin;
+                let mut position_within_line = position - line_origin;
+                position_within_line.x -= line.alignment_offset(
+                    position_within_line.y, line_height, bounds.size.width, element_state.alignment,
+                );
                 match line.closest_index_for_position(position_within_line, line_height) {
                     Ok(index_within_line) => return Ok(line_start_ix + index_within_line),
                     Err(index_within_line) => return Err(line_start_ix + index_within_line),
@@ -597,7 +607,11 @@ impl TextLayout {
                 continue;
             } else {
                 let ix_within_line = index - line_start_ix;
-                return Some(line_origin + line.position_for_index(ix_within_line, line_height)?);
+                let mut relative = line.position_for_index(ix_within_line, line_height)?;
+                relative.x += line.alignment_offset(
+                    relative.y, line_height, bounds.size.width, element_state.alignment,
+                );
+                return Some(line_origin + relative);
             }
         }
 

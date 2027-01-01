@@ -21,6 +21,7 @@ mod imp {
     };
 
     const CALLBACK: u32 = WM_APP + 1;
+    const REFRESH_ICON: u32 = WM_APP + 2;
     const NIN_SELECT: u32 = 1024;
     static TASKBAR_CREATED: AtomicU32 = AtomicU32::new(0);
     static MAIN: AtomicIsize = AtomicIsize::new(0);
@@ -87,7 +88,17 @@ mod imp {
         }
     }
 
+    pub(super) fn refresh_app_icon() {
+        let hwnd = TRAY.load(Ordering::SeqCst) as HWND;
+        if !hwnd.is_null() {
+            unsafe { windows_sys::Win32::UI::WindowsAndMessaging::PostMessageW(hwnd, REFRESH_ICON, 0, 0); }
+        }
+    }
+
     fn load_icon() -> isize {
+        if let Some(icon) = crate::os::app_icon::tray_handle() {
+            return icon;
+        }
         if let Some(bytes) = jubbio_ui::assets::get("jubbio.ico") {
             // `CreateIconFromResourceEx` wants the image data, not the whole ICO directory.
             if let Some((offset, size, width, height)) = ico_image(bytes) {
@@ -221,6 +232,13 @@ mod imp {
             register_icon(hwnd);
             return 0;
         }
+        if message == REFRESH_ICON {
+            if let Some(icon) = crate::os::app_icon::tray_handle() {
+                ICON.store(icon, Ordering::SeqCst);
+                Shell_NotifyIconW(NIM_MODIFY, &base(hwnd));
+            }
+            return 0;
+        }
         if message == CALLBACK {
             match lparam as u32 {
                 WM_LBUTTONUP | NIN_SELECT => restore_main_window(),
@@ -342,7 +360,10 @@ pub(super) fn push(command: Command) {
 
 /// The app logo as RGBA at `size` pixels a side.
 #[cfg(target_os = "linux")]
-fn icon_rgba(size: u32) -> Option<Vec<u8>> {
+fn icon_rgba(icon: crate::os::app_icon::Choice, size: u32) -> Option<Vec<u8>> {
+    if icon != crate::os::app_icon::Choice::Classic {
+        return icon.rgba(size);
+    }
     let bytes = jubbio_ui::assets::get("desktop-app-logo.png")?;
     let image = image::load_from_memory(bytes).ok()?;
     Some(image.resize_exact(size, size, image::imageops::FilterType::Lanczos3).into_rgba8().into_vec())
@@ -372,7 +393,19 @@ mod imp {
         static TRAY: RefCell<Option<TrayIcon>> = const { RefCell::new(None) };
     }
 
+    pub(super) fn refresh_app_icon() {
+        TRAY.with(|slot| {
+            if let (Some(tray), Some(icon)) = (slot.borrow().as_ref(), status_icon()) {
+                let _ = tray.set_icon(Some(icon));
+            }
+        });
+    }
+
     fn status_icon() -> Option<Icon> {
+        let choice = crate::os::app_icon::current();
+        if choice != crate::os::app_icon::Choice::Classic {
+            return Icon::from_rgba(choice.rgba(36)?, 36, 36).ok();
+        }
         let svg = jubbio_ui::assets::get("icons/jubbio-logo-white.svg")?;
         // AppKit displays this at 18 points. Rasterize at 2x for Retina.
         let mut image = crate::media::rasterize_svg(svg, 36)?;
@@ -443,7 +476,12 @@ mod imp {
     use ksni::menu::{CheckmarkItem, StandardItem};
     use std::sync::atomic::Ordering;
 
-    struct Tray;
+    struct Tray { icon: crate::os::app_icon::Choice }
+    static REFRESH: std::sync::OnceLock<std::sync::mpsc::SyncSender<()>> = std::sync::OnceLock::new();
+
+    pub(super) fn refresh_app_icon() {
+        if let Some(tx) = REFRESH.get() { let _ = tx.try_send(()); }
+    }
 
     impl ksni::Tray for Tray {
         fn id(&self) -> String {
@@ -454,7 +492,7 @@ mod imp {
         }
         fn icon_pixmap(&self) -> Vec<ksni::Icon> {
             // The pixmap is ARGB32 in network byte order.
-            icon_rgba(32)
+            icon_rgba(self.icon, 32)
                 .map(|mut data| {
                     for pixel in data.chunks_exact_mut(4) {
                         pixel.rotate_right(1);
@@ -497,11 +535,16 @@ mod imp {
         }
         // D-Bus runs on its own thread; a desktop without a StatusNotifier host reports an error here and the
         // window then simply closes to quit.
-        let _ = std::thread::Builder::new().name("tray".into()).spawn(|| match Tray.disable_dbus_name(crate::platform::flatpak()).spawn() {
-            Ok(_handle) => {
+        let tray = Tray { icon: crate::os::app_icon::current() };
+        let _ = std::thread::Builder::new().name("tray".into()).spawn(move || match tray.disable_dbus_name(crate::platform::flatpak()).spawn() {
+            Ok(handle) => {
+                let (tx, rx) = std::sync::mpsc::sync_channel(1);
+                if REFRESH.set(tx).is_err() { return; }
                 INSTALLED.store(true, Ordering::SeqCst);
+                // Keep D-Bus work off the UI thread. Coalesce rapid changes.
                 loop {
-                    std::thread::park();
+                    let _ = handle.update(|tray| tray.icon = crate::os::app_icon::current());
+                    if rx.recv().is_err() { break; }
                 }
             }
             Err(error) => eprintln!("tray: {error}"),
@@ -512,6 +555,11 @@ mod imp {
 #[cfg(all(not(windows), not(target_os = "macos"), not(target_os = "linux")))]
 mod imp {
     pub fn install() {}
+}
+
+pub fn refresh_app_icon() {
+    #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
+    imp::refresh_app_icon();
 }
 
 pub fn available() -> bool {

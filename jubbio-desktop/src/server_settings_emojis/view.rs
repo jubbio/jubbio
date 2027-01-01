@@ -239,7 +239,11 @@ impl HomeView {
                     ),
             );
         }
-        page.child(sections).into_any_element()
+        page.child(sections)
+            .when_some(self.owner_settings_section(cx), |page, sharing| {
+                page.child(crate::server_settings::separator()).child(sharing)
+            })
+            .into_any_element()
     }
 
     /// The card that shows an emoji with its name and kind (edit header, delete body).

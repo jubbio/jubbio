@@ -72,6 +72,7 @@ impl HomeView {
             _ => palette.raised,
         };
         let face = self.avatar_animated(me.avatar_url.as_deref(), &name, 60.0, 18.0, cx);
+        let effects = crate::profile_effects::visible(me.id);
         let avatar = div()
             .id("self-menu-avatar")
             .relative()
@@ -89,6 +90,7 @@ impl HomeView {
                     .bg(palette.raised)
                     .child(face),
             )
+            .relative().children(crate::profile_effects::frame(effects, 76.0, true))
             .child(
                 div()
                     .absolute()
@@ -178,8 +180,7 @@ impl HomeView {
                     color: palette.soft_body(),
                     link_color: Some(palette.link),
                     link_hover: Some(palette.link_hover),
-                    flat_headers: true,
-                    ..crate::chat::text::Style::body()
+                    ..crate::chat::text::Style::bio()
                 },
                 20.0,
             );
@@ -206,8 +207,9 @@ impl HomeView {
             let Some(input) = self.user_menu_state.status_input.clone() else {
                 return div().into_any_element();
             };
-            let valid = !input.read(cx).text().trim().is_empty();
             let emoji = self.user_menu_state.emoji.clone();
+            let clear = !crate::profile_suggestions::has_status(input.read(cx).text(), &emoji);
+            let valid = !clear || crate::profile_store::has_status_text(Some(&custom));
             let emoji_picture = if emoji.is_empty() {
                 icon("icons/solar-emoji-funny-circle-bold.svg", 18.0, palette.soft).into_any_element()
             } else {
@@ -259,7 +261,14 @@ impl HomeView {
                                 .flex_1()
                                 .min_w_0()
                                 .child(crate::ui::Field::new("self-custom-input", &input).box_height(28.0)),
-                        ),
+                        )
+                        .when(!emoji.is_empty(), |d| d.child(div().id("self-emoji-reset").cursor_pointer()
+                    .child(icon("icons/lucide-x.svg", 12.0, palette.soft))
+                    .on_click(cx.listener(|this,_,_,cx| {
+                        this.user_menu_state.emoji.clear();
+                        this.user_menu_state.sub = None;
+                        cx.notify();
+                    })))),
                 )
                 .child(
                     div()
@@ -298,9 +307,9 @@ impl HomeView {
                                 .opacity(if valid { 1.0 } else { 0.4 })
                                 .when(valid, |d| {
                                     d.cursor_pointer()
-                                        .on_click(cx.listener(|this, _, _, cx| this.save_self_status(false, cx)))
+                                        .on_click(cx.listener(move |this, _, _, cx| this.save_self_status(clear, cx)))
                                 })
-                                .child(tr("userProfileMenu.save")),
+                                .child(tr(if clear { "profileExtras.clearStatus" } else { "userProfileMenu.save" })),
                         ),
                 )
                 .into_any_element();
@@ -319,7 +328,8 @@ impl HomeView {
             .cursor_pointer()
             .text_color(palette.soft)
             .text_size(px(13.0));
-        if let Some(text) = text {
+        if crate::profile_store::has_status_text(Some(&custom)) {
+            let text = text.unwrap_or_default();
             let emoji = custom["emoji"].as_str().unwrap_or_default();
             if !emoji.is_empty() {
                 bubble = bubble.child(self.self_status_emoji(emoji, 16.0, cx));

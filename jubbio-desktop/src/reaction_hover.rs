@@ -140,6 +140,24 @@ impl HomeView {
         .detach();
     }
 
+    #[cfg(all(test, windows))]
+    pub(crate) fn bench_reaction_names(&mut self) {
+        let Some(item) = self.open_rows_mut().and_then(|rows| rows.iter_mut().rev().nth(4)) else { return };
+        let emoji = "👍".to_string();
+        item.reactions = vec![crate::app_api::Reaction { emoji: emoji.clone(), count: 3, me: false }];
+        let key = (item.id.clone(), emoji);
+        let names = ["Ada", "Sesli oda arkadaşlarını bulan yardımcı bot", "ÇokUzunKullanıcıAdıİleTaşmaDenemesi"];
+        let users = names.into_iter().enumerate().map(|(n, name)| ReactionUser {
+            user_id: 9001 + n as i64,
+            username: name.to_owned(),
+            ..Default::default()
+        }).collect();
+        self.reaction_hover.cache.insert(key, (3, users));
+        if let Some(server) = self.server.as_ref() {
+            server.messages_list.scroll_to_bottom();
+        }
+    }
+
     /// The popup, `None` while closed.
     pub(crate) fn reaction_hover_layer(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         // The mini overlay shares HomeView with the main window.
@@ -162,55 +180,43 @@ impl HomeView {
         let emoji_url = crate::chat::messages::reaction_url(&emoji);
         let picture = emoji_url.as_deref().and_then(|url| self.images.get(url, 32, cx));
 
-        let name_of = |user: &ReactionUser| -> String {
-            user.display_name.clone().filter(|name| !name.is_empty()).unwrap_or_else(|| user.username.clone())
-        };
         let me = self.data().map(|d| d.me.id);
-        let user_el = |this: &mut Self, user: &ReactionUser, index: usize, cx: &mut Context<Self>| -> AnyElement {
+        let mut line = div().w_full().min_w_0().flex().flex_wrap().items_baseline().gap_x(px(3.0));
+        for (index, user) in users.iter().enumerate() {
             let (id, is_self) = (user.user_id, me == Some(user.user_id));
-            let _ = this;
-            div()
+            let name = user.display_name.as_ref().filter(|name| !name.is_empty()).unwrap_or(&user.username);
+            let label = div()
                 .id(SharedString::from(format!("reaction-user-{index}")))
                 .debug_selector(|| format!("reaction-user-{index}"))
+                .flex_initial()
+                .min_w_0()
+                .truncate()
                 .cursor_pointer()
                 .font(crate::theme::inter(FontWeight::MEDIUM))
                 .text_color(Theme::text_primary())
                 .hover(|s| s.underline())
-                .child(crate::name_style::name(user.user_id, name_of(user)))
+                .child(crate::name_style::name_without_tag(Some(id), name.clone()))
                 .on_click(cx.listener(move |this, event: &gpui::ClickEvent, _, cx| {
                     cx.stop_propagation();
                     this.reaction_hover.dismiss();
                     let anchor = Bounds { origin: event.position(), size: gpui::size(px(0.0), px(0.0)) };
                     this.open_user_popover(id, is_self, anchor, cx);
-                }))
-                .into_any_element()
-        };
-        let muted = |text: String| div().text_color(Theme::text_muted()).child(SharedString::from(text)).into_any_element();
+                }));
 
-        let mut line = div().flex().flex_wrap().items_baseline();
-        match users.len() {
-            0 => {}
-            1 => line = line.child(user_el(self, &users[0], 0, cx)),
-            2 => {
-                line = line
-                    .child(user_el(self, &users[0], 0, cx))
-                    .child(muted(format!(" {} ", crate::i18n::tr("chat.and"))))
-                    .child(user_el(self, &users[1], 1, cx));
+            // Wrap between names. Only the label shrinks, leaving its separator on the same line.
+            let mut entry = div().flex().items_baseline().min_w_0().max_w_full().text_color(Theme::text_muted());
+            if users.len() == 2 && index == 1 {
+                entry = entry.child(div().flex_none().mr(px(3.0)).child(crate::i18n::tr("chat.and")));
             }
-            _ => {
-                line = line
-                    .child(user_el(self, &users[0], 0, cx))
-                    .child(muted(", ".into()))
-                    .child(user_el(self, &users[1], 1, cx))
-                    .child(muted(", ".into()))
-                    .child(user_el(self, &users[2], 2, cx));
-                if remaining > 0 {
-                    line = line.child(muted(format!(
-                        " {}",
-                        crate::i18n::format("chat.andMore", &[("count", &remaining.to_string())])
-                    )));
-                }
+            entry = entry.child(label);
+            if users.len() == 3 && index < 2 {
+                entry = entry.child(div().debug_selector(|| format!("reaction-comma-{index}")).flex_none().child(","));
             }
+            line = line.child(entry);
+        }
+        if users.len() == 3 && remaining > 0 {
+            let more = crate::i18n::format("chat.andMore", &[("count", &remaining.to_string())]);
+            line = line.child(div().min_w_0().max_w_full().truncate().text_color(Theme::text_muted()).child(SharedString::from(more)));
         }
         let reacted = crate::i18n::format("chat.reactedWith", &[("shortcode", &shortcode)]);
 
@@ -243,11 +249,12 @@ impl HomeView {
                     div()
                         .flex_1()
                         .min_w_0()
+                        .overflow_hidden()
                         .text_size(px(12.0))
                         .line_height(px(18.0))
                         .text_color(Theme::text_secondary())
                         .child(line)
-                        .child(div().text_color(Theme::text_muted()).child(SharedString::from(reacted))),
+                        .child(div().line_clamp(2).text_ellipsis().text_color(Theme::text_muted()).child(SharedString::from(reacted))),
                 )
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.reaction_hover.dismiss();
@@ -298,6 +305,9 @@ mod tests {
     use super::*;
     use serde_json::json;
 
+    // Distinct from the chat fixture's authors so only the popup renders this name.
+    const REACTOR_ID: i64 = 9001;
+
     fn hover_fixture(cx: &mut gpui::TestAppContext) -> (gpui::Entity<HomeView>, &mut gpui::VisualTestContext, Bounds<Pixels>) {
         cx.update(|cx| {
             jubbio_ui::init(cx);
@@ -309,7 +319,7 @@ mod tests {
             home.bench = None;
             for emoji in ["❤", "👍"] {
                 home.open_rows_mut().unwrap()[495].reactions.push(crate::app_api::Reaction { emoji: emoji.into(), count: 1, me: false });
-                home.reaction_hover.cache.insert(("495".into(), emoji.into()), (1, vec![ReactionUser { user_id: 100, username: "Tester".into(), ..Default::default() }]));
+                home.reaction_hover.cache.insert(("495".into(), emoji.into()), (1, vec![ReactionUser { user_id: REACTOR_ID, username: "Tester".into(), ..Default::default() }]));
             }
             home
         });
@@ -325,6 +335,40 @@ mod tests {
         cx.executor().advance_clock(Duration::from_millis(ms));
         cx.run_until_parked();
         cx.update(|window, cx| window.draw(cx).clear());
+    }
+
+    #[gpui::test]
+    fn long_reactor_names_fit_the_text_column_and_keep_their_commas(cx: &mut gpui::TestAppContext) {
+        let (view, cx, _) = hover_fixture(cx);
+        advance(cx, 210);
+        view.update(cx, |home, cx| {
+            let open = home.reaction_hover.open.as_mut().unwrap();
+            open.count = 3;
+            let key = (open.message_id.clone(), open.emoji.clone());
+            let users = vec![
+                ReactionUser { user_id: REACTOR_ID, username: "Ada".into(), ..Default::default() },
+                ReactionUser {
+                    user_id: REACTOR_ID + 1,
+                    display_name: Some("Sesli oda arkadaşlarını bulan yardımcı bot".into()),
+                    ..Default::default()
+                },
+                ReactionUser { user_id: REACTOR_ID + 2, username: "W".repeat(48), ..Default::default() },
+            ];
+            home.reaction_hover.cache.insert(key, (3, users));
+            cx.notify();
+        });
+        advance(cx, 1);
+        let popup = cx.debug_bounds("reaction-popup").unwrap();
+        let right = popup.right() - px(16.0);
+        for (label, separator) in [("reaction-user-0", "reaction-comma-0"), ("reaction-user-1", "reaction-comma-1")] {
+            let name = cx.debug_bounds(label).unwrap();
+            let comma = cx.debug_bounds(separator).unwrap();
+            assert!(name.size.width > px(0.0) && name.right() <= comma.left() + px(1.0));
+            assert!(comma.center().y >= name.top() && comma.center().y <= name.bottom());
+            assert!(comma.right() <= right);
+        }
+        let last = cx.debug_bounds("reaction-user-2").unwrap();
+        assert!(last.size.width > px(0.0) && last.right() <= right);
     }
 
     #[gpui::test]
@@ -463,16 +507,19 @@ mod tests {
     #[gpui::test]
     fn clicking_a_name_dismisses_the_card_and_only_opens_the_profile(cx: &mut gpui::TestAppContext) {
         let (view, cx, _) = hover_fixture(cx);
+        crate::server_tag::seed_test_tag(REACTOR_ID);
         advance(cx, 210);
         let name = cx.debug_bounds("reaction-user-0").unwrap();
+        assert!(cx.debug_bounds("server-tag-pill").is_none());
         cx.simulate_mouse_move(name.center(), None, Default::default());
         cx.simulate_click(name.center(), Default::default());
         view.read_with(cx, |home, _| {
-            assert!(home.user_popover.is_some());
+            assert_eq!(home.user_popover.as_ref().map(|p| p.user_id), Some(REACTOR_ID));
             assert!(home.reactions_dialog.is_none());
             assert!(home.reaction_hover.open.is_none());
             assert!(!home.reaction_hover.card_hovered);
         });
+        crate::server_tag::reset();
     }
 
     #[gpui::test]

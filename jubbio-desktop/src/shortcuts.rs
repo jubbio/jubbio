@@ -49,6 +49,7 @@ impl HomeView {
             self.toggle_search(window, cx);
             return true;
         }
+        if self.mark_active_chat(event, cx) {return true;}
         if typing || self.settings.is_some() || self.server_settings.is_some() {
             return false;
         }
@@ -144,6 +145,7 @@ impl HomeView {
                 continue;
             }
             let mut list = div().flex().flex_col().gap(px(2.0));
+            if category=="messaging" {list=list.child(self.read_shortcut_row(cx));}
             for (index, (_, label, keys)) in rows.into_iter().enumerate() {
                 list = list.child(
                     div()

@@ -4,7 +4,7 @@
 //! `RoleSettingItem`, `PermissionManager`).
 //!
 //! Two views, like React: a LIST of the guild's roles (with a "create role" button), and an EDIT
-//! view for one role with three sub-tabs — General (name, colour, hoist/mentionable/default/primary
+//! view for one role with three sub-tabs — General (name, colour, hoist/mentionable/default
 //! toggles), Permissions (the grouped permission matrix with a granted-badges summary and an
 //! ADMINISTRATOR master switch), and Members (the role's members, with assign/remove). All backed by
 //! the guild-role REST calls. The `@all` role (position 0) cannot be renamed/recoloured/deleted and
@@ -13,6 +13,7 @@
 //! Reordering uses move-up / move-down buttons (the web drags rows); the list shows roles
 //! top-to-bottom by position like React's read view.
 use crate::home::HomeView;
+use crate::guild_admin_tools::{RoleDraft, RoleUpdate};
 use crate::input::{Edited, TextInput};
 use crate::rest::guilds::{CreateRolePayload, GetGuildRolesResponseRolesItem, GuildMemberListItem, UpdateRolePayload};
 use crate::server_settings_perms as perms;
@@ -23,6 +24,7 @@ mod edit;
 mod list;
 mod hooks;
 mod icons;
+mod settings;
 pub(crate) use icons::{role_gif_description, role_icon_limits, RoleIcon};
 pub use edit::{BulkRemove, MemberAssigner};
 
@@ -44,7 +46,6 @@ pub struct Role {
     pub hoist: bool,
     pub mentionable: bool,
     pub is_default: bool,
-    pub is_primary: bool,
 }
 
 impl Role {
@@ -59,7 +60,6 @@ impl Role {
             hoist: r.hoist,
             mentionable: r.mentionable,
             is_default: r.is_default,
-            is_primary: r.is_primary,
         }
     }
     /// Colour as `#RRGGBB`, `@all` (0) shows slate-600 like React.
@@ -77,8 +77,10 @@ impl Role {
 
 /// Editing-form state (React `formState` + `rolePermissions`).
 pub struct RoleForm {
+    pub options: Option<RoleDraft>,
+    pub picking_secondary: bool,
     pub icon: Option<RoleIcon>,
-    pub icon_upload: Option<(crate::rest::Upload, std::sync::Arc<gpui::Image>)>,
+    pub icon_upload: Option<icons::RoleIconUpload>,
     pub icon_request: u64,
     pub editing_id: Option<String>, // None = creating
     pub name: Entity<TextInput>,
@@ -86,7 +88,6 @@ pub struct RoleForm {
     pub hoist: bool,
     pub mentionable: bool,
     pub is_default: bool,
-    pub is_primary: bool,
     pub permissions: u64,
     pub tab: &'static str, // general | permissions | members
     pub saving: bool,
@@ -97,6 +98,10 @@ pub struct RoleForm {
     pub members: Option<Vec<GuildMemberListItem>>,
     /// The page shown by the pager (the list itself is whole, like the web's).
     pub members_page: i64,
+    pub members_loading: bool,
+    pub members_error: bool,
+    pub members_refresh_pending: bool,
+    pub members_refresh_queued: u64,
     pub member_assigner: Option<MemberAssigner>,
     pub remove_member: Option<GuildMemberListItem>,
     pub removing: bool,
@@ -114,6 +119,7 @@ pub struct RolesState {
     pub roles: Option<Vec<Role>>, // None = loading
     pub form: Option<RoleForm>,   // Some = in create/edit view
     pub confirm_delete: Option<String>,
+    pub deleting: Option<String>,
     /// Reorder mode working copy (React `isReordering` + `reorderedRoles`); `None` = normal list.
     pub reordering: Option<Vec<Role>>,
     pub reorder_saving: bool,
@@ -123,6 +129,7 @@ pub struct RolesState {
     pub search: Entity<TextInput>,
     pub search_open: bool,
     pub copied: Option<String>,
+    copy_request: u64,
 }
 
 impl RolesState {
@@ -131,6 +138,7 @@ impl RolesState {
             roles: None,
             form: None,
             confirm_delete: None,
+            deleting: None,
             reordering: None,
             reorder_saving: false,
             error: None,
@@ -138,11 +146,69 @@ impl RolesState {
             search,
             search_open: false,
             copied: None,
+            copy_request: 0,
         }
     }
 }
 
 impl HomeView {
+    #[cfg(debug_assertions)]
+    pub(crate) fn ss_role_preview_fixture(&mut self, tab: &'static str, cx: &mut Context<Self>) {
+        if self.server_settings.as_ref().is_none_or(|s| s.guild_id != "qa-guild") { return; }
+        self.ss_roles_ensure_loaded(cx);
+        let tab = tab.strip_prefix("roles-").unwrap_or(tab);
+        let role = |position: i64, name: &str, color: i64, permissions: u64| Role {
+            icon: None, id: (100 + position).to_string(), name: name.to_owned(), color, permissions,
+            position, hoist: position == 1, mentionable: position == 1, is_default: position == 0,
+        };
+        let roles = vec![
+            role(0, "all", 0, 1024),
+            role(1, "Topluluk rehberi", 0x5865f2, 1024 | 2048 | 65536),
+            role(2, "Tasarım ekibi", 0x57f287, 1024),
+            role(3, "Etkinlik katılımcısı", 0xf47b67, 1024),
+            role(4, "Yakıt destekçisi", 0x3498db, 1024),
+        ];
+        self.install_role_fixture(&roles);
+        let selected = roles[1].clone();
+        let settings = self.server_settings.as_mut().unwrap();
+        settings.active = "roles";
+        let rs = settings.roles.as_mut().unwrap();
+        rs.request = crate::navigation::next_request_epoch();
+        rs.roles = Some(roles);
+        rs.form = None;
+        match tab {
+            "install" => {
+                settings.active = "general";
+                settings.content_scroll.set_offset(gpui::point(px(0.), px(-1280.)));
+            }
+            "assurance" => settings.active = "community",
+            "new" => self.ss_role_open_create(cx),
+            "general" | "permissions" | "grants" | "mfa" | "fuel" | "manage" => {
+                self.ss_role_open_edit(selected, cx);
+                self.sync_role_draft();
+                let form = self.ss_role_form_mut().unwrap();
+                if tab == "fuel" {
+                    if let Some(d) = &mut form.options {
+                        d.value.grants = None;
+                        d.value.fuel_assignment = true;
+                    }
+                }
+                if !matches!(tab, "general" | "fuel") {
+                    form.tab = "permissions";
+                    if tab == "manage" { form.permissions |= crate::permissions::MANAGE_ROLES; }
+                    if tab == "grants" || tab == "mfa" {
+                        let query = if tab == "mfa" { "2FA" } else { crate::i18n::tr("guildTools.delegation") };
+                        form.perm_search.update(cx, |field, cx| field.set_text(query, cx));
+                    }
+                }
+            }
+            "loading" => rs.roles = None,
+            "error" => rs.error = Some(crate::i18n::tr("server.operationFailed").to_owned()),
+            _ => {}
+        }
+        cx.notify();
+    }
+
     /// Lazily initialises role state and kicks off the role load the first time the Roles tab opens.
     pub(crate) fn ss_roles_ensure_loaded(&mut self, cx: &mut Context<Self>) {
         let Some(state) = self.server_settings.as_mut() else {
@@ -154,6 +220,8 @@ impl HomeView {
             let Some(state) = self.server_settings.as_mut() else { return };
             state.roles = Some(RolesState::new(search));
             let guild_id = state.guild_id.clone();
+            #[cfg(debug_assertions)]
+            if guild_id == "qa-guild" { return; }
             self.ss_load_roles(guild_id, cx);
         }
     }
@@ -198,9 +266,11 @@ impl HomeView {
     }
 
     /// Opens the create-role form (React `setShowCreateForm(true)`).
-    fn ss_role_open_create(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn ss_role_open_create(&mut self, cx: &mut Context<Self>) {
         let extras = self.ss_role_form_extras(cx);
         let form = RoleForm {
+            options: None,
+            picking_secondary: false,
             icon: None,
             icon_upload: None,
             icon_request: 0,
@@ -210,7 +280,6 @@ impl HomeView {
             hoist: false,
             mentionable: false,
             is_default: false,
-            is_primary: false,
             permissions: 0,
             tab: "general",
             saving: false,
@@ -218,6 +287,10 @@ impl HomeView {
             orig: None,
             members: None,
             members_page: 1,
+            members_loading: false,
+            members_error: false,
+            members_refresh_pending: false,
+            members_refresh_queued: 0,
             member_assigner: None,
             remove_member: None,
             removing: false,
@@ -237,6 +310,8 @@ impl HomeView {
     fn ss_role_open_edit(&mut self, role: Role, cx: &mut Context<Self>) {
         let extras = self.ss_role_form_extras(cx);
         let form = RoleForm {
+            options: None,
+            picking_secondary: false,
             icon: role.icon.clone(),
             icon_upload: None,
             icon_request: 0,
@@ -246,7 +321,6 @@ impl HomeView {
             hoist: role.hoist,
             mentionable: role.mentionable,
             is_default: role.is_default,
-            is_primary: role.is_primary,
             permissions: role.permissions,
             tab: "general",
             saving: false,
@@ -254,6 +328,10 @@ impl HomeView {
             orig: Some(role),
             members: None,
             members_page: 1,
+            members_loading: false,
+            members_error: false,
+            members_refresh_pending: false,
+            members_refresh_queued: 0,
             member_assigner: None,
             remove_member: None,
             removing: false,
@@ -298,123 +376,156 @@ impl HomeView {
         }
     }
 
-    /// Saves the open form — create or update (React `handleCreateRole` / `handleUpdateRole`).
+    /// Save the fields and the owner settings in the order required by the service.
+    /// The first write can succeed while the second fails, so each has its own receipt.
     pub(crate) fn ss_role_save(&mut self, cx: &mut Context<Self>) {
-        let Some(ss) = self.server_settings.as_ref() else {
-            return;
-        };
+        self.sync_role_draft();
+        let Some(ss) = self.server_settings.as_ref().filter(|s| s.active == "roles") else { return };
         let Some(rs) = ss.roles.as_ref() else { return };
-        let Some(form) = rs.form.as_ref() else { return };
-        if form.saving || form.deleting {
-            return;
-        }
-        let guild_id = ss.guild_id.clone();
-        let instance = ss.instance;
+        let Some(form) = rs.form.as_ref().filter(|f| !f.saving && !f.deleting) else { return };
+        let (guild_id, instance) = (ss.guild_id.clone(), ss.instance);
         let input = form.name.entity_id();
-        if !self.resolved_guild_access(&guild_id).has(1 << 41) {
-            return;
-        }
+        if !self.resolved_guild_access(&guild_id).has(crate::permissions::MANAGE_ROLES) { return; }
         let name = form.name.read(cx).text().trim().to_owned();
-        let color = form.color as i64;
-        let permissions = form.permissions as i64;
-        let hoist = form.hoist;
-        let mentionable = form.mentionable;
-        let is_default = form.is_default;
-        let is_primary = form.is_primary;
-        let editing_id = form.editing_id.clone();
-        let role_count = rs.roles.as_ref().map(|r| r.len()).unwrap_or(0);
-        let orig = form.orig.clone();
-        let is_all = orig.as_ref().map(|o| o.is_all()).unwrap_or(false);
-        let (unicode_emoji, icon) = form.icon_changes();
-
-        if editing_id.is_none() && name.is_empty() {
+        if name.is_empty() || name.encode_utf16().count() > ROLE_NAME_MAX {
+            self.toast(crate::auth::ToastKind::Error, crate::i18n::tr("roles.roleName"), crate::i18n::tr("roles.roleNameDescription"), cx);
             return;
         }
-
-        if let Some(f) = self
-            .server_settings
-            .as_mut()
-            .and_then(|s| s.roles.as_mut())
-            .and_then(|r| r.form.as_mut())
-        {
-            f.saving = true;
+        if let Err(reason) = self.check_role_draft(form) {
+            self.toast(crate::auth::ToastKind::Error, &reason, "", cx);
+            return;
         }
-        cx.notify();
-
+        let editing_id = form.editing_id.clone();
+        let role_count = rs.roles.as_ref().map_or(0, Vec::len);
+        let (unicode_emoji, icon) = form.icon_changes();
+        let changed_icon = icon.is_some() || unicode_emoji.is_some();
+        let draft = form.options.clone();
+        let mut submitted = Role {
+            id: editing_id.clone().unwrap_or_default(),
+            name,
+            color: form.color as i64,
+            permissions: form.permissions,
+            hoist: form.hoist,
+            mentionable: form.mentionable,
+            is_default: form.is_default,
+            position: form.orig.as_ref().map_or(role_count as i64, |r| r.position),
+            icon: form.icon.clone(),
+        };
+        let mut fields = UpdateRolePayload { unicode_emoji, icon, ..Default::default() };
+        if let Some(orig) = &form.orig {
+            if !orig.is_all() {
+                fields.name = (orig.name != submitted.name).then(|| submitted.name.clone());
+                fields.color = (orig.color_hex() != form.color).then_some(submitted.color);
+                fields.hoist = (orig.hoist != form.hoist).then_some(form.hoist);
+                fields.is_default = (orig.is_default != form.is_default).then_some(form.is_default);
+            }
+            fields.permissions = (orig.permissions != form.permissions).then_some(form.permissions as i64);
+            fields.mentionable = (orig.mentionable != form.mentionable).then_some(form.mentionable);
+            if fields.color.is_none() { submitted.color = orig.color; }
+        }
+        let fields_changed = changed_icon || fields.name.is_some() || fields.color.is_some() || fields.hoist.is_some()
+            || fields.is_default.is_some() || fields.permissions.is_some() || fields.mentionable.is_some();
+        let steps = RoleDraft::steps(draft.as_ref(), fields_changed);
+        if editing_id.is_some() && steps.is_empty() { return; }
+        let creating = editing_id.is_none();
         let target = guild_id.clone();
+        let submitted_fields = submitted.clone();
+        let settings = draft.as_ref().filter(|d| d.dirty()).map(RoleDraft::payload);
+        if let Some(form) = self.ss_role_form_mut() { form.saving = true; }
+        cx.notify();
         self.run_in_background(
             move |api| {
-                let guild_id = target;
-                match &editing_id {
-                    None => {
-                        let payload = CreateRolePayload {
-                            unicode_emoji,
-                            icon,
-                            name,
-                            color,
-                            permissions,
-                            position: Some(role_count as i64),
-                            hoist: if hoist { Some(true) } else { None },
-                            mentionable: if mentionable { Some(true) } else { None },
-                            is_default: if is_default { Some(true) } else { None },
-                            is_primary: if is_primary { Some(true) } else { None },
-                            ..Default::default()
-                        };
-                        crate::rest::guilds::create_guild_role(&api, &guild_id, &payload).map(|_| ())
-                    }
-                    Some(role_id) => {
-                        // Only send changed fields (React diff). @all cannot change name/color/hoist.
-                        let o = orig.as_ref();
-                        let mut payload = UpdateRolePayload { unicode_emoji, icon, ..Default::default() };
-                        if !is_all && o.map(|o| o.name != name).unwrap_or(true) {
-                            payload.name = Some(name);
-                        }
-                        if !is_all && o.map(|o| o.color_hex() != color as u32).unwrap_or(true) {
-                            payload.color = Some(color);
-                        }
-                        if o.map(|o| o.permissions as i64 != permissions).unwrap_or(true) {
-                            payload.permissions = Some(permissions);
-                        }
-                        if !is_all && o.map(|o| o.hoist != hoist).unwrap_or(true) {
-                            payload.hoist = Some(hoist);
-                        }
-                        if o.map(|o| o.mentionable != mentionable).unwrap_or(true) {
-                            payload.mentionable = Some(mentionable);
-                        }
-                        if o.map(|o| o.is_default != is_default).unwrap_or(true) {
-                            payload.is_default = Some(is_default);
-                        }
-                        if o.map(|o| o.is_primary != is_primary).unwrap_or(true) {
-                            payload.is_primary = Some(is_primary);
-                        }
-                        crate::rest::guilds::update_guild_role(&api, &guild_id, role_id, &payload).map(|_| ())
+                let Some(id) = editing_id else {
+                    let payload = CreateRolePayload {
+                        unicode_emoji: fields.unicode_emoji,
+                        icon: fields.icon,
+                        name: submitted_fields.name,
+                        color: submitted_fields.color,
+                        permissions: submitted_fields.permissions as i64,
+                        position: Some(role_count as i64),
+                        hoist: submitted_fields.hoist.then_some(true),
+                        mentionable: submitted_fields.mentionable.then_some(true),
+                        is_default: submitted_fields.is_default.then_some(true),
+                        ..Default::default()
+                    };
+                    let saved = crate::rest::guilds::create_guild_role(&api, &target, &payload)?;
+                    return Ok((Some(saved.role), false, None));
+                };
+                let mut saved = None;
+                let mut settings_saved = false;
+                for step in steps {
+                    let result = match step {
+                        RoleUpdate::Fields => crate::rest::guilds::update_guild_role(&api, &target, &id, &fields)
+                            .map(|response| saved = Some(response.role)),
+                        RoleUpdate::Settings => api.silent_json::<serde_json::Value>(
+                            reqwest::Method::PUT,
+                            &format!("/api/v1/guilds/{target}/tools/roles/{id}"),
+                            settings.as_ref(),
+                        ).map(|_| settings_saved = true),
+                    };
+                    if let Err(error) = result {
+                        return Ok((saved, settings_saved, Some((step, error))));
                     }
                 }
+                Ok((saved, settings_saved, None))
             },
             move |this, result, cx| {
-                let Some(form) = this
-                    .server_settings
-                    .as_mut()
+                let Some(rs) = this.server_settings.as_mut()
                     .filter(|s| s.guild_id == guild_id && s.instance == instance)
-                    .and_then(|s| s.roles.as_mut())
-                    .and_then(|r| r.form.as_mut())
-                    .filter(|f| f.name.entity_id() == input)
-                else {
-                    return;
-                };
+                    .and_then(|s| s.roles.as_mut()) else { return };
+                let Some(form) = rs.form.as_mut().filter(|f| f.name.entity_id() == input) else { return };
                 form.saving = false;
-                match result {
-                    Ok(_) => {
-                        if let Some(rs) = this.server_settings.as_mut().and_then(|s| s.roles.as_mut()) {
-                            rs.form = None;
-                        }
-                        this.ss_load_roles(guild_id, cx);
+                let (saved, settings_saved, error) = result.unwrap_or_else(|error| (None, false, Some((RoleUpdate::Fields, error))));
+                if creating && error.is_none() {
+                    rs.form = None;
+                    this.ss_load_roles(guild_id, cx);
+                    this.refresh_guild_admin_tools(cx);
+                    cx.notify();
+                    return;
+                }
+                if let Some(role) = saved {
+                    if changed_icon {
+                        submitted.icon = RoleIcon::new(role.unicode_emoji.as_deref(), role.icon_url.as_deref());
+                        form.icon = submitted.icon.clone();
+                        form.icon_upload = None;
                     }
-                    Err(err) => this.toast(crate::auth::ToastKind::Error, crate::i18n::tr("settings.saveError"), &err.message, cx),
+                    if form.name.read(cx).text().trim() == submitted.name && form.name.read(cx).text() != submitted.name {
+                        form.name.update(cx, |field, cx| field.set_text(&submitted.name, cx));
+                    }
+                    if let Some(row) = rs.roles.as_mut().and_then(|rows| rows.iter_mut().find(|r| r.id == submitted.id)) {
+                        submitted.position = row.position;
+                        *row = submitted.clone();
+                    }
+                    form.orig = Some(submitted.clone());
+                    if let Some(entry) = this.stores.guild_roles.get_mut(&guild_id).and_then(|roles| roles.get_mut(&submitted.id)) {
+                        entry["name"] = serde_json::json!(submitted.name);
+                        entry["color"] = serde_json::json!(submitted.color);
+                        entry["hoist"] = serde_json::json!(submitted.hoist);
+                        entry["permissions"] = serde_json::json!(submitted.permissions);
+                        entry["is_default"] = serde_json::json!(submitted.is_default);
+                        entry["mentionable"] = serde_json::json!(submitted.mentionable);
+                        if changed_icon {
+                            entry["unicode_emoji"] = serde_json::json!(role.unicode_emoji);
+                            entry["icon_url"] = serde_json::json!(role.icon_url);
+                        }
+                    }
+                }
+                if settings_saved {
+                    if let Some(options) = form.options.as_mut() { options.acknowledge(); }
+                    if let Some(draft) = &draft { this.acknowledge_role_settings(draft, cx); }
+                }
+                if let Some((step, error)) = error {
+                    let key = if step == RoleUpdate::Settings && error.status == Some(400) {
+                        "guildTools.roleError"
+                    } else {
+                        "serverSettings.save.rolesSaveFailed"
+                    };
+                    this.toast(crate::auth::ToastKind::Error, crate::i18n::tr(key), &error.message, cx);
+                } else {
+                    this.toast(crate::auth::ToastKind::Success, crate::i18n::tr("guildTools.saved"), "", cx);
                 }
                 cx.notify();
-            },
-            cx,
+            }, cx,
         );
     }
 
@@ -438,9 +549,10 @@ impl HomeView {
         {
             return;
         }
-        if rs.form.as_ref().is_some_and(|f| f.deleting || f.saving) {
+        if rs.deleting.is_some() || rs.form.as_ref().is_some_and(|f| f.deleting || f.saving) {
             return;
         }
+        rs.deleting = Some(role_id.clone());
         if let Some(form) = rs.form.as_mut() {
             form.deleting = true;
         }
@@ -457,6 +569,7 @@ impl HomeView {
                 else {
                     return;
                 };
+                rs.deleting = None;
                 if let Some(form) = rs.form.as_mut().filter(|f| f.editing_id.as_ref() == Some(&role_id)) {
                     form.deleting = false;
                 }
@@ -472,7 +585,7 @@ impl HomeView {
                         }
                         this.ss_load_roles(guild, cx);
                     }
-                    Err(_) => {}
+                    Err(error) => this.toast(crate::auth::ToastKind::Error, crate::i18n::tr("server.operationFailed"), &error.message, cx),
                 }
                 cx.notify();
             },
@@ -493,6 +606,7 @@ impl HomeView {
             .and_then(|s| s.roles.as_mut())
             .and_then(|r| r.form.as_mut())
         {
+            if f.saving || f.deleting { return; }
             if bit == perms::ADMINISTRATOR && checked {
                 // Selecting ADMINISTRATOR clears everything else (React).
                 f.permissions = perms::ADMINISTRATOR;
@@ -512,6 +626,7 @@ impl HomeView {
             .and_then(|s| s.roles.as_mut())
             .and_then(|r| r.form.as_mut())
         {
+            if f.saving || f.deleting || f.permissions & perms::ADMINISTRATOR != 0 { return; }
             for &bit in bits {
                 if checked {
                     f.permissions |= bit;
@@ -534,6 +649,7 @@ impl HomeView {
             return div().into_any_element();
         };
         if rs.form.is_some() {
+            self.sync_role_draft();
             self.ss_role_form_view(window, cx)
         } else {
             self.ss_role_list_view(window, cx)
@@ -630,8 +746,8 @@ impl HomeView {
                             rs.roles = Some(roles);
                         }
                     }
-                    Err(_) => {
-                        rs.reordering = None;
+                    Err(error) => {
+                        this.toast(crate::auth::ToastKind::Error, crate::i18n::tr("server.operationFailed"), &error.message, cx);
                     }
                 }
                 cx.notify();

@@ -14,6 +14,21 @@ thread_local! {
     static BOUNDS: RefCell<HashMap<SharedString, Bounds<Pixels>>> = RefCell::new(HashMap::new());
 }
 
+thread_local! {
+    static MUTED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// While muted, new probes record nothing: a second chat on screen draws the same triggers, and popovers must
+/// stay with the chat in use. Returns the previous state.
+pub fn mute(muted: bool) -> bool {
+    MUTED.with(|state| state.replace(muted))
+}
+
+/// Whether the element being built belongs to a chat that is on screen but not in use.
+pub fn muted() -> bool {
+    MUTED.with(std::cell::Cell::get)
+}
+
 /// A zero-size, absolutely-positioned bounds probe recording its parent's bounds under `key`. Add
 /// it as a child of the trigger (the trigger must be positioned so `size_full` matches it); read
 /// the bounds back later with [`bounds`]. Use [`anchored`] to attach it in one call.
@@ -28,8 +43,12 @@ pub fn surface_probe(key: impl Into<SharedString>) -> impl gpui::IntoElement {
 
 fn capture(key: impl Into<SharedString>) -> gpui::Canvas<()> {
     let key: SharedString = key.into();
+    let muted = muted();
     canvas(
         move |b, _, _| {
+            if muted {
+                return;
+            }
             BOUNDS.with(|map| map.borrow_mut().insert(key.clone(), b));
         },
         |_, _, _, _| {},

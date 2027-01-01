@@ -11,6 +11,11 @@ use serde_json::Value;
 
 #[derive(Default)]
 pub(crate) struct State {
+    pub(crate) timed: super::suggestions::Pins,
+    pub(crate) tools: super::message_tools::State,
+    pub(crate) conversation: super::conversation_tools::State,
+    pub(crate) poll_refreshes: std::collections::HashMap<String, u64>,
+    pub(super) poll_cards: super::poll_card::PollCards,
     pub delete_confirmation: Option<Message>,
     pub(super) bulk: super::bulk_delete::MessageSelection,
     pub composer_retry: std::collections::HashMap<String, std::time::Instant>,
@@ -24,7 +29,7 @@ pub(crate) struct State {
     pub(super) code_copy_feedback: std::collections::HashMap<String, gpui::Task<()>>,
     pub downloads: std::collections::HashMap<String, crate::download::ChatDownload>,
     pub(super) poll_details: Option<super::poll_details::PollDetails>,
-    pub polls_voting: std::collections::HashSet<String>,
+    pub polls_voting: std::collections::HashMap<String, String>,
     pub composer_sending: std::collections::HashMap<String, Option<std::sync::Arc<std::sync::atomic::AtomicU8>>>,
     pub(crate) pending_receipts: std::collections::HashMap<(String, String), bool>,
     pub(crate) pending_messages: std::collections::HashMap<String, Vec<std::rc::Rc<super::composer::PendingMessage>>>,
@@ -205,6 +210,7 @@ mod moderation;
 
 impl HomeView {
     pub(crate) fn dismiss_message_overlay(&mut self, cx: &mut Context<Self>) -> bool {
+        if self.close_conversation_dialog(cx) { return true; }
         if self.dismiss_shared_pack(cx) { return true; }
         if self.fuel_escape(cx) || self.close_quick_switcher(cx) || self.close_shortcuts(cx) || self.close_folder_modal(cx) || self.close_timeout_modal(cx) || self.close_moderation_dialog(cx) || self.close_changelog(cx) {
             return true;
@@ -215,7 +221,7 @@ impl HomeView {
         if self.dismiss_composer_schedule(cx) {
             return true;
         }
-        if self.dismiss_poll_creator(cx) {
+        if (self.message_thread_modal_open() && self.close_discussion(cx)) || self.cancel_pin_duration(cx) || self.dismiss_poll_creator(cx) {
             return true;
         }
         if self.dismiss_poll_details(cx) {
@@ -271,14 +277,21 @@ impl HomeView {
             return true;
         }
         self.dismiss_message_selection(cx)
+            || (self.reply.is_none() && self.editing.is_none() && !self.message_pins.open
+                // Escape belongs to the thread only while the thread is in use.
+                && self.thread_split().is_none_or(|(_, thread)| self.open_scope().is_some_and(|(_, open)| open == thread))
+                && self.close_discussion(cx))
     }
 
     pub(crate) fn message_overlay_layer(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
-        self.bulk_delete_layer(cx)
+        self.conversation_dialog(window, cx)
+            .or_else(|| self.bulk_delete_layer(cx))
             .or_else(|| self.message_delete_layer(cx))
             .or_else(|| self.oversized_upload_layer(cx))
             .or_else(|| self.upload_nexus_layer(window, cx))
             .or_else(|| self.composer_schedule_layer(window, cx))
+            .or_else(|| self.pin_duration_dialog(cx))
+            .or_else(|| self.discussion_layer(cx))
             .or_else(|| self.poll_creator_layer(window, cx))
             .or_else(|| self.poll_details_layer(cx))
             .or_else(|| self.expiry_layer(window, cx))

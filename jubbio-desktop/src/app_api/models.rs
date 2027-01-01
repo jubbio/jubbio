@@ -180,6 +180,12 @@ pub struct CurrentUser {
     pub avatar_url: Option<String>,
     pub banner_url: Option<String>,
     pub profile_theme: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mini_background: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub avatar_effect: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub profile_effect: Option<String>,
     pub allow_direct_messages: Option<String>,
     pub bio: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -325,6 +331,10 @@ pub struct ChannelCategory {
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct UserMeta {
+    #[serde(default, deserialize_with = "null_default")]
+    pub is_bot: bool,
+    #[serde(default, deserialize_with = "null_default")]
+    pub bot: bool,
     #[serde(deserialize_with = "integer")]
     pub id: i64,
     #[serde(deserialize_with = "null_default")]
@@ -405,6 +415,8 @@ pub struct Message {
     pub edited_at: Option<String>,
     #[serde(deserialize_with = "null_default")]
     pub is_pinned: bool,
+    #[serde(default, deserialize_with = "de_opt_timestamp")]
+    pub pin_expires_at: Option<String>,
     #[serde(deserialize_with = "de_opt_timestamp")]
     pub pinned_at: Option<String>,
     #[serde(deserialize_with = "de_opt_id")]
@@ -417,6 +429,8 @@ pub struct Message {
     pub application_id: Option<String>,
     #[serde(deserialize_with = "lenient_integer")]
     pub flags: i64,
+    #[serde(deserialize_with = "null_default")]
+    pub view_once_opened: bool,
     /// JSON key `type` ("default", "reply", "system", ...).
     #[serde(rename = "type", deserialize_with = "null_default")]
     pub message_type: String,
@@ -641,6 +655,21 @@ pub struct DMChannel {
     pub participants: Vec<DMParticipant>,
     pub active_call: Option<Value>,
     pub last_message: Option<DMLastMessage>,
+}
+
+impl DMChannel {
+    /// REST gives us a peer, while gateway events may carry both members.
+    /// Only groups can be opened without another recipient.
+    pub(crate) fn resolve_peer(&mut self, me: i64) -> bool {
+        if self.is_group {
+            return true;
+        }
+        let other = |p: &DMParticipant| p.user_id > 0 && p.user_id != me;
+        if !self.participant.as_ref().is_some_and(other) {
+            self.participant = self.participants.iter().find(|p| other(p)).cloned();
+        }
+        self.participant.is_some()
+    }
 }
 
 // ---- Friends ----

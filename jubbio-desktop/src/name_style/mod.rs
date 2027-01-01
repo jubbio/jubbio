@@ -9,16 +9,19 @@
 //! Use [`name`] where React renders `<UserName userId={…}>…</UserName>`; it asks for the style of that person (batched,
 //! like `requestNameStyle`) and draws plain text until it arrives or when the person has none.
 mod coverage;
+mod gradient;
 mod pump;
 mod styles;
 mod text;
 
 use gpui::{AnyElement, App, IntoElement, SharedString};
 use std::collections::{BTreeSet, HashMap};
+#[cfg(not(test))]
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 pub use text::NameText;
+pub(crate) use text::role_label;
 
 /// One converted font file: the family it is registered under, its bytes and the code points it has glyphs for.
 pub struct FontFile {
@@ -99,16 +102,73 @@ pub const MAX_BATCH: usize = 100;
 struct Book {
     /// user id → style id; `None` = asked, no style.
     styles: HashMap<i64, Option<&'static StyleDef>>,
+    effects: HashMap<i64, crate::profile_effects::Choices>,
+    edited_inflight: HashMap<i64, [bool; 3]>,
     fetched_at: HashMap<i64, Instant>,
     pending: BTreeSet<i64>,
     inflight: BTreeSet<i64>,
 }
 
-static BOOK: Mutex<Option<Book>> = Mutex::new(None);
-
+#[cfg(not(test))]
 fn with_book<R>(f: impl FnOnce(&mut Book) -> R) -> R {
+    static BOOK: Mutex<Option<Book>> = Mutex::new(None);
     let mut guard = BOOK.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
     f(guard.get_or_insert_with(Book::default))
+}
+
+// Rendering names in a parallel test must not add people to another test's
+// batch, or lose pending requests when that test takes a batch or signs out.
+#[cfg(test)]
+fn with_book<R>(f: impl FnOnce(&mut Book) -> R) -> R {
+    thread_local! {
+        static BOOK: std::cell::RefCell<Book> = std::cell::RefCell::default();
+    }
+    BOOK.with_borrow_mut(f)
+}
+
+pub fn effects(user: i64) -> crate::profile_effects::Choices {
+    with_book(|b| b.effects.get(&user).copied().unwrap_or_default())
+}
+
+pub fn equip(user: i64, choices: crate::profile_effects::Choices) {
+    with_book(|b| {
+        if b.inflight.contains(&user) || b.pending.contains(&user) { b.edited_inflight.insert(user, [true;3]); }
+        b.effects.insert(user, choices);
+    });
+}
+
+/// Socket patches only win for the slots they actually changed, even if the
+/// initial batch has not returned the other two slots yet.
+pub fn update_effects(user: i64, patch: &serde_json::Value) -> Option<crate::profile_effects::Choices> {
+    let mask = crate::profile_effects::FIELDS.map(|field| patch.get(field).is_some());
+    if user <= 0 || !mask.contains(&true) { return None; }
+    let parsed = crate::profile_effects::Choices::parse(patch);
+    Some(with_book(|book| {
+        if book.inflight.contains(&user) || book.pending.contains(&user) {
+            let pending = book.edited_inflight.entry(user).or_default();
+            for i in 0..3 { pending[i] |= mask[i]; }
+        }
+        let current = book.effects.entry(user).or_default();
+        for i in 0..3 {
+            if mask[i] { current.0[i] = parsed.0[i]; }
+        }
+        *current
+    }))
+}
+
+pub fn receive_effects(users: &[i64], values: &HashMap<String, serde_json::Value>) {
+    with_book(|b| {
+        for user in users {
+            let mut value = values.get(&user.to_string()).map(crate::profile_effects::Choices::parse).unwrap_or_default();
+            if let Some(mask) = b.edited_inflight.get(user) {
+                let latest = b.effects.get(user).copied().unwrap_or_default();
+                for i in 0..3 {
+                    if mask[i] { value.0[i] = latest.0[i]; }
+                }
+            }
+            b.effects.insert(*user, value);
+        }
+    });
 }
 
 /// The style of a person, if they have one and it is known.
@@ -160,6 +220,7 @@ pub fn finish(batch: &[i64], result: Option<&HashMap<String, String>>) {
         let now = Instant::now();
         for id in batch {
             book.inflight.remove(id);
+            book.edited_inflight.remove(id);
             match result {
                 Some(styles) => {
                     book.styles.insert(*id, styles.get(&id.to_string()).and_then(|style| style_by_id(style)));
@@ -182,16 +243,25 @@ pub fn reset() {
 // The element
 // -----------------------------------------------------------------------------------------------------------------------
 
-/// `<UserName userId={id}>{text}</UserName>`: the name in the person's style, plain text when they have none.
+/// The user's styled name followed by their server tag, if selected.
 pub fn name(user: impl Into<Option<i64>>, text: impl Into<SharedString>) -> AnyElement {
+    let user = user.into();
+    let label = name_without_tag(user, text);
+    match user {
+        Some(id) => crate::server_tag::with_tag(id, label),
+        None => label,
+    }
+}
+
+/// Keep the user's name style without looking up or rendering a server tag.
+pub fn name_without_tag(user: Option<i64>, text: impl Into<SharedString>) -> AnyElement {
     let text: SharedString = text.into();
-    let Some(user) = user.into() else { return text.into_any_element() };
+    let Some(user) = user else { return text.into_any_element() };
     want(user);
-    let label = match style_of(user) {
+    match style_of(user) {
         Some(style) => NameText::new(text, style).into_any_element(),
         None => text.into_any_element(),
-    };
-    crate::server_tag::with_tag(user, label)
+    }
 }
 
 /// The name in a given style (the settings page's samples).
@@ -351,5 +421,42 @@ mod sheet {
             .detach();
             cx.activate(true);
         });
+    }
+}
+
+#[cfg(test)]
+mod profile_effects_tests {
+    use super::*;
+    use crate::profile_effects::Choices;
+    use serde_json::json;
+
+    #[test]
+    fn socket_clears_override_only_their_own_fields_in_a_late_batch() {
+        reset();
+        want(17);
+        update_effects(17, &json!({"avatar_effect": "blossom"}));
+        let asked = take_batch();
+        update_effects(17, &json!({"profile_effect": null}));
+        receive_effects(&asked, &HashMap::from([("17".into(),json!({
+            "mini_background":"grove", "avatar_effect":"koi", "profile_effect":"petals"
+        }))]));
+        finish(&asked, Some(&HashMap::new()));
+        assert_eq!(effects(17).names(), [Some("grove"),Some("blossom"),None]);
+        assert!(update_effects(17,&json!({"username":"new"})).is_none());
+        reset();
+        assert_eq!(effects(17), Choices::default());
+    }
+
+    #[test]
+    fn locally_saved_choices_win_over_an_older_batch() {
+        reset();
+        want(19);
+        let asked = take_batch();
+        let saved = Choices([Some(0),Some(2),None]);
+        equip(19,saved);
+        receive_effects(&asked, &HashMap::new());
+        finish(&asked, Some(&HashMap::new()));
+        assert_eq!(effects(19), saved);
+        reset();
     }
 }

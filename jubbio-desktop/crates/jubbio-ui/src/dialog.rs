@@ -23,7 +23,10 @@ pub struct Dialog {
     /// No card chrome at all: the child paints its own surface (React's transparent
     /// `DialogContent` for the invite modal).
     bare: bool,
+    /// The whole window over a near-black backdrop, for one picture. The child lays itself out on it.
+    stage: bool,
     show_close: bool,
+    rtl: bool,
     scrim: bool,
     max_w: f32,
     priority: usize,
@@ -42,7 +45,9 @@ impl Dialog {
             id: id.into(),
             plain: false,
             bare: false,
+            stage: false,
             show_close: true,
+            rtl: false,
             scrim: true,
             max_w: 448.0,
             priority: 210,
@@ -65,6 +70,18 @@ impl Dialog {
     /// No surface, border or shadow on the frame: the child provides the whole card.
     pub fn bare(mut self) -> Self {
         self.bare = true;
+        self
+    }
+
+    /// A full-window viewer instead of a card. A press anywhere dismisses it, so a control on it has to stop the press.
+    pub fn stage(mut self) -> Self {
+        self.stage = true;
+        self.bare = true;
+        self
+    }
+
+    pub fn rtl(mut self, rtl: bool) -> Self {
+        self.rtl = rtl;
         self
     }
 
@@ -165,18 +182,21 @@ impl RenderOnce for Dialog {
         let (priority, on_click) = (self.priority, self.dismiss_on_click);
         let plain = self.plain;
         let bare = self.bare;
+        let stage = self.stage;
         let close_dismiss = dismiss.clone();
 
         let scroll = window.use_keyed_state(ElementId::from((self.id.clone(), "body-scroll")), cx, |_, _| ScrollHandle::new())
             .read(cx).clone();
         let scroll_id = SharedString::from(format!("dialog-scrollbar-{}", self.id));
+        let mut children = self.children;
+        let staged = if stage { std::mem::take(&mut children) } else { Vec::new() };
         let scroll_body = div().relative().min_h_0().w_full().flex().flex_col()
             .child(
                 div().id("dialog-scroll-body").min_h_0().w_full().overflow_y_scroll().track_scroll(&scroll)
-                    .child(div().w_full().flex_none().flex().flex_col().children(self.children)),
+                    .child(div().w_full().flex_none().flex().flex_col().children(children)),
             )
             .child(crate::scrollbar::div_scrollbar(scroll_id, &scroll));
-        let content = div().w_full().min_h_0().flex().flex_col()
+        let content = if stage { div().size_full().children(staged) } else { div().w_full().min_h_0().flex().flex_col()
             .when(!bare, |c| {
                 c.overflow_hidden()
                     .rounded(px(self.radius.unwrap_or(if plain { PLAIN_RADIUS } else { RADIUS })))
@@ -184,7 +204,7 @@ impl RenderOnce for Dialog {
             })
             .children(self.header.map(|header| div().flex_none().child(header)))
             .child(scroll_body)
-            .children(self.footer.map(|footer| div().flex_none().child(footer)));
+            .children(self.footer.map(|footer| div().flex_none().child(footer))) };
 
         // A definite width: with `w_full` + `max_w` the card's height was measured before the text wrapped, so every
         // wrapped line was missing from it and the last rows (usually the buttons) ended up scrolled out of sight.
@@ -203,7 +223,8 @@ impl RenderOnce for Dialog {
                 }
             })
             .relative()
-            .w(px(width))
+            .when(!stage, |f| f.w(px(width)))
+            .when(stage, |f| f.size_full())
             .max_w_full()
             .max_h(gpui::relative(1.0))
             .flex()
@@ -214,7 +235,7 @@ impl RenderOnce for Dialog {
                 self.radius.unwrap_or(if plain { PLAIN_RADIUS } else { RADIUS })
             }))
             .when(!bare, |f| f.shadow(card_shadow()))
-            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .when(!stage, |f| f.on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation()))
             .when(on_click, |frame| frame.on_click(|_, _, cx| cx.stop_propagation()))
             .when(plain && !bare, |f| {
                 // React `DialogContent` (opaque here): `bg-surface-raised rounded-lg border`.
@@ -234,26 +255,27 @@ impl RenderOnce for Dialog {
                     // to `text-primary` on hover via the group.
                     div()
                         .id("dialog-close")
+                        .debug_selector(|| "dialog-close".into())
                         .group("dialog-close")
                         .absolute()
                         .top(px(12.0))
-                        .right(px(12.0))
+                        .map(|button| if self.rtl { button.left(px(12.)) } else { button.right(px(12.)) })
                         .size(px(36.0))
                         .rounded_full()
                         .flex()
                         .items_center()
                         .justify_center()
                         .cursor_pointer()
-                        .bg(alpha(Theme::surface_inset(), 0.5))
-                        .hover(|s| s.bg(alpha(Theme::surface_inset(), 0.8)))
+                        .bg(if stage { alpha(tw::white(), 0.1) } else { alpha(Theme::surface_inset(), 0.5) })
+                        .hover(move |s| s.bg(if stage { alpha(tw::white(), 0.2) } else { alpha(Theme::surface_inset(), 0.8) }))
                         // keeps the button visible over a native video player in the dialog
                         .child(crate::occluder::probe())
                         .when_some(close_dismiss, |b, dismiss| {
                             b.on_click(move |_, window, cx| dismiss(window, cx))
                         })
                         .child(
-                            icon("icons/lucide-x.svg", 20.0, Theme::text_tertiary())
-                                .group_hover("dialog-close", |s| s.text_color(Theme::text_primary())),
+                            icon("icons/lucide-x.svg", 20.0, if stage { tw::white() } else { Theme::text_tertiary() })
+                                .when(!stage, |x| x.group_hover("dialog-close", |s| s.text_color(Theme::text_primary()))),
                         ),
                 )
             })
@@ -274,12 +296,11 @@ impl RenderOnce for Dialog {
                 .flex()
                 .items_center()
                 .justify_center()
-                .px(px(16.0))
-                .py(px(32.0))
+                .when(!stage, |o| o.px(px(16.0)).py(px(32.0)))
                 // A deferred draw leaves the root's text style behind: restate Inter so the card
                 // and everything inside it inherits the family again (system font otherwise).
                 .font(crate::theme::inter(FontWeight::NORMAL))
-                .when(self.scrim, |o| o.bg(alpha(tw::black(), 0.7)))
+                .when(self.scrim, |o| o.bg(alpha(tw::black(), if stage { 0.97 } else { 0.7 })))
                 .when_some(dismiss, |o, dismiss| {
                     if on_click {
                         o.on_click(move |_, window, cx| dismiss(window, cx))

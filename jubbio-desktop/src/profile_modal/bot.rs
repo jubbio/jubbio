@@ -52,12 +52,12 @@ impl HomeView {
             return Some(panel.child(label("botProfile.error")).child(retry).into_any_element());
         };
 
-        if let Some(client) = data
-            .client_id
+        if let Some(app) = data
+            .install_application_id
             .as_ref()
-            .filter(|s| !s.is_empty() && !loading && !data.install_guild_ids.is_empty())
+            .filter(|s| !s.is_empty() && !loading)
         {
-            let client = client.clone();
+            let app = app.clone();
             let guilds = data.install_guild_ids.clone();
             let accent = palette.accent();
             let hover = palette.hover_from(accent);
@@ -76,9 +76,9 @@ impl HomeView {
                     .hover(move |d| d.bg(hover))
                     .text_color(palette.on_accent())
                     .font(crate::theme::inter(FontWeight::SEMIBOLD))
-                    .child(tr("botProfile.add"))
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.open_bot_profile_oauth(client.clone(), guilds.clone(), cx)
+                    .child(tr("store.add"))
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.bot_install_menu(app.clone(), Some(guilds.clone()), window, cx)
                     })),
             );
         }
@@ -246,7 +246,7 @@ mod tests {
                 .collect();
             let data = serde_json::from_value(serde_json::json!({
                 "commands": commands,
-                "client_id":"example","install_guild_ids":["8"]
+                "install_application_id":"700","install_guild_ids":["8"]
             }))
             .unwrap();
             home.stores
@@ -333,7 +333,7 @@ mod tests {
         assert!(store.reserve(22, section.clone()).is_none());
         let data: BotProfile = serde_json::from_value(serde_json::json!({
             "commands":[{"name":"music play","description":"Play"}],
-            "client_id":"example","install_guild_ids":["8"]
+            "install_application_id":"700","install_guild_ids":["8"]
         }))
         .unwrap();
         store.finish(22, section, rev, Some(Update::Bot(guild.clone(), data)));

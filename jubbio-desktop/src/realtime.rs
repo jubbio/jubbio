@@ -59,6 +59,7 @@ pub(crate) struct RealtimeState {
     refreshing: bool,
     guild: Option<String>,
     channel: Option<(String, String)>,
+    thread: Option<(String, String)>,
     dm: Option<String>,
     marker_channel: Option<String>,
 }
@@ -82,6 +83,7 @@ impl Default for RealtimeState {
             refreshing: false,
             guild: None,
             channel: None,
+            thread: None,
             dm: None,
             marker_channel: None,
         }
@@ -197,6 +199,15 @@ impl HomeView {
     }
 
     pub(crate) fn stop_gateway(&mut self) {
+        self.drop_discovery_guest();
+        self.guild_suggestions = Default::default();
+        self.guild_admin_tools = Default::default();
+        self.guild_shared = None;
+        if let Some(settings) = self.settings.as_mut() {
+            settings.developer_actions = None;
+        }
+        self.guild_community = Default::default();
+        self.clear_stream_previews(None, None);
         self.guild_actions = Default::default();
         self.guild_access_sync = Default::default();
         self.message_ui.emoji_picker = None;
@@ -312,7 +323,8 @@ impl HomeView {
             .and_then(|state| self.data()?.guilds.get(state.guild).map(|guild| guild.id.clone()));
         let channel = guild
             .clone()
-            .zip(self.server.as_ref().and_then(|state| state.channel.clone()));
+            .zip(self.primary_channel());
+        let thread = guild.clone().zip(self.thread_split().map(|(_, thread)| thread));
         let dm = if self.server.is_none() {
             self.dm
                 .as_ref()
@@ -345,6 +357,17 @@ impl HomeView {
                 }
             }
         }
+        if self.realtime.thread != thread {
+            self.realtime.leases.remove("thread");
+            if let Some((guild, thread)) = &thread {
+                if let Ok(lease) = gateway.subscribe(
+                    "CHANNEL_PRESENCE_SUBSCRIBE",
+                    serde_json::json!({"guild_id":guild,"channel_id":thread}),
+                ) {
+                    self.realtime.leases.insert("thread", lease);
+                }
+            }
+        }
         if self.realtime.dm != dm {
             if let Some(dm) = &dm {
                 if let Ok(lease) = gateway.subscribe("DM_CHANNEL_SUBSCRIBE", serde_json::json!({"channel_id":dm})) {
@@ -358,6 +381,7 @@ impl HomeView {
         }
         self.realtime.guild = guild;
         self.realtime.channel = channel;
+        self.realtime.thread = thread;
         self.realtime.dm = dm;
     }
 
@@ -369,6 +393,9 @@ impl HomeView {
                 Some(Fetch::Ready(rows)) => Some(rows),
                 _ => None,
             };
+        }
+        if self.parked_channel() == Some(channel) {
+            return self.parked_messages(channel);
         }
         let dm_channel = self.dm.as_ref().and_then(|state| {
             self.data()
@@ -397,11 +424,16 @@ impl HomeView {
 
     /// A selected voice/app channel does not imply its floating chat is visible.
     pub(crate) fn viewing_message_channel(&self, channel: &str) -> bool {
+        self.active_message_channel(channel)
+            && self.dm.as_ref().is_none_or(|s| s.messages_list.is_at_bottom(gpui::px(4.0)))
+    }
+
+    fn active_message_channel(&self, channel: &str) -> bool {
         if !self.auth.window_active || !self.is_open(channel) {
             return false;
         }
         if self.server.as_ref().is_some_and(|s| s.pagination.around_history || !s.messages_list.is_at_bottom(gpui::px(4.0)))
-            || self.dm.as_ref().is_some_and(|s| s.pagination.around_history || !s.messages_list.is_at_bottom(gpui::px(4.0))) {
+            || self.dm.as_ref().is_some_and(|s| s.pagination.around_history) {
             return false;
         }
         if self.open_voice_scope().is_some() {
@@ -486,6 +518,9 @@ impl HomeView {
             }
         }
         if notify {
+            if guild.is_none() && self.overlay_direct_notice(message, raw, direct, notification_event, replaying_history, cx) {
+                return;
+            }
             let author = message.author.as_ref();
             let username = author.map(|author| author.username.clone()).unwrap_or_default();
             let display = author.and_then(|author| author.display_name.clone())
@@ -520,13 +555,27 @@ impl HomeView {
         let Some(session) = self.data().map(|data| data.session.clone()) else {
             return;
         };
+        let executor = cx.background_executor().clone();
         let work = cx.background_spawn(async move {
             let api = AppApi::for_session(session, 0)?;
             match &guild {
                 Some(guild) => {
                     crate::rest::unread::acknowledge_message(&api, guild, &channel, &message, Some(false)).map(|_| ())
                 }
-                None => crate::rest::unread::acknowledge_dm_message(&api, &channel, Some(&message)).map(|_| ()),
+                None => {
+                    // Retry the exact row already seen, never a newer message.
+                    let mut delays = [400, 1200, 3000].into_iter();
+                    loop {
+                        match crate::rest::unread::acknowledge_dm_message(&api, &channel, Some(&message)) {
+                            Ok(_) => break Ok(()),
+                            Err(error) => {
+                                let Some(delay) = delays.next() else { break Err(error) };
+                                if error.status.is_some_and(|s| s < 500 && s != 429) { break Err(error); }
+                                executor.timer(error.retry_after.unwrap_or(std::time::Duration::from_millis(delay))).await;
+                            }
+                        }
+                    }
+                }
             }
         });
         cx.spawn(async move |_, _| {
@@ -539,7 +588,7 @@ impl HomeView {
     /// read once the reader is back and the newest message is on screen.
     pub(crate) fn acknowledge_open_channel(&mut self, cx: &mut Context<Self>) {
         let Some((guild, channel)) = self.open_scope() else { return };
-        if !self.viewing_message_channel(&channel) {
+        if !self.active_message_channel(&channel) {
             return;
         }
         let (rows, list, around_history) = match (&self.server, &self.dm) {
@@ -548,7 +597,14 @@ impl HomeView {
             (None, None) => return,
         };
         let Fetch::Ready(rows) = rows else { return };
-        if around_history || !list.is_at_bottom(gpui::px(4.0)) {
+        if around_history {
+            return;
+        }
+        if guild.is_none() {
+            let Some(last) = list.item_count().checked_sub(1).and_then(|ix| list.bounds_for_item(ix)) else { return };
+            let viewport = list.viewport_bounds();
+            if last.top() >= viewport.bottom() || last.bottom() <= viewport.top() || last.size.height <= gpui::px(0.0) { return; }
+        } else if !list.is_at_bottom(gpui::px(4.0)) {
             return;
         }
         let Some(latest) = rows.iter()
@@ -598,7 +654,7 @@ impl HomeView {
             .is_some_and(|g| g.id == guild);
         if let Some(state) = self.server.as_mut().filter(|_| open) {
             if let crate::home::Fetch::Ready(rows) = &mut state.members {
-                crate::members_presence::remove_member(rows, user);
+                state.member_pages.remove(rows, user);
                 crate::members_sidebar::sync_list(&state.members_list, &mut state.members_keys, rows);
             }
         }
@@ -636,6 +692,13 @@ impl HomeView {
         let mut dm_sidebar_changed = false;
         let voice_revision = self.stores.voice_revision;
         for event in batch {
+            // A thread and its channel are both on screen. Each gets its messages as the open chat.
+            if let Some(parked) = history_event_channel(&event).filter(|channel| self.parked_channel() == Some(*channel)) {
+                let parked = parked.to_owned();
+                self.in_pane(Some(&parked), |this| this.apply_events(vec![event], replaying_history, cx));
+                changed = true;
+                continue;
+            }
             if let GatewayEvent::Dispatch { event_type, data } = &event {
                 let kind = event_type.to_ascii_lowercase();
                 if kind == "bot_application_deleted" || (kind == "member_left" && data["left_by"] == "application_deleted") {
@@ -673,11 +736,17 @@ impl HomeView {
                     if !self.moderation_transport_allowed() { return; }
                     continue;
                 }
-                if kind == "app_resumed" { self.moderation_refresh(cx); }
+                if kind == "app_resumed" {
+                    self.moderation_refresh(cx);
+                    if let Some(guild) = self.channel_sidebar_guild() {
+                        self.refresh_joined_threads(&guild, cx);
+                    }
+                }
                 if self.changelog_event(&kind, data, cx) { changed = true; }
                 if self.nexus_subscription_event(&kind, cx) { changed = true; }
                 if self.fuel_inventory_event(&kind, data, cx) { changed = true; }
-                if self.forum_unread_event(&kind, data) { changed = true; }
+                if self.message_thread_event(&kind, data, cx) { changed = true; continue; }
+            if self.forum_unread_event(&kind, data) { changed = true; }
                 if self.forum_live_event(&kind, data, cx) { changed = true; }
                 if self.server_tag_event(&kind, data, cx) { changed = true; }
                 if self.guild_fuel_event(&kind, data, cx) { changed = true; }
@@ -706,6 +775,9 @@ impl HomeView {
                     }
                 }
                 if self.guild_permission_event(&kind, data, cx) { changed = true; }
+                self.guild_suggestion_change(&kind, data, cx);
+                self.guild_admin_changed(&kind, data, cx);
+                self.guild_shared_event(&kind, data, cx);
                 if matches!(kind.as_str(), "channel_delete" | "channel_deleted") || data["has_access"] == false {
                     if let Some(channel) = crate::wire::id(&data["channel_id"]).or_else(|| crate::wire::id(&data["id"])) {
                         self.inbox_remove_scope(None, Some(&channel));
@@ -809,7 +881,9 @@ impl HomeView {
                 }
                 GatewayEvent::MessageCreated(created) => {
                     // nothing else redraws the overlay window for a message of a channel the main window does not show
-                    if self.overlay_chat_message(&created.raw) {
+                    if created.guild_id.as_deref().is_some_and(|guild| !guild.is_empty() && guild != "0"
+                        && self.overlay.prefs.chat.guild_id.as_deref() == Some(guild))
+                        && self.overlay_chat_message(&created.raw) {
                         changed = true;
                     }
                     let Some(mut message) = parse_realtime_message(&created.raw) else {
@@ -823,11 +897,13 @@ impl HomeView {
                     let own = me.is_some_and(|me| created.author_id.as_deref() == Some(me.to_string().as_str())
                         || message.author.as_ref().is_some_and(|author| author.id == me));
                     if own {
+                        self.message_thread_replied(&channel, cx);
                         if let Some(nonce) = &created.nonce {
                             self.remove_pending_message(&channel, nonce);
                         }
                     }
-                    if self.viewing_message_channel(&channel) {
+                    // A DM receipt is issued from the laid-out list after insertion.
+                    if self.dm.is_none() && self.viewing_message_channel(&channel) {
                         self.acknowledge(
                             created.guild_id.clone().filter(|guild| !guild.is_empty() && guild != "0"),
                             channel.clone(), created.message_id.clone(), cx,
@@ -837,10 +913,15 @@ impl HomeView {
                     if self.is_open(&channel) {
                         let pagination = self.server.as_mut().map(|s| &mut s.pagination)
                             .or_else(|| self.dm.as_mut().map(|s| &mut s.pagination));
-                        if let Some(page) = pagination.filter(|p| p.around_history) {
-                            page.newer_arrived = true;
-                            changed = true;
-                            continue;
+                        if let Some(page) = pagination {
+                            // A pending jump can replace these rows with an older snapshot.
+                            if page.jump.is_some() || page.around_history {
+                                page.newer_arrived = true;
+                            }
+                            if page.around_history {
+                                changed = true;
+                                continue;
+                            }
                         }
                     }
                     let mut appended = false;
@@ -866,6 +947,7 @@ impl HomeView {
                     changed = true;
                 }
                 GatewayEvent::MessageUpdated(updated) => {
+                    self.chat_reference_changed(&updated.channel_id, &updated.message_id, cx);
                     let last = self.data_mut()
                         .and_then(|data| data.dms.iter_mut().find(|dm| dm.channel_id == updated.channel_id))
                         .and_then(|dm| dm.last_message.as_mut())
@@ -883,6 +965,9 @@ impl HomeView {
                     }
                 }
                 GatewayEvent::MessageDeleted(deleted) => {
+                    self.chat_reference_changed(&deleted.channel_id, &deleted.message_id, cx);
+                    changed |= self.message_thread_source_deleted(&deleted.channel_id, &deleted.message_id, cx);
+                    changed |= self.overlay.direct.remove(&deleted.channel_id, &deleted.message_id);
                     changed |= self.record_selected_delete(&deleted.channel_id, &deleted.message_id);
                     changed |= self.inbox_delete_message(&deleted.message_id);
                     if let Some(rows) = self.open_messages(&deleted.channel_id) {
@@ -901,6 +986,9 @@ impl HomeView {
                         continue;
                     }
                     self.check_stale_activity(&update.user_id, &update.raw, cx);
+                    if self.data().is_some_and(|d| d.me.id.to_string() == update.user_id) {
+                        self.record_profile_activity(cx);
+                    }
                     changed |= self.set_presence(&update.user_id, &update.state);
                     self.rebuild_group_members(cx);
                     // the member list of the open server follows the event as it is (the web ignores one without this server's id)
@@ -1019,6 +1107,9 @@ impl HomeView {
                         }
                     }
                 }
+                GatewayEvent::Dispatch { event_type, data } if event_type.eq_ignore_ascii_case("poll_updated") => {
+                    self.group_poll_changed(&data, cx);
+                }
                 GatewayEvent::Dispatch { event_type, data }
                     if matches!(event_type.to_ascii_lowercase().as_str(), "poll_vote_add" | "poll_vote_remove" | "poll_ended") =>
                 {
@@ -1077,9 +1168,6 @@ impl HomeView {
                                             serde_json::from_value::<crate::app_api::DMParticipant>(row).ok()
                                         })
                                         .collect();
-                                }
-                                if !dm.is_group && dm.participant.is_none() {
-                                    dm.participant = dm.participants.iter().find(|user| user.user_id != me).cloned();
                                 }
                                 if dm.last_message_at.is_none() {
                                     dm.last_message_at = Some(dm.created_at.clone());
@@ -1253,12 +1341,21 @@ impl HomeView {
                         if let Some(id) = crate::wire::id(&data["message_id"]).or_else(|| crate::wire::id(&data["id"])) {
                             if let Some(rows) = self.open_rows_mut() { if let Some(row) = rows.iter_mut().find(|row| row.id == id) {
                                 row.is_pinned = pinned;
+                                row.pin_expires_at = if pinned { crate::app_api::de_opt_timestamp(&data["pin_expires_at"]).ok().flatten() } else { None };
                                 row.pinned_at = if pinned { crate::app_api::de_opt_timestamp(&data["pinned_at"]).ok().flatten() } else { None };
                                 row.pinned_by = if pinned { crate::wire::id(&data["pinned_by"]) } else { None };
                             } }
                         }
-                        if self.message_pins.open { self.load_pins(cx); }
+                        if let Some(channel) = crate::wire::id(&data["channel_id"]) {
+                            let changed_id = crate::wire::id(&data["message_id"]).or_else(||crate::wire::id(&data["id"]));
+                            self.refresh_pin_list(&channel, changed_id.as_deref(), cx);
+                        }
                         changed = true;
+                    }
+                }
+                GatewayEvent::Dispatch { event_type, data } if event_type.eq_ignore_ascii_case("dm_receipt_update") => {
+                    if let Some(channel) = crate::wire::id(&data["channel_id"]) {
+                        self.refresh_pair_receipts(&channel, cx);
                     }
                 }
                 GatewayEvent::Dispatch { event_type, data } if !event_type.eq_ignore_ascii_case("message_ack") => {
@@ -1285,6 +1382,14 @@ impl HomeView {
                     // lowercase broadcast only updates mute/deaf settings.
                     let store_kind = if event_type == "VOICE_STATE_UPDATE" { &event_type } else { &kind };
                     self.stores.dispatch(store_kind, &data, me.as_deref());
+                    if kind == "member_role_changed" {
+                        let user = crate::wire::uint(&data["user_id"])
+                            .or_else(|| crate::wire::uint(&data["member"]["user_id"]))
+                            .and_then(|id| i64::try_from(id).ok()).filter(|id| *id > 0);
+                        if let (Some(user), Some(guild)) = (user, crate::wire::id(&data["guild_id"])) {
+                            self.refresh_member_roles(user, &guild, data["member"]["roles"].as_array().map(Vec::as_slice), cx);
+                        }
+                    }
                     if matches!(kind.as_str(), "member_update" | "member_updated" | "guild_member_updated")
                         && data["changes"].get("timeout_until").is_some()
                         && me.is_some() && crate::wire::id(&data["user_id"]) == me
@@ -1307,6 +1412,7 @@ impl HomeView {
                     if kind == "user_updated" {
                         self.update_self_profile_from_socket(&data);
                         self.update_people_from_socket(&data);
+                        self.invalidate_home_panes(cx);
                         self.reset_dm_send_denials();
                     }
                     // The member list follows joins, leaves and role changes of the open server.
@@ -1315,14 +1421,16 @@ impl HomeView {
                         .as_ref()
                         .and_then(|state| self.data().and_then(|d| d.guilds.get(state.guild)))
                         .map(|guild| guild.id.clone());
-                    if kind.starts_with("member_")
-                        && open_guild.is_some()
-                        && data["guild_id"]
-                            .as_str()
-                            .map(str::to_owned)
-                            .or_else(|| data["guild_id"].as_i64().map(|id| id.to_string()))
-                            == open_guild
+                    if open_guild.is_some() && crate::wire::id(&data["guild_id"]) == open_guild
+                        && (kind.starts_with("member_") || matches!(kind.as_str(),
+                            "role_updated" | "role_deleted" | "role_update" | "role_delete"))
                     {
+                        if kind == "member_role_changed" {
+                            self.apply_member_role_event(&data);
+                        } else if matches!(kind.as_str(), "role_updated" | "role_update") {
+                            self.apply_member_role_metadata(&data);
+                        }
+                        // Re-check the channel's visibility filter even after updating a known row.
                         self.refresh_members_soon(cx);
                     }
                     changed = true;
@@ -1344,9 +1452,26 @@ impl HomeView {
                 }
                 GatewayEvent::Status(status) => {
                     if status == crate::gateway::ConnectionStatus::Connected && self.realtime.status != status {
+            self.message_ui.tools.thread_index = Default::default();
                         self.guild_commands_changed(None, cx);
                     }
+                    let connection_changed = self.realtime.status != status;
                     self.realtime.status = status;
+                    if status != crate::gateway::ConnectionStatus::Connected { self.sync_conversation(false, cx); }
+                    if status != crate::gateway::ConnectionStatus::Connected {
+                        if self.guild_shared.is_some() {
+                            self.close_shared(cx);
+                        }
+                        if let Some(settings) = self.settings.as_mut() {
+                            settings.developer_actions = None;
+                            settings.sharing = Default::default();
+                        }
+                        self.profile_suggestions.reset_views();
+                    }
+                    if connection_changed {
+                        self.guild_suggestion_change("connection", &serde_json::Value::Null, cx);
+                        self.guild_admin_changed("connection", &serde_json::Value::Null, cx);
+                    }
                     if status == crate::gateway::ConnectionStatus::Connecting {
                         self.realtime.error = None;
                     }
@@ -1440,7 +1565,9 @@ impl HomeView {
         if let Some(rows) = parsed.guilds {
             crate::startup::reconcile(&mut data.guilds, rows, |row| row.id.clone());
         }
-        if let Some(rows) = parsed.dms {
+        if let Some(mut rows) = parsed.dms {
+            // keep_missing_parts must match the original wire rows before filtering.
+            rows.retain_mut(|dm| dm.resolve_peer(data.me.id));
             crate::startup::reconcile(&mut data.dms, rows, |row| row.channel_id.clone());
         }
         if let Some(rows) = parsed.friends {
@@ -1466,16 +1593,37 @@ impl HomeView {
         self.merge_dm_pins();
         self.merge_dm_notifications(cx);
         self.realtime.snapshot_ready = true;
+        self.record_profile_activity(cx);
         if self.data().is_some_and(|data| !data.guilds.is_empty()) {
             self.load_guild_tags(true, cx);
         }
         self.moderation_refresh(cx);
         self.ensure_open_profile_sections(cx);
+        if core["guilds"].is_array() {
+            self.reconcile_ready_rooms(cx);
+            self.guild_suggestion_change("connection", &serde_json::Value::Null, cx);
+        }
         self.sync_gateway_subscriptions();
-        if let Some(channel) = self.server.as_ref().and_then(|state| state.channel.clone()) {
+        if let Some((parent, thread)) = self.thread_split() {
+            // Messages missed while offline are not replayed, in either of the two chats.
+            for channel in [parent, thread] {
+                self.in_pane(Some(&channel), |this| this.load_channel_messages(channel.clone(), cx));
+            }
+        } else if let Some(channel) = self.server.as_ref().filter(|state| state.forum.is_none()).and_then(|state| state.channel.clone()) {
             self.open_channel(channel, cx);
-        } else if let Some(index) = self.dm.as_ref().map(|state| state.index) {
-            self.open_dm(index, cx);
+        } else if let Some(state) = self.dm.as_mut() {
+            // A fresh snapshot has no replay of messages missed while offline.
+            // A reader in older history must keep their place and unread marker.
+            if matches!(&state.messages, Fetch::Ready(rows) if !rows.is_empty())
+                && (state.pagination.around_history || !state.messages_list.is_at_bottom(gpui::px(4.0)))
+            {
+                state.pagination.around_history = true;
+                state.pagination.newer_arrived = true;
+                self.load_newer_messages(cx);
+            } else {
+                let index = state.index;
+                self.open_dm_history(index, true, cx);
+            }
         }
         true
     }
@@ -1515,7 +1663,7 @@ impl HomeView {
                 let Some((index, channel)) = this
                     .server
                     .as_ref()
-                    .and_then(|state| state.channel.clone().map(|channel| (state.guild, channel)))
+                    .and_then(|state| this.primary_channel().map(|channel| (state.guild, channel)))
                 else {
                     return;
                 };
@@ -1621,8 +1769,16 @@ impl HomeView {
             return;
         };
         let patch = event.get("changes").filter(|changes| changes.is_object()).unwrap_or(event);
+        let effects = crate::name_style::update_effects(user, patch);
         if let Some(data) = self.data_mut() {
-            if data.me.id != user {
+            if data.me.id == user {
+                if let Some(effects) = effects {
+                    let [mini, avatar, profile] = effects.names().map(|id| id.map(str::to_owned));
+                    data.me.mini_background = mini;
+                    data.me.avatar_effect = avatar;
+                    data.me.profile_effect = profile;
+                }
+            } else {
                 apply_user_patch(&mut data.dms, &mut data.friends, user, patch);
             }
         }
@@ -1937,6 +2093,7 @@ fn patch_realtime_message(message: &mut Message, raw: &serde_json::Value) {
     }
     if let Some(pinned) = raw["is_pinned"].as_bool() {
         message.is_pinned = pinned;
+        message.pin_expires_at = if pinned { crate::app_api::de_opt_timestamp(&raw["pin_expires_at"]).ok().flatten() } else { None };
     }
     if raw["is_pinned"] == false {
         message.pinned_at = None;

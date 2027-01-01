@@ -3,6 +3,7 @@
 //! presence ring, name and handle with the friend buttons, badges, mutual friends, the bio and a
 //! quick message field. Clicking the avatar opens the full profile modal.
 use crate::app_api::{AppApi, DMParticipant};
+use crate::profile_store::member_role_id;
 use crate::profile_theme::Palette;
 use crate::home::HomeView;
 use crate::input::{Submit, TextInput};
@@ -11,7 +12,7 @@ use crate::rest::friends::MutualFriendItem;
 use crate::theme::{alpha, tw, Theme};
 use crate::ui::icon;
 use crate::ui::presence::presence_badge;
-use crate::ui::SimpleTooltip;
+use crate::ui::{GifHover, SimpleTooltip};
 use gpui::{
     div, img, point, prelude::*, px, AnyElement, Bounds, Context, Entity, FontWeight, ObjectFit,
     Pixels, SharedString, Window,
@@ -89,6 +90,14 @@ impl HomeView {
         });
         cx.notify();
         if let Some(guild) = guild {
+            // A freshly loaded sidebar may include changes missed while disconnected.
+            // A mismatch asks the server for a fresh card, never overwrites one with a row.
+            if let Some(member) = self.visible_member(&guild, user_id) {
+                let ids = self.popover_member_role_ids(&guild, user_id);
+                if ids.len() != member.role_ids.len() || member.role_ids.iter().any(|id| !ids.contains(id)) {
+                    self.stores.profiles.recheck_member(user_id, &guild);
+                }
+            }
             self.ensure_profile_sections(user_id, vec![crate::profile_store::Section::MemberDetails(guild)], cx);
         }
         if is_self {
@@ -140,9 +149,8 @@ impl HomeView {
 
     pub(crate) fn submit_popover_status(&mut self, cx: &mut Context<Self>) {
         let Some((input, emoji)) = self.user_popover.as_ref().filter(|state| state.is_self)
-            .and_then(|state| state.status_editor.as_ref()) else { return };
-        let status = (input.read(cx).text().trim().to_owned(), emoji.clone());
-        if self.commit_self_custom_status(Some(status), cx) {
+            .and_then(|state| state.status_editor.clone()) else { return };
+        if self.commit_profile_status_draft(&input, &emoji, cx) {
             self.cancel_popover_status(cx);
         }
     }
@@ -151,7 +159,7 @@ impl HomeView {
     fn send_popover_message(&mut self, cx: &mut Context<Self>) {
         let Some(state) = self.user_popover.as_mut() else { return };
         let text = state.message.read(cx).text().trim().to_owned();
-        if text.is_empty() || state.sending {
+        if state.is_self || text.is_empty() || state.sending {
             return;
         }
         state.sending = true;
@@ -213,7 +221,7 @@ impl HomeView {
             let roles: Vec<(String, String, Option<gpui::Rgba>)> = profile.member_details.get(guild)
                 .and_then(|detail| detail["roles"].as_array())
                 .map(|rows| rows.iter().filter_map(|row| {
-                    Some((row["id"].as_str().unwrap_or("").to_owned(), row["name"].as_str()?.to_owned(), role_ink(&row["color"])))
+                    Some((member_role_id(row).unwrap_or_default(), row["name"].as_str()?.to_owned(), role_ink(&row["color"])))
                 }).collect())
                 .unwrap_or_default();
             let (joined, created) = profile.dates.get(guild).cloned().unwrap_or_default();
@@ -227,6 +235,30 @@ impl HomeView {
         // MANAGE_ROLES (1 << 41); the owner and administrators pass `guild_permission`
         let can_manage_roles = guild.as_ref().is_some_and(|guild| self.guild_permission(guild, 1u64 << 41));
         let name = if person.display_name.is_empty() { person.username.clone() } else { person.display_name.clone() };
+        let name_key = format!("popover-name-{user_id}");
+        let name_label = if let Some(guild) = guild.as_deref() {
+            let detail = self.stores.profiles.users.get(&user_id).and_then(|p| p.member_details.get(guild));
+            let member = self.visible_member(guild, user_id);
+            let ids = if detail.is_some_and(|row| row["roles"].is_array()) {
+                self.popover_member_role_ids(guild, user_id)
+            } else {
+                member.map(|m| m.role_ids.clone()).unwrap_or_default()
+            };
+            let hovered = crate::ui::gif::hovered(&name_key);
+            let label = self.guild_role_name(guild, user_id, name.clone(), &ids, hovered);
+            let fallback = if self.stores.guild_roles.get(guild).is_some_and(|roles| !roles.is_empty()) {
+                None
+            } else if let Some(row) = detail.filter(|row| row["roles"].is_array()) {
+                crate::server::member_role_color(row, &Default::default())
+            } else {
+                member.and_then(|m| m.color)
+            };
+            div().id(SharedString::from(name_key.clone())).gif_hover(name_key)
+                .min_w_0().truncate().when_some(fallback, |el, color| el.text_color(gpui::rgb(color)))
+                .child(label).into_any_element()
+        } else {
+            crate::name_style::name(user_id, name.clone())
+        };
         let status = self
             .stores
             .presence
@@ -234,7 +266,7 @@ impl HomeView {
             .and_then(|row| row["status"].as_str().map(str::to_owned))
             .or_else(|| person.presence.as_ref().map(|p| p.status.clone()));
         let presence = match status.as_deref() {
-            Some("online") => 1,
+            Some("online" | "mobile" | "streaming") => 1,
             Some("idle") => 2,
             Some("dnd") => 3,
             _ => 0,
@@ -273,10 +305,13 @@ impl HomeView {
             3 => tw::red_500(),
             _ => alpha(palette.raised, 0.95),
         };
-        let face = self.avatar_animated(person.avatar_url.as_deref(), &name, 60.0, 16.0, cx);
+        let effects = crate::profile_effects::visible(if friend.is_blocked || person.is_bot == Some(true) { 0 } else { user_id });
+        let decorated = effects.0[1].is_some();
+        let face_size = if decorated { 68. } else { 60. };
+        let face = self.avatar_animated(person.avatar_url.as_deref(), &name, face_size, 16.0, cx);
         let avatar = div()
             .absolute()
-            .left(px(16.0))
+            .left(px(if decorated { 20. } else { 16. }))
             .top(px(-40.0))
             .child(
                 div()
@@ -286,11 +321,11 @@ impl HomeView {
                     .items_center()
                     .justify_center()
                     .rounded_full()
-                    .bg(ring_color)
+                    .bg(if decorated { palette.raised } else { ring_color })
                     .cursor_pointer()
                     .child(
                         div()
-                            .size(px(60.0))
+                            .size(px(face_size))
                             .rounded_full()
                             .bg(if person.avatar_url.is_some() { palette.raised } else { tw::slate_600() })
                             .flex()
@@ -298,6 +333,7 @@ impl HomeView {
                             .justify_center()
                             .child(face),
                     )
+                    .relative().children(crate::profile_effects::frame(effects, 68.0, true))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.close_user_popover(cx);
                         this.open_profile_modal_for(user_id, is_bot, is_self, cx);
@@ -352,8 +388,11 @@ impl HomeView {
                                     .line_height(px(24.0))
                                     .font(crate::theme::inter(FontWeight::SEMIBOLD))
                                     .text_color(ink_palette.ink)
-                                    .child(crate::name_style::name(user_id, name.clone())),
+                                    .child(name_label),
                             )
+                            .when(is_bot && !friend.is_blocked && self.stores.profiles.verified_bot(user_id), |row| {
+                                row.child(crate::ui::user_badges::verified_bot_mark("popover", 14.0))
+                            })
                             .when(is_server_owner, |row| {
                                 row.child(
                                     div()
@@ -460,8 +499,7 @@ impl HomeView {
         let roles_row = (guild.is_some() && (!member_roles.is_empty() || can_manage_roles)).then(|| {
             let guild = guild.clone().unwrap_or_default();
             let mut chips = div().flex().flex_wrap().items_center().gap(px(6.0));
-            for (index, (role_id, role_name, color)) in member_roles.iter().enumerate() {
-                let (remove_guild, remove_id) = (guild.clone(), role_id.clone());
+            for (role_id, role_name, color) in &member_roles {
                 chips = chips.child(
                     div()
                         .flex()
@@ -478,19 +516,25 @@ impl HomeView {
                         .font(crate::theme::inter(FontWeight::MEDIUM))
                         .child(div().size(px(8.0)).mr(px(4.0)).rounded_full().flex_none().when_some(*color, |dot, color| dot.bg(color)))
                         .child(div().max_w(px(98.0)).truncate().text_color(palette.secondary()).child(SharedString::from(role_name.clone())))
-                        .when(can_manage_roles && !role_id.is_empty(), |chip| chip.child(
-                            div()
-                                .id(("popover-role-remove", index))
-                                .p(px(2.0))
-                                .rounded(px(2.0))
-                                .cursor_pointer()
+                        .when(can_manage_roles && !role_id.is_empty(), |chip| {
+                            let key = (user_id, guild.clone(), role_id.clone());
+                            let id = SharedString::from(format!("popover-role-remove-{role_id}"));
+                            let button = div().id(id.clone()).ml(px(2.0)).size(px(16.0)).flex_none()
+                                .flex().items_center().justify_center().rounded(px(5.0));
+                            if self.stores.profiles.pending_role_changes.contains(&key) {
+                                return chip.child(button.child(crate::ui::spinner(
+                                    format!("popover-role-spinner-{role_id}"), 12.0, tw::red_400(),
+                                )));
+                            }
+                            chip.child(button.group(id.clone()).cursor_pointer()
                                 .hover(|style| style.bg(alpha(tw::red_500(), 0.2)))
-                                .child(icon("icons/lucide-x.svg", 12.0, palette.muted()))
+                                .child(icon("icons/lucide-x.svg", 12.0, palette.muted())
+                                    .group_hover(id, |style| style.text_color(tw::red_400())))
                                 .on_click(cx.listener(move |this, _, _, cx| {
                                     cx.stop_propagation();
-                                    this.popover_toggle_role(remove_guild.clone(), user_id, remove_id.clone(), false, cx);
-                                })),
-                        )),
+                                    this.popover_toggle_role(key.1.clone(), user_id, key.2.clone(), false, cx);
+                                })))
+                        }),
                 );
             }
             if can_manage_roles {
@@ -519,7 +563,19 @@ impl HomeView {
         });
 
         // ---- footer: server join date, account creation date (hidden when neither is known) ----
-        let dates_row = (guild.is_some() && (guild_joined.is_some() || account_created.is_some())).then(|| {
+        let offline = matches!(status.as_deref(), None | Some("offline"));
+        let allowed = !is_bot && self.profile_card_allowed(&person);
+        let trophies = allowed.then(|| self.member_trophies(guild.as_deref(), user_id, "popover", &palette.at(0.55)))
+            .flatten().map(|row| div().mt(px(12.)).px(px(16.)).child(row));
+        let has_trophies = trophies.is_some();
+        let (last_seen, card_date) = if allowed {
+            self.popover_card_details(user_id, !is_self && friend.is_friend, offline, guild.is_none(), cx)
+        } else {
+            (None, None)
+        };
+        let guild_joined = guild_joined.filter(|value| Self::profile_account_date(value).is_some());
+        let account_created = account_created.as_deref().and_then(Self::profile_account_date);
+        let dates_row = (guild.is_some() && !friend.is_blocked && (guild_joined.is_some() || account_created.is_some())).then(|| {
             let format_date = |value: &str| {
                 chrono::DateTime::parse_from_rfc3339(value)
                     .map(|date| {
@@ -531,7 +587,7 @@ impl HomeView {
             };
             let server = guild.as_ref().and_then(|id| self.data().and_then(|data| data.guilds.iter().find(|row| &row.id == id)))
                 .map(|row| (row.name.clone(), row.avatar_url.clone()));
-            let mut row = div().flex().items_center().gap(px(8.0)).text_size(px(11.0)).text_color(palette.secondary());
+            let mut row = div().flex().flex_wrap().items_center().gap(px(8.0)).text_size(px(11.0)).text_color(palette.secondary());
             if let Some(joined) = &guild_joined {
                 let mark = match server.as_ref().and_then(|(_, url)| url.as_deref()).and_then(|url| self.images.get(url, 16, cx)) {
                     Some(picture) => img(picture).size(px(16.0)).flex_none().object_fit(ObjectFit::Cover).rounded_full().into_any_element(),
@@ -551,10 +607,20 @@ impl HomeView {
                     .child(div().id("popover-account-created").flex_none()
                         .child(img("icons/jubbio-logo.svg").size(px(16.0)).object_fit(ObjectFit::Contain))
                         .simple_tooltip_at("popover-account-created", [SharedString::from(crate::i18n::tr("userDetailsPopover.accountCreation").to_owned())], crate::ui::Side::Top))
-                    .child(SharedString::from(format_date(created))));
+                    .child(SharedString::from(created.clone())));
             }
             div().px(px(16.0)).pb(px(12.0)).mt(px(12.0)).pt(px(12.0)).border_t_1().border_color(palette.line_soft).child(row)
-        });
+        }).or_else(|| card_date.map(|date| {
+            div().mx(px(16.)).mt(px(12.)).pt(px(12.)).pb(px(12.))
+                .border_t_1().border_color(palette.line_soft)
+                .flex().flex_wrap().items_center().justify_between().gap_x(px(12.)).gap_y(px(4.))
+                .text_size(px(12.)).line_height(px(16.)).font(crate::theme::inter(FontWeight::MEDIUM))
+                .child(div().flex().items_center().gap(px(8.)).text_color(palette.tertiary())
+                    .child(img("icons/jubbio-logo.svg").size(px(16.)).flex_none().object_fit(ObjectFit::Contain))
+                    .child(crate::i18n::tr("profileModal.accountCreation")))
+                .child(div().id("popover-account-created").debug_selector(|| "popover-account-created".into())
+                    .text_color(palette.secondary()).font(crate::theme::tabular(crate::theme::inter(FontWeight::MEDIUM))).child(date))
+        }));
 
         // ---- bio ----
         let bio = person.bio.as_deref().filter(|b| !b.trim().is_empty()).map(|bio| {
@@ -564,7 +630,7 @@ impl HomeView {
             let bio_palette = palette.at(0.6);
             let long = bio.lines().count() > 3 || bio.chars().count() > 150;
             let shown_max = if bio_expanded { 176.0 } else { 60.0 };
-            let body = crate::chat::text::pre_line(self, cx, "user-popover-bio", bio, crate::chat::text::Style { size: 12.0, color: bio_palette.soft_body(), link_color: Some(bio_palette.link), link_hover: Some(bio_palette.link_hover), flat_headers: true, ..crate::chat::text::Style::body() }, 19.5);
+            let body = crate::chat::text::pre_line(self, cx, "user-popover-bio", bio, crate::chat::text::Style { size: 12.0, color: bio_palette.soft_body(), link_color: Some(bio_palette.link), link_hover: Some(bio_palette.link_hover), ..crate::chat::text::Style::bio() }, 19.5);
             div()
                 .px(px(16.0))
                 .py(px(12.0))
@@ -599,7 +665,10 @@ impl HomeView {
         });
 
         // ---- ActivityCard: px-4 py-3 ----
-        let activity_row = self.activity_of(user_id).map(|activity| div().px(px(16.0)).py(px(12.0)).child(self.activity_card("user-popover", &activity, cx)));
+        let voice_app = guild.as_deref().filter(|_| allowed)
+            .and_then(|id| self.voice_profile_app(id, &user_id.to_string(), cx))
+            .map(|row| div().px(px(16.)).py(px(8.)).child(row));
+        let activity_row = self.activity_of(user_id).filter(|_| allowed).map(|activity| div().px(px(16.0)).py(px(12.0)).child(self.activity_card("user-popover", &activity, cx)));
 
         // ---- quick message (border-t px-4 pb-4 pt-3) ----
         let has_text = !message.read(cx).text().trim().is_empty();
@@ -647,26 +716,38 @@ impl HomeView {
         });
 
         use crate::user_settings_profile_preview::StatusSurface;
-        let status = (is_self || crate::profile_store::has_status_text(person.custom_status.as_ref())).then(|| {
-            let surface = if is_self { StatusSurface::Popover } else { StatusSurface::ReadOnly };
+        let bubble = if is_self {
             let editor = self.user_popover.as_ref().and_then(|state| state.status_editor.clone());
-            let bubble = self.profile_status_bubble(surface, person.custom_status.as_ref(), editor, palette.status_background(), palette.themed, cx);
-            div().ml(px(100.0)).mr(px(16.0)).mt(px(-12.0)).child(bubble)
+            Some(self.profile_status_bubble(
+                StatusSurface::Popover, person.custom_status.as_ref(), editor, palette.status_background(), palette.themed, cx,
+            ))
+        } else {
+            self.profile_header_status(&person, offline || status.as_deref() == Some("invisible"), last_seen, &palette, cx)
+        };
+        let status = bubble.map(|bubble| {
+            div().ml(px(if decorated { 112. } else { 100. })).mr(px(16.0)).mt(px(-12.0)).child(bubble)
         });
         let column = div()
             .flex()
             .flex_col()
             .child(banner)
-            .child(div().relative().min_h(px(28.0)).flex_none().child(avatar).children(status))
+            .child(div().relative().min_h(px(if decorated { 32. } else { 28. })).flex_none().child(avatar).children(status))
             .child(name_block)
             .children(self.bot_profile_panel(&person, guild.clone(), "popover", &palette.at(0.5), cx))
             .children(badge_row)
             .children(mutual_row)
             .children(roles_row)
+            .children(trophies)
             .children(bio)
+            .children(voice_app)
             .children(activity_row)
             .children(dates_row)
-            .children(quick);
+            .children(quick)
+            .relative()
+            .children(crate::profile_effects::opening(
+                effects, user_id, "popover", 0,
+                gpui::Corners::all(px(inner_radius)),
+            ));
 
         // ---- placement: side right, align start, offset 8 / 4, collision padding 16 ----
         let viewport = window.viewport_size();
@@ -708,7 +789,9 @@ impl HomeView {
                     .bg(palette.raised)
                     .child(
                         div()
+                            .id("user-popover-content")
                             .w_full()
+                            .when(has_trophies, |d| d.max_h(px(max_height - 2.0 * frame_width)).overflow_y_scroll())
                             .rounded(px(inner_radius))
                             .when(themed, |c| {
                                 c.bg(gpui::linear_gradient(
@@ -764,50 +847,48 @@ fn role_ink(value: &serde_json::Value) -> Option<gpui::Rgba> {
 }
 
 impl HomeView {
-    /// The member's roles in the open server, as (id, name) pairs (from the fetched member detail).
+    /// The member's role IDs in the open server.
     fn popover_member_role_ids(&self, guild: &str, user: i64) -> Vec<String> {
         self.stores.profiles.users.get(&user)
             .and_then(|profile| profile.member_details.get(guild))
             .and_then(|detail| detail["roles"].as_array())
-            .map(|rows| rows.iter().filter_map(|row| row["id"].as_str().map(str::to_owned)).collect())
+            .map(|rows| rows.iter().filter_map(member_role_id).collect())
             .unwrap_or_default()
     }
 
     /// React `handleToggleRole` / `handleRemoveRole`: assign or remove the role, then update the card at once.
     pub(crate) fn popover_toggle_role(&mut self, guild: String, user: i64, role_id: String, assign: bool, cx: &mut Context<Self>) {
-        let (work_guild, work_role) = (guild.clone(), role_id.clone());
+        let key = (user, guild.clone(), role_id.clone());
+        if self.data().is_none() || !self.stores.profiles.pending_role_changes.insert(key.clone()) {
+            return;
+        }
+        cx.notify();
         self.run_in_background(
             move |api| {
                 if assign {
-                    crate::rest::guilds::assign_role_to_members(&api, &work_guild, &work_role, &[user]).map(|_| ())
+                    crate::rest::guilds::assign_role_to_members(&api, &guild, &role_id, &[user]).map(|_| ())
                 } else {
-                    crate::rest::guilds::remove_role_from_members(&api, &work_guild, &work_role, &[user]).map(|_| ())
+                    crate::rest::guilds::remove_role_from_members(&api, &guild, &role_id, &[user]).map(|_| ())
                 }
             },
             move |this, result, cx| {
+                this.stores.profiles.pending_role_changes.remove(&key);
+                cx.notify();
                 if result.is_err() {
                     return;
                 }
-                let row = this.stores.guild_roles.get(&guild).and_then(|roles| roles.get(&role_id)).cloned();
-                if let Some(detail) = this.stores.profiles.users.get_mut(&user).and_then(|profile| profile.member_details.get_mut(&guild)) {
-                    if let Some(roles) = detail["roles"].as_array_mut() {
-                        roles.retain(|existing| existing["id"].as_str() != Some(role_id.as_str()));
-                        if assign {
-                            roles.push(serde_json::json!({
-                                "id": role_id,
-                                "name": row.as_ref().and_then(|row| row["name"].as_str()).unwrap_or(""),
-                                "color": row.as_ref().map(|row| row["color"].clone()).unwrap_or(serde_json::Value::Null),
-                            }));
-                        }
-                    } else if assign {
-                        detail["roles"] = serde_json::json!([{
-                            "id": role_id,
-                            "name": row.as_ref().and_then(|row| row["name"].as_str()).unwrap_or(""),
-                            "color": row.as_ref().map(|row| row["color"].clone()).unwrap_or(serde_json::Value::Null),
-                        }]);
+                let (user, guild, role_id) = key;
+                let mut roles = this.stores.profiles.users.get(&user)
+                    .and_then(|profile| profile.member_details.get(&guild))
+                    .and_then(|detail| detail["roles"].as_array()).cloned().unwrap_or_default();
+                if assign {
+                    if !roles.iter().any(|row| member_role_id(row).as_ref() == Some(&role_id)) {
+                        roles.push(serde_json::Value::String(role_id));
                     }
+                } else {
+                    roles.retain(|row| member_role_id(row).as_ref() != Some(&role_id));
                 }
-                cx.notify();
+                this.refresh_member_roles(user, &guild, Some(&roles), cx);
             },
             cx,
         );

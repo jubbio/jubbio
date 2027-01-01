@@ -765,6 +765,12 @@ pub struct AuthAPIUpdateProfileFormDataData {
     pub banner_url: Option<ProfileMedia>,
     #[serde(default, skip_serializing_if = "super::settings_model::Patch::is_unset")]
     pub profile_theme: super::settings_model::Patch<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mini_background: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub avatar_effect: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub profile_effect: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -1497,7 +1503,10 @@ pub fn update_profile_form_data(
     let mut form = crate::rest::Multipart::new()
         .optional_text("display_name", data.display_name.as_ref())
         .optional_text("bio", data.bio.as_ref())
-        .optional_text("pronouns", data.pronouns.as_ref());
+        .optional_text("pronouns", data.pronouns.as_ref())
+        .optional_text("mini_background", data.mini_background.as_ref())
+        .optional_text("avatar_effect", data.avatar_effect.as_ref())
+        .optional_text("profile_effect", data.profile_effect.as_ref());
     match &data.avatar_url {
         Some(ProfileMedia::File(file)) => form = form.file("avatar_url", file.clone()),
         Some(ProfileMedia::Text(value)) if value.is_empty() => form = form.text("avatar_url", ""),

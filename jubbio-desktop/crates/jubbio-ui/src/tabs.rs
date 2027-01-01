@@ -33,6 +33,8 @@ pub struct Tabs {
     selected: SharedString,
     tabs: Vec<Tab>,
     full_width: bool,
+    settings_columns: Option<u16>,
+    settings_min_height: f32,
     on_change: Option<Rc<dyn Fn(&SharedString, &mut Window, &mut App)>>,
 }
 
@@ -44,6 +46,8 @@ impl Tabs {
             selected: selected.into(),
             tabs: Vec::new(),
             full_width: false,
+            settings_columns: None,
+            settings_min_height: 36.,
             on_change: None,
         }
     }
@@ -88,6 +92,19 @@ impl Tabs {
         self
     }
 
+    /// Settings pages can wrap their tabs onto a second row at narrow widths.
+    /// Keep the normal single-line style for the compact, inline tab lists.
+    pub fn settings_grid(mut self, columns: u16) -> Self {
+        self.settings_columns = Some(columns.max(1));
+        self
+    }
+
+    /// The minimum height of one settings row, allowing translated labels to wrap.
+    pub fn settings_min_height(mut self, height: f32) -> Self {
+        self.settings_min_height = height;
+        self
+    }
+
     /// `onValueChange`: called with the key of the pressed tab.
     pub fn on_change(mut self, handler: impl Fn(&SharedString, &mut Window, &mut App) + 'static) -> Self {
         self.on_change = Some(Rc::new(handler));
@@ -101,48 +118,83 @@ impl RenderOnce for Tabs {
         let selected = self.selected;
         let handler = self.on_change;
         let transparent = alpha(Theme::input(), 0.0);
+        let grid = self.settings_columns;
         div()
             .id(self.id)
-            .h(px(36.0))
-            .p(px(3.0))
-            .flex()
-            .items_center()
-            .justify_center()
-            .radius(radius::LG)
-            .bg(Theme::muted())
-            .map(|list| if self.full_width { list.w_full() } else { list.flex_none() })
+            .map(|list| match grid {
+                Some(cols) => list
+                    .w_full()
+                    .grid()
+                    .grid_cols(cols)
+                    .p(px(4.0))
+                    .gap(px(4.0))
+                    .rounded(px(12.0))
+                    .border_1()
+                    .border_color(Theme::border_default())
+                    .bg(alpha(Theme::surface_inset(), 0.4)),
+                None => list
+                    .h(px(36.0))
+                    .p(px(3.0))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .radius(radius::LG)
+                    .bg(Theme::muted())
+                    .map(|list| if self.full_width { list.w_full() } else { list.flex_none() }),
+            })
             .children(self.tabs.into_iter().map(|tab| {
                 let active = tab.key == selected;
-                let ink = if active || !dark {
+                let ink = if grid.is_some() {
+                    if active { Theme::accent_primary_text() } else { Theme::text_tertiary() }
+                } else if active || !dark {
                     Theme::foreground()
                 } else {
                     Theme::text_muted()
                 };
                 let handler = handler.clone().filter(|_| !tab.disabled && !active);
                 let key = tab.key.clone();
+                let selector = key.clone();
                 div()
                     .id(ElementId::Name(tab.key.clone()))
-                    .flex_1()
-                    .h(px(29.0))
+                    .when(grid.is_some(), |d| d.debug_selector(move || selector.to_string()))
                     .px(px(8.0))
                     .flex()
                     .items_center()
                     .justify_center()
                     .gap(px(6.0))
-                    .radius(radius::MD)
-                    .border_1()
-                    .border_color(if active && dark { Theme::input() } else { transparent })
-                    .when(active, |trigger| {
-                        if dark {
-                            trigger.bg(alpha(Theme::input(), 0.3))
-                        } else {
-                            trigger.bg(Theme::background())
-                        }
-                        .shadow_sm()
+                    .map(|trigger| match grid {
+                        Some(_) => trigger
+                            .min_w_0()
+                            .min_h(px(self.settings_min_height))
+                            .py(px(5.0))
+                            .rounded(px(8.0))
+                            .text_size(px(13.0))
+                            .line_height(px(17.0))
+                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                            .text_center()
+                            .when(active, |t| t.bg(Theme::accent_subtle()))
+                            .when(!tab.disabled && !active, |t| {
+                                crate::focus::tabbable(t)
+                                    .hover(|s| s.text_color(Theme::text_primary()).bg(Theme::interactive_hover()))
+                            }),
+                        None => trigger
+                            .flex_1()
+                            .h(px(29.0))
+                            .radius(radius::MD)
+                            .border_1()
+                            .border_color(if active && dark { Theme::input() } else { transparent })
+                            .when(active, |trigger| {
+                                if dark {
+                                    trigger.bg(alpha(Theme::input(), 0.3))
+                                } else {
+                                    trigger.bg(Theme::background())
+                                }
+                                .shadow_sm()
+                            })
+                            .text_px(text::SM)
+                            .medium()
+                            .whitespace_nowrap(),
                     })
-                    .text_px(text::SM)
-                    .medium()
-                    .whitespace_nowrap()
                     .text_color(ink)
                     .when(tab.disabled, |trigger| trigger.opacity(0.5))
                     .when(!tab.disabled, |trigger| trigger.cursor_pointer())
@@ -150,7 +202,13 @@ impl RenderOnce for Tabs {
                         trigger.on_click(move |_, window, cx| handler(&key, window, cx))
                     })
                     .when_some(tab.icon, |trigger, path| trigger.child(icon(path, 16.0, ink)))
-                    .child(tab.label)
+                    .map(|trigger| {
+                        if grid.is_some() {
+                            trigger.child(div().min_w_0().child(tab.label))
+                        } else {
+                            trigger.child(tab.label)
+                        }
+                    })
             }))
     }
 }

@@ -13,6 +13,7 @@ pub mod feed;
 mod unix;
 mod ui;
 
+use crate::http_log::LoggedSend as _;
 use crate::home::HomeView;
 use gpui::{AppContext as _, Context};
 use sha2::{Digest, Sha512};
@@ -127,7 +128,7 @@ fn fetch_release(base: &str, current: &str) -> Result<Option<feed::Release>, Str
         .redirect(secure_redirects())
         .build()
         .map_err(|error| error.to_string())?;
-    let response = client.get(&url).send().map_err(|error| error.to_string())?;
+    let response = crate::http_log::LoggedSend::send_logged(client.get(&url)).map_err(|error| error.to_string())?;
     if response.status() == reqwest::StatusCode::NOT_FOUND {
         return Ok(None);
     }
@@ -148,7 +149,7 @@ fn fetch_release(base: &str, current: &str) -> Result<Option<feed::Release>, Str
     if let Some(key) = feed::public_key() {
         let signature = client
             .get(feed::signature_url(&feed::feed_url(&tagged, platform)))
-            .send()
+            .send_logged()
             .and_then(|response| response.error_for_status())
             .map_err(|error| format!("the update feed's signature could not be read: {error}"))?;
         let mut encoded = String::new();
@@ -271,7 +272,7 @@ fn download(url: &str, destination: &PathBuf, expected_sum: &str, expected_size:
         .redirect(secure_redirects())
         .build()
         .map_err(|error| error.to_string())?;
-    let mut response = client.get(url).send().map_err(|error| error.to_string())?;
+    let mut response = crate::http_log::LoggedSend::send_logged(client.get(url)).map_err(|error| error.to_string())?;
     if !response.status().is_success() {
         return Err(format!("HTTP {}", response.status().as_u16()));
     }

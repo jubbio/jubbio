@@ -84,18 +84,32 @@ pub struct GuildChannels {
     lists: HashMap<String, Vec<ChannelCategory>>,
     fetched: HashMap<String, Instant>,
     stale: HashSet<String>,
+    // Cosmetic staleness does not hide previews. After an access change
+    // only a successful list refresh or READY may confirm the old masks.
+    history_unconfirmed: HashSet<String>,
     snapshot_at: Option<Instant>,
     snapshot_epoch: u64,
+    revisions: HashMap<String, u64>,
     busy: HashSet<String>,
     dirty: HashSet<String>,
 }
 
 impl GuildChannels {
+    pub(crate) fn history_loading(&self, guild: &str) -> bool {
+        self.busy.contains(guild) || self.history_unconfirmed.contains(guild)
+    }
+
+    pub(crate) fn hold_history(&mut self, guild: &str) {
+        self.history_unconfirmed.insert(guild.to_owned());
+    }
+
     /// A full READY replaces everything known so far.
     pub fn snapshot_received(&mut self, now: Instant) {
         self.lists.clear();
+        self.revisions.clear();
         self.fetched.clear();
         self.stale.clear();
+        self.history_unconfirmed.clear();
         self.busy.clear();
         self.dirty.clear();
         self.snapshot_at = Some(now);
@@ -107,7 +121,14 @@ impl GuildChannels {
     }
 
     pub fn mark_stale(&mut self, guild: &str) {
+        let revision = self.revisions.entry(guild.to_owned()).or_default();
+        *revision = revision.wrapping_add(1);
         self.stale.insert(guild.to_owned());
+    }
+
+    /// A REST result cannot replace a newer READY or channel access update.
+    pub(crate) fn room_revision(&self, guild: &str) -> (u64, u64) {
+        (self.snapshot_epoch, self.revisions.get(guild).copied().unwrap_or_default())
     }
 
     pub fn list(&self, guild: &str) -> Option<&Vec<ChannelCategory>> {
@@ -115,9 +136,11 @@ impl GuildChannels {
     }
 
     pub(crate) fn forget(&mut self, guild: &str) {
+        self.mark_stale(guild);
         self.lists.remove(guild);
         self.fetched.remove(guild);
         self.stale.remove(guild);
+        self.history_unconfirmed.remove(guild);
         self.busy.remove(guild);
         self.dirty.remove(guild);
     }
@@ -158,6 +181,7 @@ impl GuildChannels {
             self.fetched.insert(guild.to_owned(), now);
             if !again {
                 self.stale.remove(guild);
+                self.history_unconfirmed.remove(guild);
             }
         }
         again
@@ -177,11 +201,17 @@ impl GuildChannels {
             if let Some(kind @ ("text" | "announcement")) = patch["type"].as_str() {
                 row.channel_type = kind.to_owned();
             }
+            if let Some(restricted) = patch.get("is_nsfw").or_else(|| patch.get("nsfw")).and_then(Value::as_bool) {
+                row.is_nsfw = restricted;
+            }
             if let Some(name) = patch["name"].as_str() {
                 row.name = name.to_owned();
             }
             if patch.get("topic").is_some() {
                 row.topic = patch["topic"].as_str().map(str::to_owned);
+            }
+            if let Some(avatar) = patch.get("avatar_url") {
+                row.avatar_url = avatar.as_str().filter(|url| !url.is_empty()).map(str::to_owned);
             }
         }
     }

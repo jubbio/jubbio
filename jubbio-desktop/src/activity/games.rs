@@ -72,7 +72,7 @@ pub(super) fn now_ms() -> i64 {
         .unwrap_or_default()
 }
 
-fn window_hidden() -> bool {
+pub(crate) fn window_hidden() -> bool {
     #[cfg(windows)]
     {
         crate::os::tray::main_window_hidden()
@@ -125,6 +125,7 @@ impl HomeView {
                         Some((session, hidden, playing))
                     });
                     let Ok(Some((session, hidden, playing))) = job else { break };
+                    let requested = playing.as_ref().filter(|p| p.process.is_empty()).map(|p| (p.game_id, p.since));
                     let work = cx.background_spawn(async move {
                         let api = crate::app_api::AppApi::for_session(session, 0).ok();
                         let change = scanner.scan(api.as_ref(), &hidden, playing.as_ref(), now_ms());
@@ -134,7 +135,12 @@ impl HomeView {
                     scanner = returned;
                     let wait = this.update(cx, |this, cx| {
                         this.realtime.games.scanning = false;
-                        this.apply_game_change(change);
+                        // A search selection made during the lookup belongs to the next pass.
+                        let manual = this.realtime.games.playing.as_ref()
+                            .filter(|p| p.process.is_empty()).map(|p| (p.game_id, p.since));
+                        if manual == requested {
+                            this.apply_game_change(change);
+                        }
                         if this.settings.is_some() {
                             cx.notify();
                         }

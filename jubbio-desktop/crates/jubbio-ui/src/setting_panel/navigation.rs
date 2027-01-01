@@ -14,6 +14,7 @@ impl<T: 'static> SettingPanelLayout<T> {
         use std::hash::{Hash, Hasher};
         let mut hasher = std::collections::hash_map::DefaultHasher::new();
         revision.hash(&mut hasher);
+        self.rtl.hash(&mut hasher);
         self.active.hash(&mut hasher);
         self.active_sub.hash(&mut hasher);
         self.footer.hash(&mut hasher);
@@ -60,11 +61,12 @@ impl<T: 'static> SettingPanelLayout<T> {
                         })
                         .child(
                             div()
-                                .h(px(22.0))
+                                .h(px(24.0))
+                                .when(self.rtl, |d| d.justify_end().text_right())
                                 .flex()
                                 .items_center()
-                                .text_size(px(12.0))
-                                .line_height(px(16.0))
+                                .text_size(px(13.0))
+                                .line_height(px(18.0))
                                 .font(crate::theme::inter(FontWeight::SEMIBOLD))
                                 .text_color(Theme::text_muted())
                                 .child(SharedString::from(tab.group.clone())),
@@ -101,12 +103,13 @@ impl<T: 'static> SettingPanelLayout<T> {
                     .id(ElementId::Name(SharedString::from(format!("setting-tab-{id}"))))
                     .flex()
                     .items_center()
+                    .when(self.rtl, |d| d.flex_row_reverse().text_right())
                     .gap(px(10.0))
                     .rounded(px(8.0))
                     .border_1()
                     .border_color(border)
                     .bg(bg)
-                    .p(px(5.0))
+                    .p(px(6.0))
                     .text_color(text)
                     .cursor_pointer()
                     .when(!is_active && !premium, |d| {
@@ -142,8 +145,8 @@ impl<T: 'static> SettingPanelLayout<T> {
                             .flex_1()
                             .min_w_0()
                             .truncate()
-                            .text_size(px(14.0))
-                            .line_height(px(20.0))
+                            .text_size(px(16.0))
+                            .line_height(px(24.0))
                             .font(crate::theme::inter(FontWeight::MEDIUM))
                             .child(SharedString::from(tab.label.clone())),
                     )
@@ -220,13 +223,13 @@ impl<T: 'static> SettingPanelLayout<T> {
         });
         let scroll = self.nav_scroll.clone();
         div()
-            .w(px(256.0))
+            .w(px(super::NAV_WIDTH))
             .flex_none()
             .h_full()
             .flex()
             .flex_col()
             .bg(Theme::surface_base())
-            .border_r_1()
+            .map(|d| if self.rtl { d.border_l_1() } else { d.border_r_1() })
             .border_color(Theme::border_default())
             .child(
                 div()
@@ -256,17 +259,20 @@ impl<T: 'static> SettingPanelLayout<T> {
             .active_sub
             .and_then(|sub| tab.sub_items.iter().position(|(id, _)| *id == sub));
         let mut rows = div()
-            .ml(px(20.0))
+            .map(|d| if self.rtl {
+                d.mr(px(20.)).pr(px(12.)).text_right()
+            } else {
+                d.ml(px(20.)).pl(px(12.))
+            })
             .mt(px(4.0))
             .mb(px(4.0))
-            .pl(px(12.0))
             .relative()
             .flex()
             .flex_col()
             .child(
                 div()
                     .absolute()
-                    .left_0()
+                    .map(|d| if self.rtl { d.right_0() } else { d.left_0() })
                     .top_0()
                     .bottom_0()
                     .w(px(2.0))
@@ -277,7 +283,7 @@ impl<T: 'static> SettingPanelLayout<T> {
             rows = rows.child(
                 div()
                     .absolute()
-                    .left_0()
+                    .map(|d| if self.rtl { d.right_0() } else { d.left_0() })
                     .top(px(index as f32 * 32.0))
                     .w(px(2.0))
                     .h(px(32.0))

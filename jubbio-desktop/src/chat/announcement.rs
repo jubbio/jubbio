@@ -598,9 +598,10 @@ impl HomeView {
 }
 
 // Match the short forms used by Intl.NumberFormat for the supported languages.
-fn compact_count(count: u64, lang: &str) -> String {
+pub(crate) fn compact_count(count: u64, lang: &str) -> String {
     let units = match lang {
         "tr" => [" B", " Mn", " Mr"],
+        "ar" => [" ألف", " مليون", " مليار"],
         "az" => ["K", " mln", " mlrd"],
         "uz" => [" ming", " mln", " mlrd"],
         "ru" => [" тыс.", " млн", " млрд"],
@@ -614,6 +615,9 @@ fn compact_count(count: u64, lang: &str) -> String {
         "el" => [" χιλ.", " εκ.", " δισ."],
         _ => ["K", "M", "B"],
     };
+    if lang == "de" && (10_000..1_000_000).contains(&count) {
+        return format!("{}.{:03}", count / 1000, count % 1000);
+    }
     if count < 1000 || (lang == "de" && count < 1_000_000) {
         return count.to_string();
     }
@@ -630,7 +634,7 @@ fn compact_count(count: u64, lang: &str) -> String {
     } else {
         n.round().to_string()
     };
-    if lang != "en" {
+    if !matches!(lang, "en" | "ar") {
         number = number.replace('.', ",");
     }
     format!("{number}{}", units[index])
@@ -645,6 +649,11 @@ mod tests {
         assert_eq!(compact_count(2100, "tr"), "2,1 B");
         assert_eq!(compact_count(1_000_000, "en"), "1M");
         assert_eq!(compact_count(1000, "de"), "1000");
+        assert_eq!(compact_count(12_345, "de"), "12.345");
+        assert_eq!(compact_count(999_500, "de"), "999.500");
+        assert_eq!(compact_count(1234, "ar"), "1.2 ألف");
+        assert_eq!(compact_count(1_234_567, "ar"), "1.2 مليون");
+        assert_eq!(compact_count(1_200_000_000, "ar"), "1.2 مليار");
     }
 
     #[gpui::test]

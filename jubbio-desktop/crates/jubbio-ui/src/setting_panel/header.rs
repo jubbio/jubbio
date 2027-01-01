@@ -18,6 +18,7 @@ impl<T: 'static> SettingPanelLayout<T> {
                     .flex_none()
                     .flex()
                     .items_center()
+                    .when(self.rtl, |d| d.flex_row_reverse())
                     .justify_between()
                     .px(px(12.0))
                     .py(px(6.0))
@@ -30,12 +31,14 @@ impl<T: 'static> SettingPanelLayout<T> {
                             .flex()
                             .min_w_0()
                             .items_center()
+                            .when(self.rtl, |d| d.flex_row_reverse())
                             .gap(px(14.0))
                             .child(
                                 div()
                                     .flex()
                                     .min_w_0()
                                     .items_center()
+                                    .when(self.rtl, |d| d.flex_row_reverse())
                                     .gap(px(10.0))
                                     .children(title_icon.map(|icon_el| {
                                         div()
@@ -106,6 +109,7 @@ impl<T: 'static> SettingPanelLayout<T> {
                         div()
                             .flex()
                             .items_center()
+                            .when(self.rtl, |d| d.flex_row_reverse())
                             .gap(px(12.0))
                             .child(crate::Kbd::new("ESC"))
                             .child(

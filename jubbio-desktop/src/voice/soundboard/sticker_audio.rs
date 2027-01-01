@@ -1,3 +1,4 @@
+use crate::http_log::LoggedSend as _;
 use super::{decode_limited, output};
 use std::{
     collections::VecDeque,
@@ -10,7 +11,7 @@ use std::{
 };
 
 fn fetch_clip(url: &str) -> Option<Vec<u8>> {
-    if !(url.starts_with("https://") || url.starts_with("http://localhost:")) {
+    if !(url.starts_with("https://") || (cfg!(debug_assertions) && url.starts_with("http://localhost:"))) {
         return None;
     }
     static CLIENT: OnceLock<Result<reqwest::blocking::Client, reqwest::Error>> = OnceLock::new();
@@ -26,7 +27,7 @@ fn fetch_clip(url: &str) -> Option<Vec<u8>> {
     let mut bytes = Vec::new();
     client
         .get(url)
-        .send()
+        .send_logged()
         .ok()?
         .error_for_status()
         .ok()?

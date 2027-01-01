@@ -429,9 +429,11 @@ impl HomeView {
 
     /// Opens the DM with a user, creating the channel when there is none yet.
     pub(crate) fn open_dm_with(&mut self, user_id: i64, cx: &mut Context<Self>) {
-        let existing = self
-            .data()
-            .and_then(|data| data.dms.iter().position(|dm| !dm.is_group && dm.participant.as_ref().is_some_and(|p| p.user_id == user_id)));
+        let Some(data) = self.data() else { return };
+        if user_id <= 0 || user_id == data.me.id {
+            return;
+        }
+        let existing = data.dms.iter().position(|dm| !dm.is_group && dm.participant.as_ref().is_some_and(|p| p.user_id == user_id));
         if let Some(index) = existing {
             self.open_dm_by_user(index, cx);
             return;
@@ -439,7 +441,8 @@ impl HomeView {
         self.run_in_background(
             move |api| api.dm_channel_for_user(user_id),
             move |this, result, cx| match result {
-                Ok(channel) if !channel.channel_id.is_empty() => {
+                Ok(channel) if !channel.is_group && !channel.channel_id.is_empty()
+                    && channel.participant.as_ref().is_some_and(|p| p.user_id == user_id) => {
                     let channel_id = channel.channel_id.clone();
                     let index = this.data_mut().map(|data| {
                         if let Some(position) = data.dms.iter().position(|dm| dm.channel_id == channel_id) {

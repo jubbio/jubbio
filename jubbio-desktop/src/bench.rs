@@ -5,6 +5,8 @@ use crate::{home::{Fetch, HomeData, HomeView, Load}, session_refresh::{Access, S
 use std::time::{Duration, Instant};
 
 pub(crate) mod settings;
+#[cfg(debug_assertions)]
+mod parity;
 
 pub(crate) struct OfflineSession;
 
@@ -85,9 +87,15 @@ impl HomeView {
         me.username = "bench".into();
         me.display_name = Some("Bench".into());
         me.email = Some("bench@example.com".into());
+        if dialog.as_deref() == Some("guild-nav-conditions") {
+            me.email_verified = Some(false);
+        }
         me.has_password = Some(true);
         me.google_linked = true;
         me.settings = serde_json::json!({});
+        if screen == "language-time" {
+            me.settings = serde_json::json!({"appearance":{"language":crate::i18n::language()}});
+        }
         // a conversation list like a real account has, so the page behind the panel costs what it really costs
         let dm_count: usize = std::env::var("JUBBIO_BENCH_DMS").ok().and_then(|value| value.parse().ok()).unwrap_or(40);
         let mut dms: Vec<crate::app_api::DMChannel> = (0..dm_count)
@@ -99,6 +107,13 @@ impl HomeView {
                 ..Default::default()
             })
             .collect();
+        // Every mini background in the conversation list.
+        if std::env::var_os("JUBBIO_BENCH_EFFECTS").is_some() {
+            for (i, dm) in dms.iter_mut().enumerate().take(10) {
+                crate::name_style::equip(10 + i as i64, crate::profile_effects::Choices([Some(i), None, None]));
+                dm.last_message = Some(crate::app_api::DMLastMessage { content: "İkinci kata geldim, bekliyorum".into(), ..Default::default() });
+            }
+        }
         // Offline reproduction of the group header -> editor interaction.
         if page == "group-edit" {
             dms.insert(0, crate::app_api::DMChannel {
@@ -144,16 +159,30 @@ impl HomeView {
                 });
             }
         }
-        let session: crate::C = if matches!(screen, "stickers" | "rail") {
+        // The offline join gallery can follow a real settings link against the
+        // loopback fixture. Never switch a normal app or benchmark session.
+        let join_fixture = cfg!(test) && screen == "channel-list"
+            && dialog.as_deref() == Some("guild-nav-conditions")
+            && std::env::var("JUBBIO_BENCH_SAMPLE").as_deref() == Ok("join-settings");
+        let session: crate::C = if matches!(screen, "stickers" | "rail") || join_fixture {
             std::sync::Arc::new(FixtureSession)
         } else {
             std::sync::Arc::new(OfflineSession)
         };
         self.load = Load::Ready(HomeData { session, me, guilds, dms, friends: Vec::new() });
         self.realtime.snapshot_ready = true;
+        if screen == "chat-search" {
+            self.realtime.status = crate::gateway::ConnectionStatus::Connected;
+        }
         self.nav = crate::navigation::History::starting_at(crate::navigation::Route::Friends);
         // `shell` measures the application behind the panel alone
-        if voice_case {
+        #[cfg(debug_assertions)]
+        let example = self.bench_open_example(screen, cx);
+        #[cfg(not(debug_assertions))]
+        let example = false;
+        if example {
+            // Fully seeded by the native feature example.
+        } else if voice_case {
             // The loopback harness issues a receive-only token. Exercise the
             // actual room engine, participant grid and timers without a backend account.
             let token = std::env::var("JUBBIO_BENCH_ROOM_TOKEN").expect("run loopback.ps1 -Media ptt -RoomUi <exe>");
@@ -196,6 +225,8 @@ impl HomeView {
             self.bench_scroll_fixture(screen, cx);
         } else if screen == "server-settings" {
             self.ss_fixture(cx);
+            #[cfg(debug_assertions)]
+            self.bench_server_sections(cx);
         } else if let Some(tab) = screen.strip_prefix("server-settings/") {
             self.bench_server_settings(tab, cx);
         } else if let Some((kind, tab)) = screen.strip_prefix("channel-settings/").and_then(|value| value.split_once('/')) {
@@ -216,6 +247,10 @@ impl HomeView {
             self.open_settings(cx);
             let tab = crate::user_settings::Tab::from_id(screen).unwrap_or(crate::user_settings::Tab::Privacy);
             self.settings_select_tab(tab, cx);
+            #[cfg(debug_assertions)]
+            if screen == "fuel" {
+                self.bench_fuel_summary();
+            }
         }
         if media_case {
             self.bench_chat(false, true, false);
@@ -271,6 +306,8 @@ impl HomeView {
             state.devices.stats = Some(SessionStats { total_sessions: 8, active_sessions: 4, sessions_last_24h: 3, ..Default::default() });
             state.devices.limit = Some(SessionLimit { current_sessions: 8, max_sessions: "10".into(), usage_percentage: Some(80.0) });
         }
+        #[cfg(debug_assertions)]
+        let dialog = dialog.filter(|case| !self.bench_variant(screen, case, cx));
         let now = Instant::now();
         self.bench = Some(Bench {
             page,
@@ -287,6 +324,8 @@ impl HomeView {
             dialog_start: None,
             manual: std::env::var_os("JUBBIO_BENCH_MANUAL").is_some(),
         });
+        #[cfg(debug_assertions)]
+        self.bench_account_samples(cx);
         if std::env::var_os("JUBBIO_BENCH_SAMPLE").is_some() {
             cx.spawn(async move |view, cx| {
                 let mut last = (0, 0);

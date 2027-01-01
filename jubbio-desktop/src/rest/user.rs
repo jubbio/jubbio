@@ -36,6 +36,12 @@ pub struct UpdatedProfileUser {
     pub pronouns: Option<String>,
     /// auth-service migration 20260707130000: nullable varchar(100).
     pub profile_theme: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mini_background: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub avatar_effect: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub profile_effect: Option<String>,
 }
 
 /// `privacy.controller.js exportUserData`: the whole export file. Its sections are the user's own data

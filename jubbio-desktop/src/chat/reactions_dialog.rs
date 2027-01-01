@@ -72,6 +72,7 @@ impl HomeView {
     fn reaction_user_row(&mut self, user: &ReactionUser, index: usize, can_manage: bool, cx: &mut Context<Self>) -> AnyElement {
         let name = user.display_name.clone().filter(|s| !s.is_empty()).unwrap_or_else(|| user.username.clone());
         let face = self.avatar(user.avatar_url.as_deref(), &name, 36.0, 14.0, cx);
+        let face = crate::profile_effects::avatar(user.user_id, 36., face, false);
         let mut row = div()
             .w_full()
             .h(px(48.0))

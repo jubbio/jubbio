@@ -188,6 +188,8 @@ pub const SITES: &[&str] = &[
     "dm.createGroupDM#1",
     "dm.updateGroupDM#1",
     "dm.removeGroupDMMember#1",
+    "dm.getBlockedGroups#1",
+    "dm.unblockGroup#1",
     "dm.leaveGroupDM#1",
     "dm.closeDM#1",
     "dm.transferGroupDMOwnership#1",

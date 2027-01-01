@@ -246,6 +246,7 @@ impl HomeView {
             }
             PermissionKind::ScreenError | PermissionKind::ScreenPermissionDenied => {
                 self.voice.picker = Some(true);
+                self.prepare_share_sound(cx);
                 self.voice.picker_tab = super::ui::PickerTab::Screens;
                 self.voice.picker_selected = None;
                 if let Some(engine) = &self.voice.engine {

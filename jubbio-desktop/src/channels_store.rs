@@ -92,6 +92,9 @@ impl HomeView {
             .data()
             .and_then(|data| data.guilds.get(index))
             .map(|guild| guild.id.clone());
+        if let Some(guild) = &guild {
+            self.reconcile_visible_rooms(guild, &categories, cx);
+        }
         let pending = guild.as_deref().and_then(|guild| {
             let forum_topics = &self.forum_unread;
             self.nav.take_guild_channel(guild, |channel| {
@@ -151,7 +154,7 @@ impl HomeView {
             return;
         };
         let generation = self.realtime.generation;
-        let epoch = self.channel_sync.snapshot_epoch();
+        let revision = self.channel_sync.room_revision(&guild);
         let id = guild.clone();
         let work = cx.background_spawn(async move {
             let api = AppApi::for_session(session, 0)?;
@@ -160,11 +163,18 @@ impl HomeView {
         cx.spawn(async move |this, cx| {
             let result = work.await;
             let _ = this.update(cx, |this, cx| {
-                if this.realtime.generation != generation || this.channel_sync.snapshot_epoch() != epoch {
-                    this.channel_sync.finish(&guild, None, Instant::now());
+                if this.realtime.generation != generation || this.channel_sync.snapshot_epoch() != revision.0 {
+                    // The new account or READY owns its own in-flight request.
                     return;
                 }
                 if !this.data().is_some_and(|data| data.guilds.iter().any(|row| row.id == guild)) {
+                    return;
+                }
+                if this.channel_sync.room_revision(&guild) != revision {
+                    this.channel_sync.finish(&guild, None, Instant::now());
+                    if this.channel_sidebar_guild().as_ref() == Some(&guild) && this.channel_sync.begin(&guild) {
+                        this.fetch_channels(guild, cx);
+                    }
                     return;
                 }
                 match result {
@@ -210,6 +220,11 @@ impl HomeView {
         let me = self.data().map(|d| d.me.id.to_string());
         let hint = access_hint(kind, data, me.as_deref());
         self.patch_channel(&gid, kind, data);
+        if data["permission_updated"] == true || hint.as_ref().is_some_and(|h| h.revalidate
+            && !matches!(kind, "channel_created" | "category_created" | "role_created"))
+        {
+            self.channel_sync.hold_history(&gid);
+        }
         let index = self.server.as_ref().and_then(|state| {
             let open = self.data()?.guilds.get(state.guild)?;
             (open.id == gid).then_some(state.guild)

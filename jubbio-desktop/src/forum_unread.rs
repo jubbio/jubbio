@@ -25,6 +25,8 @@ pub struct State {
     /// thread channel id → topic
     topics: HashMap<String, Topic>,
     threads_by_forum: HashMap<String, HashSet<String>>,
+    /// Membership is per account and guild. Keep the source for history and mention jumps.
+    pub(crate) joined: HashMap<String, HashMap<String, Vec<crate::server::sidebar::JoinedThread>>>,
     pub(crate) sidebar_revision: u64,
     /// `(guild, forum)` whose unread topics were requested for this connection.
     synced: HashSet<(String, String)>,

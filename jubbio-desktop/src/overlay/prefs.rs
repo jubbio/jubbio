@@ -19,6 +19,7 @@ pub struct ChatPrefs {
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Prefs {
+    pub direct: super::direct_messages::Preferences,
     pub enabled: bool,
     pub shortcut: String,
     pub chat: ChatPrefs,
@@ -27,6 +28,7 @@ pub struct Prefs {
 impl Default for Prefs {
     fn default() -> Self {
         Self {
+            direct: Default::default(),
             enabled: false,
             shortcut: DEFAULT_SHORTCUT.to_owned(),
             chat: ChatPrefs { enabled: false, guild_id: None, channel_id: None, channel_name: None, width: CHAT_WIDTH.2, height: CHAT_HEIGHT.2 },
@@ -44,6 +46,7 @@ impl Prefs {
         let chat = &overlay["chat"];
         let defaults = Self::default();
         Self {
+            direct: super::direct_messages::Preferences::read(overlay),
             enabled: overlay["enabled"].as_bool().unwrap_or(false),
             shortcut: text(overlay, "shortcut").unwrap_or(defaults.shortcut),
             chat: ChatPrefs {
@@ -60,6 +63,7 @@ impl Prefs {
     /// The fields that changed, in the shape of the settings patch.
     pub fn patch(&self, original: &Self) -> OverlaySettingsPatch {
         let mut patch = OverlaySettingsPatch::default();
+        self.direct.changes(original.direct, &mut patch);
         if self.enabled != original.enabled {
             patch.enabled = Some(self.enabled);
         }
@@ -91,12 +95,39 @@ impl Prefs {
         patch
     }
 
+    /// Carry over only changes the user made after pressing Save.
+    pub(super) fn with_edits_since(&self, baseline: &Self, draft: &Self) -> Self {
+        if draft == baseline {
+            return self.clone();
+        }
+        let mut doc = json!({});
+        self.write_settings(&mut doc);
+        let delta = json!(draft.patch(baseline));
+        if let Value::Object(values) = delta {
+            for (key, value) in values {
+                if key == "chat" {
+                    if let Value::Object(fields) = value {
+                        for (field, field_value) in fields {
+                            doc["overlay"]["chat"][field] = field_value;
+                        }
+                    }
+                } else {
+                    doc["overlay"][key] = value;
+                }
+            }
+        }
+        Self::from_settings(&doc)
+    }
+
     /// Mirrors a saved value into the account's settings document.
     pub fn write_settings(&self, settings: &mut Value) {
         if !settings.is_object() {
             *settings = json!({});
         }
         settings["overlay"] = json!({
+            "directAlerts": self.direct.enabled,
+            "directPreview": self.direct.preview,
+            "directSilentSharing": self.direct.silent_sharing,
             "enabled": self.enabled,
             "shortcut": self.shortcut,
             "chat": {
@@ -200,10 +231,35 @@ mod tests {
     fn the_settings_document_round_trips_and_defaults_apply() {
         assert_eq!(Prefs::from_settings(&json!({})), Prefs::default());
         let mut doc = json!({"theme": "dark"});
-        let prefs = Prefs { enabled: true, shortcut: "Ctrl+Shift+O".into(), chat: ChatPrefs { enabled: true, guild_id: Some("9".into()), channel_id: Some("7".into()), channel_name: Some("genel".into()), width: 400.0, height: 250.0 } };
+        let prefs = Prefs { direct: Default::default(), enabled: true, shortcut: "Ctrl+Shift+O".into(), chat: ChatPrefs { enabled: true, guild_id: Some("9".into()), channel_id: Some("7".into()), channel_name: Some("genel".into()), width: 400.0, height: 250.0 } };
         prefs.write_settings(&mut doc);
         assert_eq!(doc["theme"], "dark");
         assert_eq!(Prefs::from_settings(&doc), prefs);
+    }
+
+    #[test]
+    fn editing_while_saving_preserves_remote_privacy_and_only_reapplies_new_fields() {
+        let mut submitted = Prefs::default();
+        submitted.direct.enabled = true;
+        submitted.chat.channel_id = Some("7".into());
+        let mut draft = submitted.clone();
+        draft.chat.channel_id = None;
+        draft.chat.width = 325.;
+        draft.direct.preview = true;
+
+        let mut confirmed = submitted.clone();
+        confirmed.direct.silent_sharing = true;
+        confirmed.chat.height = 275.;
+        confirmed.shortcut = "Ctrl+KeyO".into();
+        let next = confirmed.with_edits_since(&submitted, &draft);
+        assert!(next.direct.silent_sharing && next.direct.preview);
+        assert_eq!(next.shortcut, confirmed.shortcut);
+        assert_eq!(next.chat.height, 275.);
+        assert_eq!(next.chat.width, 325.);
+        assert_eq!(next.chat.channel_id, None);
+        assert_eq!(json!(next.patch(&confirmed)), json!({
+            "directPreview":true, "chat":{"width":325.0, "channelId":null}
+        }));
     }
 
     #[test]

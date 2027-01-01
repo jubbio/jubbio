@@ -26,6 +26,8 @@ pub struct LineLayout {
     pub runs: Vec<ShapedRun>,
     /// The length of the line in utf-8 bytes
     pub len: usize,
+    /// Set when the line contains right-to-left text
+    pub bidi: Option<Box<super::Bidi>>,
 }
 
 /// A run of text that has been shaped .
@@ -58,6 +60,8 @@ impl LineLayout {
     pub fn index_for_x(&self, x: Pixels) -> Option<usize> {
         if x >= self.width {
             None
+        } else if let Some(row) = self.bidi_row() {
+            Some(row.index_for_x(x, false))
         } else {
             for run in self.runs.iter().rev() {
                 for glyph in run.glyphs.iter().rev() {
@@ -73,6 +77,9 @@ impl LineLayout {
     /// closest_index_for_x returns the character boundary closest to the given x coordinate
     /// (e.g. to handle aligning up/down arrow keys)
     pub fn closest_index_for_x(&self, x: Pixels) -> usize {
+        if let Some(row) = self.bidi_row() {
+            return row.index_for_x(x, true);
+        }
         let mut prev_index = 0;
         let mut prev_x = px(0.);
 
@@ -90,19 +97,21 @@ impl LineLayout {
             }
         }
 
-        if self.len == 1 {
-            if x > self.width / 2. {
-                return 1;
-            } else {
-                return 0;
-            }
+        // There is no next glyph origin for the last cluster. Compare its
+        // leading edge with the line end just as we do for interior clusters.
+        // `len` is a byte count and cannot tell us whether this is one glyph.
+        if self.width - x < x - prev_x {
+            self.len
+        } else {
+            prev_index
         }
-
-        self.len
     }
 
     /// The x position of the character at the given index
     pub fn x_for_index(&self, index: usize) -> Pixels {
+        if let Some(row) = self.bidi_row() {
+            return row.x_for_index(index);
+        }
         for run in &self.runs {
             for glyph in &run.glyphs {
                 if glyph.index >= index {
@@ -308,6 +317,18 @@ impl WrappedLineLayout {
         closest: bool,
     ) -> Result<usize, usize> {
         let wrapped_line_ix = (position.y / line_height) as usize;
+        if let Some(rows) = self.unwrapped_layout.bidi_rows(&self.wrap_boundaries) {
+            let Some(row) = rows.get(wrapped_line_ix) else {
+                return Err(0);
+            };
+            return if position.x < px(0.) {
+                Err(row.index_past(false))
+            } else if position.x >= row.width {
+                Err(row.index_past(true))
+            } else {
+                Ok(row.index_for_x(position.x, closest))
+            };
+        }
 
         let wrapped_line_start_index;
         let wrapped_line_start_x;
@@ -371,6 +392,7 @@ impl WrappedLineLayout {
             })
             .chain([self.len()])
             .enumerate();
+        let rows = self.unwrapped_layout.bidi_rows(&self.wrap_boundaries);
         for (ix, line_end_ix) in line_end_indices {
             let line_y = ix as f32 * line_height;
             if index < line_start_ix {
@@ -379,6 +401,9 @@ impl WrappedLineLayout {
                 line_start_ix = line_end_ix;
                 continue;
             } else {
+                if let Some(rows) = &rows {
+                    return Some(point(rows[ix].x_for_index(index), line_y));
+                }
                 let line_start_x = self.unwrapped_layout.x_for_index(line_start_ix);
                 let x = self.unwrapped_layout.x_for_index(index) - line_start_x;
                 return Some(point(x, line_y));

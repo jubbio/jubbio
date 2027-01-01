@@ -30,6 +30,7 @@ pub struct Btn {
     muted: bool,
     loading: bool,
     height: f32,
+    rtl: bool,
     icon: Option<&'static str>,
     reason: Option<SharedString>,
     errors: Vec<SharedString>,
@@ -48,6 +49,7 @@ impl Btn {
             muted: false,
             loading: false,
             height: 44.0,
+            rtl: false,
             icon: None,
             reason: None,
             errors: Vec::new(),
@@ -79,6 +81,7 @@ impl Btn {
     }
 
     pub fn height(mut self, height: f32) -> Self { self.height = height; self }
+    pub fn rtl(mut self, rtl: bool) -> Self { self.rtl = rtl; self }
     pub fn icon(mut self, icon: &'static str) -> Self { self.icon = Some(icon); self }
 
     /// Shown in a small bubble above the button while it is disabled and hovered.
@@ -233,6 +236,7 @@ impl RenderOnce for Btn {
             .debug_selector(|| format!("submit-{}", self.id))
             .w(relative(k))
             .h(px(self.height * k))
+            .when(self.rtl, |button| button.flex_row_reverse())
             .flex_none()
             .flex()
             .items_center()

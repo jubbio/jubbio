@@ -1,50 +1,113 @@
+//! Seyir. Syncing a server snapshot never opts the listener into playback.
+mod controls;
+mod launcher;
+mod playback;
+#[cfg(test)]
+mod wire_tests;
 use crate::{
     home::HomeView,
-    input::{Edited, Submit, TextInput},
+    input::{Cancel, Edited, Submit, TextInput},
     rest::voice::{self, WatchActionVariant, WatchSnapshot},
-    theme::Theme,
-    ui::{Btn, BtnKind, Dialog},
 };
-use gpui::{div, prelude::*, px, AnyElement, Context, Entity};
-use std::{sync::Mutex, time::Instant};
+use gpui::{prelude::*, Context, Entity};
+use playback::{Control, MAX_POSITION};
+use std::{
+    collections::VecDeque,
+    sync::Mutex,
+    time::{Duration, Instant},
+};
 
-pub(super) const ENABLED: bool = false;
-pub(super) fn enabled_in(guild: &str, social: bool) -> bool {
-    !guild.starts_with("dm-call-")
-        && ((ENABLED && (cfg!(debug_assertions) || guild == PILOT_GUILD)) || (social && guild == PILOT_GUILD))
+pub(super) fn enabled_in(guild: &str, _social: bool) -> bool {
+    !guild.is_empty() && !guild.starts_with("dm-call-") && (cfg!(debug_assertions) || guild == PILOT_GUILD)
 }
 pub(super) const TOPIC: &str = "jubbio.watch.v1";
 const PILOT_GUILD: &str = "568556917736087552";
-const MAX_POSITION: i64 = 172_799;
 
 #[derive(Clone)]
 pub(super) struct Tick {
+    pub nonce: Option<i64>,
     pub seq: u64,
     pub sender: String,
     pub playing: bool,
     pub pos: i64,
 }
 
-// The WebView only reads the data required for playback from its local protocol.
-// Account credentials and room identifiers never enter the player document.
-static PLAYER: Mutex<Option<(u64, serde_json::Value)>> = Mutex::new(None);
+// This per-player protocol contains playback information only. A retired view
+// cannot report a late seek or request the next video, even in the same room.
+struct Player {
+    key: u64,
+    desired: serde_json::Value,
+    progress: Option<Progress>,
+}
 
-pub(crate) fn player_state(key: u64) -> serde_json::Value {
-    PLAYER
-        .lock()
-        .unwrap_or_else(|lock| lock.into_inner())
-        .as_ref()
-        .filter(|(id, _)| *id == key)
-        .map_or(serde_json::Value::Null, |(_, state)| state.clone())
+#[derive(Clone, Copy, serde::Deserialize)]
+struct Progress {
+    epoch: u64,
+    time: i64,
+    duration: i64,
+    #[serde(default)]
+    change: Option<bool>,
+    #[serde(default)]
+    seek: bool,
+}
+
+static PLAYER: Mutex<Option<Player>> = Mutex::new(None);
+
+// A projection can be switched and then dismissed before the next paint.
+// Revoke the old view immediately, while preserving an unrelated newer one.
+fn retire_player(key: Option<u64>) {
+    let Some(key) = key else { return };
+    let mut lock = PLAYER.lock().unwrap_or_else(|lock| lock.into_inner());
+    if lock.as_ref().is_some_and(|p| p.key == key) {
+        *lock = None;
+    }
+}
+
+pub(crate) fn player_state(key: u64, body: &[u8]) -> serde_json::Value {
+    let mut lock = PLAYER.lock().unwrap_or_else(|lock| lock.into_inner());
+    let Some(view) = lock.as_mut().filter(|p| p.key == key) else {
+        return serde_json::Value::Null;
+    };
+    if !body.is_empty() && body.len() <= 512 {
+        if let Ok(progress) = serde_json::from_slice::<Progress>(body) {
+            if view.desired["epoch"] == progress.epoch
+                && (0..=MAX_POSITION).contains(&progress.time)
+                && (0..=MAX_POSITION).contains(&progress.duration)
+            {
+                // Keep a local iframe gesture until the GPUI event loop consumes it.
+                if progress.change.is_some() && view.desired["controls"] != true {
+                    return view.desired.clone();
+                }
+                if progress.change.is_some()
+                    || view
+                        .progress
+                        .is_none_or(|prev| prev.change.is_none() || prev.epoch != progress.epoch)
+                {
+                    view.progress = Some(progress);
+                }
+            }
+        }
+    }
+    view.desired.clone()
 }
 
 #[derive(Default)]
 pub(super) struct WatchTogether {
+    wayland: bool,
     input: Option<Entity<TextInput>>,
     current: Option<(WatchSnapshot, Instant)>,
     departed_owner: Option<String>,
-    hidden: bool,
+    participating: bool,
+    changing: bool,
     expanded: bool,
+    on_screen: bool,
+    captions: bool,
+    duration: i64,
+    scrub: Option<i64>,
+    last_tick: Option<Instant>,
+    queued: VecDeque<Control>,
+    next_command: Option<Instant>,
+    command_timer: Option<u64>,
     syncing: bool,
     refresh_pending: bool,
     busy: bool,
@@ -62,12 +125,41 @@ impl Drop for WatchTogether {
 
 impl WatchTogether {
     fn clear_player(&mut self) {
-        let key = self.player.take();
-        let mut player = PLAYER.lock().unwrap_or_else(|lock| lock.into_inner());
-        if player.as_ref().is_some_and(|(id, _)| Some(*id) == key) {
-            *player = None;
-        }
+        self.queued.clear();
+        self.command_timer = None;
+        self.last_tick = None;
+        self.scrub = None;
+        self.duration = 0;
+        retire_player(self.player.take());
     }
+
+    fn leave(&mut self) {
+        self.participating = false;
+        self.changing = false;
+        self.expanded = false;
+        self.on_screen = false;
+        self.input = None;
+        self.captions = false;
+        self.error = None;
+        self.clear_player();
+    }
+
+    fn position(&self) -> i64 {
+        self.current.as_ref().map_or(0, |(session, at)| {
+            playback::position(session.pos, at.elapsed().as_secs(), session.playing, self.duration)
+        })
+    }
+}
+
+fn wayland(_window: &gpui::Window) -> bool {
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        use wry::raw_window_handle::{HasWindowHandle, RawWindowHandle};
+        return HasWindowHandle::window_handle(_window)
+            .is_ok_and(|handle| matches!(handle.as_raw(), RawWindowHandle::Wayland(_)));
+    }
+    #[cfg(any(windows, target_os = "macos", not(unix)))]
+    false
 }
 
 fn valid_id(id: &str) -> bool {
@@ -150,26 +242,34 @@ fn parse_youtube(text: &str) -> Option<(String, i64)> {
     valid_id(&id).then(|| {
         (
             id,
-            query("t").or_else(|| query("start")).as_deref().map_or(0, parse_time),
+            query("t")
+                .filter(|v| !v.is_empty())
+                .or_else(|| query("start"))
+                .as_deref()
+                .map_or(0, parse_time),
         )
     })
 }
 
 impl HomeView {
     pub(super) fn close_watch_if_owner_left(
-        &mut self, participants: &std::collections::BTreeMap<String, super::engine::Quality>,
+        &mut self,
+        participants: &std::collections::BTreeMap<String, super::engine::Quality>,
         cx: &mut Context<Self>,
     ) {
         let state = &self.voice.watch_together;
-        let departed = state.current.as_ref().and_then(|(session, _)| session.by.as_ref())
-            .filter(|owner| self.voice.snapshot.quality.contains_key(*owner)
-                && !participants.contains_key(*owner)).cloned();
+        let departed = state
+            .current
+            .as_ref()
+            .and_then(|(session, _)| session.by.as_ref())
+            .filter(|owner| self.voice.snapshot.quality.contains_key(*owner) && !participants.contains_key(*owner))
+            .cloned();
         if let Some(owner) = departed {
             let state = &mut self.voice.watch_together;
             state.departed_owner = Some(owner);
-            state.clear_player();
+            state.leave();
             state.current = None;
-            state.expanded = false;
+            crate::video::hide_watch_media();
             state.request = crate::navigation::next_request_epoch();
             state.busy = false;
             state.syncing = false;
@@ -183,7 +283,10 @@ impl HomeView {
         let Some((current, at)) = state.current.as_mut() else {
             return;
         };
-        if state.busy || current.by.as_deref() != Some(tick.sender.as_str()) {
+        if state.busy
+            || current.by.as_deref() != Some(tick.sender.as_str())
+            || (tick.nonce.is_some() && tick.nonce != current.nonce)
+        {
             return;
         }
         current.playing = tick.playing;
@@ -194,19 +297,167 @@ impl HomeView {
     }
 
     pub(crate) fn voice_watch_available(&self) -> bool {
+        let (Some(guild), Some(channel)) = (self.voice.guild_id.as_deref(), self.voice.channel_id.as_deref()) else {
+            return false;
+        };
         self.voice.status == super::VoiceStatus::Joined
-            && self.voice.guild_id.as_deref().is_some_and(|guild| enabled_in(guild, self.voice.social.is_some()))
+            && enabled_in(guild, self.voice.social.is_some())
+            && ((cfg!(debug_assertions) && guild == "preview")
+                || self
+                    .current_room(guild, channel)
+                    .is_some_and(|room| self.room_mask(guild, &room, crate::permissions::CONNECT)))
     }
 
-    pub(super) fn watch_dialog_open(&self) -> bool {
-        self.voice.watch_together.input.is_some()
+    pub(super) fn watch_participating(&self) -> bool {
+        self.voice.watch_together.participating
+    }
+
+    pub(super) fn watch_presence(&self) -> bool {
+        self.watch_participating() && !self.voice.watch_together.wayland
+    }
+
+    pub(super) fn watch_expanded(&self) -> bool {
+        let state = &self.voice.watch_together;
+        state.participating && ((state.expanded && !self.watch_projected()) || state.input.is_some())
+    }
+
+    fn watch_can_project(&self) -> bool {
+        self.voice.social.as_ref().is_some_and(|room| room.scene_screen)
+            && self
+                .voice
+                .guild_id
+                .as_deref()
+                .is_some_and(|guild| enabled_in(guild, true))
+    }
+
+    fn watch_projected(&self) -> bool {
+        self.watch_can_project()
+            && self.voice.watch_together.on_screen
+            && self.voice.watch_together.input.is_none()
+            && self.watch_participating()
+    }
+
+    pub(super) fn watch_screen_state(&self) -> Option<serde_json::Value> {
+        if !self.watch_projected() || !self.voice_watch_available() || !self.native_surface_clear() {
+            return None;
+        }
+        let state = &self.voice.watch_together;
+        let (session, _) = state.current.as_ref()?;
+        let id = session.video_id.as_deref().filter(|id| valid_id(id))?;
+        Some(serde_json::json!({
+            "id": id, "key": state.player?, "epoch": state.revision,
+            "pos": state.position(), "playing": session.playing, "captions": state.captions,
+        }))
+    }
+
+    pub(super) fn watch_screen_progress(&mut self, value: &serde_json::Value) {
+        if !self.watch_projected() {
+            return;
+        }
+        let state = &self.voice.watch_together;
+        let Some(key) = state.player else { return };
+        if value["key"] != key || value["epoch"] != state.revision {
+            return;
+        }
+        let (Some(time), Some(duration)) = (value["time"].as_i64(), value["duration"].as_i64()) else {
+            return;
+        };
+        if !(0..=MAX_POSITION).contains(&time) || !(0..=MAX_POSITION).contains(&duration) {
+            return;
+        }
+        if let Some(view) = PLAYER
+            .lock()
+            .unwrap_or_else(|lock| lock.into_inner())
+            .as_mut()
+            .filter(|view| view.key == key)
+        {
+            view.progress = Some(Progress {
+                epoch: state.revision,
+                time,
+                duration,
+                change: None,
+                seek: false,
+            });
+        }
+    }
+
+    pub(super) fn watch_screen_error(&mut self, key: Option<u64>, cx: &mut Context<Self>) {
+        if self.watch_projected() && key.is_some() && self.voice.watch_together.player == key {
+            self.switch_watch_projection(cx);
+            self.toast(
+                crate::auth::ToastKind::Error,
+                crate::i18n::tr("watchSources.failed"),
+                "",
+                cx,
+            );
+        }
+    }
+
+    fn switch_watch_projection(&mut self, cx: &mut Context<Self>) {
+        if !self.watch_can_project() {
+            return;
+        }
+        let state = &mut self.voice.watch_together;
+        // Retire the previous key before attaching the other WebView.
+        state.on_screen = !state.on_screen;
+        retire_player(state.player.replace(crate::navigation::next_request_epoch()));
+        crate::video::hide_watch_media();
+        cx.notify();
+    }
+
+    pub(super) fn leave_watch(&mut self, cx: &mut Context<Self>) {
+        self.voice.panel.apps.roster = None;
+        self.voice.watch_together.leave();
+        crate::video::hide_watch_media();
+        cx.notify();
+    }
+
+    pub(super) fn dismiss_watch(&mut self, cx: &mut Context<Self>) {
+        let state = &mut self.voice.watch_together;
+        if state.changing && state.current.is_some() {
+            state.changing = false;
+            state.input = None;
+            state.error = None;
+            cx.notify();
+        } else {
+            self.leave_watch(cx);
+        }
     }
 
     pub(crate) fn open_watch_together(&mut self, window: &mut gpui::Window, cx: &mut Context<Self>) {
         if !self.voice_watch_available() {
             return;
         }
-        let input = cx.new(|cx| TextInput::new("https://www.youtube.com/watch?v=…", false, cx));
+        if self.guild_shared.is_some() {
+            self.close_shared(cx);
+        }
+        let state = &mut self.voice.watch_together;
+        state.wayland = wayland(window);
+        state.participating = true;
+        state.changing = false;
+        if state.on_screen {
+            retire_player(state.player.take());
+        }
+        state.on_screen = false;
+        state.expanded = true;
+        state.error = None;
+        if state.current.is_none() || state.wayland {
+            self.watch_input(window, cx);
+        } else {
+            state.input = None;
+            state.player.get_or_insert_with(crate::navigation::next_request_epoch);
+        }
+        self.sync_watch_together(cx);
+        cx.notify();
+    }
+
+    fn watch_input(&mut self, window: &mut gpui::Window, cx: &mut Context<Self>) {
+        let input = cx.new(|cx| {
+            TextInput::new("https://www.youtube.com/watch?v=…", false, cx)
+                .with_text_size(15.)
+                .with_max_len(4096)
+                .with_placeholder_alpha(1.)
+        });
         input.read(cx).focus(window);
         cx.subscribe(&input, |this, _, _: &Edited, cx| {
             this.voice.watch_together.error = None;
@@ -215,8 +466,19 @@ impl HomeView {
         .detach();
         cx.subscribe(&input, |this, _, _: &Submit, cx| this.watch_start(cx))
             .detach();
+        cx.subscribe(&input, |this, _, _: &Cancel, cx| this.dismiss_watch(cx))
+            .detach();
         self.voice.watch_together.input = Some(input);
-        self.sync_watch_together(cx);
+    }
+
+    fn change_watch(&mut self, window: &mut gpui::Window, cx: &mut Context<Self>) {
+        if !self.watch_can_start() {
+            return;
+        }
+        self.voice.watch_together.changing = true;
+        self.voice.watch_together.error = None;
+        self.watch_input(window, cx);
+        crate::video::hide_watch_media();
         cx.notify();
     }
 
@@ -225,6 +487,10 @@ impl HomeView {
     }
 
     fn watch_request(&mut self, action: Option<WatchActionVariant>, cx: &mut Context<Self>) {
+        #[cfg(debug_assertions)]
+        if self.voice.guild_id.as_deref() == Some("preview") {
+            return;
+        }
         if !self.voice_watch_available() {
             return;
         }
@@ -236,6 +502,7 @@ impl HomeView {
         };
         let state = &mut self.voice.watch_together;
         let writing = action.is_some();
+        let loading = action.as_ref().is_some_and(|body| body.action == "load");
         if state.busy || (!writing && state.syncing) {
             if !writing {
                 state.refresh_pending = true;
@@ -248,6 +515,8 @@ impl HomeView {
         let request = state.request;
         if writing {
             state.error = None;
+            // voice-service throttles writes from the same user at 120 ms.
+            state.next_command = Some(Instant::now() + Duration::from_millis(140));
         }
         let generation = self.realtime.generation;
         let target = (guild.clone(), channel.clone());
@@ -261,10 +530,7 @@ impl HomeView {
         cx.spawn(async move |view, cx| {
             let result = work.await;
             let _ = view.update(cx, |this, cx| {
-                if this.realtime.generation != generation
-                    || this.voice.guild_id.as_ref() != Some(&guild)
-                    || this.voice.channel_id.as_ref() != Some(&channel)
-                {
+                if this.voice.guild_id.as_ref() != Some(&guild) || this.voice.channel_id.as_ref() != Some(&channel) {
                     return;
                 }
                 let state = &mut this.voice.watch_together;
@@ -273,8 +539,19 @@ impl HomeView {
                 }
                 state.busy = false;
                 state.syncing = false;
+                if this.realtime.generation != generation {
+                    // A reconnect can invalidate a callback while preserving the
+                    // same room. Release the write lock, discard old commands
+                    // and request the authoritative state for the new link.
+                    state.queued.clear();
+                    state.refresh_pending = false;
+                    this.sync_watch_together(cx);
+                    cx.notify();
+                    return;
+                }
+
                 match result {
-                    Ok(next) => {
+                    Ok(mut next) => {
                         state.revision = request;
                         let stale_owner = next.by.as_ref().is_some_and(|owner| {
                             state.departed_owner.as_ref() == Some(owner)
@@ -282,30 +559,70 @@ impl HomeView {
                         });
                         let active = next.active && next.video_id.as_deref().is_some_and(valid_id) && !stale_owner;
                         if active {
+                            next.pos = next.pos.clamp(0, MAX_POSITION);
+                            if !next.can_control {
+                                state.queued.clear();
+                                state.command_timer = None;
+                                state.scrub = None;
+                            }
                             if state.current.as_ref().is_none_or(|(previous, _)| {
-                                previous.nonce != next.nonce || previous.video_id != next.video_id
+                                previous.nonce != next.nonce
+                                    || previous.video_id != next.video_id
+                                    || previous.by != next.by
                             }) {
                                 state.clear_player();
-                                state.hidden = false;
-                                state.player = Some(crate::navigation::next_request_epoch());
+                            }
+                            if state.participating && !state.wayland {
+                                state.player.get_or_insert_with(crate::navigation::next_request_epoch);
+                                if loading || !state.changing || !next.can_control {
+                                    state.changing = false;
+                                    state.input = None;
+                                }
+                                if loading {
+                                    state.expanded = true;
+                                }
                             }
                             state.current = Some((next, Instant::now()));
                         } else {
                             state.clear_player();
                             state.current = None;
-                            state.expanded = false;
-                        }
-                        if writing {
-                            state.input = None;
+                            if state.input.is_none() || (writing && !loading) {
+                                state.leave();
+                            } else if loading {
+                                state.error = Some(crate::i18n::tr("watchSources.failed").into());
+                            }
                         }
                     }
-                    Err(error) if writing => {
-                        state.error = Some(error.message.clone());
-                        this.toast(crate::auth::ToastKind::Error, &error.message, "", cx);
+                    Err(error) => {
+                        state.queued.clear();
+                        if writing && error.status == Some(409) {
+                            state.refresh_pending = true;
+                        } else if matches!(error.status, Some(401 | 403 | 404)) {
+                            state.current = None;
+                            state.clear_player();
+                            if state.input.is_none() {
+                                state.leave();
+                            }
+                            crate::video::hide_watch_media();
+                        }
+                        if writing || state.input.is_some() {
+                            let failed = crate::i18n::tr("watchSources.failed");
+                            state.error = Some(failed.into());
+                            if writing && state.input.is_none() {
+                                this.toast(crate::auth::ToastKind::Error, failed, "", cx);
+                            }
+                        }
                     }
-                    Err(_) => {}
                 }
-                if std::mem::take(&mut this.voice.watch_together.refresh_pending) {
+                let watch = &mut this.voice.watch_together;
+                if let Some(control) = watch
+                    .command_timer
+                    .is_none()
+                    .then(|| watch.queued.pop_front())
+                    .flatten()
+                {
+                    this.watch_control(control, cx);
+                } else if std::mem::take(&mut watch.refresh_pending) {
                     this.sync_watch_together(cx);
                 }
                 cx.notify();
@@ -325,208 +642,185 @@ impl HomeView {
     }
 
     fn watch_start(&mut self, cx: &mut Context<Self>) {
-        if !self.watch_can_start() {
+        if !self.watch_participating()
+            || !self.watch_can_start()
+            || self.voice.watch_together.wayland
+            || self.voice.watch_together.busy
+        {
             return;
         }
         let Some(input) = self.voice.watch_together.input.as_ref() else {
             return;
         };
-        let Some((id, pos)) = parse_youtube(input.read(cx).text()) else {
+        let Some((id, start)) = parse_youtube(input.read(cx).text()) else {
             return;
         };
         self.watch_request(
             Some(WatchActionVariant {
                 action: "load".into(),
                 video_id: Some(id),
-                pos: Some(pos),
+                pos: Some(start),
                 ..Default::default()
             }),
             cx,
         );
     }
 
-    fn watch_control(&mut self, seek: Option<i64>, stop: bool, cx: &mut Context<Self>) {
-        let Some((session, at)) = &self.voice.watch_together.current else {
-            return;
-        };
-        if !session.can_control {
+    fn watch_control(&mut self, control: Control, cx: &mut Context<Self>) {
+        let watch = &mut self.voice.watch_together;
+        let Some((session, _)) = &watch.current else { return };
+        if !watch.participating || !session.can_control || session.nonce.is_none() {
             return;
         }
-        let position = session.pos.saturating_add(if session.playing {
-            at.elapsed().as_secs() as i64
-        } else {
-            0
-        });
-        let action = if stop {
-            WatchActionVariant {
+        if watch.busy || watch.command_timer.is_some() {
+            control.enqueue(&mut watch.queued);
+            return;
+        }
+        if let Some(delay) = watch
+            .next_command
+            .and_then(|at| at.checked_duration_since(Instant::now()))
+        {
+            // Keep responses immediate, but wait before sending another command
+            // on a low-latency connection. A new session retires this timer.
+            let token = crate::navigation::next_request_epoch();
+            watch.command_timer = Some(token);
+            watch.queued.push_front(control);
+            cx.spawn(async move |view, cx| {
+                cx.background_executor().timer(delay).await;
+                let _ = view.update(cx, |this, cx| {
+                    let watch = &mut this.voice.watch_together;
+                    if watch.command_timer != Some(token) {
+                        return;
+                    }
+                    watch.command_timer = None;
+                    if let Some(next) = watch.queued.pop_front() {
+                        this.watch_control(next, cx);
+                    }
+                });
+            })
+            .detach();
+            return;
+        }
+        let nonce = session.nonce;
+        let action = match control.apply(watch.position(), session.playing, watch.duration) {
+            None => WatchActionVariant {
                 action: "stop".into(),
+                nonce,
                 ..Default::default()
-            }
-        } else {
-            WatchActionVariant {
+            },
+            Some((pos, playing, seek)) => WatchActionVariant {
                 action: "state".into(),
-                pos: Some(position.saturating_add(seek.unwrap_or_default()).clamp(0, MAX_POSITION)),
-                playing: Some(if seek.is_some() {
-                    session.playing
-                } else {
-                    !session.playing
-                }),
-                seek: Some(seek.is_some()),
+                nonce,
+                pos: Some(pos),
+                playing: Some(playing),
+                seek: Some(seek),
                 ..Default::default()
-            }
+            },
         };
         self.watch_request(Some(action), cx);
     }
 
-    pub(super) fn watch_together_dialog(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        if !self.voice_watch_available() {
-            return None;
+    /// Called from the room's existing clock and on UI renders. Do not hold
+    /// the player mutex while dispatching a network action or a LiveKit packet.
+    pub(super) fn pump_watch_progress(&mut self, cx: &mut Context<Self>) {
+        let state = &mut self.voice.watch_together;
+        if !state.participating || state.input.is_some() || state.wayland {
+            return;
         }
-        let state = &self.voice.watch_together;
-        let input = state.input.as_ref()?;
-        let can_start = self.watch_can_start();
-        let valid = can_start && parse_youtube(input.read(cx).text()).is_some();
-        let controller = state.current.as_ref().and_then(|(session, _)| session.by_name.as_deref())
-            .filter(|name| !name.is_empty()).unwrap_or(crate::i18n::tr("watchTogether.someoneElse"));
-        let can_control = state.current.as_ref().is_some_and(|(session, _)| session.can_control);
-        let view = cx.entity();
-        Some(Dialog::new("watch-together").max_width(448.0)
-            .on_dismiss(move |_, cx| view.update(cx, |this, cx| {
-                if !this.voice.watch_together.busy {
-                    this.voice.watch_together.input = None;
-                    cx.notify();
+        let Some(key) = state.player else { return };
+        let mut progress = PLAYER
+            .lock()
+            .unwrap_or_else(|lock| lock.into_inner())
+            .as_mut()
+            .filter(|view| view.key == key)
+            .and_then(|view| view.progress.take())
+            .filter(|progress| progress.epoch == state.revision);
+        let Some((current, at)) = &mut state.current else {
+            return;
+        };
+        if let Some(info) = &mut progress {
+            if info.duration > 0 {
+                state.duration = info.duration;
+            }
+            if let Some(playing) = info.change {
+                if current.can_control {
+                    self.watch_control(
+                        Control::Native {
+                            playing,
+                            pos: info.time,
+                            seek: info.seek,
+                        },
+                        cx,
+                    );
+                    return;
                 }
-            }))
-            .child(div().p(px(16.0)).flex().flex_col().gap(px(12.0))
-                .child(div().text_size(px(18.0)).child(crate::i18n::tr("watchTogether.title")))
-                .child(div().text_size(px(13.0)).text_color(Theme::text_secondary())
-                    .child(crate::i18n::tr("watchTogether.pasteHint")))
-                .children((!can_start).then(|| div().text_size(px(13.0)).text_color(Theme::text_secondary())
-                    .child(crate::i18n::format("watchTogether.busy", &[("name", controller)]))))
-                .children(can_start.then(|| input.clone()))
-                .children(state.error.clone().map(|error| div().text_color(Theme::danger()).child(error)))
-                .child(div().flex().flex_wrap().justify_end().gap(px(8.0))
-                    .children((state.hidden && state.current.is_some()).then(|| {
-                        Btn::new("watch-restore", crate::i18n::tr("watchTogether.restore")).kind(BtnKind::Secondary)
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.voice.watch_together.hidden = false;
-                                this.voice.watch_together.input = None;
-                                cx.notify();
-                            }))
-                    }))
-                    .children(can_control.then(|| {
-                        Btn::new("watch-dialog-stop", crate::i18n::tr("watchTogether.stopForAll")).kind(BtnKind::Secondary)
-                            .disabled(state.busy)
-                            .on_click(cx.listener(|this, _, _, cx| this.watch_control(None, true, cx)))
-                    }))
-                    .child(Btn::new("watch-start", if state.current.is_some() { crate::i18n::tr("watchTogether.changeVideo") } else { crate::i18n::tr("dashboard.focus.start") })
-                        .disabled(!valid || state.busy).loading(state.busy)
-                        .on_click(cx.listener(|this, _, _, cx| this.watch_start(cx))))))
-            .into_any_element())
-    }
-
-    pub(crate) fn watch_together_visible(&self) -> bool {
-        let state = &self.voice.watch_together;
-        self.voice_watch_available()
-            && !state.hidden
-            && state.input.is_none()
-            && state.current.is_some()
-            && self.native_surface_clear()
-    }
-
-    pub(crate) fn watch_together_player(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let state = &self.voice.watch_together;
-        if !self.watch_together_visible() {
-            return None;
+            }
+            if !state.busy && current.by.as_deref() == Some(self.voice.snapshot.identity.as_str()) {
+                current.pos = info.time;
+                *at = Instant::now();
+            }
         }
-        let (session, at) = state.current.as_ref()?;
-        let id = session.video_id.as_deref()?;
-        let key = state.player?;
-        let position = session.pos.saturating_add(if session.playing {
-            at.elapsed().as_secs() as i64
-        } else {
-            0
+        if current.by.as_deref() != Some(self.voice.snapshot.identity.as_str())
+            || state.busy
+            || state.last_tick.is_some_and(|at| at.elapsed() < Duration::from_secs(4))
+        {
+            return;
+        }
+        let (Some(engine), Some(nonce)) = (self.voice.engine.as_ref(), current.nonce) else {
+            return;
+        };
+        let playing = current.playing;
+        state.last_tick = Some(Instant::now());
+        engine.send(super::engine::Command::WatchTick {
+            nonce,
+            playing,
+            pos: state.position(),
         });
-        *PLAYER.lock().unwrap_or_else(|lock| lock.into_inner()) = Some((
-            key,
-            serde_json::json!({
-                "id": id, "pos": position.clamp(0, MAX_POSITION), "playing": session.playing,
-                "epoch": state.revision,
-            }),
-        ));
-        let source = format!("chat-watch:{key}");
-        let button = |id, label| Btn::new(id, label).kind(BtnKind::Secondary).disabled(state.busy);
-        let height = if state.expanded { 300.0 } else { 180.0 };
-        Some(
-            div()
-                .id("watch-player")
-                .absolute()
-                .top(px(56.0))
-                .right(px(16.0))
-                .w(px(if state.expanded { 550.0 } else { 344.0 }))
-                .max_w(gpui::relative(0.9))
-                .rounded(px(12.0))
-                .overflow_hidden()
-                .bg(Theme::surface_raised())
-                .shadow_lg()
-                .child(crate::video::watch_media_overlay())
-                .child(
-                    div().relative().w_full().h(px(height)).child(
-                        gpui::canvas(
-                            |_, _, _| (),
-                            move |bounds, _, window, cx| {
-                        crate::video::place_watch_media(window, cx, &source, bounds);
-                            },
-                        )
-                        .absolute()
-                        .inset_0(),
-                    ),
-                )
-                .child(
-                    div()
-                        .p(px(8.0))
-                        .flex()
-                        .flex_wrap()
-                        .gap(px(4.0))
-                        .when(session.can_control, |row| {
-                            row.child(
-                                button("watch-back", "−10 sn")
-                                    .on_click(cx.listener(|this, _, _, cx| this.watch_control(Some(-10), false, cx))),
-                            )
-                            .child(
-                                button("watch-toggle", if session.playing { "Duraklat" } else { "Oynat" })
-                                    .on_click(cx.listener(|this, _, _, cx| this.watch_control(None, false, cx))),
-                            )
-                            .child(
-                                button("watch-forward", "+10 sn")
-                                    .on_click(cx.listener(|this, _, _, cx| this.watch_control(Some(10), false, cx))),
-                            )
-                            .child(
-                                button("watch-stop", crate::i18n::tr("watchTogether.stopForAll"))
-                                    .on_click(cx.listener(|this, _, _, cx| this.watch_control(None, true, cx))),
-                            )
-                        })
-                        .child(
-                            button("watch-expand", if state.expanded { crate::i18n::tr("dm.shrink") } else { crate::i18n::tr("dm.expand") }).on_click(
-                                cx.listener(|this, _, _, cx| {
-                                    this.voice.watch_together.expanded = !this.voice.watch_together.expanded;
-                                    cx.notify();
-                                }),
-                            ),
-                        )
-                        .child(button("watch-hide", "Gizle").on_click(cx.listener(|this, _, _, cx| {
-                            this.voice.watch_together.hidden = true;
-                            cx.notify();
-                        }))),
-                )
-                .into_any_element(),
-        )
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[gpui::test]
+    fn passive_sync_does_not_opt_in_and_ticks_require_the_current_owner(cx: &mut gpui::TestAppContext) {
+        let view = cx.new(|cx| HomeView::create(cx, false));
+        view.update(cx, |home, cx| {
+            home.voice.watch_together.current = Some((
+                WatchSnapshot {
+                    active: true,
+                    video_id: Some("sample12345".into()),
+                    by: Some("2".into()),
+                    nonce: Some(42),
+                    ..Default::default()
+                },
+                Instant::now(),
+            ));
+            let mut tick = Tick {
+                nonce: Some(42),
+                sender: "3".into(),
+                seq: 1,
+                playing: false,
+                pos: 71,
+            };
+            home.apply_watch_tick(&tick, cx);
+            assert_eq!(home.voice.watch_together.position(), 0);
+            tick.sender = "2".into();
+            tick.nonce = Some(41);
+            home.apply_watch_tick(&tick, cx);
+            assert_eq!(home.voice.watch_together.position(), 0);
+            tick.nonce = Some(42);
+            home.apply_watch_tick(&tick, cx);
+            assert_eq!(home.voice.watch_together.position(), 71);
+            assert!(!home.watch_participating() && !home.watch_presence());
+            assert!(home.voice.watch_together.player.is_none());
+            home.voice.watch_together.participating = true;
+            assert!(home.watch_presence());
+            home.voice.watch_together.wayland = true;
+            assert!(!home.watch_presence());
+        });
+    }
 
     #[test]
     fn youtube_urls_only_accept_supported_hosts_and_ids() {
@@ -542,6 +836,8 @@ mod tests {
             "https://youtube.com.example.org/watch?v=dQw4w9WgXcQ",
             "https://other.example@youtube.com/watch?v=dQw4w9WgXcQ",
             "https://youtu.be/not-a-video-id",
+            "https://www.twitch.tv/example",
+            "radio:demo",
         ] {
             assert!(parse_youtube(url).is_none(), "{url}");
         }

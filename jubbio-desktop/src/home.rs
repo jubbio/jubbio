@@ -137,6 +137,7 @@ pub struct ServerState {
     pub(crate) sidebar_rows: Vec<crate::server::sidebar::SidebarRow>,
     pub(crate) sidebar_row_keys: Vec<crate::server::sidebar::SidebarRowKey<'static>>,
     pub(crate) sidebar_layout: Option<crate::server::sidebar::SidebarLayout>,
+    pub(crate) joined_request: crate::server::sidebar::JoinedRequest,
     pub(crate) collapsed_categories: std::collections::HashSet<String>,
     pub(crate) channel_sidebar_dialog: Option<crate::server::sidebar::SidebarDialog>,
     pub(crate) channel_topic_open_for: Option<String>,
@@ -144,8 +145,9 @@ pub struct ServerState {
     pub(crate) sidebar_show_all_channels: bool,
     pub(crate) orientation: Option<crate::server::sidebar::OrientationPanel>,
     pub members_list: ListState,
-    pub members_keys: Vec<String>,
+    pub(crate) members_keys: crate::members_sidebar::MemberKeys,
     pub members_cursor: Option<String>,
+    pub(crate) member_pages: crate::members_presence::MemberPages,
     pub members_request: u64,
     pub members_loading_more: bool,
     /// Member count to restore after a refresh so pages loaded by scrolling are not lost.
@@ -164,6 +166,7 @@ impl ServerState {
             self.url_channel = None;
         }
         self.channels = channels;
+        self.joined_request = Default::default();
         self.sidebar_layout = None;
     }
 }
@@ -226,6 +229,7 @@ pub struct HomeView {
     pub gateway: Option<crate::gateway::Gateway>,
     pub(crate) realtime: crate::realtime::RealtimeState,
     pub auth: crate::auth::AuthUi,
+    pub(crate) device_alerts: crate::device_alerts::Inbox,
     pub(crate) api_feedback_task: Option<gpui::Task<()>>,
     pub unread: crate::unread::Unread,
     pub(crate) panes: Option<crate::panes::Panes>,
@@ -258,6 +262,7 @@ pub struct HomeView {
     pub status_open: bool,
     pub status: i64,
     pub(crate) user_menu_state: crate::user_menu::UserMenuState,
+    pub(crate) profile_suggestions: crate::profile_suggestions::ProfileSuggestions,
     /// Everything the gateway sends besides messages: folders, notification settings, voice states.
     pub stores: crate::gw_stores::GatewayStores,
     pub expanded: HashSet<String>,
@@ -320,6 +325,7 @@ pub struct HomeView {
     /// a store card has been opened. It overlays the store page (`store` stays `Some` so returning
     /// shows the same store scroll position); `None` = the store list is showing.
     pub store_detail: Option<crate::store_detail::StoreDetailState>,
+    pub(crate) bot_consent: Option<crate::store_oauth::installations::Consent>,
     pub(crate) store_oauth: Option<crate::store_oauth::StoreOAuth>,
     /// The Jubbio Nexus subscription page (`nexus.rs`, React `NexusContent`): `Some` while that
     /// page is the open body. Mutually exclusive with the other body pages.
@@ -336,7 +342,7 @@ pub struct HomeView {
     pub forum_edit: Option<crate::forum::ForumEditState>,
     /// The URL queued for the leave-site warning dialog (`link_warning.rs`): `Some` while the dialog
     /// is shown. A link click sets this instead of opening the URL; "Open" opens it and clears it.
-    pub pending_external_url: Option<String>,
+    pub pending_external_url: Option<reqwest::Url>,
     /// The report (şikayet) dialog (`report_dialog.rs`): `Some` while open, holding the target
     /// (message or user) and the transient reason/description state.
     pub report: Option<crate::report_dialog::ReportState>,
@@ -347,6 +353,10 @@ pub struct HomeView {
     /// `ApplicationFormDialog`): `Some` while open, opened by clicking a non-member discover card.
     pub(crate) tag_preview_request: Option<(u64, String)>,
     pub guild_preview: Option<crate::guild_preview::GuildPreviewState>,
+    pub(crate) guild_suggestions: crate::guild_suggestions::State,
+    pub(crate) guild_admin_tools: crate::guild_admin_tools::State,
+    pub(crate) guild_shared: Option<Box<crate::shared_guild_actions::Panel>>,
+    pub(crate) guild_community: crate::guild_community::State,
     /// The page behind an open overlay, replayed instead of drawn again (`shell_cache.rs`).
     pub(crate) frozen_shell: Option<crate::shell_cache::FrozenShell>,
     /// The frame bench (`JUBBIO_BENCH`), when it runs.
@@ -495,16 +505,38 @@ impl HomeView {
         Self::build(cx, true, restore)
     }
 
-    fn build(cx: &mut Context<Self>, restore: bool, pending: Option<crate::startup::Restore>) -> Self {
+    /// The message field of a chat. A thread beside its channel has one of its own.
+    pub(crate) fn new_composer(cx: &mut Context<Self>) -> gpui::Entity<TextInput> {
         let composer = cx.new(|cx| TextInput::new("", false, cx).with_inline_emojis().with_composer_mode());
-        cx.subscribe(&composer, |this, _, _: &Submit, cx| this.send(cx))
-            .detach();
+        cx.subscribe(&composer, |this, input, _: &Submit, cx| {
+            if this.activate_composer(&input, cx) { this.send(cx); }
+        })
+        .detach();
+        cx.subscribe(&composer, |this, input, _: &Cancel, cx| {
+            if this.activate_composer(&input, cx) { this.cancel_compose(cx); }
+        })
+        .detach();
+        // React fires `onTyping` on every keystroke; we throttle the POST to ~once / 3s.
+        cx.subscribe(&composer, |this, input, _: &crate::input::Edited, cx| {
+            // Restoring a draft edits the field too, and must not change which chat is in use.
+            let channel = (this.composer != input).then(|| this.parked_channel().map(str::to_owned)).flatten();
+            if this.composer == input || channel.is_some() {
+                this.in_pane(channel.as_deref(), |this| if this.composer == input { this.on_composer_edited(cx) });
+            }
+        })
+        .detach();
+        composer
+    }
+
+    fn build(cx: &mut Context<Self>, restore: bool, pending: Option<crate::startup::Restore>) -> Self {
+        let composer = Self::new_composer(cx);
         // Key bindings run before key listeners, so the suggestion list reads Up/Down/Enter/Tab/Escape in an
         // interceptor (before the input's own Enter action would send the message).
         let weak = cx.weak_entity();
         cx.intercept_keystrokes(move |event, window, cx| {
             let _ = weak.update(cx, |this, cx| {
                 if this.app_tour.is_active() { return; }
+                this.activate_focused_composer(window, cx);
                 if this.search_visible() && this.message_search.search_input.read(cx).is_focused(window) {
                     this.search_keyboard(event.keystroke.key.as_str(), window, cx);
                     return;
@@ -513,13 +545,6 @@ impl HomeView {
                     cx.stop_propagation();
                 }
             });
-        })
-        .detach();
-        cx.subscribe(&composer, |this, _, _: &Cancel, cx| this.cancel_compose(cx))
-            .detach();
-        // React fires `onTyping` on every keystroke; we throttle the POST to ~once / 3s.
-        cx.subscribe(&composer, |this, _, _: &crate::input::Edited, cx| {
-            this.on_composer_edited(cx)
         })
         .detach();
         cx.on_app_quit(|view, _| {
@@ -559,6 +584,7 @@ impl HomeView {
             gateway: None,
             realtime: Default::default(),
             auth,
+            device_alerts: Default::default(),
             api_feedback_task: None,
             unread: Default::default(),
             panes: None,
@@ -586,6 +612,7 @@ impl HomeView {
             menu_confirm: false,
             status_open: false,
             user_menu_state: Default::default(),
+            profile_suggestions: Default::default(),
             status: 1,
             stores: Default::default(),
             expanded: HashSet::new(),
@@ -613,6 +640,7 @@ impl HomeView {
             discover: None,
             store: None,
             store_detail: None,
+            bot_consent: None,
             store_oauth: None,
             nexus: None,
             create_group: None,
@@ -625,6 +653,10 @@ impl HomeView {
             forward: None,
             tag_preview_request: None,
             guild_preview: None,
+            guild_suggestions: Default::default(),
+            guild_admin_tools: Default::default(),
+            guild_shared: None,
+            guild_community: Default::default(),
             frozen_shell: None,
             bench: None,
             invite_modal: None,
@@ -678,6 +710,9 @@ impl HomeView {
 
     /// Waits for `work` (a restore or a login) and shows its result.
     pub fn begin(&mut self, work: gpui::Task<Result<HomeData, RestoreError>>, cx: &mut Context<Self>) {
+        self.reset_conversation(cx);
+        self.profile_suggestions.reset_views();
+        self.clear_account_suggestions();
         self.startup.reset();
         self.delay_logo(Instant::now(), cx);
         self.menu_open = false;
@@ -700,6 +735,7 @@ impl HomeView {
         self.unread = Default::default();
         self.dm_menu = Default::default();
         let generation = self.realtime.generation;
+        self.device_alerts = Default::default();
         self.load = Load::Loading;
         cx.notify();
         cx.spawn(async move |this, cx| {
@@ -714,6 +750,7 @@ impl HomeView {
     }
 
     pub(crate) fn finish_load(&mut self, result: Result<HomeData, RestoreError>, cx: &mut Context<Self>) {
+        self.device_alerts = Default::default();
         self.load = match result {
             Ok(mut data) => {
                 self.adopt_cached_state(&mut data);
@@ -726,7 +763,7 @@ impl HomeView {
             Err(RestoreError::NoSession) => {
                 self.startup.reset();
                 self.invalidate_home_panes(cx);
-                self.auth.show_accounts(cx);
+                self.show_login(cx);
                 Load::SignedOut
             }
             Err(RestoreError::Unavailable(message)) => Load::Failed(message),
@@ -805,6 +842,9 @@ impl HomeView {
 
     /// Shows the sign-in screen after logging out.
     pub fn sign_out_screen(&mut self, cx: &mut Context<Self>) {
+        self.reset_conversation(cx);
+        self.profile_suggestions = Default::default();
+        self.clear_account_suggestions();
         self.startup.reset();
         self.menu_open = false;
         self.menu_confirm = false;
@@ -824,8 +864,9 @@ impl HomeView {
         self.voice = crate::voice::VoiceUi::restored();
         self.unread = Default::default();
         self.dm_menu = Default::default();
+        self.device_alerts = Default::default();
         self.load = Load::SignedOut;
-        self.auth.show_accounts(cx);
+        self.show_login(cx);
         cx.notify();
     }
 
@@ -880,6 +921,7 @@ impl HomeView {
                 sidebar_rows: Vec::new(),
                 sidebar_row_keys: Vec::new(),
                 sidebar_layout: None,
+                joined_request: Default::default(),
                 collapsed_categories: crate::server::sidebar::load_collapsed_categories(
                     self.data().map(|data| data.me.id),
                 ),
@@ -889,8 +931,9 @@ impl HomeView {
                 sidebar_show_all_channels: false,
                 orientation: None,
                 members_list: crate::members_sidebar::list_state(),
-                members_keys: Vec::new(),
+                members_keys: Default::default(),
                 members_cursor: None,
+                member_pages: Default::default(),
                 members_request: 0,
                 members_loading_more: false,
                 members_target: 0,
@@ -912,6 +955,7 @@ impl HomeView {
             || !self.message_channel_permission(crate::chat::message_policy::SEND_MESSAGES) {
             return;
         }
+        if self.open_scope().is_some_and(|(_, ch)| self.private_preview_selected(&ch)) { return; }
         if !stickers.is_empty() && self.has_composer_command(cx) { return; }
         if stickers.is_empty() && self.send_composer_command(cx) { return; }
         let text = self.composer.read(cx).text().trim().to_owned();
@@ -927,7 +971,7 @@ impl HomeView {
             return;
         }
         let Some((guild, channel)) = self.open_scope() else { return };
-        if self.message_ui.composer_sending.contains_key(&channel) { return; }
+        if self.private_preview_selected(&channel) || self.message_ui.composer_sending.contains_key(&channel) { return; }
         if !stickers.is_empty() && (self.editing.is_some() || self.composer_attachments.get(&channel).is_some_and(|files| !files.is_empty())) { return; }
         // Keep the preview visible with upload progress until the request settles.
         let from_preview = self.editing.is_none() && self.preview_open_for(&channel)
@@ -956,9 +1000,10 @@ impl HomeView {
             self.clear_composer_expiry();
         }
         let mention_here = std::mem::take(&mut self.message_ui.composer_mention_here)
-            && self.message_channel_permission(524288) && text.split_whitespace().any(|word| word == "@here");
+            && (self.dm.as_ref().is_some_and(|dm| dm.group_members.is_some()) || self.message_channel_permission(524288))
+            && text.split_whitespace().any(|word| word == "@here");
         let mention_everyone = std::mem::take(&mut self.message_ui.composer_mention_everyone)
-            && self.message_channel_permission(524288) && text.split_whitespace().any(|word| word == "@everyone");
+            && guild.is_some() && self.message_channel_permission(524288) && text.split_whitespace().any(|word| word == "@everyone");
         let mentions = (mention_here || mention_everyone).then_some(crate::rest::message::MentionPayload {
             mention_here: mention_here.then_some(true),
             everyone: mention_everyone.then_some(true),
@@ -1138,7 +1183,10 @@ impl HomeView {
                         // React: a failed send only turns red in the list; a rate limit also warns with
                         // the server's own message (a retry stays silent). Edits are left to the shared handler.
                         if new_message && !retrying && error.status == Some(429) {
-                            this.toast(crate::auth::ToastKind::Warning, &error.message, "", cx);
+                            let warning = if error.code.as_deref() == Some("GROUP_MENTION_RATE_LIMIT") {
+                                crate::i18n::tr("groupAccess.cooldown")
+                            } else { &error.message };
+                            this.toast(crate::auth::ToastKind::Warning, warning, "", cx);
                         }
                         cx.notify();
                         eprintln!("send failed: {}", error.message);
@@ -1310,13 +1358,8 @@ impl HomeView {
                     Err(error) => Fetch::Failed(error.message),
                 };
                 state.scroll.scroll_to_bottom();
-                let latest = match &state.messages {
-                    Fetch::Ready(rows) => latest_ack_id(rows),
-                    _ => None,
-                };
-                if let Some(latest) = latest {
-                    this.acknowledge(None, target_channel.clone(), latest, cx);
-                }
+                // The DM list acknowledges its visible tail after layout, including
+                // on first load. A background fetch alone is not a read.
                 this.replay_pending_messages(&target_channel, cx);
                 cx.notify();
             });
@@ -1329,17 +1372,20 @@ impl HomeView {
     /// Adds a DM to the list without refetching it (React `addChannel`): the list endpoint carries
     /// the last-message previews, so a refetch would drop what the gateway already filled in. A known
     /// channel only gains the participants it lacked. A queued channel (`pending_dm`) opens at once.
-    pub(crate) fn insert_dm(&mut self, dm: DMChannel, cx: &mut Context<Self>) {
+    pub(crate) fn insert_dm(&mut self, mut dm: DMChannel, cx: &mut Context<Self>) -> bool {
         let channel = dm.channel_id.clone();
-        if channel.is_empty() {
-            return;
+        if channel.is_empty() || !self.data().is_some_and(|data| dm.resolve_peer(data.me.id)) {
+            if self.nav.pending_dm.as_ref() == Some(&channel) {
+                self.nav.pending_dm = None;
+            }
+            return false;
         }
         let open = self
             .dm
             .as_ref()
             .and_then(|state| self.data().and_then(|data| data.dms.get(state.index)))
             .map(|dm| dm.channel_id.clone());
-        let Some(data) = self.data_mut() else { return };
+        let Some(data) = self.data_mut() else { return false };
         if let Some(known) = data.dms.iter_mut().find(|known| known.channel_id == channel) {
             if dm.notification_settings.is_some_and(|new| new.updated_at > known.notification_settings.unwrap_or_default().updated_at) {
                 known.notification_settings = dm.notification_settings;
@@ -1351,13 +1397,12 @@ impl HomeView {
                 known.participant = dm.participant;
             }
         } else {
-            let mut dm = dm;
             if dm.last_message.is_none() {
                 if let Some(position) = self.pending_dm_previews.iter().position(|(waiting, _)| *waiting == channel) {
                     dm.last_message = Some(self.pending_dm_previews.remove(position).1);
                 }
             }
-            let Some(data) = self.data_mut() else { return };
+            let Some(data) = self.data_mut() else { return false };
             data.dms.insert(0, dm);
         }
         self.merge_dm_pins();
@@ -1376,6 +1421,7 @@ impl HomeView {
         }
         self.invalidate_dm_sidebar(cx);
         cx.notify();
+        true
     }
 
     pub(crate) fn reload_dms(&mut self, cx: &mut Context<Self>) {
@@ -1395,7 +1441,7 @@ impl HomeView {
                 if this.realtime.generation != generation || this.nav.dm_reload_epoch != epoch {
                     return;
                 }
-                if let Ok(dms) = result {
+                if let Ok(mut dms) = result {
                     let pending = this.nav.pending_dm.take();
                     let open = this
                         .dm
@@ -1403,6 +1449,7 @@ impl HomeView {
                         .and_then(|state| this.data().and_then(|data| data.dms.get(state.index)))
                         .map(|dm| dm.channel_id.clone());
                     if let Some(data) = this.data_mut() {
+                        dms.retain_mut(|dm| dm.resolve_peer(data.me.id));
                         crate::startup::reconcile(&mut data.dms, dms, |row| row.channel_id.clone());
                     }
                     this.merge_dm_pins();
@@ -1464,6 +1511,8 @@ impl HomeView {
     }
 
     pub fn open_channel(&mut self, channel: String, cx: &mut Context<Self>) {
+        let target = channel.clone();
+        if self.guard_selected_room(&channel, move |this, cx| this.open_channel(target, cx), cx) { return; }
         if self.is_url_channel(&channel) {
             return;
         }
@@ -1471,11 +1520,21 @@ impl HomeView {
         let Some(state) = self.server.as_mut() else { return };
         state.url_channel = None;
         state.orientation = None;
+        if self.thread_split().is_some_and(|(parent, _)| parent == channel) {
+            // The channel is still on screen beside its thread.
+            self.close_thread_pane(cx);
+            if let Some(message) = self.take_jump_on_open(&channel) {
+                self.jump_to_message(message, cx);
+            }
+            return;
+        }
+        let Some(state) = self.server.as_mut() else { return };
         // A plain chat channel: drop any forum state left from a previous forum channel. (A forum
         // post detail keeps its own `forum` state and calls `load_channel_messages` directly, so it
         // does not go through this entry point.)
         state.forum = None;
-        self.load_channel_messages(channel, cx);
+        self.load_channel_messages(channel.clone(), cx);
+        self.open_waiting_thread(&channel, cx);
     }
 
     /// Points the open server channel at `channel` and (re)loads its messages and members. Unlike
@@ -1483,6 +1542,8 @@ impl HomeView {
     /// the chat at the post's `thread_channel_id` while keeping the forum list/post state.
     pub(crate) fn load_channel_messages(&mut self, channel: String, cx: &mut Context<Self>) {
         let unread_after = self.unread_marker_context(&channel);
+        // A thread shares the page of its channel, and its member list.
+        let beside = self.thread_split().is_some_and(|(_, thread)| thread == channel);
         if let Some((_, open)) = self.open_scope() {
             if open != channel {
                 self.stores.clear_new_message_marker(&open);
@@ -1505,12 +1566,15 @@ impl HomeView {
         state.pagination.loading_newer = false;
         state.pagination.preserve_tail = false;
         state.messages = Fetch::Loading;
-        state.members = Fetch::Loading;
-        state.members_list.reset(0);
-        state.members_keys.clear();
-        state.members_cursor = None;
-        state.members_loading_more = false;
-        state.members_target = 0;
+        if !beside {
+            state.members = Fetch::Loading;
+            state.members_list.reset(0);
+            state.members_keys.clear();
+            state.members_cursor = None;
+            state.member_pages = Default::default();
+            state.members_loading_more = false;
+            state.members_target = 0;
+        }
         // Switching channels drops the old channel's pins and closes the popover; they reload the
         // next time the popover opens for the new channel.
         self.message_pins = Default::default();
@@ -1518,7 +1582,9 @@ impl HomeView {
         // but the panel is channel-scoped UI; React remounts it per channel).
         let index = state.guild;
         self.sync_gateway_subscriptions();
-        self.load_members(index, channel.clone(), cx);
+        if !beside {
+            self.load_members(index, channel.clone(), cx);
+        }
         let Some((session, guild)) = self
             .data()
             .and_then(|data| Some((data.session.clone(), data.guilds.get(index)?.id.clone())))
@@ -1544,7 +1610,7 @@ impl HomeView {
         let work = cx.background_spawn(async move { initial_history(session, Some(&guild), &target).await });
         cx.spawn(async move |this, cx| {
             let result = work.await;
-            let _ = this.update(cx, |this, cx| {
+            let _ = this.update(cx, |this, cx| this.in_pane(Some(&channel), |this| {
                 if this.realtime.generation != generation || this.realtime.history_epoch != history_epoch {
                     return;
                 }
@@ -1598,7 +1664,7 @@ impl HomeView {
                 }
                 this.replay_pending_messages(&channel, cx);
                 cx.notify();
-            });
+            }));
         })
         .detach();
         cx.notify();
@@ -1737,7 +1803,7 @@ impl HomeView {
         });
         cx.spawn(async move |this, cx| {
             let result = work.await;
-            let _ = this.update(cx, |this, cx| {
+            let _ = this.update(cx, |this, cx| this.in_pane(Some(&target_channel), |this| {
                 if !this.open_scope().is_some_and(|(guild, open)| guild.as_deref() == Some(&request_guild) && open == target_channel) {
                     return;
                 }
@@ -1754,7 +1820,7 @@ impl HomeView {
                     Err(_) => {}
                 }
                 cx.notify();
-            });
+            }));
         })
         .detach();
     }
@@ -1897,7 +1963,19 @@ impl HomeView {
 
     /// Profile surfaces use an ordinary animated image in React: play while mounted, not on hover.
     pub(crate) fn avatar_animated(&mut self,url:Option<&str>,name:&str,size:f32,text:f32,cx:&mut Context<Self>)->AnyElement {
-        self.avatar_impl(None,url,name,size,text,None,true,cx)
+        self.avatar_animated_shaped(url, name, size, text, None, cx)
+    }
+
+    pub(crate) fn avatar_animated_shaped(
+        &mut self,
+        url: Option<&str>,
+        name: &str,
+        size: f32,
+        text: f32,
+        radius: Option<f32>,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        self.avatar_impl(None, url, name, size, text, radius, true, cx)
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -2071,7 +2149,8 @@ impl HomeView {
         };
         let muted = self.voice.self_mute || self.voice.self_deaf;
         let deafened = self.voice.self_deaf;
-        let face = self.avatar_shaped(avatar.as_deref(), &name, 40.0, 16.0, Some(6.0), cx);
+        let face = self.avatar(avatar.as_deref(), &name, 40.0, 16.0, cx);
+        let face = crate::profile_effects::avatar(self.data().map_or(0, |d| d.me.id), 40.0, face, true);
         let speaking = self.voice.status == crate::voice::VoiceStatus::Joined
             && self.me_id().is_some_and(|me| if muted { self.voice.playing_sound(&me) } else { self.voice.is_speaking(&me) });
         let voice_hud = self.voice_hud(cx);
@@ -2179,7 +2258,7 @@ impl HomeView {
                         .mx(px(-6.0))
                         .when(profile_menu_open, |d| d.bg(profile_active_bg))
                         .when(!profile_menu_open, |d| d.hover(move |style| style.bg(profile_hover_bg)))
-                        .child(div().relative().flex_none().rounded(px(6.0)).when(speaking, |d| d.shadow(vec![
+                        .child(div().relative().flex_none().rounded_full().when(speaking, |d| d.shadow(vec![
                             gpui::BoxShadow { color: Theme::accent_primary().into(), offset: gpui::point(px(0.0), px(0.0)), blur_radius: px(0.0), spread_radius: px(2.0) },
                             gpui::BoxShadow { color: crate::theme::alpha(Theme::accent_primary(), 0.6).into(), offset: gpui::point(px(0.0), px(0.0)), blur_radius: px(0.0), spread_radius: px(5.0) },
                         ])).child(face).child(
@@ -2506,7 +2585,8 @@ impl HomeView {
             .simple_tooltip("voice-hud-leave-tip", crate::i18n::tr("app.voicePanel.leaveVoice"))
             .on_click(cx.listener(|this, _, _, cx| this.leave_voice(cx)))
             .child(crate::ui::icon("icons/solar-call-cancel-bold.svg", 20.0, tw::white()));
-        let row_two = div().flex().items_center().gap(px(6.0)).children(sounds).child(share).child(social).child(leave);
+        let row_two = div().flex().items_center().gap(px(6.0)).children(sounds).child(share)
+            .when(self.social_action_available(), |row| row.child(social)).child(leave);
 
         // The noise-suppression card (`NoiseSuppressionCard` in a `w-80` popover above the key).
         let card = self.voice_noise_popover("voice-hud-noise", cx);
@@ -2661,9 +2741,9 @@ impl HomeView {
 
         // Activity: a game the person is playing, from the accepted live presence (same source the
         // DM cards and friend cards read). Only for 1:1 DMs with a non-bot participant.
-        let bot = person.is_some_and(|p| p.is_bot == Some(true));
-        let blocked = person.is_some_and(|p| p.is_blocked_by_me == Some(true) || p.is_blocking_me == Some(true));
-        let activity_name = (!dm.is_group && !bot)
+        let bot = person.is_some_and(crate::chat::conversation_tools::bot);
+        let blocked = person.is_some_and(|p| self.dm_peer_blocked(p));
+        let activity_name = (!dm.is_group && !bot && !blocked)
             .then(|| {
                 let live = person.and_then(|p| self.stores.presence.get(&p.user_id.to_string()));
                 crate::friends::status::status_line(live, None, None)
@@ -2690,10 +2770,11 @@ impl HomeView {
             },
             group: dm.is_group,
             bot,
+            blocked,
             // React: no call with a bot in a 1:1 DM or among a group's people
-            can_call: !bot && !blocked && !dm.participants.iter().any(|p| p.is_bot == Some(true)),
+            can_call: !bot && !blocked && !dm.participants.iter().any(crate::chat::conversation_tools::bot),
             presence: presence_idx,
-            has_presence,
+            has_presence: has_presence && !blocked,
             mobile_online,
             typing: !typing_users.is_empty(),
             typing_count: typing_users.len(),
@@ -2715,6 +2796,7 @@ impl gpui::Focusable for HomeView {
 fn home_window_root() -> gpui::Div {
     div()
         .size_full()
+        .when(crate::i18n::rtl(), |root| root.text_right())
         .font(crate::theme::inter(gpui::FontWeight::NORMAL))
         .on_action(|_: &jubbio_ui::focus::TabNext, window, cx| jubbio_ui::focus::cycle(window, cx, true))
         .on_action(|_: &jubbio_ui::focus::TabPrev, window, cx| jubbio_ui::focus::cycle(window, cx, false))
@@ -2726,6 +2808,39 @@ mod font_tests {
     use std::{cell::Cell, rc::Rc};
 
     struct FontProbe(Rc<Cell<u8>>);
+
+    struct AlignedTextProbe(Rc<std::cell::RefCell<Option<gpui::TextLayout>>>);
+
+    impl Render for AlignedTextProbe {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            let content = gpui::StyledText::new("اختبار Jubbio\nab");
+            self.0.replace(Some(content.layout().clone()));
+            home_window_root().child(div().w(px(340.)).flex().flex_col().text_right().child(content))
+        }
+    }
+
+    #[gpui::test]
+    fn arabic_mixed_lines_keep_caret_and_hit_testing_at_the_painted_edge(cx: &mut gpui::TestAppContext) {
+        let layout = Rc::new(std::cell::RefCell::new(None));
+        let (_, cx) = cx.add_window_view(|_, _| AlignedTextProbe(layout.clone()));
+        cx.update(|window, cx| window.draw(cx).clear());
+        let state = layout.borrow();
+        let text = state.as_ref().unwrap();
+        let second = "اختبار Jubbio\n".len();
+        let start = text.position_for_index(second).unwrap();
+        let end = text.position_for_index(second + 2).unwrap();
+        assert!(start.x > text.bounds().left() + px(30.));
+        assert!((end.x - text.bounds().right()).abs() < px(1.));
+        let mid = text.position_for_index(second + 1).unwrap();
+        let point = gpui::point(mid.x + px(0.1), mid.y + px(1.));
+        assert_eq!(text.closest_index_for_position(point), Ok(second + 1));
+        assert_eq!(text.index_for_position(point), Ok(second + 1));
+        assert_eq!(text.closest_index_for_position(start), Ok(second));
+        assert_eq!(text.index_for_position(start), Ok(second));
+        let near_end = gpui::point(end.x - px(0.1), mid.y + px(1.));
+        assert_eq!(text.closest_index_for_position(near_end), Ok(second + 2));
+        assert_eq!(text.index_for_position(near_end), Ok(second + 1));
+    }
 
     impl Render for FontProbe {
         fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
@@ -2761,6 +2876,7 @@ impl Render for HomeView {
         self.stop_inactive_sticker();
         crate::media::begin_frame(cx);
         self.startup.first_frame();
+        self.pump_dm_social(window, cx);
         self.social_window_actions(window, cx);
         self.voice_sync_window_fullscreen(window);
         self.name_style_pump(cx);
@@ -2774,6 +2890,7 @@ impl Render for HomeView {
         let bench_started = self.bench.is_some().then(std::time::Instant::now);
         self.bench_frame(window);
         self.sync_drafts(cx);
+        self.sync_conversation(window.is_window_active(), cx);
         self.apply_visible_theme(window);
         self.maybe_open_member_journey(cx);
         // TEMP-SETTINGS
@@ -2846,7 +2963,7 @@ impl Render for HomeView {
         }
         self.app_housekeeping(cx);
         self.voice_housekeeping(cx);
-        if !in_app { self.close_social(); }
+        if !in_app { self.close_social(cx); }
         self.overlay_sync_social(cx);
         if self.voice.social.is_none() && (!in_app || !self.app_native_visible()) {
             crate::video::app_host::park();
@@ -2869,6 +2986,10 @@ impl Render for HomeView {
         // A settings panel covers the title bar; only the window buttons stay on top of it.
         let bar_under_panel = in_app && self.settings_overlay_open();
         let preview = !moderation_blocked && self.startup_shell();
+        self.sync_menu_counts(in_app && !moderation_blocked && !bar_under_panel, cx);
+        if in_app && self.bench.is_none() && self.realtime.snapshot_ready {
+            self.refresh_device_alerts(window.is_window_active(), cx);
+        }
         let banners = if in_app || preview { self.top_banners(cx) } else { Vec::new() };
         let body = self.render_body(window, moderation_blocked, bar_under_panel, cx);
         self.route_motion.schedule(window);
@@ -2943,6 +3064,11 @@ impl Render for HomeView {
                     }
                 }))
                 .on_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, window, cx| {
+                    if event.keystroke.key == "escape" && this.is_role_preview() && !this.settings_open() {
+                        this.close_role_preview(cx);
+                        cx.stop_propagation();
+                        return;
+                    }
                     if event.keystroke.key == "escape" && this.voice_escape(window, cx) { cx.stop_propagation(); return; }
                     if event.keystroke.key == "escape" && this.dismiss_message_overlay(cx) { cx.stop_propagation(); return; }
                     if this.focus_handle.is_focused(window) && event.keystroke.modifiers.control && event.keystroke.key == "c" {
@@ -3014,7 +3140,6 @@ impl Render for HomeView {
                 .children(self.timeout_modal_layer(cx))
                 .children(self.moderation_layer(window, cx))
                 .children(self.changelog_layer(window, cx))
-                .children(self.watch_together_player(cx).map(|player| gpui::deferred(player).with_priority(180)))
                 .children(self.app_tour_layer(cx))
                 .child(self.rail_drag_layer(window, cx))
                 .child(gpui::deferred(
@@ -3081,13 +3206,23 @@ impl HomeView {
             self.realtime.activation = Some(cx.observe_window_activation(window, |this, window, cx| {
                 this.set_toasts_active(window.is_window_active(), cx);
                 this.overlay_main_active(window.is_window_active(), cx);
+                this.sync_conversation(window.is_window_active(), cx);
                 if !window.is_window_active() {
                     crate::ui::scrollbar::cancel_drag();
+                    this.finish_sidebar_resize(cx);
+                    this.thread_drag_finish(cx);
+                    this.finish_forum_resize(cx);
+                    this.finish_voice_chat_resize(cx);
+                    this.voice_drawer_finish(cx);
+                    this.voice_widget_release(cx);
+                    this.finish_dashboard_resize(cx);
                     if this.rail_drag.cancel() { this.refresh_rail(cx); }
                 }
                 if window.is_window_active() {
                     this.check_session_expiry(cx);
                     this.moderation_refresh_on_focus(cx);
+                    this.refresh_guild_events_on_focus(cx);
+                    this.refresh_open_family(cx);
                     this.app_notifications_sync(cx);
                     if let Some(gateway) = &this.gateway {
                         gateway.probe();
@@ -3107,6 +3242,7 @@ impl HomeView {
             .children(voice_layer)
             .children(call_layer)
             .children(oauth_layer)
+            .children((!moderation_blocked).then(||self.bot_consent_dialog(cx)).flatten())
             .children(update_dialog);
         match &self.load {
             Load::Loading | Load::Failed(_) => self.startup_view(window, cx),
@@ -3116,6 +3252,7 @@ impl HomeView {
                 self.startup_view(window, cx)
             }
             Load::Ready(_) => {
+                self.sync_guild_admin_tools(cx);
                 let menu = self.menu_open.then(|| self.user_menu(window, cx));
                 let rail_menu = self.menu_element(cx);
                 let inbox = self.inbox_layer(window,cx);
@@ -3139,10 +3276,16 @@ impl HomeView {
                 let forward = self.forward_layer(cx);
                 let guild_preview = self.guild_preview_layer(cx);
                 let reactions = self.reactions_dialog_layer(cx);
-                // the progress line and Sonner: both float above the page and take no room
-                let progress = self.route_progress_bar();
-                let toasts = div().children(progress).child(self.auth_toasts(cx)).into_any_element();
-                if self.server.is_some() {
+                self.follow_route();
+                // Sonner floats above the page and takes no room.
+                // Dialog backdrops are positioned relative to their parent.
+                // A normal flex sibling after the shell has no width left.
+                let toasts = div().absolute().inset_0().size_full()
+                    .child(self.auth_toasts(cx))
+                    .children(self.guild_suggestion_layer(window, cx))
+                    .children(self.guild_admin_layer(cx))
+                    .children(self.guild_community_layer(cx)).into_any_element();
+                if self.server.is_some() || self.is_role_preview() {
                     let (sidebar, content) = self.server_page(window, cx);
                     let forum_create = self.forum_create_layer(window, cx);
                     let forum_edit = self.forum_edit_layer(window, cx);
@@ -3240,12 +3383,15 @@ impl HomeView {
                         .child(toasts)
                         .into_any_element()
                 } else if self.discover.is_some() {
-                    // React `DiscoverPage` is FULL-WIDTH: no left content sidebar (the Home/Friends/
-                    // Tasks/Feed/Nexus list). Only the 72px rail remains (in vertical layout). The
-                    // discover view fills the whole content region.
-                    let sidebar = div().into_any_element();
-                    let content = self.discover_page(window, cx);
-                    let shell = self.compose_shell_opts(sidebar, content, None, false, true, window, cx);
+                    // The catalog fills the screen. Opening a public guild uses the real
+                    // server shell without setting member state or subscribing to channels.
+                    let shell = if self.has_discovery_guest() {
+                        let (sidebar, content) = self.server_page(window, cx);
+                        self.compose_shell(sidebar, content, None, true, window, cx)
+                    } else {
+                        let content = self.discover_page(window, cx);
+                        self.compose_shell_opts(div().into_any_element(), content, None, false, true, window, cx)
+                    };
                     root.child(shell)
                         .children(menu)
                         .children(rail_menu)

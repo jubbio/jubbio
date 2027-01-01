@@ -38,7 +38,7 @@ impl HomeView {
         let dev = self.message_developer_mode();
         let mut entries = vec![
             MenuEntry::item("mark-read", tr("server.markAsRead"))
-                .icon("icons/lucide-check-check.svg")
+                .icon(crate::ui::action_icons::READ)
                 .disabled(!marks.unread && marks.mentions == 0),
             MenuEntry::separator(),
             MenuEntry::item("fuel", tr("fuel.title")).icon("icons/solar-gas-station-bold-duotone.svg"),
@@ -58,7 +58,7 @@ impl HomeView {
                 .radio(level == 0)
                 .keep_open(),
             MenuEntry::item("level:1", tr("notifications.onlyMentions"))
-                .icon("icons/lucide-at-sign.svg")
+                .icon(crate::ui::action_icons::MENTION)
                 .radio(level == 1)
                 .keep_open(),
             MenuEntry::item("level:2", tr("notifications.nothing"))

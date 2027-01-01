@@ -34,6 +34,7 @@ pub struct DmHeaderInfo {
     pub avatar: Option<String>,
     pub group: bool,
     pub bot: bool,
+    pub blocked: bool,
     /// Voice-call button is shown when callable (non-bot, not blocked). Call itself is not wired yet.
     pub can_call: bool,
     /// 1 online, 2 idle, 3 dnd, 0 offline — the presence dot and the status-line wording.
@@ -72,18 +73,16 @@ fn author_color(color: Option<i64>) -> Option<gpui::Rgba> {
     }
 }
 
-/// React `isBotMessage`: a non-webhook message whose author is a bot/application. GPUI has no
-/// `author.bot` flag, so it leans on a non-empty `application_id` (web's last fallback) plus the
-/// `bot` message type.
+/// Attachment and interaction messages can carry the bot flag on the author.
 fn is_bot_message(message: &Message) -> bool {
-    if message.webhook_id.is_some() {
+    if message.webhook_id.is_some() || message.message_type == "webhook" {
         return false;
     }
     message.message_type == "bot"
-        || message
-            .application_id
-            .as_deref()
-            .is_some_and(|id| id.chars().any(|c| c.is_ascii_digit()) && id != "0")
+        || message.author.as_ref().is_some_and(|author| author.bot || author.is_bot)
+        || message.application_id.as_deref().is_some_and(|id| {
+            !id.starts_with('0') && !id.is_empty() && id.bytes().all(|c| c.is_ascii_digit())
+        })
 }
 
 /// Format date for separators (e.g., "9 Aralık 2024")
@@ -153,6 +152,55 @@ impl ChatItem {
 const MESSAGE_PADDING: f32 = 4.0;
 const MESSAGE_LINE_HEIGHT: f32 = 24.0;
 
+enum RowMode {
+    Chat,
+    Passive,
+    Guest { has_attachments: bool },
+}
+
+pub(crate) struct GuestRowLayout {
+    pub grouped: bool,
+    pub joins_next: bool,
+    pub show_date: bool,
+    pub has_attachments: bool,
+}
+
+pub(crate) fn within_message_group(previous: i64, current: i64) -> bool {
+    previous > 0 && current >= previous && current - previous <= 10 * 60
+}
+
+// Discovery only supplies public text and an attachment indicator. Never run
+// the member renderer's invite resolution, link previews or media fetches here.
+fn guest_body(message: &Message, has_attachments: bool) -> gpui::Div {
+    let style = text::Style::body();
+    let mut body = message_body_column(message);
+    if !message.content.trim().is_empty() {
+        body = body.child(
+            div().w_full().text_size(px(style.size)).line_height(px(MESSAGE_LINE_HEIGHT))
+                .text_color(style.color).whitespace_normal()
+                .child(SharedString::from(emoji::parse_shortcodes(&message.content)))
+        );
+    } else if !has_attachments {
+        body = body.child(div().text_size(px(13.)).text_color(Theme::text_muted())
+            .child(crate::i18n::tr("discoverGuest.unsupported")));
+    }
+    if message.edited_at.is_some() {
+        body = body.child(div().text_size(px(11.)).text_color(Theme::text_tertiary())
+            .child(crate::i18n::tr("chat.message.edited")));
+    }
+    if has_attachments {
+        body = body.child(div().flex().items_center().gap(px(5.)).text_size(px(13.)).text_color(Theme::text_muted())
+            .child(icon("icons/solar-paperclip-bold-duotone.svg", 15., Theme::text_muted()))
+            .child(crate::i18n::tr("discoverGuest.attachment")));
+    }
+    body
+}
+
+fn message_body_column(message: &Message) -> gpui::Div {
+    div().flex().flex_col().min_w(px(0.0)).flex_none()
+        .debug_selector({ let id = message.id.clone(); move || format!("message-body-{id}") })
+}
+
 // Use only the text's line height between grouped messages. Check the actual
 // neighbours so dividers inserted after grouping keep their usual spacing.
 fn message_padding(items: &[ChatItem], ix: usize, messages: &[Message]) -> [f32; 2] {
@@ -168,8 +216,9 @@ fn message_padding(items: &[ChatItem], ix: usize, messages: &[Message]) -> [f32;
     ]
 }
 
-fn has_message_blocks(message: &Message) -> bool {
-    !message.sticker_items.is_empty() || !message.attachments.is_empty() || message.forwarded_from.is_some()
+pub(crate) fn has_message_blocks(message: &Message) -> bool {
+    super::conversation_tools::is_private(message)
+        || !message.sticker_items.is_empty() || !message.attachments.is_empty() || message.forwarded_from.is_some()
         || message.embeds.as_array().is_some_and(|embeds| !embeds.is_empty())
         || message.components.as_ref().is_some_and(|nodes| !nodes.is_empty())
         || message.poll.as_ref().is_some_and(|poll| !poll.is_null())
@@ -579,34 +628,6 @@ fn expiry_label(expires_at: &str) -> Option<String> {
     Some(crate::i18n::format("messageExpiry.expiresIn", &[("time", &relative)]))
 }
 
-/// Poll countdown label (React `PollRenderer` timer): `(urgent, text)` or `None` when expired.
-/// Urgent (< 5 min) is rendered in red. Snapshot only — GPUI 0.2 has no per-element ticking, so it
-/// refreshes on the next repaint rather than every second like the web countdown.
-fn poll_time_remaining(expires_at: &str) -> Option<(bool, String)> {
-    let expires = chrono::DateTime::parse_from_rfc3339(expires_at).ok()?;
-    let total_secs = (expires.with_timezone(&chrono::Utc) - chrono::Utc::now()).num_seconds();
-    if total_secs <= 0 {
-        return None;
-    }
-    let hours = total_secs / 3600;
-    let minutes = (total_secs % 3600) / 60;
-    let seconds = total_secs % 60;
-    let text = if hours > 24 {
-        format!("{}{}", hours / 24, crate::i18n::tr("time.daysShort"))
-    } else if hours > 0 {
-        format!(
-            "{hours}{} {minutes}{}",
-            crate::i18n::tr("poll.hoursShort"),
-            crate::i18n::tr("time.minutesShort")
-        )
-    } else if total_secs >= 300 {
-        format!("{minutes}{}", crate::i18n::tr("time.minutesShort"))
-    } else {
-        format!("{minutes}:{seconds:02}")
-    };
-    Some((total_secs < 300, text))
-}
-
 impl HomeView {
     // ==================== DATE SEPARATOR ====================
     /// Renders a date separator line (React: DateSeparator.tsx)
@@ -738,14 +759,14 @@ impl HomeView {
         } else {
             crate::i18n::tr("chat.typingOne").to_owned()
         };
-        // each name in its person's style (`TypingIndicator` renders `UserName` per name), then the sentence's end
+        // Typing names retain their Nexus styles but never include server tags.
         let mut typing_label = div().flex().items_center().min_w_0().overflow_hidden().whitespace_nowrap();
         for (position, user) in users.iter().take(3).enumerate() {
             if position > 0 {
                 typing_label = typing_label.child(", ");
             }
             let shown = if user.display_name.is_empty() { user.username.clone() } else { user.display_name.clone() };
-            typing_label = typing_label.child(crate::name_style::name(user.user_id.parse::<i64>().ok(), shown));
+            typing_label = typing_label.child(crate::name_style::name_without_tag(user.user_id.parse::<i64>().ok(), shown));
         }
         let _ = &names;
         typing_label = typing_label.child(SharedString::from(format!(" {suffix}")));
@@ -889,8 +910,10 @@ impl HomeView {
                     .items_center()
                     .justify_center()
                     .child(crate::ui::icon(
-                        self.active_guild_channel().map(crate::server::channel_icon).unwrap_or("icons/solar-hashtag-bold-duotone.svg"),
-                        36.0, welcome_color))
+                        if meta.is_forum { crate::ui::action_icons::DISCUSSION } else {
+                            self.active_guild_channel().map(crate::server::channel_icon).unwrap_or("icons/lucide-hash.svg")
+                        },
+                        36.0, if meta.is_forum { gpui::rgb(0x22d3ee) } else { welcome_color }))
                     .into_any_element(),
             }
         };
@@ -1013,7 +1036,8 @@ impl HomeView {
 
     /// Renders skeleton loading placeholders (React: Chat.tsx skeleton state)
     fn skeleton_loading(&self) -> AnyElement {
-        let mut skeletons = div().w_full().flex().flex_col().pb(px(12.0));
+        let mut skeletons = div().debug_selector(|| "chat-message-skeleton".into())
+            .w_full().flex().flex_col().pb(px(12.0));
 
         for i in 0..8 {
             let width_factor = match i % 4 {
@@ -1069,7 +1093,7 @@ impl HomeView {
     }
 
     /// Renders the hover actions toolbar for a message (React: MessageHoverActions.tsx)
-    fn hover_actions(&mut self, message: &Message, cx: &mut Context<Self>) -> AnyElement {
+    fn hover_actions(&mut self, message: &Message, protect_receipt: bool, cx: &mut Context<Self>) -> AnyElement {
         use super::message_actions::{ADD_REACTIONS, SEND_MESSAGES};
         // The toolbar overlaps the preceding row. An invisible mouse blocker
         // would still intercept that row's hover during hit testing.
@@ -1078,7 +1102,20 @@ impl HomeView {
         }
         let ephemeral = Self::message_ephemeral(message);
         let hover_id = message.id.clone();
-        let mut bar = div().id(ElementId::Name(format!("hover-bar-{}", message.id).into())).absolute().top(px(-17.0)).right(px(12.0))
+        // Leave the checks accessible. Keep two pixels of overlap for the pointer.
+        let bar_top = if protect_receipt {
+            let row = crate::ui::anchor::bounds(&format!("message-row-bounds-{}", message.id));
+            let viewport = crate::ui::anchor::bounds("message-scroll-viewport");
+            match (row, viewport) {
+                (Some(row), Some(view)) if row.top() - px(32.0) < view.top() => {
+                    (row.bottom() - px(2.0)).min(view.bottom() - px(34.0)) - row.top()
+                }
+                _ => px(-32.0),
+            }
+        } else {
+            px(-17.0)
+        };
+        let mut bar = div().id(ElementId::Name(format!("hover-bar-{}", message.id).into())).absolute().top(bar_top).right(px(12.0))
             .h(px(34.0)).p(px(2.0)).flex().items_center().rounded(px(6.0))
             .border_1().border_color(Theme::border_strong())
             .bg(gpui::Rgba { a: 1.0, ..Theme::surface_overlay() }).shadow_lg()
@@ -1102,12 +1139,13 @@ impl HomeView {
             bar = bar.child(div().w(px(1.0)).h(px(16.0)).mx(px(2.0)).bg(Theme::border_default()));
         }
         let mut actions = Vec::new();
+        let private = super::conversation_tools::is_private(message);
         if ephemeral {
             actions.push(("dismiss", "chat.dismissMessage", "icons/lucide-x.svg"));
         } else {
             if self.message_channel_permission(ADD_REACTIONS) { actions.push(("react", "chat.addReaction", "icons/solar-emoji-funny-circle-bold.svg")); }
-            if self.message_channel_permission(SEND_MESSAGES) { actions.push(("reply", "chat.reply", "icons/solar-reply-bold-duotone.svg")); }
-            if self.message_own(message) { actions.push(("edit", "chat.edit", "icons/solar-pen-bold-duotone.svg")); }
+            if !private && self.message_channel_permission(SEND_MESSAGES) { actions.push(("reply", "chat.reply", "icons/solar-reply-bold-duotone.svg")); }
+            if !private && self.message_own(message) { actions.push(("edit", "chat.edit", "icons/solar-pen-bold-duotone.svg")); }
             if self.message_can_delete(message) { actions.push(("delete", "chat.delete", "icons/solar-trash-bin-trash-bold-duotone.svg")); }
             actions.push(("more", "chat.moreActions", "icons/lucide-more-horizontal.svg"));
         }
@@ -1150,7 +1188,7 @@ impl HomeView {
         let (icon_path, ink, tile) = match message.message_type.as_str() {
             "channel_follow_add" => ("icons/solar-volume-loud-bold-duotone.svg", tw::orange_500(), alpha(tw::orange_500(), 0.1)),
             "member_leave" => ("icons/solar-logout-2-bold-duotone.svg", Theme::status_warning(), Theme::status_warning_subtle()),
-            "message_pinned" => ("icons/solar-pin-bold.svg", Theme::text_secondary(), Theme::surface_inset()),
+            "message_pinned" => (crate::ui::action_icons::PIN, Theme::text_secondary(), Theme::surface_inset()),
             "boost" => ("icons/solar-gas-station-bold-duotone.svg", gpui::rgb(0xfb7185), alpha(gpui::rgb(0xf43f5e), 0.1)),
             "call_started" => ("icons/solar-phone-bold.svg", Theme::status_success(), Theme::status_success_subtle()),
             "call_missed" => ("icons/solar-call-dropped-bold.svg", Theme::status_error(), Theme::status_error_subtle()),
@@ -1303,6 +1341,7 @@ impl HomeView {
             None => div().size(px(16.0)).flex_none().rounded_full().bg(Theme::surface_inset()).into_any_element(),
         };
 
+        let face = crate::profile_effects::avatar(crate::wire::id(&author["id"]).and_then(|id| id.parse().ok()).unwrap_or_default(), 16., face, false);
         let quoted: AnyElement = if is_tenor_gif_url(content) {
             div()
                 .flex()
@@ -1544,61 +1583,57 @@ impl HomeView {
         }
     }
 
-    /// The audio pill (React `AudioPlayer`): round accent play button, 32 waveform bars and the time. It only looks like the player: a
-    /// click opens the gallery, where the file plays.
+    /// React `AudioPlayer.tsx`. Before playback the pill also opens the gallery.
     fn audio_attachment(
         &self,
+        message: &Message,
         att: &crate::app_api::Attachment,
         items: &std::rc::Rc<Vec<crate::app_api::Attachment>>,
         index: usize,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let (open_items, play_items) = (items.clone(), items.clone());
-        let bars = crate::audio_player::placeholder_bars(&att.url);
+        let audio_message = message.id.clone();
+        let inline = !self.message_ui.read_only;
+        let sound = self.audio_look(message, att);
+        let (active, playing, failed) = (sound.active, sound.playing, sound.failed);
         let border = Theme::border_strong();
-        div()
-            .id(gpui::ElementId::Name(format!("audio-{}", att.id).into()))
-            .relative()
-            .cursor_pointer()
-            // only the play button scales down on press (React: `active:scale-95` on the button), not the pill
-            .press_scale(false)
-            .on_click(cx.listener(move |this, _, window, cx| this.open_gallery(open_items.clone(), index, window, cx)))
-            .mt(px(4.0))
-            .w(px(360.0))
-            .max_w_full()
-            .h(px(58.0))
-            .px(px(12.0))
-            .flex()
-            .items_center()
-            .gap(px(10.0))
-            .rounded_full()
-            .border_1()
-            .border_color(gpui::Rgba { a: border.a * 0.45, ..border })
-            .bg(Theme::surface_raised())
-            .child(
-                div()
-                    .id(gpui::ElementId::Name(format!("audio-play-{}", att.id).into()))
-                    .size(px(36.0))
-                    .flex_none()
-                    .rounded_full()
-                    .bg(Theme::accent_primary())
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .cursor_pointer()
-                    .press_scale(true)
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        cx.stop_propagation();
-                        this.open_gallery(play_items.clone(), index, window, cx);
-                    }))
-                    .child(div().ml(px(2.0)).child(icon("icons/solar-play-bold.svg", 16.0, Theme::on_accent_button()))),
-            )
-            .child(
+        let (bars, filled) = (sound.bars, sound.filled);
+        let area = sound.area.clone();
+        let seen = sound.inline.clone();
+        let wave = div()
+            .id(gpui::ElementId::Name(format!("audio-wave-{}", att.id).into()))
+            .debug_selector(|| format!("audio-wave-{}", att.id))
+            .flex_1()
+            .min_w(px(0.0))
+            .h(px(28.0))
+            .when(active && !failed, |wave| {
+                let area = area.clone();
+                wave.cursor_pointer().on_click(cx.listener(move |this, event: &gpui::ClickEvent, _, cx| {
+                    cx.stop_propagation();
+                    let Some(bounds) = area.as_ref().and_then(|area| area.get()) else { return };
+                    this.seek_message_audio((event.position().x - bounds.left()) / bounds.size.width, cx);
+                }))
+            })
+            .child(if failed {
+                div().size_full().flex().items_center().truncate().text_size(px(12.0)).text_color(Theme::text_tertiary())
+                    .child(format!("{} · {}", crate::i18n::tr("chat.interaction.error"), crate::i18n::tr("conversation.retry")))
+                    .into_any_element()
+            } else {
                 gpui::canvas(
                     |_, _, _| (),
                     move |bounds, _, window, _| {
                         use gpui::{point, size, Bounds};
-                        let idle = gpui::rgba(0x94a3b84d);
+                        if let Some(area) = &area {
+                            area.set(Some(bounds));
+                        }
+                        let clip = window.content_mask().bounds;
+                        if let Some(seen) = seen.as_ref().filter(|_| {
+                            super::message_tools::waveform_visible(bounds, clip)
+                        }) {
+                            seen.set(true);
+                        }
+                        let (idle, accent) = (gpui::rgba(0x94a3b84d), Theme::accent_primary());
                         let (width, height) = (f32::from(bounds.size.width), f32::from(bounds.size.height));
                         let count = bars.len() as f32;
                         let bar_width = (width / count - 2.0).max(2.0);
@@ -1614,17 +1649,73 @@ impl HomeView {
                                         point(bounds.origin.x + px(left), bounds.origin.y + px(top)),
                                         size(px(bar_width), px(bar_height)),
                                     ),
-                                    idle,
+                                    if at < filled { accent } else { idle },
                                 )
                                 .corner_radii(px(radius)),
                             );
                         }
                     },
                 )
-                .flex_1()
-                .min_w(px(0.0))
-                .h(px(28.0)),
+                .size_full()
+                .into_any_element()
+            });
+        let glyph = if failed {
+            icon("icons/lucide-refresh-cw.svg", 16.0, Theme::on_accent_button())
+        } else if playing {
+            icon("icons/solar-pause-bold-duotone.svg", 16.0, Theme::on_accent_button())
+        } else {
+            icon("icons/solar-play-bold.svg", 16.0, Theme::on_accent_button())
+        };
+        div()
+            .id(gpui::ElementId::Name(format!("audio-{}", att.id).into()))
+            .when(active, |pill| pill.debug_selector(|| "audio-inline".to_owned()))
+            .relative()
+            // only the play button scales down on press (React: `active:scale-95` on the button), not the pill
+            .press_scale(false)
+            .when(!active, |pill| {
+                pill.cursor_pointer().on_click(
+                    cx.listener(move |this, _, window, cx| this.open_gallery(open_items.clone(), index, window, cx)),
+                )
+            })
+            .mt(px(4.0))
+            .w(px(360.0))
+            .max_w_full()
+            .h(px(58.0))
+            .px(px(12.0))
+            .flex()
+            .items_center()
+            .gap(px(10.0))
+            .rounded_full()
+            .border_1()
+            .border_color(gpui::Rgba { a: border.a * 0.45, ..border })
+            .bg(Theme::surface_raised())
+            .child(
+                div()
+                    .id(gpui::ElementId::Name(format!("audio-play-{}", att.id).into()))
+                    .debug_selector(|| format!("audio-play-{}", att.id))
+                    .size(px(36.0))
+                    .flex_none()
+                    .rounded_full()
+                    .bg(Theme::accent_primary())
+                    .hover(|style| style.bg(alpha(Theme::accent_primary(), 0.85)))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .cursor_pointer()
+                    .press_scale(true)
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        cx.stop_propagation();
+                        if inline {
+                            if let Some(file) = play_items.get(index) {
+                                this.play_message_audio(&audio_message, file, Some(window), cx);
+                            }
+                        } else {
+                            this.open_gallery(play_items.clone(), index, window, cx);
+                        }
+                    }))
+                    .child(div().when(!playing && !failed, |mark| mark.ml(px(2.0))).child(glyph)),
             )
+            .child(wave)
             .child(
                 div()
                     .flex_none()
@@ -1632,8 +1723,9 @@ impl HomeView {
                     .flex()
                     .justify_end()
                     .text_size(px(12.0))
+                    .font(crate::theme::tabular(crate::theme::inter(FontWeight::NORMAL)))
                     .text_color(Theme::text_tertiary())
-                    .child("0:00"),
+                    .when(!failed, |time| time.child(sound.remaining)),
             )
             .into_any_element()
     }
@@ -1649,9 +1741,8 @@ impl HomeView {
     ) -> AnyElement {
         let open_items = items.clone();
         let download_url = att.url.clone();
-        let download_name = att.filename.clone();
-        let ext: String = att
-            .filename
+        let download_name = crate::download::display_name(&att.filename);
+        let ext: String = download_name
             .rsplit_once('.')
             .map(|(_, e)| e.to_uppercase())
             .unwrap_or_default();
@@ -1705,7 +1796,7 @@ impl HomeView {
                             .font(crate::theme::inter(FontWeight::MEDIUM))
                             .text_color(Theme::text_secondary())
                             .truncate()
-                            .child(SharedString::from(att.filename.clone())),
+                            .child(SharedString::from(download_name.clone())),
                     )
                     .child(
                         div()
@@ -1844,7 +1935,7 @@ impl HomeView {
         // Audio + file cards.
         for (index, att) in others {
             match media_kind(&att.content_type) {
-                MediaKind::Audio => block = block.child(self.audio_attachment(att, &items, index, cx)),
+                MediaKind::Audio => block = block.child(self.audio_attachment(message, att, &items, index, cx)),
                 _ => block = block.child(self.file_attachment(att, &items, index, cx)),
             }
         }
@@ -2094,328 +2185,6 @@ impl HomeView {
         Some(block.into_any_element())
     }
 
-    // ==================== POLL ====================
-    /// Render a poll (React `PollRenderer.tsx`): question, meta badges (multiselect / anonymous /
-    /// countdown or finalized), and the answer options with vote bars/percentages. Voting is wired
-    /// through `vote_poll` so a click toggles the user's vote. Winner(s) highlighted when finalized.
-    fn poll_card(&mut self, message: &Message, poll: &serde_json::Value, cx: &mut Context<Self>) -> AnyElement {
-        let question = poll["question"].as_str().unwrap_or("");
-        let total_votes = crate::wire::id(&poll["total_votes"]).and_then(|count| count.parse::<i64>().ok()).unwrap_or(-1);
-        let results_hidden = total_votes == -1;
-        let allow_multi = poll["allow_multiselect"].as_bool().unwrap_or(false);
-        let is_anonymous = poll["is_anonymous"].as_bool().unwrap_or(false);
-        let hide_until_vote = poll["hide_results_until_vote"].as_bool().unwrap_or(false);
-        let min_votes_reveal = crate::wire::uint(&poll["min_votes_to_reveal"]).unwrap_or(0);
-        let expires_at = poll["expires_at"].as_str().unwrap_or("");
-        let expired = chrono::DateTime::parse_from_rfc3339(expires_at)
-            .map(|t| t <= chrono::Utc::now())
-            .unwrap_or(false);
-        let is_finalized = poll["is_finalized"].as_bool().unwrap_or(false) || expired;
-
-        let my_votes: Vec<&str> = poll["my_votes"].as_array().map_or_else(Vec::new, |a| {
-            a.iter().filter_map(|v| v.as_str()).collect()
-        });
-        let has_voted = !my_votes.is_empty();
-        let can_see_results = !results_hidden
-            && (is_finalized || (total_votes.max(0) as u64 >= min_votes_reveal && (has_voted || !hide_until_vote)));
-
-        let mut answers: Vec<&serde_json::Value> = poll["answers"].as_array().map_or_else(Vec::new, |a| a.iter().collect());
-        answers.sort_by_key(|a| a["position"].as_i64().unwrap_or(0));
-        let max_votes = answers
-            .iter()
-            .map(|a| a["vote_count"].as_i64().unwrap_or(0))
-            .max()
-            .unwrap_or(0)
-            .max(1);
-        let winner_max = if is_finalized && can_see_results {
-            answers.iter().map(|a| a["vote_count"].as_i64().unwrap_or(0)).max().unwrap_or(0)
-        } else {
-            -1
-        };
-
-        let message_id = message.id.clone();
-
-        // ── Question + meta badges ──
-        let mut header = div()
-            .px(px(12.0))
-            .pt(px(12.0))
-            .pb(px(12.0))
-            .flex()
-            .flex_col()
-            .gap(px(8.0))
-            .child(
-                div()
-                    .text_size(px(16.0))
-                    .font(crate::theme::inter(FontWeight::MEDIUM))
-                    .text_color(Theme::text_primary())
-                    .child(SharedString::from(question.to_string())),
-            );
-
-        let badge = |icon_path: Option<&'static str>, label: String, red: bool, dim: bool| {
-            let color = if red {
-                alpha(tw::red_400(), if dim { 0.8 } else { 1.0 })
-            } else {
-                Theme::text_muted()
-            };
-            div()
-                .flex()
-                .items_center()
-                .gap(px(4.0))
-                .px(px(8.0))
-                .py(px(2.0))
-                .rounded(px(10.0))
-                .bg(if red {
-                    alpha(tw::red_500(), 0.1)
-                } else {
-                    alpha(Theme::surface_inset(), 0.6)
-                })
-                .text_size(px(10.0))
-                .font(crate::theme::inter(FontWeight::MEDIUM))
-                .text_color(color)
-                .children(icon_path.map(|path| icon(path, 10.0, color)))
-                .child(SharedString::from(label))
-        };
-
-        let mut badges = div().flex().flex_wrap().items_center().gap(px(6.0));
-        let mut any_badge = false;
-        if allow_multi {
-            badges = badges.child(badge(
-                Some("icons/solar-checklist-minimalistic-bold-duotone.svg"),
-                crate::i18n::tr("poll.multiselect").to_string(),
-                false,
-                false,
-            ));
-            any_badge = true;
-        }
-        if is_anonymous {
-            badges = badges.child(badge(
-                Some("icons/solar-lock-bold-duotone.svg"),
-                crate::i18n::tr("poll.anonymous").to_string(),
-                false,
-                false,
-            ));
-            any_badge = true;
-        }
-        if is_finalized {
-            // React finalized badge: no icon, red-400/80 on red-500/10
-            badges = badges.child(badge(
-                None,
-                crate::i18n::tr("poll.finalized").to_string(),
-                true,
-                true,
-            ));
-            any_badge = true;
-        } else if let Some(remaining) = poll_time_remaining(expires_at) {
-            let urgent = remaining.0;
-            badges = badges.child(badge(Some("icons/solar-clock-circle-bold-duotone.svg"), remaining.1, urgent, false));
-            any_badge = true;
-        }
-        if any_badge {
-            header = header.child(badges);
-        }
-
-        // ── Answer options ──
-        let mut options = div().px(px(12.0)).pb(px(12.0)).flex().flex_col().gap(px(6.0));
-        for answer in &answers {
-            let answer_id = answer["id"].as_str().unwrap_or("").to_string();
-            let text = answer["text"].as_str().unwrap_or("");
-            let votes = answer["vote_count"].as_i64().unwrap_or(0);
-            let is_mine = my_votes.contains(&answer_id.as_str());
-            let is_winner = winner_max >= 0 && votes == winner_max && votes > 0;
-            let bar_width = if can_see_results { (votes as f32 / max_votes as f32) * 100.0 } else { 0.0 };
-            let percentage = if can_see_results && total_votes > 0 {
-                ((votes as f64 / total_votes as f64) * 100.0).round() as i64
-            } else {
-                0
-            };
-
-            // Checkbox / radio indicator.
-            let indicator: AnyElement = if is_mine {
-                div()
-                    .size(px(18.0))
-                    .flex_none()
-                    .map(|d| if allow_multi { d.rounded(px(4.0)) } else { d.rounded_full() })
-                    .bg(Theme::accent_primary())
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .child(icon("icons/lucide-check.svg", 12.0, Theme::on_accent_button()))
-                    .into_any_element()
-            } else {
-                div()
-                    .size(px(18.0))
-                    .flex_none()
-                    .map(|d| if allow_multi { d.rounded(px(4.0)) } else { d.rounded_full() })
-                    .border_2()
-                    .border_color(alpha(Theme::text_muted(), 0.3))
-                    .into_any_element()
-            };
-
-            let mut label_row = div()
-                .relative()
-                .flex()
-                .items_center()
-                .gap(px(10.0))
-                .px(px(12.0))
-                .py(px(9.0))
-                .child(indicator)
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w(px(0.0))
-                        .text_size(px(13.0))
-                        .truncate()
-                        .text_color(if is_mine { Theme::accent_primary_text() } else { Theme::text_secondary() })
-                        .child(text.to_string()),
-                )
-                .when(can_see_results, |row| {
-                    // React renders "(n)" as a muted span next to the answer text
-                    row.child(
-                        div()
-                            .flex_none()
-                            .ml(px(4.0))
-                            .text_size(px(13.0))
-                            .text_color(Theme::text_muted())
-                            .child(SharedString::from(format!("({votes})"))),
-                    )
-                });
-            if can_see_results {
-                label_row = label_row.child(
-                    div()
-                        .flex_none()
-                        .text_size(px(11.0))
-                        .font(crate::theme::tabular(crate::theme::inter(FontWeight::SEMIBOLD)))
-                        .text_color(if is_mine {
-                            Theme::accent_primary_text()
-                        } else if is_winner {
-                            Theme::text_secondary()
-                        } else {
-                            Theme::text_muted()
-                        })
-                        .child(SharedString::from(format!("{percentage}%"))),
-                );
-            }
-
-            let mut button = div()
-                .id(ElementId::Name(SharedString::from(format!("poll-{message_id}-{answer_id}"))))
-                .relative()
-                .w_full()
-                .overflow_hidden()
-                .rounded(px(8.0))
-                // Reserve the selection border before voting so the answer never resizes.
-                .border_1()
-                .border_color(alpha(Theme::accent_primary(), if is_mine { 0.3 } else { 0.0 }))
-                .bg(if is_mine {
-                    alpha(Theme::accent_primary(), 0.08)
-                } else {
-                    alpha(Theme::surface_overlay(), 0.4)
-                });
-
-            // Progress bar fill behind the content.
-            if can_see_results {
-                button = button.child(
-                    div()
-                        .absolute()
-                        .top(px(0.0))
-                        .bottom(px(0.0))
-                        .left(px(0.0))
-                        .w(gpui::relative(bar_width / 100.0))
-                        .bg(if is_mine {
-                            alpha(Theme::accent_primary(), 0.15)
-                        } else if is_winner {
-                            alpha(Theme::accent_primary(), 0.1)
-                        } else {
-                            alpha(Theme::surface_inset(), 0.4)
-                        }),
-                );
-            }
-            button = button.child(label_row);
-
-            // Voting: disabled when finalized; otherwise a click toggles this answer.
-            if !is_finalized && !self.message_ui.read_only && !self.message_ui.polls_voting.contains(&message.id) {
-                let (msg_id, ans_id, mine) = (message_id.clone(), answer_id.clone(), is_mine);
-                button = button
-                    .cursor_pointer()
-                    .hover(|s| s.bg(alpha(Theme::surface_overlay(), 0.7)))
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.vote_poll(msg_id.clone(), ans_id.clone(), mine, cx);
-                    }));
-            }
-
-            options = options.child(button);
-        }
-
-        // ── Vote prompt (results hidden) ──
-        let mut inner = div()
-            .rounded(px(8.0))
-            .overflow_hidden()
-            .border_1()
-            .border_color(Theme::surface_overlay())
-            .bg(Theme::surface_raised())
-            .child(header)
-            .child(options);
-        if results_hidden && !has_voted && !is_finalized {
-            inner = inner.child(
-                div()
-                    .px(px(16.0))
-                    .pb(px(10.0))
-                    .text_center()
-                    .italic()
-                    .text_size(px(11.0))
-                    .text_color(alpha(Theme::text_muted(), 0.7))
-                    .child(SharedString::from(
-                        crate::i18n::tr("poll.voteToSeeResults").to_string(),
-                    )),
-            );
-        }
-
-        // ── Footer: total votes line ──
-        let can_show_voters = can_see_results && total_votes > 0 && !is_anonymous
-            && !self.message_ui.read_only && !message.guild_id.is_empty();
-        let can_end = !is_finalized && !self.message_ui.read_only && self.message_own(message) && !message.guild_id.is_empty();
-        let target = message.clone();
-        let end_target = message.clone();
-        let total = div()
-            .id(SharedString::from(format!("poll-total-votes-{}", message.id)))
-            .px(px(4.0))
-            .pt(px(8.0))
-            .text_size(px(11.0))
-            .font(crate::theme::tabular(crate::theme::inter(FontWeight::NORMAL)))
-            .text_color(Theme::text_muted())
-            .child(SharedString::from(if can_see_results {
-                format!("{total_votes} {}", crate::i18n::tr("poll.totalVotes"))
-            } else {
-                crate::i18n::tr("poll.votesHidden").to_string()
-            }))
-            .when(can_show_voters, |total| total.cursor_pointer().hover(|style| style.underline())
-                .on_click(cx.listener(move |this, _, _, cx| this.show_poll_voters(target.clone(), cx))));
-        let footer = div().flex().justify_between().items_center().child(total)
-            .when(can_end, |footer| footer.child(
-                // React PollRenderer footer button: 11px medium red-400 text, no bg, underline on hover
-                div()
-                    .id(SharedString::from(format!("poll-end-button-{}", message.id)))
-                    .cursor_pointer()
-                    .px(px(10.0))
-                    .py(px(4.0))
-                    .text_size(px(11.0))
-                    .font(crate::theme::inter(FontWeight::MEDIUM))
-                    .text_color(Theme::destructive())
-                    .hover(|style| style.underline())
-                    .child(SharedString::from(crate::i18n::tr("poll.endPoll")))
-                    .on_click(cx.listener(move |this, _, _, cx| this.confirm_poll_end(end_target.clone(), cx))),
-            ));
-
-        div()
-            .mt(px(6.0))
-            .w(px(380.0))
-            .max_w_full()
-            .flex()
-            .flex_col()
-            .child(inner)
-            .child(footer)
-            .into_any_element()
-    }
-
     // ==================== FORWARD ====================
     /// A "forwarded" header strip (React forwarded-message label): an arrow + "Forwarded" caption
     /// shown above the message body when `forwarded_from` is present.
@@ -2462,13 +2231,14 @@ impl HomeView {
         if super::message_policy::system_message(message) {
             self.system_message_row(message, false, cx)
         } else {
-            self.message_body_parts(message, false, 22.0, cx).0.into_any_element()
+            self.message_body_parts(message, None, false, 22.0, None, None, cx).0.into_any_element()
         }
     }
 
     /// The body of a notification card: the text with its markdown, and a word for each
     /// attachment, GIF or poll instead of the thing itself.
     pub(crate) fn notification_preview_body(&mut self, message: &Message, cx: &mut Context<Self>) -> AnyElement {
+        if super::conversation_tools::is_private(message) { return div().child(crate::i18n::tr("conversation.photo")).into_any_element(); }
         if super::message_policy::system_message(message) {
             return self.system_message_row(message, false, cx);
         }
@@ -2491,19 +2261,39 @@ impl HomeView {
     /// Everything under the author line: the text, attachments, embeds, poll, components, expiry notice and the
     /// reactions. The chat rows and the inbox previews (React `MessageItemLite` `contentOnly`) share it.
     pub(crate) fn message_body(&mut self, message: &Message, cx: &mut Context<Self>) -> gpui::Div {
-        self.message_body_parts(message, false, MESSAGE_LINE_HEIGHT, cx).0
+        self.message_body_parts(message, None, false, MESSAGE_LINE_HEIGHT, None, None, cx).0
     }
 
     /// [`Self::message_body`], with the reaction chips handed back separately when `split_reactions` is set (the compact
     /// layout draws them as their own row under the message).
     fn message_body_parts(
-        &mut self, message: &Message, split_reactions: bool, line_height: f32, cx: &mut Context<Self>,
+        &mut self, message: &Message, photo: Option<AnyElement>, split_reactions: bool, line_height: f32,
+        mut grouped_receipt: Option<AnyElement>, menu_message: Option<std::rc::Rc<Message>>, cx: &mut Context<Self>,
     ) -> (gpui::Div, Option<gpui::Div>) {
+        if super::conversation_tools::is_private(message) && photo.is_none() {
+            return (div().child(crate::i18n::tr("conversation.photo")), None);
+        }
+        // The text of a one-time photo is only a fallback for clients that cannot show one.
+        let bare;
+        let message = if photo.is_some() {
+            bare = Message {
+                content: String::new(),
+                attachments: Vec::new(),
+                sticker_items: Vec::new(),
+                embeds: serde_json::Value::Null,
+                components: None,
+                poll: None,
+                forwarded_from: None,
+                ..message.clone()
+            };
+            &bare
+        } else {
+            message
+        };
         let mut reaction_row = None;
         // Keep natural vertical height inside column layouts; grouped/compact rows apply `flex_1`
         // only when laying out horizontally.
-        let mut body = div().flex().flex_col().min_w(px(0.0)).flex_none()
-            .debug_selector({ let id = message.id.clone(); move || format!("message-body-{id}") });
+        let mut body = message_body_column(message).children(photo);
         if message.flags & super::announcement::SOURCE_DELETED != 0 {
             return (body.child(div().text_size(px(14.)).italic().text_color(Theme::text_muted()).child(crate::i18n::tr("announcement.sourceDeleted"))), None);
         }
@@ -2563,19 +2353,21 @@ impl HomeView {
             // Edited text uses inline spans so the marker can follow the last word on a wrapped line.
             // `render` has a one-element fast path for plain text (a full-width block that cannot share a line with the
             // compact name): with a lead name the text is flowed word by word like an edited one
-            let words = if edited.is_some() || self.message_ui.compact_lead.is_some() {
-                text::render_with(self, cx, &message.id, &message.content, &mentions, text::Style::body())
-            } else {
-                text::render(self, cx, &message.id, &message.content, &mentions)
-            };
+            let wrap_plain = edited.is_none() && self.message_ui.compact_lead.is_none() && grouped_receipt.is_none();
+            let words = text::render_message(self, cx, message, &mentions, wrap_plain, menu_message);
             if !words.is_empty() || edited.is_some() {
                 let lead = self.message_ui.compact_lead.take();
                 body = body.child(
                     div().w_full().flex().flex_wrap().items_center().line_height(px(line_height))
+                        // Reserve room for the checks so they cannot wrap onto a line of their own.
+                        .when(grouped_receipt.is_some(), |text| text.pr(px(20.0)))
                         .when(has_attachments, |text| text.mt(px(4.0)))
                         .children(lead.map(|name| div().flex_none().mr(px(6.0)).child(name)))
                         .children(words)
-                        .children(edited.map(|label| label.ml(px(8.0)).flex_none().whitespace_nowrap())),
+                        .children(edited.map(|label| label.ml(px(8.0)).flex_none().whitespace_nowrap()))
+                        .children(grouped_receipt.take().map(|checks| {
+                            div().flex_none().ml(px(4.0)).mr(px(-20.0)).child(checks)
+                        })),
                 );
             }
         }
@@ -2584,12 +2376,19 @@ impl HomeView {
         if let Some(block) = self.embeds_block(message, cx) {
             body = body.child(block);
         }
-        if let Some(poll) = message.poll.clone() {
-            if !poll.is_null() {
-                body = body.child(self.poll_card(message, &poll, cx));
-            }
+        if let Some(poll) = message.poll.as_ref().filter(|poll| !poll.is_null()) {
+            body = body.child(self.poll_card(message, poll, cx));
         }
         if let Some(components) = self.message_components(message, cx) { body = body.child(components); }
+
+        if let Some(checks) = grouped_receipt {
+            // A media-only follow-up has no text line. Place the checks beside the media.
+            body = div().flex().flex_col().min_w_0().child(
+                div().flex().items_end().gap(px(6.0))
+                    .child(div().min_w_0().child(body))
+                    .child(checks),
+            );
+        }
 
         // Ephemeral / expiry notice (React `MessageExpiryNotice`): a small clock + relative label
         // for a self-destructing message.
@@ -2603,7 +2402,7 @@ impl HomeView {
                         .gap(px(4.0))
                         .text_size(px(11.0))
                         .text_color(Theme::text_muted())
-                        .child(icon("icons/solar-clock-circle-bold-duotone.svg", 12.0, Theme::text_muted()))
+                        .child(icon(crate::ui::action_icons::DURATION, 12.0, Theme::text_muted()))
                         .child(SharedString::from(label))
                         .when_some(super::expiry::expiry_tooltip(expires), |notice, tip| notice.simple_tooltip(format!("expiry-tip-{}", message.id), tip)),
                 );
@@ -2777,6 +2576,9 @@ impl HomeView {
                 .text_color(ink).child(display.to_owned())
                 .when(clickable, |name| name.cursor_pointer().hover(|style| style.underline())
                     .on_click(move |event, window, cx| open_profile(event, window, cx))))
+            .when(is_bot_message(message), |row| {
+                row.children(self.bot_name_mark(author_id, &format!("interaction-{}", message.id), 14.0, cx))
+            })
             .child(Self::message_badge("BOT", ink, badge))
             .when(!thinking, |row| row.child(div().flex_none().text_size(px(12.0)).text_color(Theme::text_muted()).child(short_time(&message.created_at))));
         let mut details = div().flex_1().min_w_0().child(identity);
@@ -2860,19 +2662,40 @@ impl HomeView {
     /// Renders a single message row with avatar, header, content, and hover actions.
     /// `grouped` collapses the avatar/header for a same-author follow-up message.
     pub(crate) fn message_row(&mut self, message: &Message, grouped: bool, cx: &mut Context<Self>) -> AnyElement {
-        self.message_row_with_pending(message, grouped, None, [MESSAGE_PADDING; 2], true, cx)
+        self.message_row_with_pending(message, grouped, None, [MESSAGE_PADDING; 2], RowMode::Chat, cx)
     }
 
     /// The overlay shares HomeView with the chat. It must not inherit a hovered
     /// row or overwrite the main window's hover bounds for the same message.
     pub(crate) fn passive_message_row(&mut self, message: &Message, grouped: bool, cx: &mut Context<Self>) -> AnyElement {
-        self.message_row_with_pending(message, grouped, None, [MESSAGE_PADDING; 2], false, cx)
+        self.message_row_with_pending(message, grouped, None, [MESSAGE_PADDING; 2], RowMode::Passive, cx)
+    }
+
+    pub(crate) fn guest_message_row(&mut self, message: &Message, layout: GuestRowLayout, cx: &mut Context<Self>) -> AnyElement {
+        let padding = [
+            if layout.grouped { 0.0 } else { MESSAGE_PADDING },
+            if layout.joins_next { 0.0 } else { MESSAGE_PADDING },
+        ];
+        let mode = RowMode::Guest { has_attachments: layout.has_attachments };
+        let row = self.message_row_with_pending(message, layout.grouped, None, padding, mode, cx);
+        div().w_full().overflow_hidden()
+            .debug_selector(|| format!("guest-message-{}", message.id))
+            .when(layout.show_date, |d| d.child(self.date_separator(&format_date_separator(&message.created_at))))
+            .child(div().w_full().pt(px(if !layout.grouped && !self.compact_chat_rows() { 8.0 } else { 0.0 })).child(row))
+            .into_any_element()
+    }
+
+    fn compact_chat_rows(&self) -> bool {
+        self.data().is_some_and(|data| data.me.settings.pointer("/appearance/messageDensity")
+            .and_then(|value| value.as_str()) == Some("compact"))
     }
 
     fn message_row_with_pending(
         &mut self, message: &Message, grouped: bool, pending_files: Option<&[String]>,
-        [top, bottom]: [f32; 2], interactive: bool, cx: &mut Context<Self>,
+        [top, bottom]: [f32; 2], mode: RowMode, cx: &mut Context<Self>,
     ) -> AnyElement {
+        let interactive = matches!(mode, RowMode::Chat);
+        let guest = matches!(mode, RowMode::Guest { .. });
         let author = message.author.clone().unwrap_or_default();
         let display = author
             .display_name
@@ -2883,7 +2706,7 @@ impl HomeView {
         // (user-details popover → profile). Webhook messages have no real user to show.
         let author_id = if author.id > 0 { author.id } else { message.author_id.parse().unwrap_or(0) };
         let author_is_self = self.data().is_some_and(|data| data.me.id == author_id);
-        let author_clickable = author_id > 0 && message.webhook_id.is_none();
+        let author_clickable = !guest && author_id > 0 && message.webhook_id.is_none();
 
         let individual_dm = self.dm.as_ref().and_then(|state| self.data()?.dms.get(state.index)).is_some_and(|dm| !dm.is_group);
         if !individual_dm && self.stores.blocked_users.contains_key(&author_id.to_string()) && !self.message_ui.revealed_blocked.contains(&message.id) {
@@ -2906,24 +2729,52 @@ impl HomeView {
         if message.deferred || Self::message_ephemeral(message) {
             return self.interaction_card(message, &display, cx);
         }
-        let compact = self.data().is_some_and(|data| data.me.settings.pointer("/appearance/messageDensity").and_then(|value| value.as_str()) == Some("compact"));
+        let compact = self.compact_chat_rows();
         // Compact layout: the name is the first inline item of the text, so a wrapped line starts at the left edge under it
         // (the web's `<span>name:</span> text`). Rows with attachments, embeds, a poll... keep the name beside the block.
-        let compact_block = compact && (pending_files.is_some() || has_message_blocks(message));
+        let compact_block = compact && (pending_files.is_some() || matches!(mode, RowMode::Guest { has_attachments: true }) || (!guest && has_message_blocks(message)));
         let msg_key = format!("msg-{}", message.id);
-        let mut role_icon = if (compact || !grouped) && author_clickable && !message.author_role_ids.is_empty() {
-            self.member_role_icon(&message.guild_id, message.author_role_ids.iter().map(String::as_str), None, &msg_key, cx)
+        // The live membership wins over the snapshot even if the last role was removed.
+        let guild_author = (compact || !grouped) && author_clickable && message.message_type != "webhook" && !message.guild_id.is_empty();
+        let membership = guild_author.then(|| self.visible_member(&message.guild_id, author_id)).flatten();
+        let roles = membership.map_or(message.author_role_ids.as_slice(), |member| member.role_ids.as_slice());
+        let has_catalog = self.stores.guild_roles.get(&message.guild_id).is_some_and(|roles| !roles.is_empty());
+        let fallback = if guild_author && !roles.is_empty() && has_catalog {
+            None
+        } else if let Some(member) = membership {
+            member.color.map(gpui::rgb)
+        } else {
+            author_color(author.color)
+        };
+        let name_color = fallback.map(Into::into).unwrap_or(Theme::text_primary());
+        let mut author_label = (compact || !grouped).then(|| {
+            if guild_author {
+                let hovered = interactive && self.message_ui.hovered_message.as_deref() == Some(message.id.as_str());
+                self.guild_role_name(&message.guild_id, author_id, display.clone(), roles, hovered)
+            } else {
+                crate::name_style::name(Some(author_id).filter(|id| *id > 0 && message.webhook_id.is_none()), display.clone())
+            }
+        });
+        let mut role_icon = if guild_author && !roles.is_empty() {
+            let ids = roles.to_vec();
+            self.member_role_icon(&message.guild_id, ids.iter().map(String::as_str), None, &msg_key, cx)
         } else { None };
+        let mut verification = if (compact || !grouped) && is_bot_message(message) {
+            self.bot_name_mark(author_id, &msg_key, 14.0, cx)
+        } else {
+            None
+        };
         let compact_name: Option<AnyElement> = if compact {
         let mention_name = display.clone();
         let name = div().id(SharedString::from(format!("compact-name-{}", message.id)))
             .flex().items_center().gap(px(4.0))
             .text_size(px(15.0)).line_height(px(MESSAGE_LINE_HEIGHT)).font(crate::theme::inter(FontWeight::MEDIUM))
-            .text_color(author_color(author.color).map(Into::into).unwrap_or(Theme::text_primary()))
+            .text_color(name_color)
             .when(author_clickable, |name| name.cursor_pointer().hover(|style| style.underline()))
             // the member's name style (font, effects) as in the cozy layout, then the colon
-            .child(div().flex().items_start()
-                .child(crate::name_style::name(Some(author_id).filter(|id| *id > 0 && message.webhook_id.is_none()), display.clone()))
+            .child(div().flex().items_center()
+                .children(author_label.take())
+                .children(verification.take().map(|mark| div().ml(px(4.0)).flex_none().child(mark)))
                 .children(role_icon.take())
                 .child(":"))
             .when(message.flags & super::announcement::COPY != 0, |name| name.child(Self::announcement_copy_icon(&msg_key)))
@@ -2942,14 +2793,32 @@ impl HomeView {
         } else { None };
         let mut name_beside = None;
         if let Some(name) = compact_name {
-            if compact_block { name_beside = Some(name); } else { self.message_ui.compact_lead = Some(name); }
+            if compact_block || guest { name_beside = Some(name); } else { self.message_ui.compact_lead = Some(name); }
         }
-        let (mut body, reaction_row) = self.message_body_parts(message, compact, MESSAGE_LINE_HEIGHT, cx);
+        let mut receipt = if interactive && pending_files.is_none() {
+            self.conversation_receipt(message)
+        } else {
+            None
+        };
+        let with_checks = receipt.is_some();
+        let mut inline_receipt = if grouped && !compact { receipt.take() } else { None };
+        let photo = (!guest && super::conversation_tools::is_private(message)).then(|| {
+            let card = self.private_photo_card(message, interactive, inline_receipt.take(), cx);
+            div().when(!compact, |el| el.pt(px(4.0))).child(card).into_any_element()
+        });
+        // Inline emoji and the surrounding row share the same menu eligibility and message.
+        let menu_message = (interactive && !self.message_ui.read_only && !self.selecting_messages())
+            .then(|| std::rc::Rc::new(message.clone()));
+        let (mut body, reaction_row) = match mode {
+            RowMode::Guest { has_attachments } => (guest_body(message, has_attachments), None),
+            _ => self.message_body_parts(message, photo, compact, MESSAGE_LINE_HEIGHT, inline_receipt, menu_message.clone(), cx),
+        };
         if interactive && pending_files.is_none() && message.deleted_at.is_none() {
             body = body.children(self.announcement_footer(message, cx));
+            body = body.children(self.message_thread_link(message, cx));
         }
         // not taken by the text (an invite card, a GIF, no text at all): the name stays beside the body
-        if name_beside.is_none() { name_beside = self.message_ui.compact_lead.take(); }
+        if !guest && name_beside.is_none() { name_beside = self.message_ui.compact_lead.take(); }
         if let Some(files) = pending_files {
             body = body.children(files.iter().map(|name| {
                 div().mt(px(4.0)).flex().items_center().gap(px(6.0)).text_size(px(13.0))
@@ -2959,17 +2828,15 @@ impl HomeView {
             }));
         }
 
-        let menu_message = message.clone();
-        let compact = self.data().is_some_and(|data| data.me.settings.pointer("/appearance/messageDensity").and_then(|value| value.as_str()) == Some("compact"));
         let forum_post = self.server.as_ref().and_then(|state| state.forum.as_ref()).and_then(|forum| forum.post.as_ref());
         let answer = forum_post.is_some_and(|post| post.answer_message_id.as_deref() == Some(&message.id));
-        let original_poster = forum_post.is_some_and(|post| post.author_id == author_id);
+        let original_poster = forum_post.is_some_and(|post| post.thread_channel_id == message.channel_id && post.author_id == author_id);
 
         // Hover actions toolbar (reply / edit / delete / more)
         // The 34px toolbar straddles the row's actual top edge without changing
         // message padding or reserving space in the row's layout.
         let hover_toolbar = if interactive && pending_files.is_none() && !self.message_ui.read_only && !self.selecting_messages() && !message.deferred && self.editing.as_deref() != Some(&message.id) && message.deleted_at.is_none() {
-            self.hover_actions(message, cx)
+            self.hover_actions(message, with_checks && !compact, cx)
         } else { div().into_any_element() };
 
         if message.deleted_at.is_some() {
@@ -3013,6 +2880,25 @@ impl HomeView {
             )
         });
 
+        let reserve_checks = compact && interactive && self.conversation_receipts_enabled(&message.channel_id);
+        let clock = div()
+            .flex_none()
+            .text_size(px(if compact { 12.0 } else { 13.0 }))
+            .line_height(px(MESSAGE_LINE_HEIGHT))
+            .text_color(Theme::text_muted())
+            .when(reserve_checks, |el| el.w(px(36.0)).text_right())
+            .when(grouped && !compact, |el| {
+                el.invisible().group_hover("", |style| style.visible())
+            })
+            .debug_selector(|| format!("message-clock-{}", message.id))
+            .child(SharedString::from(short_time(&message.created_at)));
+        let timestamp = div()
+            .id(ElementId::Name(format!("{msg_key}-time").into()))
+            .flex_none().flex().items_center()
+            .gap(px(if compact { 2.0 } else { 3.0 }))
+            .child(clock)
+            .children(receipt);
+
         let row = if compact {
             let block = compact_block;
             // Keep the time, name and text on the same line even when the message wraps.
@@ -3021,8 +2907,7 @@ impl HomeView {
                 .children(command_row)
                 .children(reply_row)
                 .child(div().w_full().flex().items_start().gap(px(8.0))
-                    .child(div().w(px(40.0)).flex_none().text_right().text_size(px(12.0)).line_height(px(MESSAGE_LINE_HEIGHT)).text_color(Theme::text_muted())
-                        .child(SharedString::from(short_time(&message.created_at))))
+                    .child(if reserve_checks { timestamp.w(px(56.0)) } else { timestamp.w(px(40.0)).justify_end() })
                     .child(match name_beside {
                         None => div().flex_1().min_w_0().child(body),
                         Some(name) => div().flex_1().min_w_0().flex().items_start().when(block, |content| content.flex_col()).gap(px(8.0)).child(name)
@@ -3032,7 +2917,7 @@ impl HomeView {
                 .children(reaction_row.map(|chips| div().w_full().pl(px(48.0)).child(chips.mt(px(4.0)))))
                 .child(hover_toolbar)
         } else if grouped {
-            // Same author within ten minutes: show the clock on hover, aligned with the text.
+            // Only the hover clock goes in the gutter. Checks follow the last word.
             div()
                 .id(ElementId::Name(msg_key.clone().into()))
                 .group("")
@@ -3042,19 +2927,7 @@ impl HomeView {
                 .pl(px(74.0))
                 .pr(px(16.0))
                 .child(
-                    // Time shown on hover (left side)
-                    div()
-                        .absolute()
-                        .left(px(16.0))
-                        .top(px(top))
-                        .w(px(40.0))
-                        .text_size(px(13.0))
-                        .line_height(px(MESSAGE_LINE_HEIGHT))
-                        .text_color(Theme::text_muted())
-                        .text_center()
-                        .invisible()
-                        .group_hover("", |style| style.visible())
-                        .child(SharedString::from(short_time(&message.created_at))),
+                    timestamp.absolute().top(px(top)).left(px(16.0)).w(px(40.0)).justify_center(),
                 )
                 .child(div().flex_1().min_w(px(0.0)).flex().flex_col().child(body))
                 // Hover actions toolbar: last child, so it paints above the body.
@@ -3062,14 +2935,15 @@ impl HomeView {
                     hover_toolbar,
                 )
         } else {
-            let face = self.avatar_in_row(&msg_key, author.avatar_url.as_deref(), &display, 44.0, 14.0, None, cx);
-            // React: the author name is drawn in the member's role color when present.
-            let name_color = author_color(author.color).map(Into::into).unwrap_or(Theme::text_primary());
+            let profile_id = if message.webhook_id.is_none() { author_id } else { 0 };
+            let face = self.avatar_in_row(&msg_key, author.avatar_url.as_deref(), &display, 44., 14.0, None, cx);
+            let face = crate::profile_effects::avatar(profile_id, 44., face, crate::ui::gif::hovered(&msg_key));
             let name_base = div()
+                .when(with_checks, |el| el.min_w_0().truncate())
                 .text_size(px(15.0))
                 .font(crate::theme::inter(FontWeight::MEDIUM))
                 .text_color(name_color)
-                .child(crate::name_style::name(Some(author_id).filter(|id| *id > 0 && message.webhook_id.is_none()), display.clone()));
+                .children(author_label.take());
             let name_el: AnyElement = if author_clickable {
                 let mention_name = display.clone();
                 name_base
@@ -3083,7 +2957,7 @@ impl HomeView {
             } else {
                 name_base.into_any_element()
             };
-            let mut head = div().flex().items_center().line_height(px(MESSAGE_LINE_HEIGHT)).gap(px(8.0)).child(name_el).children(role_icon);
+            let mut head = div().flex().items_center().line_height(px(MESSAGE_LINE_HEIGHT)).gap(px(8.0)).child(name_el).children(verification).children(role_icon);
             // Identity badges (React: HOOK for webhooks, BOT for bots/applications), after the name.
             if message.flags & super::announcement::COPY != 0 {
                 head = head.child(Self::announcement_copy_icon(&msg_key));
@@ -3132,18 +3006,11 @@ impl HomeView {
                         .rich_tooltip(format!("{msg_key}-booster"), title, Side::Top, label),
                 );
             }
-            // React's header `formatTime` is the 24h clock only ("14:30"), with no hover title.
-            head = head.child(
-                div()
-                    .id(ElementId::Name(format!("{msg_key}-time").into()))
-                    .text_size(px(13.0))
-                    .text_color(Theme::text_muted())
-                    .child(SharedString::from(short_time(&message.created_at))),
-            );
+            head = head.child(timestamp);
             // Pinned marker in the header (React: a pin glyph next to the time).
-            if message.is_pinned {
+            if super::suggestions::active_pin(message) {
                 head = head.child(div().id("message-pin-marker").flex_none().child(icon(
-                    "icons/solar-pin-bold-duotone.svg",
+                    crate::ui::action_icons::PIN,
                     14.0,
                     Theme::text_tertiary(),
                 )).simple_tooltip(format!("{msg_key}-pinned"), crate::i18n::tr("chat.message.pinned")));
@@ -3195,12 +3062,19 @@ impl HomeView {
             return row.opacity(0.7).into_any_element();
         }
 
+        if guest {
+            return row.border_l_2().border_color(gpui::transparent_black())
+                .hover(|s| s.bg(Theme::interactive_hover())).into_any_element();
+        }
+
         // Keep the 14px indicator and its 12px inset clear of long lines in both modes.
         let row = row.when(!self.message_ui.read_only && self.message_can_delete(message), |row| row.pr(px(32.0)));
 
         // Pinned highlight (React: amber left border + faint amber wash on a pinned message).
         let editing = self.editing.as_deref() == Some(&message.id);
-        let mentioned = self.data().is_some_and(|data| super::message_actions::mentions_user(message, data.me.id));
+        let own_group_broadcast = author_is_self && self.dm.as_ref().is_some_and(|dm| dm.group_members.is_some())
+            && message.mentions["mention_here"] == true;
+        let mentioned = !own_group_broadcast && self.data().is_some_and(|data| super::message_actions::mentions_user(message, data.me.id));
         let selected = self.message_is_selected(message);
         let mention_highlight = mentioned && !editing && !answer && !selected;
         // Set the row hover style once, shared by compact, grouped and header layouts.
@@ -3208,7 +3082,13 @@ impl HomeView {
         let row = row.when(interactive, |row| {
             let hovered = self.message_ui.hovered_message.as_deref() == Some(message.id.as_str());
             let hover_id = message.id.clone();
-            let background = if mention_highlight { alpha(Theme::accent_subtle(), 0.8) } else { Theme::interactive_hover() };
+            let background = if mention_highlight {
+                alpha(Theme::accent_subtle(), 0.8)
+            } else if individual_dm && self.wallpaper_scene().is_some() {
+                alpha(Theme::interactive_hover(), 0.35)
+            } else {
+                Theme::interactive_hover()
+            };
             row.child(crate::ui::anchor::surface_probe(format!("message-row-bounds-{}", message.id)))
                 .on_hover_with_layout(cx.listener(move |this, over, window, cx| {
                     this.message_hover_changed(&hover_id, *over, window, cx);
@@ -3220,7 +3100,7 @@ impl HomeView {
             // row's text starts at the same x as its neighbours'
             .border_l_2()
             .border_color(gpui::transparent_black())
-            .when(message.is_pinned && !answer, |row| {
+            .when(super::suggestions::active_pin(message) && !answer, |row| {
             row.border_l_2()
                 .border_color(alpha(tw::amber_500(), 0.4))
                 .bg(alpha(tw::amber_500(), 0.05))
@@ -3258,11 +3138,11 @@ impl HomeView {
         });
 
         // Add right-click context menu
-        let row = row.when(interactive && !self.message_ui.read_only && !self.selecting_messages(), |row| row.on_mouse_down(
+        let row = row.when_some(menu_message, |row, menu_message| row.on_mouse_down(
             gpui::MouseButton::Right,
             cx.listener(move |this, event: &gpui::MouseDownEvent, window, cx| {
                 cx.stop_propagation();
-                this.show_message_menu(menu_message.clone(), event.position, window, cx)
+                this.show_message_menu((*menu_message).clone(), event.position, window, cx)
             }),
         ));
         
@@ -3361,9 +3241,7 @@ impl HomeView {
             let grouped = previous.as_ref().is_some_and(|(id, webhook, at, prev_expires)| {
                 *id == author
                     && *webhook == message.webhook_id
-                    && *at > 0
-                    && when >= *at
-                    && when - *at <= 10 * 60
+                    && within_message_group(*at, when)
                     && !expires
                     && !*prev_expires
             }) && message.message_type != "system"
@@ -3452,10 +3330,9 @@ impl HomeView {
         };
 
         let padding = message_padding(items, ix, messages);
-        let compact = self.data().is_some_and(|data| data.me.settings.pointer("/appearance/messageDensity")
-            .and_then(|value| value.as_str()) == Some("compact"));
+        let compact = self.compact_chat_rows();
         // Padding is part of the virtual row's measured height.
-        let row = self.message_row_with_pending(message, grouped, pending_files, padding, true, cx);
+        let row = self.message_row_with_pending(message, grouped, pending_files, padding, RowMode::Chat, cx);
         div().relative().w_full().pt(px(if group_gap && !compact { 8.0 } else { 0.0 }))
             .child(row)
             .when(pending_files.is_none(), |item| item.children(self.message_selection_overlay(message, cx)))
@@ -3517,6 +3394,7 @@ impl HomeView {
             // land before or on top of the page around the target.
             self.realtime.history_epoch = self.realtime.history_epoch.wrapping_add(1);
         }
+        pagination.newer_arrived = false;
         let account = self.realtime.generation;
         let history = self.realtime.history_epoch;
         let (guild, channel) = scope.clone();
@@ -3562,7 +3440,9 @@ impl HomeView {
                 pagination.has_more = page.page_info.has_next;
                 pagination.oldest_cursor = (!page.page_info.next_cursor.is_empty()).then_some(page.page_info.next_cursor);
                 pagination.loading_older = false;
-                pagination.around_history = true;
+                // The around endpoint reports newer pages through has_prev.
+                // A live message can arrive after the server took its snapshot.
+                pagination.around_history = page.page_info.has_prev || std::mem::take(&mut pagination.newer_arrived);
                 pagination.loading_newer = false;
                 pagination.newer_retry = None;
                 pagination.preserve_tail = false;
@@ -3654,7 +3534,10 @@ impl HomeView {
         }
         // ---- avatar + presence badge ----
         let surface = Theme::surface_raised();
-        let face: AnyElement = match info.avatar.as_deref().and_then(|url| self.images.get(url, 32, cx)) {
+        use crate::ui::GifHover;
+        let hover_key = format!("dm-header-avatar-{}", info.channel_id);
+        let playing = !info.blocked && crate::ui::gif::hovered(&hover_key);
+        let face: AnyElement = match info.avatar.as_deref().and_then(|url| self.images.get_playing(url, 32, playing, cx)) {
             Some(picture) => crate::media::picture(picture, "dm-header-avatar".to_owned())
                 .size(px(32.0))
                 .flex_none()
@@ -3688,9 +3571,10 @@ impl HomeView {
         // React `renderAvatar`: a 32px circle; for a 1:1 DM (`!isGroup && userId`) it is
         // `cursor-pointer group/avatar` with a black overlay that fades from 0 → 30% on hover,
         // signalling it opens the profile. Mirror that with a named group + `group_hover` overlay.
-        let clickable = !info.group;
+        let clickable = !info.group && info.person_id.is_some();
         let face_box = div()
             .id("dm-header-avatar")
+            .gif_hover(hover_key)
             .relative()
             .size(px(32.0))
             .flex_none()
@@ -3713,7 +3597,10 @@ impl HomeView {
                             .group_hover("dm-header-avatar", |s| s.bg(alpha(tw::black(), 0.3))),
                     )
             });
-        let avatar = div().relative().flex_none().child(face_box).when(
+        let effects = crate::profile_effects::visible(if info.group || info.bot || info.blocked { 0 } else { info.person_id.unwrap_or_default() });
+        let portrait = gpui::uniform_scale(face_box, crate::profile_effects::portrait_scale(effects));
+        let avatar = div().relative().size(px(32.)).flex_none().child(portrait)
+            .children(crate::profile_effects::frame(effects, 32., playing)).when(
             !info.group && info.has_presence,
             |wrap| {
                 wrap.child(
@@ -3734,6 +3621,7 @@ impl HomeView {
             .child(
                 div()
                     .id("dm-header-name")
+                    .min_w_0().truncate()
                     .text_size(px(14.0))
                     // React `text-sm` leading is 14px/20px; GPUI's default line box is phi()
                     // (~22.6px at 14px), which opens an extra gap above the status line. Pin it.
@@ -3745,7 +3633,7 @@ impl HomeView {
                     .when(!info.group, |name|name.on_click(cx.listener(|this,_,_,cx|{cx.stop_propagation();this.open_profile_modal(cx);}))),
             )
             .when(info.bot, |row| {
-                row.child(
+                row.children(info.person_id.filter(|_| !info.blocked).and_then(|id| self.bot_name_mark(id, "dm-header", 14., cx))).child(
                     div()
                         .flex()
                         .flex_none()
@@ -3859,8 +3747,7 @@ impl HomeView {
                 cx,
             ));
         }
-        // Edit group (group DMs only).
-        if info.group && !compact {
+        if info.group && !compact && self.owned_group_dm().is_some_and(|(dm, _)| dm.channel_id == info.channel_id) {
             actions = actions.child(self.dm_header_button(
                 "dm-header-edit-group",
                 "icons/solar-pen-new-round-bold.svg",
@@ -3874,7 +3761,8 @@ impl HomeView {
             ));
         }
         if !compact {
-            actions = actions.child(self.dm_notification_trigger(info.channel_id.clone(), cx));
+            actions = actions.children(self.conversation_settings_trigger(cx))
+                .child(self.dm_notification_trigger(info.channel_id.clone(), cx));
         }
         actions = actions.child(self.pins_trigger(cx));
         // Profile-panel toggle (React `onToggleUserProfile`). Flips `HomeView::dm_profile_open`,
@@ -3938,7 +3826,13 @@ impl HomeView {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         // React `getChannelTypeIcon`: rules get the shield, forums the round chat, every other text channel the hash
-        let open_channel = if prefix == "#" {
+        let open_channel = if self.has_server_preview() {
+            self.discovery_sidebar().and_then(|sidebar| {
+                let selected = sidebar.selected.as_deref()?;
+                sidebar.categories.iter().flat_map(|c| &c.channels).find(|c| c.id == selected)
+                    .map(|c| (c.channel_type.clone(), c.avatar_url.clone()))
+            })
+        } else if prefix == "#" {
             self.server.as_ref().and_then(|server| {
                 let open = server.channel.as_deref()?;
                 if let crate::home::Fetch::Ready(categories) = &server.channels {
@@ -3956,10 +3850,14 @@ impl HomeView {
         };
         // a forum has neither pins nor search; its member toggle is disabled while a topic sits in the side panel
         let is_forum = open_channel.as_ref().is_some_and(|(kind, _)| kind == "forum");
-        let thread_in_panel = is_forum
+        let thread_in_panel = self.thread_split().is_some() || is_forum
             && self.server.as_ref().and_then(|state| state.forum.as_ref()).is_some_and(|forum| forum.post.is_some());
-        let announcement = open_channel.as_ref().is_some_and(|(kind, _)| kind == "announcement") && custom_actions.is_none();
-        let actions = custom_actions.or_else(|| self.channel_header_actions(is_forum, thread_in_panel, cx));
+        let announcement = open_channel.as_ref().is_some_and(|(kind, _)| kind == "announcement") && custom_actions.is_none() && !self.has_server_preview();
+        let actions = if self.has_server_preview() {
+            None
+        } else {
+            custom_actions.or_else(|| self.channel_header_actions(is_forum, thread_in_panel, cx))
+        };
         let kind_icon = match open_channel.as_ref().map(|(kind, _)| kind.as_str()) {
             Some("rules") => "icons/solar-shield-bold-duotone.svg",
             Some("forum") => "icons/solar-chat-round-bold-duotone.svg",
@@ -4019,15 +3917,23 @@ impl HomeView {
             .px(px(12.0))
             .rounded(px(8.0))
             .bg(Theme::surface_raised())
+            .when(self.has_discovery_guest(), |header| header.child(
+                div().flex_none().debug_selector(|| "guest-back".into()).child(
+                    crate::ui::IconButton::new("visitor-back", "icons/solar-arrow-left-linear.svg")
+                        .tooltip(crate::i18n::tr("discoverGuest.back"))
+                        .on_click(cx.listener(|this, _, _, cx| this.close_discovery_guest(cx))),
+                )
+            ))
             .child(
                 div()
                     .id("channel-topic-trigger")
+                    .debug_selector(|| "channel-header-title".into())
                     .flex_1()
                     .min_w(px(0.0))
                     .flex()
                     .items_center()
                     .gap(px(10.0))
-                    .when(has_topic, |header| {
+                    .when(has_topic && !self.has_server_preview(), |header| {
                         header.cursor_pointer().on_click(cx.listener(|this, _, _, cx| {
                             this.open_channel_topic(cx);
                         }))
@@ -4061,6 +3967,17 @@ impl HomeView {
             .into_any_element()
     }
 
+    pub(crate) fn chat_panel_frame(header: AnyElement) -> gpui::Div {
+        div()
+            .flex_1()
+            .min_w(px(0.0))
+            .h_full()
+            .flex()
+            .flex_col()
+            .bg(Theme::surface_base())
+            .child(header)
+    }
+
     /// Title bar and scrolling message list. `messages` is `None` while loading.
     #[allow(clippy::too_many_arguments)]
     pub fn chat_pane(
@@ -4085,35 +4002,50 @@ impl HomeView {
         };
         // The header spans the chat and the member/search panel beneath it.
         let not_in_list = self.not_in_list_bar(cx);
-        div()
+        let split = self.thread_split();
+        // Pressing anything of the channel makes it the chat in use again while a thread is open beside it.
+        let header = match split.as_ref().map(|(parent, _)| parent.clone()) {
+            Some(parent) => div().flex_none().w_full().flex().flex_col()
+                .capture_any_mouse_down(cx.listener(move |this, _, _, cx| { this.activate_pane(&parent, cx); }))
+                .child(header).into_any_element(),
+            None => header,
+        };
+        let covered = self.thread_covers_channel();
+        let body = (!covered).then(|| {
+            let body = self.chat_body(items, meta, error, list_state, cx);
+            let card = div()
+                .id("channel-chat-card")
+                .debug_selector(|| "channel-chat-card".into())
+                .flex_1()
+                .min_w(px(0.0))
+                .m(px(12.0))
+                .flex()
+                .flex_col()
+                .overflow_hidden()
+                .rounded(px(8.0))
+                .bg(Theme::surface_raised())
+                .relative()
+                .child(body);
+            let Some((parent, _)) = split.clone() else { return card };
+            let dropped = parent.clone();
+            card.mr_0()
+                .rounded(px(12.0))
+                .capture_any_mouse_down(cx.listener(move |this, _, _, cx| { this.activate_pane(&parent, cx); }))
+                .on_drop(cx.listener(move |this, files: &gpui::ExternalPaths, _, cx| this.drop_in_pane(&dropped, files, cx)))
+        });
+        let row = div()
             .flex_1()
-            .min_w(px(0.0))
-            .h_full()
+            .min_h(px(0.0))
+            .min_w_0()
+            .relative()
             .flex()
-            .flex_col()
-            .bg(Theme::surface_base())
-            .child(header)
+            .when(split.is_some(), |row| self.thread_resize_area(row, cx).overflow_hidden())
+            .child(self.thread_space_probe(cx))
+            .children(body)
+            .children(side_panel);
+        Self::chat_panel_frame(header)
             .children(not_in_list)
-            .child(
-                div()
-                    .flex_1()
-                    .min_h(px(0.0))
-                    .min_w_0()
-                    .flex()
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w(px(0.0))
-                            .m(px(12.0))
-                            .flex()
-                            .flex_col()
-                            .overflow_hidden()
-                            .rounded(px(8.0))
-                            .bg(Theme::surface_raised())
-                            .child(self.chat_body(items, meta, error, list_state, cx)),
-                    )
-                    .children(side_panel),
-            )
+            .child(row)
             .into_any_element()
     }
 
@@ -4307,7 +4239,7 @@ impl HomeView {
             .when(!send_disabled, |button| button.on_click(cx.listener(|this, _, _, cx| this.send(cx))));
         use crate::chat::emoji_picker::{Mode, Source};
         let compact_picker = self.message_ui.compact_composer_picker;
-        let picker_mode = self.message_ui.emoji_picker.as_ref().filter(|p| matches!(p.source, Source::Compose)).map(|p| p.mode);
+        let picker_mode = self.message_ui.emoji_picker.as_ref().filter(|_| !crate::ui::anchor::muted()).filter(|p| matches!(p.source, Source::Compose)).map(|p| p.mode);
         // The single trigger toggles the whole picker, including an open GIF or sticker tab.
         let trigger_mode = if compact_picker { picker_mode.unwrap_or(Mode::Emoji) } else { Mode::Emoji };
         let emoji_open = picker_mode == Some(trigger_mode);
@@ -4354,12 +4286,13 @@ impl HomeView {
         // Voice chat can resize independently of the window. Match MessageInput's 480px
         // breakpoint, including the two 1px borders, and redraw only when crossing it.
         let home = cx.entity();
+        let pane = self.open_scope().map(|(_, channel)| channel);
         let measure = gpui::canvas(
             move |bounds, _, cx| {
                 let compact = bounds.size.width + px(2.0) < px(480.0);
                 if compact != compact_picker {
                     home.update(cx, |this, cx| {
-                        this.message_ui.compact_composer_picker = compact;
+                        this.in_pane(pane.as_deref(), |this| this.message_ui.compact_composer_picker = compact);
                         cx.notify();
                     });
                 }
@@ -4465,9 +4398,11 @@ impl HomeView {
         let header_copy = header.clone();
         let header = self.dm_header(header, cx);
         let call_panel = self.dm_call_panel(cx);
+        let fullscreen_call = self.voice.panel.fullscreen && self.voice.panel.chat_open && self.dm_call_channel().is_some();
+        self.shape_conversation_card(fullscreen_call, call_panel.is_some());
         let body = self.chat_body(items, meta, error, list_state, cx);
         // a call that is fullscreen takes the chat into its own layer, beside the room
-        let (body, fullscreen_body) = if self.voice.panel.fullscreen && self.voice.panel.chat_open && self.dm_call_channel().is_some() {
+        let (body, fullscreen_body) = if fullscreen_call {
             (div().into_any_element(), Some(body))
         } else {
             self.voice.panel.fullscreen_chat = None;
@@ -4711,30 +4646,56 @@ impl HomeView {
         if can_read_history { self.update_expiry_clock(cx); }
         let typing = if can_read_history { self.active_typing_users() } else { Vec::new() };
         if can_read_history && items.is_some() {
-            if let Some(scope) = self.open_scope().filter(|(_, channel)| around_history || self.unread.channel(channel).unread > 0) {
+            if let Some(scope) = self.open_scope().filter(|(guild, channel)| around_history || self.unread.channel(channel).unread > 0 || (guild.is_none() && self.auth.window_active)) {
                 // A splice adds unmeasured rows whose height is initially zero.
                 // Check the actual tail after layout before paging or clearing unread.
                 let view = cx.weak_entity();
                 let list = list_state.clone();
                 cx.defer(move |cx| {
-                    let Some(last) = list.item_count().checked_sub(1).and_then(|ix| list.bounds_for_item(ix)) else { return };
-                    let tolerance = px(if around_history { 150.0 } else { 4.0 });
-                    if last.bottom() > list.viewport_bounds().bottom() + tolerance || !list.is_at_bottom(tolerance) { return; }
-                    let _ = view.update(cx, |view, cx| {
+                    let count = list.item_count();
+                    let viewport = list.viewport_bounds();
+                    if count == 0 || viewport.size.height <= px(0.) { return; }
+                    // A bottom-aligned list follows its tail with an anchor *past*
+                    // the last row. In that state bounds_for_item returns None even
+                    // for a fully visible short page. Keep paging across a real gap.
+                    let following_tail = list.logical_scroll_top().item_ix == count;
+                    if around_history && following_tail {
+                        if !list.is_at_bottom(px(150.)) { return; }
+                    } else {
+                        let Some(last) = list.bounds_for_item(count - 1) else { return };
+                        let tolerance = px(if around_history { 150.0 } else { 4.0 });
+                        if scope.0.is_none() && !around_history {
+                            if last.top() >= viewport.bottom() || last.bottom() <= viewport.top() || last.size.height <= px(0.0) { return; }
+                        } else if last.bottom() > viewport.bottom() + tolerance || !list.is_at_bottom(tolerance) { return; }
+                    }
+                    let _ = view.update(cx, |view, cx| view.in_pane(Some(&scope.1), |view| {
                         if view.open_scope().as_ref() != Some(&scope) { return; }
                         if around_history {
                             view.load_newer_messages(cx);
                         } else {
                             view.acknowledge_open_channel(cx);
                         }
-                    });
+                    }));
                 });
             }
         }
         let show_jump = can_read_history && items.is_some() && (around_history || !list_state.is_at_bottom(px(4.0)));
+        // A jump can reset the list before the new rows have been measured.
+        // Reconcile once after layout, including channels without an unread marker.
+        if can_read_history && items.is_some() && !around_history {
+            let list = list_state.clone();
+            let view = cx.weak_entity();
+            cx.defer(move |cx| {
+                if list.viewport_bounds().size.height > px(0.) && show_jump == list.is_at_bottom(px(4.)) {
+                    let _ = view.update(cx, |_, cx| cx.notify());
+                }
+            });
+        }
         let jump_state = list_state.clone();
         let jump_button = show_jump.then(|| {
-            div().id("jump-to-latest-message").flex().items_center().gap(px(8.0))
+            div().id("jump-to-latest-message")
+                .debug_selector(|| "jump-to-latest-message".into())
+                .flex().items_center().gap(px(8.0))
                 .block_mouse_except_scroll()
                 .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .px(px(16.0)).py(px(8.0)).rounded_full()
@@ -4763,6 +4724,11 @@ impl HomeView {
         };
 
         let ready = items.is_some() && can_read_history;
+        let audio_inset = if self.audio_floating() { px(Self::AUDIO_STRIP_HEIGHT) } else { px(0.) };
+        let pin_banner = self.pin_banner(ready, audio_inset, cx);
+        let pin_inset = if pin_banner.is_some() { Self::PIN_BANNER_GAP + Self::PIN_BANNER_HEIGHT } else { 0. };
+        let audio_strip = self.audio_strip(ready, cx);
+        let overlay_inset = audio_inset + px(pin_inset);
         let message_area: AnyElement = match (items, error) {
             // React `Chat.tsx`: a centred lock with the title and the description under it (not the composer's banner)
             _ if !can_read_history => div().flex_1().w_full().p(px(24.0)).flex().items_center().justify_center()
@@ -4788,8 +4754,27 @@ impl HomeView {
                 let this = cx.entity();
                 let loading_older = items.loading_older;
                 let bar_state = list_state.clone();
+                // Only an explicit jump should move the list. Use the measured rows
+                // to reveal the source below the floating controls.
+                if let Some(target) = self.take_audio_jump() {
+                    if let Some(index) = items.items.iter().position(|item| items.message_id(item) == Some(target)) {
+                        let list = list_state.clone();
+                        let view = cx.weak_entity();
+                        cx.defer(move |cx| {
+                            let Some(row) = list.bounds_for_item(index) else { return };
+                            let overlap = list.viewport_bounds().top() + overlay_inset - row.top();
+                            if overlap > px(0.) {
+                                list.scroll_by(-overlap);
+                                let _ = view.update(cx, |_, cx| cx.notify());
+                            }
+                        });
+                    }
+                }
+                let pane = self.open_scope().map(|(_, channel)| channel);
                 let message_list = list(list_state, move |ix, _window, cx| {
-                    this.update(cx, |view, cx| view.render_chat_item(&items.items, ix, &items.messages, &meta, cx))
+                    this.update(cx, |view, cx| view.draw_pane(pane.as_deref(), |view| {
+                        view.render_chat_item(&items.items, ix, &items.messages, &meta, cx)
+                    }))
                 })
                 .flex_1();
                 // Thin overlay scrollbar (Slint chat scrollbar reference).
@@ -4800,12 +4785,15 @@ impl HomeView {
                     .flex()
                     .flex_col()
                     .child(message_list)
+                    .child(crate::ui::anchor::surface_probe("message-scroll-viewport"))
                     .when(loading_older, |area| area.child(
-                        div().absolute().top(px(8.0)).left_0().right_0().flex().justify_center()
+                        div().absolute().top(overlay_inset + px(8.0)).left_0().right_0().flex().justify_center()
                             .child(div().size(px(24.0)).rounded_full().bg(Theme::surface_overlay())
                                 .flex().items_center().justify_center()
                                 .child(crate::ui::spinner("chat-history-loading", 16.0, Theme::text_muted())))
                     ))
+                    .children(audio_strip)
+                    .children(pin_banner)
                     .child(crate::ui::scrollbar(
                         "chat-messages-scrollbar",
                         crate::ui::ScrollMetrics::from_list(&bar_state),
@@ -4849,6 +4837,7 @@ impl HomeView {
             .flex_col()
             .relative()
             .group("chat-body")
+            .children(self.conversation_wallpaper())
             .child(message_area)
             .children(pending_without_history.iter().enumerate()
                 .filter(|(_, item)| matches!(item, ChatItem::Pending { .. }))

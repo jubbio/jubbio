@@ -9,6 +9,7 @@ mod art;
 mod clock_shadow;
 mod content;
 pub(crate) mod editor;
+pub(crate) mod empty;
 mod extras;
 mod focus;
 mod links;
@@ -253,6 +254,11 @@ fn parse_settings(settings: &serde_json::Value) -> DashboardSettings {
 /// Open state of the dashboard page.
 pub struct DashboardState {
     loaded_on_open: bool,
+    pub(crate) year: Option<crate::account_suggestions::Year>,
+    pub(crate) year_hover: crate::account_suggestions::BannerHover,
+    /// The page shows the invitation instead of widgets.
+    empty: bool,
+    ghosts: empty::Ghosts,
     pub settings: Fetch<DashboardSettings>,
     pub scheduled: Fetch<ScheduledData>,
     /// The "add a todo" input (React `TodosWidget` `title`).
@@ -419,6 +425,10 @@ impl DashboardState {
             link_url: cx.new(|cx| TextInput::new("https://", false, cx)),
             link_dialog: false,
             editor: None,
+            year: None,
+            year_hover: Default::default(),
+            empty: false,
+            ghosts: Default::default(),
             scroll: ScrollHandle::new(),
         }
     }
@@ -780,6 +790,7 @@ impl HomeView {
             - self.panel_width(f32::from(window.viewport_size().width), self.nav_vertical(), false);
         let board = self.dashboard_workspace(window, cx);
         let controls = self.dashboard_workspace_controls(cx);
+        let empty = self.dashboard_is_empty();
         let scroll = self
             .home_dash
             .as_ref()
@@ -797,6 +808,8 @@ impl HomeView {
                 div()
                     .w_full()
                     .flex_none()
+                    // The invitation takes the height that is left.
+                    .when(empty, |d| d.min_h_full().flex().flex_col())
                     .px(px(if available_board >= 576.0 {
                         DASHBOARD_SIDE_PADDING
                     } else {
@@ -805,6 +818,9 @@ impl HomeView {
                     .pt(px(12.0))
                     .pb(px(96.0))
                     .min_w_0()
+                    .when(self.home_dash.as_ref().is_some_and(|s| s.draft.is_none()), |column| {
+                        column.children(self.year_banner(available_board, window, cx))
+                    })
                     .child(board),
             );
 
@@ -814,6 +830,7 @@ impl HomeView {
             .h_full()
             .relative()
             .bg(Theme::surface_base())
+            .when(empty, |d| d.child(empty::page_light()))
             .child(column)
             // `right-3 @xl:right-5`: 12px, 20px once the board is 576px wide
             .child(

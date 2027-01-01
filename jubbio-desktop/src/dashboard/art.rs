@@ -411,16 +411,36 @@ pub(super) fn preview(id: &str, ink: Rgba) -> AnyElement {
 }
 
 pub(super) fn empty_stack() -> AnyElement {
-    static STACK: std::sync::OnceLock<Arc<gpui::RenderImage>> = std::sync::OnceLock::new();
-    let image = STACK.get_or_init(|| {
-        let mut pixels = crate::media::rasterize_svg(include_bytes!("../../assets/dashboard/empty-stack.svg"), 450)
+    static STACKS: [std::sync::OnceLock<Arc<gpui::RenderImage>>; 2] = [const { std::sync::OnceLock::new() }; 2];
+    let rtl = crate::i18n::rtl();
+    let image = STACKS[usize::from(rtl)].get_or_init(|| {
+        let mut svg = include_str!("../../assets/dashboard/empty-stack.svg").to_owned();
+        if rtl {
+            // The headings and the darker avatar change sides with the text direction.
+            for (from, to) in [
+                (r#"x="13" y="15" width="40.7""#, r#"x="46.3" y="15" width="40.7""#),
+                (r#"x="13" y="15" width="34""#, r#"x="53" y="15" width="34""#),
+                (r#"<circle cx="29" cy="43""#, r#"<circle cx="@" cy="43""#),
+                (r#"<circle cx="71" cy="43""#, r#"<circle cx="29" cy="43""#),
+                ("@", "71"),
+            ] {
+                svg = svg.replace(from, to);
+            }
+        }
+        let mut pixels = crate::media::rasterize_svg(svg.as_bytes(), 570)
             .expect("embedded dashboard illustration");
         for pixel in pixels.pixels_mut() {
             pixel.0.swap(0, 2);
         }
         Arc::new(gpui::RenderImage::new([image::Frame::new(pixels)]))
     });
-    gpui::img(image.clone()).size(px(150.0)).flex_none().into_any_element()
+    // The picture has room for the turned corners and the shadows.
+    div()
+        .relative()
+        .flex_none()
+        .size(px(150.0))
+        .child(gpui::img(image.clone()).absolute().left(px(-20.0)).top(px(-10.0)).size(px(190.0)))
+        .into_any_element()
 }
 
 pub(super) fn focus_ring(progress: f32, ink: Rgba, track: Rgba) -> AnyElement {

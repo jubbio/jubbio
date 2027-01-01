@@ -1,6 +1,7 @@
 //! Saving files. Attachments and media ask where to save, as the web's `downloadFileDirect` did in the desktop app,
 //! and the file manager opens with the saved file selected once it is there. The account exports (`save_bytes`) go
 //! straight to the Downloads folder.
+use crate::http_log::LoggedSend as _;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, atomic::{AtomicU8, Ordering}};
 use std::time::Duration;
@@ -41,11 +42,19 @@ fn xdg_download_dir(home: &Path) -> Option<PathBuf> {
     text.lines().find_map(|line| resolve(line.trim().strip_prefix("XDG_DOWNLOAD_DIR=")?))
 }
 
+/// Do not let invisible formatting controls reorder or disguise a file's extension.
+/// Keep the original attachment name for API references and media lookup.
+pub(crate) fn display_name(name: &str) -> String {
+    static HIDDEN: std::sync::LazyLock<regex::Regex> =
+        std::sync::LazyLock::new(|| regex::Regex::new(r"[\p{Cc}\p{Cf}]").unwrap());
+    HIDDEN.replace_all(name, "_").into_owned()
+}
+
 /// A file name that is safe on Windows: no separators or reserved characters, never empty.
 fn clean_name(name: &str) -> String {
-    let cleaned: String = name
+    let cleaned: String = display_name(name)
         .chars()
-        .map(|c| if matches!(c, '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*') || c.is_control() { '_' } else { c })
+        .map(|c| if matches!(c, '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*') { '_' } else { c })
         .collect();
     let cleaned = cleaned.trim().trim_matches('.').trim().to_owned();
     // Windows device names (`CON`, `NUL`, `COM1` ..., with or without an extension) are not files
@@ -73,6 +82,18 @@ fn name_of_url(url: &str) -> String {
     let path = url.split(['?', '#']).next().unwrap_or(url);
     let last = path.rsplit('/').next().unwrap_or("");
     clean_name(last)
+}
+
+#[test]
+fn file_names_show_the_real_extension_in_chat_and_save_dialogs() {
+    for control in ['\u{202e}', '\u{2067}', '\u{061c}', '\u{200b}', '\u{feff}', '\n'] {
+        let name = format!("özet{control}gif.pdf");
+        assert_eq!(display_name(&name), "özet_gif.pdf");
+        assert_eq!(clean_name(&name), "özet_gif.pdf");
+        assert_eq!(name_of_url(&format!("https://example.org/{name}?v=2")), "özet_gif.pdf");
+    }
+    assert_eq!(clean_name("İstanbul 東京 صورة.png"), "İstanbul 東京 صورة.png");
+    assert_eq!(clean_name("CON.txt"), "_CON.txt");
 }
 
 /// `name`, or `name (1).ext`, `name (2).ext` ... the first one that does not exist yet.
@@ -125,7 +146,7 @@ pub(crate) fn save_attachment(
         .connect_timeout(Duration::from_secs(15))
         .timeout(Duration::from_secs(600))
         .build().map_err(|error| error.to_string())?
-        .get(url).send().and_then(|response| response.error_for_status())
+        .get(url).send_logged().and_then(|response| response.error_for_status())
         .map_err(|error| error.to_string())?;
     let total = response.content_length().filter(|size| *size > 0);
     if total.is_some_and(|size| size > MAX_SAVED_BYTES) {

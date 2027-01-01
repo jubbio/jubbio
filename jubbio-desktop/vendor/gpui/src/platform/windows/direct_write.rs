@@ -555,6 +555,7 @@ impl DirectWriteState {
         unsafe {
             let text_renderer = self.components.text_renderer.clone();
             let text_wide = text.encode_utf16().collect_vec();
+            let paragraph = Bidi::paragraph(text);
 
             let mut utf8_offset = 0usize;
             let mut utf16_offset = 0u32;
@@ -583,10 +584,15 @@ impl DirectWriteState {
                     format.SetFontFallback(fallbacks)?;
                 }
 
+                // The paragraph direction decides where numbers and punctuation end up.
+                if paragraph == Some(true) {
+                    format.SetReadingDirection(DWRITE_READING_DIRECTION_RIGHT_TO_LEFT)?;
+                }
                 let layout = self.components.factory.CreateTextLayout(
                     &text_wide,
                     &format,
-                    f32::INFINITY,
+                    // Right-to-left lines are placed from the far edge, so that edge must be finite.
+                    if paragraph.is_some() { 1_000_000. } else { f32::INFINITY },
                     f32::INFINITY,
                 )?;
                 let current_text = &text[utf8_offset..(utf8_offset + first_run.len)];
@@ -645,6 +651,7 @@ impl DirectWriteState {
                 index_converter: StringIndexConverter::new(text),
                 runs: &mut runs,
                 width: 0.0,
+                bidi: paragraph.map(|_| Vec::new()),
             };
             text_layout.Draw(
                 Some(&renderer_context as *const _ as _),
@@ -653,6 +660,9 @@ impl DirectWriteState {
                 0.0,
             )?;
             let width = px(renderer_context.width);
+            let bidi = renderer_context.bidi.map(|glyphs| {
+                Box::new(order_runs_by_text(&mut runs, glyphs, paragraph == Some(true)))
+            });
 
             Ok(LineLayout {
                 font_size,
@@ -661,6 +671,7 @@ impl DirectWriteState {
                 descent,
                 runs,
                 len: text.len(),
+                bidi,
             })
         }
     }
@@ -1363,6 +1374,25 @@ struct RendererContext<'t, 'a, 'b> {
     index_converter: StringIndexConverter<'a>,
     runs: &'b mut Vec<ShapedRun>,
     width: f32,
+    /// The glyph metrics of each run, for text with right-to-left letters.
+    bidi: Option<Vec<Vec<BidiGlyph>>>,
+}
+
+/// Puts the runs into the order of the text and places their glyphs one after another.
+fn order_runs_by_text(runs: &mut Vec<ShapedRun>, glyphs: Vec<Vec<BidiGlyph>>, rtl: bool) -> Bidi {
+    let mut pairs = std::mem::take(runs).into_iter().zip(glyphs).collect_vec();
+    pairs.sort_by_key(|(run, _)| run.glyphs.first().map_or(0, |glyph| glyph.index));
+    let mut bidi = Bidi { rtl, glyphs: Vec::new() };
+    let mut pen = px(0.);
+    for (mut run, metrics) in pairs {
+        for (glyph, metric) in run.glyphs.iter_mut().zip(&metrics) {
+            glyph.position.x = pen;
+            pen += metric.advance;
+        }
+        bidi.glyphs.extend(metrics);
+        runs.push(run);
+    }
+    bidi
 }
 
 #[derive(Debug)]
@@ -1509,6 +1539,11 @@ impl IDWriteTextRenderer_Impl for TextRenderer_Impl {
         let mut utf16_idx = desc.textPosition as usize;
         let mut glyph_idx = 0;
         let mut glyphs = Vec::with_capacity(glyph_count);
+        let mut metrics = Vec::new();
+        // Runs of a line with several directions can arrive in any order.
+        if utf16_idx < context.index_converter.utf16_ix {
+            context.index_converter = StringIndexConverter::new(context.index_converter.text);
+        }
         for (cluster_utf16_len, cluster_glyph_count) in cluster_analyzer {
             context.index_converter.advance_to_utf16_ix(utf16_idx);
             utf16_idx += cluster_utf16_len;
@@ -1531,10 +1566,23 @@ impl IDWriteTextRenderer_Impl for TextRenderer_Impl {
                     is_emoji,
                 });
                 context.width += glyph_advances[this_glyph_idx];
+                if context.bidi.is_some() {
+                    let index = context.index_converter.utf8_ix;
+                    metrics.push(BidiGlyph {
+                        level: glyphrun.bidiLevel as u8,
+                        advance: px(glyph_advances[this_glyph_idx]),
+                        offset: px(glyph_offsets[this_glyph_idx].advanceOffset),
+                        index,
+                        space: context.index_converter.text[index..].starts_with(char::is_whitespace),
+                    });
+                }
             }
             glyph_idx += cluster_glyph_count;
         }
         context.runs.push(ShapedRun { font_id, glyphs });
+        if let Some(bidi) = &mut context.bidi {
+            bidi.push(metrics);
+        }
         Ok(())
     }
 

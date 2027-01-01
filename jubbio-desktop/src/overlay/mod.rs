@@ -1,6 +1,7 @@
 //! The in-game overlay (`electron/main.cjs` overlay, `overlay.html`, `OverlaySettings.tsx`): the settings page, the stored
 //! positions of the widgets and the window that shows them over the game.
 mod dark;
+pub mod direct_messages;
 pub mod mini;
 pub mod mini_view;
 pub mod page;

@@ -23,15 +23,22 @@ pub struct SectionHeader {
     chip: Option<SharedString>,
     inks: Option<(Rgba, Rgba)>,
     mb: f32,
+    rtl: bool,
     desc_gap: f32,
+    action: Option<AnyElement>,
 }
 
 impl SectionHeader {
     pub fn new(title: impl AsRef<str>) -> Self {
-        Self { icon: None, title: SharedString::from(title.as_ref().to_owned()), description: None, notice: None, chip: None, inks: None, mb: 0.0, desc_gap: 2.0 }
+        Self { icon: None, title: SharedString::from(title.as_ref().to_owned()), description: None, notice: None, chip: None, inks: None, mb: 0.0, rtl: false, desc_gap: 2.0, action: None }
     }
 
     /// The 16px tertiary icon before the title.
+    pub fn rtl(mut self, rtl: bool) -> Self {
+        self.rtl = rtl;
+        self
+    }
+
     pub fn icon(mut self, path: &'static str) -> Self {
         self.icon = Some(path);
         self
@@ -74,6 +81,12 @@ impl SectionHeader {
         self
     }
 
+    /// A control at the far end of the title row; it wraps under the title when there is no room.
+    pub fn action(mut self, element: impl IntoElement) -> Self {
+        self.action = Some(element.into_any_element());
+        self
+    }
+
     /// Bottom margin in px (`mb-2` = 8, `mb-3` = 12, `mb-4` = 16 …).
     pub fn mb(mut self, px: f32) -> Self {
         self.mb = px;
@@ -106,6 +119,7 @@ impl RenderOnce for SectionHeader {
         let (icon_ink, title_ink) = self.inks.unwrap_or((Theme::text_tertiary(), Theme::text_secondary()));
         let title_row = div()
             .flex()
+            .when(self.rtl, |row| row.flex_row_reverse().text_right())
             .items_center()
             .gap(px(8.0))
             .children(self.icon.map(|path| icon(path, 16.0, icon_ink)))
@@ -122,9 +136,22 @@ impl RenderOnce for SectionHeader {
         div()
             .w_full()
             .mb(px(self.mb))
+            .when(self.rtl, |body| body.text_right())
             .flex()
             .flex_col()
-            .child(title_row)
+            .child(match self.action {
+                Some(action) => div()
+                    .flex()
+                    .when(self.rtl, |row| row.flex_row_reverse())
+                    .flex_wrap()
+                    .items_center()
+                    .justify_between()
+                    .gap_x(px(12.0))
+                    .gap_y(px(4.0))
+                    .child(title_row)
+                    .child(action),
+                None => title_row,
+            })
             .children(self.description.map(|text| {
                 div()
                     .mt(px(desc_gap))

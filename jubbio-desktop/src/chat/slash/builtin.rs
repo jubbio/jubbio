@@ -257,6 +257,9 @@ impl HomeView {
         request: u64,
         cx: &mut Context<Self>,
     ) {
+        let excluded = self.message_ui.slash.draft.as_ref()
+            .filter(|draft| draft.command.name == "msg")
+            .and_then(|_| self.data().map(|data| data.me.id));
         self.run_in_background(
             move |api| guilds::search_guild_members(&api, &guild, value.trim_start_matches('@'), None),
             move |this, result, cx| {
@@ -274,7 +277,7 @@ impl HomeView {
                     result
                         .unwrap_or_default()
                         .into_iter()
-                        .filter(|m| m.user_id > 0 && !m.username.trim().is_empty())
+                        .filter(|m| m.user_id > 0 && Some(m.user_id) != excluded && !m.username.trim().is_empty())
                         .take(10)
                         .map(|m| Choice {
                             name: m
@@ -325,6 +328,10 @@ impl HomeView {
             return;
         };
         match task {
+            Action::Msg(user, _) if self.data().is_some_and(|data| user == data.me.id) => {
+                self.toast(ToastKind::Error, tr("builtinSlash.invalid"), "", cx);
+                return;
+            }
             Action::Text(text) => {
                 self.send_prepared_text(text, Vec::new(), cx);
                 return;

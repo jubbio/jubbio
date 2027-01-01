@@ -37,7 +37,18 @@ pub struct ListGuildsResponseItem {
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
+pub struct JoinRequirements {
+    pub code: String,
+    #[serde(deserialize_with = "crate::rest::lenient::or_default")]
+    pub missing: Vec<String>,
+    pub eligible_at: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
 pub struct JoinGuildResponse {
+    #[serde(skip_serializing_if = "Option::is_none", deserialize_with = "crate::rest::lenient::or_default")]
+    pub join_requirements: Option<JoinRequirements>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -114,12 +125,6 @@ pub struct CreateGuildPayload {
         deserialize_with = "crate::rest::lenient::opt_bool"
     )]
     pub is_community: Option<bool>,
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "crate::rest::lenient::opt_bool"
-    )]
-    pub is_primary: Option<bool>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -212,6 +217,8 @@ pub struct BannedMember {
     pub user: Option<BannedMemberUser>,
     #[serde(deserialize_with = "crate::rest::lenient::string")]
     pub banned_at: String,
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "crate::rest::lenient::opt_string")]
+    pub banned_until: Option<String>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -237,6 +244,12 @@ pub struct BannedMemberUser {
         deserialize_with = "crate::rest::lenient::opt_string"
     )]
     pub display_name: Option<String>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "crate::rest::lenient::opt_string"
+    )]
+    pub avatar_url: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -477,12 +490,6 @@ pub struct GuildMemberListItemRoles {
         deserialize_with = "crate::rest::lenient::opt_string"
     )]
     pub color: Option<String>,
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "crate::rest::lenient::opt_bool"
-    )]
-    pub is_primary: Option<bool>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -745,9 +752,19 @@ pub struct GetGuildMemberDetailOpts {
     pub force: Option<bool>,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct MemberTrophy {
+    pub id: String,
+    pub kind: String,
+    pub name: String,
+    pub level: u8,
+}
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct GuildMemberDetail {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub trophies: Vec<MemberTrophy>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub server_profile: Option<ServerProfile>,
     #[serde(deserialize_with = "crate::rest::lenient::string")]
@@ -874,12 +891,6 @@ pub struct GuildMemberDetailRoles {
         deserialize_with = "crate::rest::lenient::opt_string"
     )]
     pub color: Option<String>,
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "crate::rest::lenient::opt_bool"
-    )]
-    pub is_primary: Option<bool>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -1128,12 +1139,6 @@ pub struct Role {
         deserialize_with = "crate::rest::lenient::opt_bool"
     )]
     pub is_default: Option<bool>,
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "crate::rest::lenient::opt_bool"
-    )]
-    pub is_primary: Option<bool>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -1166,8 +1171,6 @@ pub struct GetGuildRolesResponseRolesItem {
     pub id: String,
     #[serde(deserialize_with = "crate::rest::lenient::bool")]
     pub is_default: bool,
-    #[serde(deserialize_with = "crate::rest::lenient::bool")]
-    pub is_primary: bool,
     #[serde(deserialize_with = "crate::rest::lenient::bool")]
     pub mentionable: bool,
     #[serde(deserialize_with = "crate::rest::lenient::int")]
@@ -1211,12 +1214,6 @@ pub struct CreateRolePayload {
         deserialize_with = "crate::rest::lenient::opt_bool"
     )]
     pub is_default: Option<bool>,
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "crate::rest::lenient::opt_bool"
-    )]
-    pub is_primary: Option<bool>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -1243,8 +1240,6 @@ pub struct UpdateRolePayload {
     pub mentionable: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub is_default: Option<bool>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub is_primary: Option<bool>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -1331,12 +1326,6 @@ pub struct RoleMemberRoles {
         deserialize_with = "crate::rest::lenient::opt_string"
     )]
     pub color: Option<String>,
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "crate::rest::lenient::opt_bool"
-    )]
-    pub is_primary: Option<bool>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -2128,6 +2117,8 @@ pub struct ApplyToGuildAnswers {
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ApplyToGuildResponse {
+    #[serde(skip_serializing_if = "Option::is_none", deserialize_with = "crate::rest::lenient::or_default")]
+    pub join_requirements: Option<JoinRequirements>,
     #[serde(deserialize_with = "crate::rest::lenient::string")]
     pub message: String,
     #[serde(deserialize_with = "crate::rest::lenient::or_default")]
@@ -3084,8 +3075,6 @@ pub struct RoleSaved {
     pub mentionable: bool,
     #[serde(deserialize_with = "crate::rest::lenient::bool")]
     pub is_default: bool,
-    #[serde(deserialize_with = "crate::rest::lenient::bool")]
-    pub is_primary: bool,
 }
 
 /// `RoleHandler.CreateGuildRole / UpdateGuildRole`: `{ role }`.

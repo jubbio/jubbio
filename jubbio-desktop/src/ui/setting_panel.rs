@@ -4,6 +4,12 @@ pub type SettingPanelLayout = jubbio_ui::setting_panel::SettingPanelLayout<crate
 
 pub(crate) const PREVIEW_INNER_RADIUS: f32 = 14.0;
 
+/// Standard settings card, excluding its border, left navigation and body padding.
+pub(crate) fn body_width(viewport: f32) -> f32 {
+    let card = (viewport - 2.0 * 16.0).min(1280.0);
+    (card - 2.0 - jubbio_ui::setting_panel::NAV_WIDTH - 2.0 * 24.0).max(1.0)
+}
+
 /// The same framed preview surface for account profiles and server information.
 pub(crate) fn preview_card(body: impl gpui::IntoElement, palette: &crate::profile_theme::Palette) -> gpui::AnyElement {
     use crate::theme::Theme;

@@ -8,34 +8,21 @@ use gpui::Context;
 mod entrance;
 mod history;
 mod message;
+#[cfg(test)]
+pub(crate) use message::tests::{fixture as suggestion_fixture, response as suggestion_response, MockServer as SuggestionServer};
 pub(crate) use entrance::{animations_enabled, RouteMotion};
 pub(crate) use history::next_request_epoch;
 pub use history::{History, Route};
 
 impl HomeView {
-    /// React `PageProgressBar` (mounted in `RootLayout`): on every route change the accent line starts at 0, jumps to 100%
-    /// after 100 ms (a 300 ms ease-out) and is gone at 500 ms.
-    pub(crate) fn route_progress_bar(&mut self) -> Option<gpui::AnyElement> {
-        use gpui::IntoElement as _;
+    /// Starts the page entrance on a route change. The web's `PageProgressBar` line is left out on purpose: it makes the
+    /// desktop app feel like a website.
+    pub(crate) fn follow_route(&mut self) {
         let route = self.active_route();
-        if self.nav.progress_route.as_ref() != Some(&route) {
+        if self.nav.shown_route.as_ref() != Some(&route) {
             self.route_motion.navigate(&route);
-            self.nav.progress_route = Some(route);
-            self.nav.progress_at = Some(std::time::Instant::now());
+            self.nav.shown_route = Some(route);
         }
-        let seconds = self.nav.progress_at?.elapsed().as_secs_f32();
-        if seconds >= 0.5 {
-            self.nav.progress_at = None;
-            return None;
-        }
-        self.route_motion.progress_visible();
-        let progress = if seconds < 0.1 {
-            0.0
-        } else {
-            let x = ((seconds - 0.1) / 0.3).min(1.0);
-            (1.0 - (1.0 - x).powi(2)) * 100.0
-        };
-        Some(crate::ui::PageProgressBar::new(progress).into_any_element())
     }
 
     /// The visible page, shared by history, title bar and sidebar highlights. `selected == None`
@@ -46,7 +33,7 @@ impl HomeView {
                 if let Some(panel) = &state.orientation {
                     return Route::GuildOrientation(guild.id.clone(), panel.guide);
                 }
-                return Route::Guild(guild.id.clone(), state.channel.clone());
+                return Route::Guild(guild.id.clone(), self.primary_channel());
             }
         }
         if self.tasks.is_some() {
@@ -84,6 +71,7 @@ impl HomeView {
     /// Clear unrelated page state in one place. Keep the store list while showing its detail so
     /// returning to it retains the search, filters and scroll position.
     pub(crate) fn prepare_route(&mut self, route: &Route, cx: &mut Context<Self>) {
+        self.guild_suggestions.role = None;
         self.nav.message_request = None;
         self.clear_composer_expiry();
         self.reset_composer_autocomplete();
@@ -120,6 +108,7 @@ impl HomeView {
             self.home_dash = None;
         }
         if !matches!(route, Route::Discover) {
+            self.drop_discovery_guest();
             self.discover = None;
         }
         if !matches!(route, Route::Store | Route::StoreApp(_)) {
@@ -153,7 +142,8 @@ impl HomeView {
     }
 
     pub fn can_go(&self, forward: bool) -> bool {
-        self.nav.target(forward, |route| self.route_available(route)).is_some()
+        (!forward && (self.has_server_preview() || self.discovery_check_open()))
+            || self.nav.target(forward, |route| self.route_available(route)).is_some()
     }
 
     pub(crate) fn return_to_store(&mut self, cx: &mut Context<Self>) {
@@ -170,6 +160,14 @@ impl HomeView {
 
     /// Steps one entry back or forward and shows it.
     pub fn nav_step(&mut self, forward: bool, cx: &mut Context<Self>) {
+        if !forward && self.is_role_preview() {
+            self.close_role_preview(cx);
+            return;
+        }
+        if !forward && (self.has_server_preview() || self.discovery_check_open()) {
+            self.close_discovery_guest(cx);
+            return;
+        }
         let Some(index) = self.nav.target(forward, |route| self.route_available(route)) else {
             return;
         };
@@ -305,6 +303,8 @@ impl HomeView {
 
     /// A click on a channel of the open server.
     pub fn open_channel_by_user(&mut self, channel: String, cx: &mut Context<Self>) {
+        let target = channel.clone();
+        if self.guard_selected_room(&channel, move |this, cx| this.open_channel_by_user(target, cx), cx) { return; }
         if self.is_url_channel(&channel) {
             return;
         }
@@ -324,6 +324,8 @@ impl HomeView {
     /// A click on a forum channel of the open server (`forum.rs`). Records the same Guild route as
     /// a text channel so back/forward navigation treats it like any other channel.
     pub fn open_forum_channel_by_user(&mut self, channel: String, cx: &mut Context<Self>) {
+        let target = channel.clone();
+        if self.guard_selected_room(&channel, move |this, cx| this.open_forum_channel_by_user(target, cx), cx) { return; }
         self.nav.message_request = None;
         let guild = self
             .server

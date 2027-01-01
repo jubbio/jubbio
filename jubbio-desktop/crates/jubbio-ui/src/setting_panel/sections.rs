@@ -46,7 +46,7 @@ impl<T: 'static> SettingPanelLayout<T> {
 }
 
 /// Scrolls the page so the section sits 16px below the top of the viewport.
-pub(super) fn scroll_to_section(scroll: &ScrollHandle, id: &str) {
+pub fn scroll_to_section(scroll: &ScrollHandle, id: &str) {
     let Some(bounds) = crate::anchor::bounds(&key(id)) else { return };
     let delta = f32::from(bounds.origin.y) - f32::from(scroll.bounds().origin.y) - 16.0;
     let top = (-f32::from(scroll.offset().y) + delta).max(0.0);

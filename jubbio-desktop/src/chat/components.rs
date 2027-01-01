@@ -456,8 +456,8 @@ impl HomeView {
                             .rsplit('/')
                             .next()
                             .unwrap_or("file")
-                    })
-                    .to_owned();
+                    });
+                let name = crate::download::display_name(name);
                 let size = crate::wire::uint(&node["size"])
                     .or_else(|| attachment.and_then(|attachment| u64::try_from(attachment.size).ok()));
                 Some(

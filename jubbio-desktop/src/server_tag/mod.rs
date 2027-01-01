@@ -13,9 +13,18 @@ pub(crate) use cache::{guild_style, guild_style_or, reset};
 pub(crate) use editor::Editor;
 pub(crate) use picker::Picker;
 
+#[cfg(test)]
+pub(crate) fn seed_test_tag(user: i64) {
+    cache::set(user, Some(api::Tag {
+        guild_id: "99".into(),
+        name: "Studio".into(),
+        style: TagStyle { tag: "JUB".into(), badge: "fox".into(), color: "#22d3ee".into() },
+    }));
+}
+
 use crate::{
     auth::ToastKind,
-    guild_preview::TagAccess,
+    guild_preview::{PreviewPhase, TagAccess},
     home::HomeView,
     i18n::tr,
     theme::{alpha, inter, Theme},
@@ -112,8 +121,15 @@ impl HomeView {
                 match result {
                     Ok(preview) if preview.guild.id == guild => {
                         let access = preview.access();
-                        this.close_user_popover(cx);
-                        this.open_guild_preview(preview.into_guild(), cx);
+                        if let Some(state) = this.guild_preview.as_mut().filter(|p| {
+                            p.tag_access.is_some() && p.guild.id == guild
+                        }) {
+                            // A tier refresh must not restart a join or replace an application form.
+                            state.guild = preview.into_guild();
+                        } else {
+                            this.close_user_popover(cx);
+                            this.open_guild_preview(preview.into_guild(), cx);
+                        }
                         if let Some(state) = this.guild_preview.as_mut() {
                             state.tag_access = Some(access);
                         }
@@ -121,6 +137,9 @@ impl HomeView {
                     err => {
                         if err.err().is_some_and(|e| e.status == Some(404)) {
                             cache::hide_guild(&guild);
+                            if this.guild_preview.as_ref().is_some_and(|p| p.tag_access.is_some() && p.guild.id == guild) {
+                                this.close_guild_preview(cx);
+                            }
                             this.invalidate_home_panes(cx);
                         }
                         this.toast(ToastKind::Error, tr("serverTag.unavailable"), "", cx);
@@ -167,10 +186,20 @@ impl HomeView {
         };
         if kind == "guild_boost_tier_change"
             && data["new_tier"].as_i64().is_some_and(|n| n >= api::TIER)
-            && data["old_tier"].as_i64().is_none_or(|n| n < api::TIER)
         {
-            cache::restore_guild();
-            self.invalidate_dm_sidebar(cx);
+            if data["old_tier"].as_i64().is_none_or(|n| n < api::TIER) {
+                cache::restore_guild();
+                self.invalidate_dm_sidebar(cx);
+            }
+            // The preview API resolves media against the current tier, even when the tag stays active.
+            let preview_id = self.tag_preview_request.as_ref().map(|(_, id)| id).or_else(|| {
+                self.guild_preview.as_ref()
+                    .filter(|p| p.tag_access.is_some() && !p.loading && matches!(p.phase, PreviewPhase::Preview))
+                    .map(|p| &p.guild.id)
+            });
+            if preview_id == Some(&guild) {
+                self.open_tag_preview(guild.clone(), cx);
+            }
         }
         let design = (kind == "guild_server_tag_updated")
             .then(|| serde_json::from_value::<api::Style>(data["style"].clone()).ok())

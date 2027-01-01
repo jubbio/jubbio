@@ -132,6 +132,16 @@ pub fn first_text_channel(categories: &[ChannelCategory]) -> Option<String> {
 impl HomeView {
     /// The channel sidebar and the chat area.
     pub fn server_page(&mut self, window: &Window, cx: &mut Context<Self>) -> (AnyElement, AnyElement) {
+        if self.has_server_preview() {
+            return (self.channel_sidebar(None, cx), self.discovery_chat(cx));
+        }
+        // With a thread open the page is still its channel's page, and the thread takes the side panel's place.
+        let thread = self.thread_side_panel(window, cx);
+        let channel = self.thread_split().map(|(parent, _)| parent);
+        self.draw_pane(channel.as_deref(), |this| this.channel_page(thread, window, cx))
+    }
+
+    fn channel_page(&mut self, thread: Option<AnyElement>, window: &Window, cx: &mut Context<Self>) -> (AnyElement, AnyElement) {
         let Some(index) = self.server.as_ref().map(|state| state.guild) else {
             return (div().into_any_element(), div().into_any_element());
         };
@@ -142,7 +152,7 @@ impl HomeView {
                 channel.avatar_url.clone().filter(|url| !url.is_empty()),
             ))
             .unwrap_or_default();
-        let sidebar = self.channel_sidebar(index, cx);
+        let sidebar = self.channel_sidebar(Some(index), cx);
 
         if let Some(page) = self.sidebar_orientation_page(cx) {
             return (sidebar, page);
@@ -204,7 +214,7 @@ impl HomeView {
         let app_topic = is_app.then(|| open_topic.clone()).flatten();
         let is_voice = self.open_voice_scope().is_some();
         let floating_chat = is_voice || self.app_uses_floating_chat();
-        let side_panel = if is_stream || floating_chat { None } else { self.channel_side_panel(cx) };
+        let side_panel = if thread.is_some() { thread } else if is_stream || floating_chat { None } else { self.channel_side_panel(cx) };
         let stream_name = open_name.clone();
         let content = if floating_chat {
             // Room chat has its own channel header and floating message card.
@@ -322,7 +332,7 @@ impl HomeView {
                     .rounded(px(8.0))
                     .bg(Theme::accent_subtle())
                     .child(crate::ui::icon(
-                        "icons/solar-pin-bold-duotone.svg",
+                        crate::ui::action_icons::PIN,
                         16.0,
                         Theme::accent_primary_text(),
                     )),
@@ -457,7 +467,7 @@ impl HomeView {
                     .rounded(px(16.0))
                     .bg(crate::theme::alpha(Theme::surface_overlay(), 0.6))
                     .child(crate::ui::icon(
-                        "icons/solar-pin-bold-duotone.svg",
+                        crate::ui::action_icons::PIN,
                         28.0,
                         Theme::text_muted(),
                     )),
@@ -768,17 +778,16 @@ fn role_color(value: &Value) -> Option<u32> {
         .map(|color| color as u32)
 }
 
-fn member_role_color(row: &Value, catalog: &std::collections::HashMap<&str, &Value>) -> Option<u32> {
+pub(crate) fn member_role_color(row: &Value, catalog: &std::collections::HashMap<&str, &Value>) -> Option<u32> {
     crate::wire::rows(&row["roles"])
         .iter()
         .filter_map(|reference| {
-            let id = crate::wire::id(reference.get("id").unwrap_or(reference));
+            let id = crate::wire::id(reference.get("id").or_else(|| reference.get("role_id")).unwrap_or(reference));
             let role = id.as_deref().and_then(|id| catalog.get(id).copied()).unwrap_or(reference);
             let color = role_color(&role["color"])?;
             let rank = crate::wire::uint(&role["position"]).filter(|rank| *rank > 0).unwrap_or(u64::MAX);
-            let primary = role["is_primary"].as_bool().unwrap_or(false);
             let label = id.unwrap_or_else(|| role["name"].as_str().unwrap_or_default().to_owned());
-            Some(((rank, !primary, label), color))
+            Some(((rank, label.len(), label), color))
         })
         .min_by(|(left, _), (right, _)| left.cmp(right))
         .map(|(_, color)| color)
@@ -787,7 +796,7 @@ fn member_role_color(row: &Value, catalog: &std::collections::HashMap<&str, &Val
 }
 
 /// `presence_groups` of the members response: online members by role, then the offline ones.
-fn parse_members(raw: &Value, roles: &[(String, Value)]) -> Vec<Line> {
+pub(crate) fn parse_members(raw: &Value, roles: &[(String, Value)]) -> Vec<Line> {
     let catalog = roles.iter().map(|(id, role)| (id.as_str(), role)).collect();
     let mut lines = Vec::new();
     let mut seen = std::collections::HashSet::new();
@@ -835,37 +844,6 @@ fn parse_members(raw: &Value, roles: &[(String, Value)]) -> Vec<Line> {
     lines
 }
 
-fn merge_member_page(current: &mut Vec<Line>, incoming: Vec<Line>) {
-    let mut known: std::collections::HashSet<i64> = current.iter().filter_map(|line| match line {
-        Line::Member(member) => Some(member.user_id),
-        _ => None,
-    }).collect();
-    let mut groups: Vec<(String, String, Vec<Member>)> = Vec::new();
-    for line in incoming {
-        match line {
-            Line::Header(title, key) => groups.push((title, key, Vec::new())),
-            Line::Member(member) if known.insert(member.user_id) => {
-                if let Some((_, _, members)) = groups.last_mut() { members.push(member); }
-            }
-            _ => {}
-        }
-    }
-    for (title, key, members) in groups {
-        if members.is_empty() { continue; }
-        let start = current.iter().position(|line| matches!(line, Line::Header(_, existing) if *existing == key));
-        match start {
-            Some(start) => {
-                let end = current.iter().enumerate().skip(start + 1).find_map(|(index, line)| matches!(line, Line::Header(..)).then_some(index)).unwrap_or(current.len());
-                current.splice(end..end, members.into_iter().map(Line::Member));
-            }
-            None => {
-                current.push(Line::Header(title, key));
-                current.extend(members.into_iter().map(Line::Member));
-            }
-        }
-    }
-}
-
 impl HomeView {
     pub fn load_members(&mut self, index: usize, channel: String, cx: &mut Context<Self>) {
         self.request_member_page(index, channel, None, cx);
@@ -874,7 +852,7 @@ impl HomeView {
     pub(crate) fn load_more_members(&mut self, cx: &mut Context<Self>) {
         let Some(state) = self.server.as_ref() else { return };
         if state.members_loading_more { return; }
-        let (Some(channel), Some(cursor)) = (state.channel.clone(), state.members_cursor.clone()) else { return };
+        let (Some(channel), Some(cursor)) = (self.primary_channel(), state.members_cursor.clone()) else { return };
         self.request_member_page(state.guild, channel, Some(cursor), cx);
     }
 
@@ -883,6 +861,7 @@ impl HomeView {
         let Some(state) = &mut self.server else { return };
         let request = crate::navigation::next_request_epoch();
         state.members_request = request;
+        let revision = state.member_pages.revision;
         state.members_loading_more = true;
         let target = channel.clone();
         let page = cursor.clone();
@@ -896,10 +875,10 @@ impl HomeView {
                 else { return };
                 let hide_offline = guild.hide_offline;
                 let roles = if result.is_ok() { this.guild_role_rows(&request_guild) } else { Vec::new() };
-                let Some(state) = this.server.as_mut().filter(|state| {
-                    state.members_request == request && state.channel.as_deref() == Some(&channel)
-                }) else { return };
+                if this.primary_channel().as_ref() != Some(&channel) { return; }
+                let Some(state) = this.server.as_mut().filter(|state| state.members_request == request) else { return };
                 state.members_loading_more = false;
+                let page_failed = result.is_err();
                 match result {
                     Ok(mut raw) => {
                         if hide_offline {
@@ -907,20 +886,22 @@ impl HomeView {
                                 groups.retain(|group| group["status"] != "offline");
                             }
                         }
-                        let mut rows = parse_members(&raw, &roles);
-                        for &id in &this.stores.profiles.deleted_bots {
-                            crate::members_presence::remove_member(&mut rows, id);
-                        }
-                        if cursor.is_some() {
-                            if let Fetch::Ready(current) = &mut state.members {
-                                merge_member_page(current, rows);
-                            }
+                        let mut rows = if cursor.is_some() {
+                            let Fetch::Ready(current) = &mut state.members else { return };
+                            std::mem::take(current)
                         } else {
-                            state.members = Fetch::Ready(rows);
+                            state.member_pages = Default::default();
+                            Vec::new()
+                        };
+                        state.members_cursor = crate::members_presence::next_cursor(&raw, cursor.as_deref());
+                        let preserve_totals = cursor.is_some() && revision != state.member_pages.revision;
+                        state.member_pages.merge(&mut rows, &raw, &roles, state.members_cursor.is_some(), preserve_totals);
+                        for &id in &this.stores.profiles.deleted_bots {
+                            state.member_pages.remove(&mut rows, id);
                         }
-                        state.members_cursor = raw["page_info"]["has_next"].as_bool().unwrap_or(false)
-                            .then(|| crate::wire::id(&raw["page_info"]["next_cursor"]))
-                            .flatten().filter(|next| !next.is_empty() && Some(next) != cursor.as_ref());
+                        state.member_pages.reconcile(&mut rows, &this.stores.presence, hide_offline,
+                            this.stores.guild_roles.get(&request_guild));
+                        state.members = Fetch::Ready(rows);
                         if let Fetch::Ready(rows) = &state.members {
                             crate::members_sidebar::sync_list(&state.members_list, &mut state.members_keys, rows);
                         }
@@ -933,7 +914,8 @@ impl HomeView {
                     Fetch::Ready(rows) => rows.iter().filter(|line| matches!(line, Line::Member(_))).count(),
                     _ => 0,
                 };
-                let resume = state.members_cursor.is_some() && loaded < state.members_target;
+                let resume = state.members_cursor.is_some() && (loaded < state.members_target
+                    || (loaded == 0 && matches!(state.members, Fetch::Ready(_)) && !page_failed));
                 if !resume { state.members_target = 0; }
                 cx.notify();
                 if resume { this.load_more_members(cx); }
@@ -1029,6 +1011,16 @@ pub(crate) fn channel_topic_preview(topic: &str) -> gpui::StyledText {
 }
 
 impl HomeView {
+    fn sidebar_room_key(channel_id: &str) -> impl IntoElement {
+        let id = channel_id.to_owned();
+        div()
+            .id(SharedString::from(format!("room-key-{id}")))
+            .size(px(16.)).flex_none()
+            .simple_tooltip(format!("room-key-tip-{id}"), crate::i18n::tr("guildTools.protectedRoom"))
+            .debug_selector(move || format!("sidebar-key-{id}"))
+            .child(crate::ui::icon(crate::ui::action_icons::KEY, 16., Theme::text_muted()))
+    }
+
     /// Sidebar channel row with an avatar or type icon, name, topic and unread indicators.
     fn channel_button(&mut self, channel: &Channel, selected: bool, manage: bool, can_move_voice: bool, has_participants: bool, cx: &mut Context<Self>) -> AnyElement {
         use crate::theme::{alpha, tw};
@@ -1046,13 +1038,16 @@ impl HomeView {
             .as_ref()
             .and_then(|state| self.data().and_then(|data| data.guilds.get(state.guild)))
             .map(|guild| guild.id.clone());
+        let protected = self.role_preview_locked(&channel.id) || join_guild.as_deref().and_then(|guild| self.protected_rooms(guild))
+            .is_some_and(|rooms| rooms.iter().any(|room| room.id == channel.id));
         let join_name = channel.name.clone();
         let live = channel.channel_type == "stream" && self.server.as_ref()
             .and_then(|state| self.data()?.guilds.get(state.guild))
             .is_some_and(|guild| guild.is_live == Some(true));
         let row_group = SharedString::from(format!("channel-hover-{id}"));
-        let actions = self.sidebar_channel_actions(channel, manage, row_group.clone(), cx);
-        let typing = self.sidebar_typing(&id, cx);
+        let guest = self.has_server_preview();
+        let actions = if guest { None } else { self.sidebar_channel_actions(channel, manage, row_group.clone(), cx) };
+        let typing = if guest { None } else { self.sidebar_typing(&id, cx) };
         let guild_for_voice = join_guild.clone();
         let voice_target = channel.id.clone();
         // Roster of users currently in this voice channel (rendered under the row).
@@ -1064,12 +1059,12 @@ impl HomeView {
         } else {
             Vec::new()
         };
-        let stage_topic = join_guild.as_deref().filter(|_| is_stage).and_then(|guild| {
+        let stage_topic = join_guild.as_deref().filter(|_| is_stage && !guest).and_then(|guild| {
             self.stage_live_topic(guild, &channel.id, !participants.is_empty(), cx)
         });
-        let in_this_voice = self.voice.is_in(&channel.id);
-        let mentions = if is_url { 0 } else { self.sidebar_mentions(&channel.id) };
-        let unread = !is_url && self.sidebar_channel_unread(&id);
+        let in_this_voice = !guest && self.voice.is_in(&channel.id);
+        let mentions = if guest || is_url { 0 } else { self.sidebar_mentions(&channel.id) };
+        let unread = !guest && !is_url && self.sidebar_channel_unread(&id);
         let strong = selected || unread || live || stage_topic.is_some();
         let avatar_url = channel.avatar_url.as_deref().filter(|url| !url.is_empty());
         let tile = match avatar_url.and_then(|url| self.images.get(url, 56, cx)) {
@@ -1173,8 +1168,17 @@ impl HomeView {
                     .child(div().size(px(6.0)).rounded_full().bg(tw::red_400()))
                     .child(crate::i18n::tr("creatorPanel.liveBadge")),
             ))
-            .when(channel.is_nsfw, |row| row.child(crate::ui::icon("icons/lucide-triangle-alert.svg", 12.0, tw::orange_400())))
-            .when(channel.is_private, |row| row.child(crate::ui::icon("icons/solar-lock-bold-duotone.svg", 14.0, Theme::text_muted())))
+            .when(channel.is_nsfw, |row| row.child(
+                div().id(SharedString::from(format!("room-age-{}", channel.id)))
+                    .flex_none().flex().items_center().gap(px(4.))
+                    .text_size(px(12.)).line_height(px(16.)).font_weight(FontWeight::SEMIBOLD)
+                    .text_color(tw::orange_400())
+                    .simple_tooltip(format!("room-age-tip-{}", channel.id), crate::i18n::tr("guildTools.restricted"))
+                    .child(crate::ui::icon(crate::ui::action_icons::SECURITY_WARNING, 18., tw::orange_400()))
+                    .child("18+"),
+            ))
+            .when(protected, |row| row.child(Self::sidebar_room_key(&channel.id)))
+            .when(channel.is_private, |row| row.child(crate::ui::icon(crate::ui::action_icons::LOCK, 16.0, Theme::text_muted())))
             .children(typing)
             .when(mentions > 0 && (!selected || is_forum), |row| {
                 let channel = channel.id.clone();
@@ -1205,7 +1209,9 @@ impl HomeView {
             })
             .children(actions)
             .on_click(cx.listener(move |this, _, _, cx| {
-                if is_url {
+                if guest {
+                    this.select_discovery_channel(&id, cx);
+                } else if is_url {
                     this.request_channel_url(id.clone(), cx);
                 } else if is_forum {
                     this.open_forum_channel_by_user(id.clone(), cx);
@@ -1213,10 +1219,7 @@ impl HomeView {
                     // Join the voice channel (web `ChannelButton` handleClick -> joinVoiceChannel).
                     // `ChannelButton`: the click joins and opens the channel page.
                     if let Some(guild_id) = join_guild.clone() {
-                        this.open_channel_by_user(id.clone(), cx);
-                        if !this.voice.is_in(&id) {
-                            this.sidebar_join_voice(guild_id, id.clone(), join_name.clone(), cx);
-                        }
+                        this.guild_open_voice(guild_id, id.clone(), join_name.clone(), cx);
                     }
                 } else {
                     this.open_channel_by_user(id.clone(), cx);
@@ -1226,7 +1229,9 @@ impl HomeView {
                 MouseButton::Right,
                 cx.listener(move |this, event: &gpui::MouseDownEvent, window, cx| {
                     cx.stop_propagation();
-                    this.open_channel_menu(menu_id.clone(), menu_name.clone(), menu_type.clone(), event.position, window, cx);
+                    if !guest {
+                        this.open_channel_menu(menu_id.clone(), menu_name.clone(), menu_type.clone(), event.position, window, cx);
+                    }
                 }),
             )
             // unread pill (web `-left-3 rounded-r-full bg-white`)
@@ -1242,7 +1247,7 @@ impl HomeView {
                         .bg(tw::white()),
                 )
             });
-        if !is_voice {
+        if guest || !is_voice {
             return row.into_any_element();
         }
         // Voice channel with people in it: the channel row plus the participant list beneath it,
@@ -1252,9 +1257,14 @@ impl HomeView {
         let mut list = div().flex().flex_col().gap(px(2.0)).pl(px(24.0)).pr(px(8.0));
         for person in &participants {
             let is_me = me_id.as_deref() == Some(person.user_id.as_str());
-            let face = self.avatar(person.avatar_url.as_deref(), &person.name, 24.0, 11.0, cx);
+            use crate::ui::GifHover;
+            let row_key = format!("voice-participant-{}", person.user_id);
+            let animate = (person.speaking && !person.self_mute) || crate::ui::gif::hovered(&row_key);
+            let face = self.voice_avatar(person.avatar_url.as_deref(), &person.name, 24.0, 11.0, animate, cx);
             let user_id = person.user_id.parse::<i64>().ok();
             let bot = self.stores.users.get(&person.user_id).is_some_and(|row| row["is_bot"] == true || row["bot"] == true);
+            let face = crate::profile_effects::avatar(if bot || self.stores.blocked_users.contains_key(&person.user_id) { 0 } else { user_id.unwrap_or_default() },
+                24., face, self.voice.prefs.avatar_animation.playing(animate));
             let payload = guild_for_voice.as_ref().filter(|_| can_move_voice && !is_me).map(|guild| sidebar::VoiceDrag {
                 guild: guild.clone(), source: voice_target.clone(), user: person.user_id.clone(), name: person.name.clone(),
             });
@@ -1281,8 +1291,19 @@ impl HomeView {
                 self.voice_sidebar_clock(cx);
             }
             let speaking_now = person.speaking;
+            let preview_hover = cx.listener({
+                let (g, c, u, _) = hover_ids.clone();
+                move |this, hovered: &bool, _, cx| if can_watch {
+                    this.sidebar_preview_hover(&g, &c, &u, *hovered, cx);
+                }
+            });
             let person_row = div()
-                    .id(SharedString::from(format!("voice-participant-{}", person.user_id)))
+                    .id(SharedString::from(row_key.clone()))
+                    .debug_selector({
+                        let row_key = row_key.clone();
+                        move || row_key
+                    })
+                    .gif_hover_with(row_key, preview_hover)
                     .flex()
                     .items_center()
                     .gap(px(8.0))
@@ -1324,6 +1345,7 @@ impl HomeView {
                             .text_color(if speaking_now { Theme::text_primary() } else { Theme::text_secondary() })
                             .child(crate::name_style::name(person.user_id.parse::<i64>().ok(), label.clone())),
                     )
+                    .children(guild_for_voice.as_deref().and_then(|guild| self.voice_app_badge(guild, &channel.id, &person.user_id, cx)))
                     .children(duration.map(|text| {
                         div()
                             .flex_none()
@@ -1351,10 +1373,6 @@ impl HomeView {
                     .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
                     .when_some(payload, |el, payload| {
                         el.on_drag(payload, |drag, _, _, cx| cx.new(|_| sidebar::DragLabel(drag.name.clone())))
-                    })
-                    .when(can_watch, |el| {
-                        let (g, c, u, _) = hover_ids.clone();
-                        el.on_hover(cx.listener(move |this, hovered: &bool, _, cx| this.sidebar_preview_hover(&g, &c, &u, *hovered, cx)))
                     });
             if can_watch {
                 // `StreamPreviewHover`: the thumbnail card on the right, opening after 350 ms
@@ -1397,10 +1415,14 @@ impl HomeView {
     /// `ServerHeader` (Slint): the server card at the top of the channel list - banner, avatar, name
     /// with the verified / creator badges, member count. Clicking opens the server menu.
     pub(crate) fn server_header_card(&mut self, index: usize, cx: &mut Context<Self>) -> AnyElement {
-        use crate::theme::{alpha, tw};
         let Some(guild) = self.data().and_then(|data| data.guilds.get(index)).cloned() else {
             return div().into_any_element();
         };
+        self.sidebar_guild_card(guild, Some(index), cx)
+    }
+
+    fn sidebar_guild_card(&mut self, guild: crate::app_api::GuildSummary, index: Option<usize>, cx: &mut Context<Self>) -> AnyElement {
+        use crate::theme::{alpha, tw};
         let has_banner = guild.banner_url.as_deref().is_some_and(|u| !u.is_empty());
         let banner = guild.banner_url.as_deref().filter(|u| !u.is_empty()).and_then(|url| self.images.get_cover(url, 240, 120, cx));
         let vertical = self.nav_vertical();
@@ -1423,8 +1445,8 @@ impl HomeView {
             .member_count
             .filter(|count| *count > 0)
             .map(|count| format!("{count} {}", crate::i18n::tr("server.members")));
-        let fuel_bar = self.sidebar_fuel_bar(&guild.id, has_banner, cx);
-        let pending = self.sidebar_pending_applications(&guild.id);
+        let fuel_bar = index.map(|_| self.sidebar_fuel_bar(&guild.id, has_banner, cx));
+        let pending = index.and_then(|_| self.sidebar_pending_applications(&guild.id));
 
         let face = match avatar {
             Some(picture) => crate::media::picture(picture, format!("channel-sidebar-avatar-{}", guild.id)).size(px(avatar_size)).object_fit(gpui::ObjectFit::Cover).rounded(px(12.0)).into_any_element(),
@@ -1448,7 +1470,7 @@ impl HomeView {
                 .simple_tooltip(format!("server-header-{id}"), crate::i18n::tr(label))
         };
 
-        let tag = crate::server_tag::guild_style(&guild.id);
+        let tag = index.and_then(|_| crate::server_tag::guild_style(&guild.id));
         let has_marks = pending.is_some() || guild.is_verified == Some(true) || guild.is_creator == Some(true);
         // Keep the title and tag together. Status icons share the count line when space is tight.
         let add_marks = |row: gpui::Div| row
@@ -1481,9 +1503,8 @@ impl HomeView {
                     .w_full()
                     .rounded(px(8.0))
                     .overflow_hidden()
-                    .cursor_pointer()
                     .bg(alpha(Theme::surface_overlay(), 0.5))
-                    .hover(|s| s.bg(alpha(Theme::surface_overlay(), 0.62)))
+                    .when(index.is_some(), |d| d.cursor_pointer().hover(|s| s.bg(alpha(Theme::surface_overlay(), 0.62))))
                     .when(has_banner, |c| {
                         c.child(
                             div()
@@ -1502,7 +1523,7 @@ impl HomeView {
                                 .children(banner.map(|picture| {
                                     crate::media::picture(picture, format!("channel-sidebar-banner-{}", guild.id)).absolute().inset_0().size_full().object_fit(gpui::ObjectFit::Cover).rounded(px(8.0))
                                 }))
-                                .child(
+                                .when(index.is_some(), |card| card.child(
                                     div()
                                         .absolute()
                                         .top(px(8.0))
@@ -1514,7 +1535,7 @@ impl HomeView {
                                         .rounded(px(6.0))
                                         .bg(alpha(tw::black(), 0.2))
                                         .child(crate::ui::icon("icons/solar-menu-dots-bold.svg", 16.0, tw::white())),
-                                )
+                                ))
                                 .child(crate::ui::raised_edge(8.0)),
                         )
                     })
@@ -1539,7 +1560,7 @@ impl HomeView {
                         div()
                             .absolute()
                             .left(px(inset + avatar_size + avatar_gap))
-                            .right(px(if has_banner { inset } else { menu_inset + 28.0 + item_gap }))
+                            .right(px(if has_banner || index.is_none() { inset } else { menu_inset + 28.0 + item_gap }))
                             .top(px(banner_h))
                             .h(px(details_h))
                             .flex()
@@ -1591,7 +1612,7 @@ impl HomeView {
                                     })))
                             }),
                     )
-                    .when(!has_banner, |c| {
+                    .when(!has_banner && index.is_some(), |c| {
                         c.child(
                             div()
                                 .absolute()
@@ -1604,16 +1625,17 @@ impl HomeView {
                                 .child(crate::ui::icon("icons/solar-menu-dots-bold.svg", 16.0, Theme::text_secondary())),
                         )
                     })
-                    .child(crate::ui::anchor::probe("server-header-dropdown"))
-                    .on_click(cx.listener(move |this, event: &gpui::ClickEvent, window, cx| {
-                        this.open_sidebar_header_menu(index, event.position(), window, cx);
-                    }))
-                    .on_mouse_down(MouseButton::Right, cx.listener(move |this, event: &gpui::MouseDownEvent, window, cx| {
-                        cx.stop_propagation();
-                        this.open_sidebar_header_menu(index, event.position, window, cx);
-                    })),
+                    .when_some(index, |card, index| card
+                        .child(crate::ui::anchor::probe("server-header-dropdown"))
+                        .on_click(cx.listener(move |this, event: &gpui::ClickEvent, window, cx| {
+                            this.open_sidebar_header_menu(index, event.position(), window, cx);
+                        }))
+                        .on_mouse_down(MouseButton::Right, cx.listener(move |this, event: &gpui::MouseDownEvent, window, cx| {
+                            cx.stop_propagation();
+                            this.open_sidebar_header_menu(index, event.position, window, cx);
+                        }))),
             )
-            .child(fuel_bar)
+            .children(fuel_bar)
             .into_any_element()
     }
 }

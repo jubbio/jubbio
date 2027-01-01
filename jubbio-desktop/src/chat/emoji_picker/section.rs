@@ -216,9 +216,20 @@ impl HomeView {
     pub(super) fn emoji_section(&mut self, width: f32, _height: f32, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let current_guild = self.message_ui.emoji_picker.as_ref().and_then(|p| p.guild.clone());
         let has_nexus = self.has_nexus();
+        let copy_source = current_guild.as_ref().filter(|id| {
+            self.message_ui.emoji_picker.as_ref().is_some_and(|picker| {
+                matches!(&picker.source, super::Source::Compose | super::Source::Reaction(_))
+            }) && self.can_copy_guild_emoji(id)
+        });
         let mut groups = self.picker_guild_groups(current_guild.as_deref());
         if let Some(guild) = &current_guild {
-            if !self.message_channel_permission(crate::permissions::USE_EXTERNAL_EMOJIS) {
+            let tuval = self.message_ui.emoji_picker.as_ref().is_some_and(|picker| matches!(picker.source, super::Source::Tuval(_)));
+            let external = if tuval {
+                self.tuval_external_emoji_allowed()
+            } else {
+                self.message_channel_permission(crate::permissions::USE_EXTERNAL_EMOJIS)
+            };
+            if !external {
                 groups.retain(|group| &group.id == guild);
             }
         }
@@ -308,7 +319,8 @@ impl HomeView {
             }
             for category in sprites::categories() {
                 offsets.push((category.key.to_owned(), y));
-                push_header(&mut rows, &mut y, category.key.to_owned(), crate::i18n::tr(category.name).to_owned(), None);
+                let label = if category.key == "jubbio" { category.name } else { crate::i18n::tr(category.name) };
+                push_header(&mut rows, &mut y, category.key.to_owned(), label.to_owned(), None);
                 if !section.collapsed.contains(category.key) {
                     for chunk in category.emojis.chunks(columns) {
                         rows.push(Row::Sprites(chunk.iter().collect()));
@@ -363,7 +375,14 @@ impl HomeView {
 
         // ---- sprite helper ----
         let sheet = sprites::Sheet::for_display(window.scale_factor() > 1.25, cx);
+        let pack = crate::chat::character_emoji::Drawings::for_app(cx);
         let sprite_el = |emoji: &SpriteEmoji, tone: &str, size: f32| -> AnyElement {
+            if let Some(item) = crate::chat::character_emoji::by_token(&emoji.native) {
+                return match pack.get(item.name) {
+                    Some(image) => img(image).size(px(size)).into_any_element(),
+                    None => div().size(px(size)).into_any_element(),
+                };
+            }
             let (x, y) = emoji.position(tone);
             match sheet.cell(x, y) {
                 Some(image) => img(image).size(px(size)).into_any_element(),
@@ -442,6 +461,29 @@ impl HomeView {
                             .text_color(Theme::text_secondary())
                             .child(SharedString::from(name.clone())),
                     );
+                    if let Some(source) = copy_source.filter(|id| key.strip_prefix("guild-") == Some(id.as_str())) {
+                        let source = source.clone();
+                        head = head.child(
+                            div()
+                                .id("copy-current-guild-emoji")
+                                .flex_none()
+                                .flex()
+                                .items_center()
+                                .gap(px(4.0))
+                                .px(px(6.0))
+                                .rounded(px(6.0))
+                                .text_size(px(11.0))
+                                .font(crate::theme::inter(FontWeight::SEMIBOLD))
+                                .text_color(Theme::accent_primary_text())
+                                .hover(|s| s.bg(Theme::accent_subtle()))
+                                .child(icon(crate::ui::action_icons::COPY, 14.0, Theme::accent_primary_text()))
+                                .child(crate::i18n::tr("guildTools.copy"))
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    cx.stop_propagation();
+                                    this.open_guild_emoji_copy(&source, None, cx);
+                                })),
+                        );
+                    }
                     if lock {
                         head = head.child(
                             div()
@@ -489,7 +531,7 @@ impl HomeView {
                                 .on_hover(cx.listener(move |this, over: &bool, _, cx| {
                                     this.emoji_hover(over.then(|| Hovered::Sprite(hover_emoji)), cx)
                                 }))
-                                .on_click(cx.listener(move |this, _, _, cx| this.emoji_pick_sprite(click_emoji, cx))),
+                    .on_click(cx.listener(move |this, event: &gpui::ClickEvent, _, cx| this.emoji_pick_sprite(click_emoji, event.modifiers().shift, cx))),
                         );
                     }
                     grid_row.into_any_element()
@@ -517,7 +559,7 @@ impl HomeView {
                                 .on_hover(cx.listener(move |this, over: &bool, _, cx| {
                                     this.emoji_hover(over.then(|| Hovered::Guild { emoji: hover_emoji.clone(), guild: owner_info.clone() }), cx)
                                 }))
-                                .on_click(cx.listener(move |this, _, _, cx| this.emoji_pick_guild(&click_emoji, locked, cx))),
+                    .on_click(cx.listener(move |this, event: &gpui::ClickEvent, _, cx| this.emoji_pick_guild(&click_emoji, locked, event.modifiers().shift, cx))),
                         );
                     }
                     grid_row.into_any_element()
@@ -585,7 +627,8 @@ impl HomeView {
             sidebar = sidebar.child(category_button(format!("emoji-cat-{key}"), key.clone(), active_category == key, face, cx));
         }
         for category in sprites::categories() {
-            let label = category.emojis.iter().find(|e| e.native == category.label);
+            let label = category.emojis.iter().find(|e| e.native == category.label)
+                .or_else(|| sprites::find_native(category.label));
             let face = match label {
                 Some(emoji) => sprite_el(emoji, "", 22.0),
                 None => div().text_size(px(18.0)).child(category.label).into_any_element(),
@@ -814,14 +857,14 @@ impl HomeView {
         cx.notify();
     }
 
-    fn emoji_pick_sprite(&mut self, emoji: &'static SpriteEmoji, cx: &mut Context<Self>) {
+    fn emoji_pick_sprite(&mut self, emoji: &'static SpriteEmoji, shift: bool, cx: &mut Context<Self>) {
         let Some(picker) = self.message_ui.emoji_picker.as_ref() else { return };
         let native = emoji.native_with_tone(&picker.section.skin_tone);
         prefs::add_recent(&native);
-        self.emoji_picker_select(native, cx);
+        self.emoji_picker_select(native, shift, cx);
     }
 
-    fn emoji_pick_guild(&mut self, emoji: &GuildEmojiItem, locked: bool, cx: &mut Context<Self>) {
+    fn emoji_pick_guild(&mut self, emoji: &GuildEmojiItem, locked: bool, shift: bool, cx: &mut Context<Self>) {
         if locked {
             self.close_emoji_picker(cx);
             self.open_nexus_by_user(cx);
@@ -831,7 +874,7 @@ impl HomeView {
             return;
         }
         prefs::add_recent_guild(&emoji.id);
-        self.emoji_picker_select(emoji.format(), cx);
+        self.emoji_picker_select(emoji.format(), shift, cx);
     }
 
     fn emoji_set_skin_tone(&mut self, tone: &str, cx: &mut Context<Self>) {

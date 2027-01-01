@@ -1,6 +1,7 @@
 //! Self-profile dropdown shared by SidebarUserPanel and ProfileHeader.
 //! React's UserProfileMenu is the reference; credentials stay in the native account store.
 mod geometry;
+mod live_counts;
 mod view;
 use crate::{app_api::AppApi, home::HomeView, input::TextInput, rest::badge::UserBadge, theme::Theme};
 use gpui::{AppContext, Context, Entity, FocusHandle, ScrollHandle, Window};
@@ -67,6 +68,7 @@ pub struct UserMenuState {
     pub(super) accounts: Vec<crate::store::Account>,
     pub(super) removing: Option<i64>,
     pub(super) account_busy: bool,
+    live_counts: live_counts::LiveCounts,
     pub(super) editing: bool,
     pub(super) status_input: Option<Entity<TextInput>>,
     pub(super) emoji: String,
@@ -98,7 +100,35 @@ pub fn status_label(value: i64) -> &'static str {
     })
 }
 impl HomeView {
+    #[cfg(any(test, debug_assertions))]
+    pub(crate) fn bench_account_switcher(&mut self, cx: &mut Context<Self>) {
+        self.menu_open = true;
+        let state = &mut self.user_menu_state;
+        state.focus = Some(cx.focus_handle());
+        state.anchor = Some(("profile-header", false));
+        state.sub = Some(Submenu::Accounts);
+        state.keyboard = true;
+        state.menu_focus = 2;
+        state.accounts.clear();
+        for (user_id, name, unread) in [(42, "Deniz", 19), (43, "Merve", 104)] {
+            state.live_counts.preview(user_id, unread);
+            state.accounts.push(crate::store::Account {
+                user_id,
+                username: name.to_lowercase(),
+                email: String::new(),
+                display_name: Some(name.into()),
+                avatar_url: None,
+                added_at: 0,
+            });
+        }
+    }
+
     pub(super) fn user_menu_key(&mut self, key: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let key = match (crate::i18n::rtl(), key) {
+            (true, "left") => "right",
+            (true, "right") => "left",
+            _ => key,
+        };
         if key == "escape" {
             if self.user_menu_state.removing.take().is_some() {
             } else if self.user_menu_state.sub.take().is_some() {
@@ -152,6 +182,7 @@ impl HomeView {
                         self.set_status(STATUSES[self.user_menu_state.sub_focus.min(3)].0, cx);
                     }
                 }
+                Some(Submenu::Accounts) if key == "right" => {}
                 Some(Submenu::Accounts) => {
                     if let Some(user) = accounts.get(self.user_menu_state.sub_focus).copied() {
                         if self.user_menu_state.removing == Some(user) {
@@ -234,6 +265,9 @@ impl HomeView {
         }
     }
     pub(crate) fn reset_account_popovers(&mut self, cx: &mut Context<Self>) {
+        self.stop_message_audio();
+        self.overlay_reset_account(cx);
+        crate::video::hide_watch_media();
         self.guild_rows.clear();
         self.channel_sync = Default::default();
         self.pending_dm_previews.clear();
@@ -373,7 +407,12 @@ impl HomeView {
         self.user_menu_state.sub_focus = 0;
         self.user_menu_state.card_height = 0.0;
         self.user_menu_state.scroll = ScrollHandle::new();
-        self.user_menu_state.accounts = crate::store::load(&crate::api::base_url());
+        if self.bench.is_none() {
+            let mut users = std::collections::HashSet::new();
+            self.user_menu_state.accounts = crate::store::load(&crate::api::base_url()).into_iter()
+                .filter(|account| account.user_id > 0 && users.insert(account.user_id))
+                .collect();
+        }
         let focus = self
             .user_menu_state
             .focus
@@ -486,7 +525,7 @@ impl HomeView {
         {
             return false;
         }
-        if status.as_ref().is_some_and(|(text, _)| text.is_empty() || text.chars().count() > 128) {
+        if status.as_ref().is_some_and(|(text, emoji)| !crate::profile_suggestions::has_status(text, emoji) || text.chars().count() > 128) {
             return false;
         }
         let Some((user, session)) = self.data().map(|d| (d.me.id, d.session.clone())) else {
@@ -570,6 +609,7 @@ impl HomeView {
         cx.notify();
     }
     pub(super) fn switch_menu_account(&mut self, user: i64, cx: &mut Context<Self>) {
+        if self.bench.is_some() { return; }
         if self.user_menu_state.account_busy || self.data().is_none_or(|d| d.me.id == user) {
             return;
         }
@@ -589,7 +629,7 @@ impl HomeView {
                         crate::store::activate_account(&session.base(), me.id);
                         this.begin(gpui::Task::ready(crate::home::load_data(session, me)), cx);
                     }
-                    Err(crate::session::RestoreError::NoSession) => this.sign_out_screen(cx),
+                    Err(crate::session::RestoreError::NoSession) => this.reauthenticate_menu_account(user, cx),
                     Err(crate::session::RestoreError::Unavailable(message)) => {
                         this.toast(crate::auth::ToastKind::Error, &message, "", cx);
                     }
@@ -601,6 +641,7 @@ impl HomeView {
         cx.notify();
     }
     pub(super) fn remove_menu_account(&mut self, user: i64, cx: &mut Context<Self>) {
+        if self.bench.is_some() { return; }
         if self.user_menu_state.account_busy || self.data().is_none_or(|d| d.me.id == user) {
             return;
         }

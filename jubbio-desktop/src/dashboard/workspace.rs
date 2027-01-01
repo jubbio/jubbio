@@ -435,6 +435,14 @@ fn widget(id: &str) -> DashboardWidget {
     }
 }
 impl HomeView {
+    pub(crate) fn finish_dashboard_resize(&mut self, cx: &mut Context<Self>) {
+        if let Some(state) = &mut self.home_dash {
+            if state.resize.take().is_some() {
+                cx.notify();
+            }
+        }
+    }
+
     /// The floating toolbar of Dashboard.tsx: "Özelleştir", or while editing "Varsayılan düzen" (from 672px of board on),
     /// "Widget ekle" (label from 448px), "Vazgeç" and "Kaydet". Everything is disabled while a save runs.
     pub(super) fn dashboard_workspace_controls(&mut self, cx: &mut Context<Self>) -> AnyElement {
@@ -532,6 +540,7 @@ impl HomeView {
         } else {
             row = row.child(
                 action("dashboard-customize", !loaded || saving)
+                    .when(crate::i18n::rtl(), |d| d.flex_row_reverse())
                     .child(icon("icons/lucide-settings-2.svg", 16.0, Theme::text_secondary()))
                     .child(crate::i18n::tr("dashboard.customize"))
                     .on_click(cx.listener(|this, _, _, cx| {
@@ -779,8 +788,10 @@ impl HomeView {
         let mut board = div().relative().w_full().flex().flex_col().gap(px(GRID_GAP));
         let layout = BoardLayout::new(&widgets, columns, available);
         if widgets.is_empty() {
-            board =
-                board.child(self.dashboard_empty((f32::from(window.viewport_size().height) - 145.0).max(250.0), cx));
+            board = board.flex_grow().flex_shrink_0().child(self.dashboard_empty(container, window, cx));
+        }
+        if let Some(state) = self.home_dash.as_mut() {
+            state.empty = widgets.is_empty();
         }
         for (widget, &slot) in widgets.iter().zip(&layout.slots) {
             let bounds = slot.bounds(layout.pitch);
@@ -1151,116 +1162,13 @@ impl HomeView {
         );
         board.into_any_element()
     }
-    fn dashboard_empty(&self, height: f32, cx: &mut Context<Self>) -> AnyElement {
-        let narrow = self.viewport_w <= 520.0;
-        let mut backdrop = div().absolute().inset_0().overflow_hidden();
-        if self.viewport_w > 1100.0 {
-            for (id, right, offset, y) in [
-                ("todos", false, 28.0, -292.0),
-                ("activity", false, 84.0, 28.0),
-                ("liveFeed", true, 84.0, -292.0),
-                ("scheduled", true, 28.0, 28.0),
-            ] {
-                let config = widget(id);
-                let colors = palette(&config, TODOS);
-                let (tray, _, _) = library_tones(default_palette(id));
-                let ink = accent(&config);
-                backdrop = backdrop.child(
-                    div()
-                        .absolute()
-                        .top(px(height / 2.0 + y))
-                        .when(right, |d| d.right(px(offset)))
-                        .when(!right, |d| d.left(px(offset)))
-                        .w(px(232.0))
-                        .h(px(264.0))
-                        .p(px(16.0))
-                        .rounded(px(22.0))
-                        .bg(colors.fill)
-                        .opacity(0.42)
-                        .shadow_lg()
-                        .flex()
-                        .flex_col()
-                        .gap(px(14.0))
-                        .child(
-                            div()
-                                .flex()
-                                .items_center()
-                                .gap(px(8.0))
-                                .text_size(px(12.0))
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(colors.ink)
-                                .child(icon(glyph(id), 16.0, ink))
-                                .child(tr(title(id))),
-                        )
-                        .child(
-                            div()
-                                .flex_1()
-                                .flex()
-                                .items_center()
-                                .justify_center()
-                                .rounded(px(12.0))
-                                .bg(tray)
-                                .overflow_hidden()
-                                .child(art::preview(id, ink)),
-                        ),
-                );
-            }
-        }
-        div()
-            .w_full()
-            .h(px(height))
-            .relative()
-            .flex()
-            .items_center()
-            .justify_center()
-            .gap(px(if narrow { 24.0 } else { 40.0 }))
-            .when(narrow, |d| d.flex_col())
-            .child(backdrop)
-            .child(art::empty_stack())
-            .child(
-                div()
-                    .max_w(px(240.0))
-                    .flex()
-                    .flex_col()
-                    .when(narrow, |d| d.items_center().text_center())
-                    .gap(px(12.0))
-                    .child(
-                        div()
-                            .text_size(px(14.0))
-                            .line_height(px(22.0))
-                            .text_color(Theme::text_secondary())
-                            .child(crate::i18n::tr("dashboard.empty")),
-                    )
-                    .child(
-                        div()
-                            .id("empty-add-widget")
-                            .debug_selector(|| "empty-add-widget".to_string())
-                            .flex()
-                            .items_center()
-                            .gap(px(6.0))
-                            .cursor_pointer()
-                            .text_size(px(13.0))
-                            .text_color(Theme::text_link())
-                            .child(icon("icons/lucide-plus.svg", 16.0, Theme::text_link()))
-                            .child(crate::i18n::tr("dashboard.addWidget"))
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                if let Some(state) = this.home_dash.as_mut() {
-                                    if state.saving {
-                                        return;
-                                    }
-                                    state.draft.get_or_insert_with(Vec::new);
-                                    state.library = true;
-                                }
-                                cx.notify();
-                            })),
-                    ),
-            )
-            .into_any_element()
-    }
     /// Mount dialogs at the window root so the sidebar, grid height and scroll offset
     /// cannot move the card or limit its backdrop.
     pub(crate) fn dashboard_dialog_layer(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         let state = self.home_dash.as_ref().filter(|state| state.loaded_on_open)?;
+        if state.year.is_some() {
+            return self.year_dialog(window, cx);
+        }
         if state.link_dialog {
             return Some(self.dashboard_link_dialog(cx));
         }

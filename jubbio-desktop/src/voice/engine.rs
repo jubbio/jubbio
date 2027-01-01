@@ -22,6 +22,7 @@ mod device_selection;
 mod audio_policy;
 mod output_recovery;
 mod screen_client;
+mod drawing;
 mod share_process;
 pub(crate) use share_process::run_screen_publisher;
 
@@ -180,10 +181,19 @@ pub(super) struct RemoteMember {
 
 pub(super) type RemoteMembers = Arc<BTreeMap<String, RemoteMember>>;
 
+impl super::VoiceUi {
+    /// Scope submissions to this LiveKit session. A new engine starts at zero.
+    pub(crate) fn screen_submission(&self) -> Option<(&str, u64)> {
+        self.engine.as_ref()?;
+        Some((&self.snapshot.local_sid, self.snapshot.screen_command_revision))
+    }
+}
+
 #[derive(Clone, Default)]
 pub struct Snapshot {
     pub(super) stage: Arc<super::stage::RoomState>,
     pub identity: String,
+    pub(super) pen: super::pen::View,
     pub cinema_lights_off: bool,
     pub watch_revision: u64,
     pub(super) watch_tick: Option<super::watch_together::Tick>,
@@ -191,6 +201,9 @@ pub struct Snapshot {
     pub reconnect_generation: u64,
     pub camera: bool,
     pub screen: bool,
+    /// Counts completed screen picker submissions, including denial and a
+    /// no-op source change. Automatic capture recovery doesn't submit a command.
+    pub screen_command_revision: u64,
     pub muted: bool,
     /// The engine itself keeps the microphone closed (no speak permission, publication or capture failed); the UI must follow.
     pub forced_mute: bool,
@@ -213,6 +226,8 @@ pub struct Snapshot {
     /// (the web's `resolveParticipantVoiceStatus` reads the room; the gateway row is only its fallback).
     pub mics: BTreeMap<String, bool>,
     pub(super) remote_members: RemoteMembers,
+    /// Only SID-bound voice app metadata from this room, never a gateway fallback.
+    pub(super) remote_apps: Arc<BTreeMap<String, super::apps::App>>,
     pub quality: BTreeMap<String, Quality>,
     /// Enabled cameras and screen shares, including tracks not currently viewed.
     pub media: std::collections::BTreeSet<(String, bool)>,
@@ -226,14 +241,19 @@ pub struct Snapshot {
     pub(super) sound_events: std::collections::VecDeque<super::board_wire::Event>,
     pub(super) sound_blocked: std::collections::BTreeSet<String>,
     pub(super) local_sid: String,
+    pub(super) dm_room: String,
+    pub(super) dm_social_hint: Option<super::dm_social::Hint>,
     pub error: Option<&'static str>,
     pub remote_disconnect: bool,
     pub disconnect: Disconnect,
     pub authentication_failed: bool,
 }
 pub enum Command {
+    Pen(super::pen::Command),
     Social(Option<super::social::PacketSink>),
     SocialData(livekit::DataPacket),
+    WatchTick { nonce: i64, playing: bool, pos: i64 },
+    DmSocialHint { peer: String, sid: String, id: String },
     SocialMix(BTreeMap<String, f32>),
     Preview(bool),
     ShowOwnScreen(bool),
@@ -249,8 +269,8 @@ pub enum Command {
     Sources,
     /// A local camera capture that is shown but never published (`Some`), or stopped (`None`).
     PreviewCamera { source: Option<Source>, picker: bool },
-    /// `audio`: whether the screen share carries the desktop sound; `None` follows the stored preference.
-    Video { source: Source, audio: Option<bool> },
+    /// The audio route for this publication. None follows the normal desktop sound preference.
+    Video { source: Source, audio: Option<super::desktop_audio::Sound> },
     StopVideo { screen: bool },
     Permissions { speak: bool, video: bool, stream: bool },
     /// Requested capture quality; the server policy still caps it.
@@ -414,6 +434,7 @@ impl Drop for Engine {
 
 struct Published {
     selection: Source,
+    audio_route: super::desktop_audio::Sound,
     limits: VideoLimits,
     sid: livekit::id::TrackSid,
     preview: Option<super::preview::Preview>,
@@ -585,16 +606,11 @@ fn desktop_options() -> TrackPublishOptions {
     }
 }
 
-async fn publish_desktop_audio(room: &Room, voice_pid: u32) -> Option<ScreenAudio> {
+async fn publish_desktop_audio(room: &Room, voice_pid: u32, route: super::desktop_audio::Sound) -> Option<ScreenAudio> {
     use livekit::webrtc::audio_frame::AudioFrame;
     use livekit::webrtc::audio_source::RtcAudioSource;
     let (chunks, received) = super::desktop_audio::channel();
-    let capture = tokio::task::spawn_blocking(move || {
-        if voice_pid != std::process::id() {
-            return super::desktop_audio::DesktopAudio::excluding(chunks, voice_pid);
-        }
-        super::desktop_audio::DesktopAudio::start(chunks)
-    }).await.ok()??;
+    let capture = tokio::task::spawn_blocking(move || route.start(chunks, voice_pid)).await.ok()??;
     let source = desktop_source();
     let track = LocalAudioTrack::create_audio_track("screen-audio", RtcAudioSource::Native(source.clone()));
     let budget = desktop_budget::DesktopBudget::new(track.clone());
@@ -623,7 +639,7 @@ async fn publish_desktop_audio(room: &Room, voice_pid: u32) -> Option<ScreenAudi
     Some(ScreenAudio {
         sid: publication.sid(),
         budget,
-        _capture: Box::new(capture),
+        _capture: capture,
         pump,
     })
 }
@@ -790,17 +806,23 @@ fn sync_remote_members(room: &Room, snapshot: &mut Snapshot) {
     if room.connection_state() != ConnectionState::Connected { return; }
     let mut mics = BTreeMap::new();
     let mut members = BTreeMap::new();
+    let mut apps = BTreeMap::new();
     snapshot.sound_blocked.clear();
     sync_stage(room, snapshot);
     snapshot.local_sid = room.local_participant().sid().to_string();
+    snapshot.dm_room = room.name().to_string();
     for participant in room.remote_participants().values() {
         let id = participant.identity().to_string();
         if id.starts_with("screen:") {
             continue;
         }
         let open = participant.track_publications().values().any(|publication| publication.source() == TrackSource::Microphone && !publication.is_muted());
-        if !board_wire::permitted(&participant.metadata()) || participant.permission().is_some_and(|p| !p.can_publish_data) {
+        let metadata = participant.metadata();
+        if !board_wire::permitted(&metadata) || participant.permission().is_some_and(|p| !p.can_publish_data) {
             snapshot.sound_blocked.insert(id.clone());
+        }
+        if let Some(app) = super::apps::remote_app(participant.sid().as_str(), &metadata) {
+            apps.insert(id.clone(), app);
         }
         members.insert(id.clone(), RemoteMember {
             name: participant.name(),
@@ -812,6 +834,9 @@ fn sync_remote_members(room: &Room, snapshot: &mut Snapshot) {
     // A restart can begin while we are reading the room.
     if room.connection_state() != ConnectionState::Connected { return; }
     snapshot.mics = mics;
+    if *snapshot.remote_apps != apps {
+        snapshot.remote_apps = Arc::new(apps);
+    }
     // Video, speaking and mute snapshots share the same roster allocation.
     if *snapshot.remote_members != members {
         snapshot.remote_members = Arc::new(members);
@@ -1302,13 +1327,22 @@ async fn session(
     // Keep the UI at two seconds while forwarding voice pressure to a busy publisher.
     let mut next_report = tokio::time::Instant::now();
     let mut next_feedback = next_report;
+    let (pen_tx, mut pen_rx) = mpsc::channel(8);
+    let mut drawing = drawing::Drawing::new(room.clone(), config, state, pen_tx);
+    let mut pen_timer = tokio::time::interval(Duration::from_millis(80));
+    pen_timer.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+    drawing.sync(viewing, &watched);
     loop {
+        let live = room.connection_state() == ConnectionState::Connected;
+        drawing.publication(if live { screen.as_ref() } else { None });
         let next_sample = if (cfg!(windows) && !viewers_local.is_empty()) || screen.as_ref().is_some_and(|p| p.fast_feedback()) {
             next_report.min(next_feedback)
         } else {
             next_report
         };
         tokio::select! {
+            Some(result) = pen_rx.recv() => drawing.complete(result),
+            _ = pen_timer.tick(), if drawing.running() => drawing.tick(),
             _ = output_recovery.ready(), if cfg!(windows) && !config.deaf
                 && audio.is_some() && !audio_tracks.is_empty() => {
                 #[cfg(windows)]
@@ -1374,7 +1408,7 @@ async fn session(
                 }
                 if screen.as_mut().is_some_and(|p| p.media.finished()) {
                     let retry = screen.as_ref().filter(|p| p.media.retry_raw() && config.stream)
-                        .map(|p| (p.selection.clone(), p.media.audio()));
+                        .map(|p| (p.selection.clone(), if p.media.audio() { p.audio_route.clone() } else { false.into() }));
                     stop_video(&room, &mut screen, true, config, state).await;
                     if let Some((source, audio)) = retry {
                         start_video(&room, &mut screen, source, Some(audio), config, state, viewing, false).await;
@@ -1403,6 +1437,7 @@ async fn session(
                     }
                 }
                 match command {
+                    Command::Pen(action) => drawing.command(action, viewing, &watched).await,
                     Command::ShowOwnScreen(show) => {
                         config.show_own_screen = show;
                         if let Some(active) = &screen { active.media.preview_mode(viewing && show, config.preview); }
@@ -1417,6 +1452,7 @@ async fn session(
                     }
                     Command::View(visible) => {
                         viewing = visible;
+                        drawing.sync(viewing, &watched);
                         if let Some(active) = &mut screen {
                             active.media.preview_mode(visible && config.show_own_screen, config.preview);
                             if let Media::Worker(w) = &mut active.media {
@@ -1566,6 +1602,36 @@ async fn session(
                         }
                         apply_subscriptions(&room, viewing, social.is_some(), &watched);
                     }
+                    Command::DmSocialHint { peer, sid, id } => {
+                        // A single addressed notification, never an authorization.
+                        if config.guild.starts_with("dm-call-")
+                            && room.connection_state() == ConnectionState::Connected
+                            && room.remote_participants().values().any(|p| p.identity().as_str() == peer && p.sid().to_string() == sid)
+                        {
+                            let _ = room.local_participant().publish_data(livekit::DataPacket {
+                                topic: Some(super::dm_social::TOPIC.to_owned()),
+                                destination_identities: vec![peer.into()],
+                                payload: id.into_bytes(),
+                                reliable: true,
+                                ..Default::default()
+                            }).await;
+                        }
+                    }
+                    Command::WatchTick { nonce, playing, pos } => {
+                        if super::watch_together::enabled_in(&config.guild, social.is_some())
+                            && room.connection_state() == ConnectionState::Connected
+                            && !room.remote_participants().is_empty() && (0..172_800).contains(&pos)
+                        {
+                            let _ = room.local_participant().publish_data(livekit::DataPacket {
+                                topic: Some(super::watch_together::TOPIC.into()),
+                                payload: serde_json::json!({
+                                    "v": 1, "t": "tick", "nonce": nonce, "playing": playing, "pos": pos
+                                }).to_string().into_bytes(),
+                                reliable: false,
+                                ..Default::default()
+                            }).await;
+                        }
+                    }
                     Command::SocialData(packet) => {
                         if social.is_some() {
                             let _ = room.local_participant().publish_data(packet).await;
@@ -1593,6 +1659,7 @@ async fn session(
                         // subscribe to its SFU copy (including desktop audio).
                         let me = room.local_participant().identity();
                         watched = identities.into_iter().filter(|id| id != me.as_str()).collect();
+                        drawing.sync(viewing, &watched);
                         apply_subscriptions(&room, viewing, social.is_some(), &watched);
                     }
                     Command::Sound(payload) => {
@@ -1629,11 +1696,14 @@ async fn session(
                     Command::Video { source, audio: share_audio } => {
                         let is_screen = source.screen();
                         if if is_screen { !config.stream } else { !config.video } {
-                            state.send_modify(|s| s.error = Some(if is_screen {
-                                "voicePermission.streamTitle"
-                            } else {
-                                "voicePermission.videoTitle"
-                            }));
+                            state.send_modify(|s| {
+                                s.error = Some(if is_screen {
+                                    s.screen_command_revision = s.screen_command_revision.wrapping_add(1);
+                                    "voicePermission.streamTitle"
+                                } else {
+                                    "voicePermission.videoTitle"
+                                });
+                            });
                             continue;
                         }
                         if !is_screen {
@@ -1641,6 +1711,9 @@ async fn session(
                         }
                         let slot = if is_screen { &mut screen } else { &mut camera };
                         start_video(&room, slot, source, share_audio, config, state, viewing, true).await;
+                        if is_screen {
+                            state.send_modify(|s| s.screen_command_revision = s.screen_command_revision.wrapping_add(1));
+                        }
                     }
                 }
             }
@@ -1674,8 +1747,31 @@ async fn session(
                 let viewers_announce = matches!(event, RoomEvent::Reconnected | RoomEvent::Connected { .. });
                 if let RoomEvent::ParticipantDisconnected(participant) = &event {
                     viewers_remote.remove(participant.identity().as_str());
+                    drawing.left(participant.sid().as_str());
+                }
+                if viewers_changed || viewers_announce || matches!(&event,
+                    RoomEvent::RoomMetadataChanged { .. } | RoomEvent::ParticipantAttributesChanged { .. }
+                    | RoomEvent::ParticipantMetadataChanged { .. } | RoomEvent::ParticipantPermissionChanged { .. }
+                    | RoomEvent::TrackMuted { .. } | RoomEvent::TrackUnmuted { .. } | RoomEvent::Reconnecting) {
+                    drawing.sync(viewing, &watched);
                 }
                 match event {
+                    RoomEvent::DataReceived { payload, topic: Some(topic), participant: Some(peer), sender_identity, sender_sid, .. }
+                        if topic == super::pen::TOPIC => {
+                        if sender_identity.is_none_or(|id| id == peer.identity())
+                            && sender_sid.is_none_or(|sid| sid == peer.sid()) {
+                            drawing.receive(&peer, &payload);
+                        }
+                    }
+                    RoomEvent::DataReceived { payload, topic: Some(topic), participant: Some(peer), sender_identity, sender_sid, .. }
+                        if topic == super::dm_social::TOPIC && config.guild.starts_with("dm-call-") && payload.len() == 36 =>
+                    {
+                        if sender_identity.is_none_or(|id| id == peer.identity()) && sender_sid.is_none_or(|sid| sid == peer.sid()) {
+                            state.send_if_modified(|s| super::dm_social::receive_hint(
+                                s, peer.identity().as_str(), peer.sid().to_string(), &payload,
+                            ));
+                        }
+                    }
                     RoomEvent::RoomMetadataChanged { .. } => state.send_modify(|s| {
                         s.cinema_lights_off = lights_off(&room);
                         if config.stage { sync_stage(&room, s); }
@@ -1696,6 +1792,7 @@ async fn session(
                                     state.send_modify(|snapshot| {
                                         let seq = snapshot.watch_tick.as_ref().map_or(1, |tick| tick.seq.wrapping_add(1));
                                         snapshot.watch_tick = Some(super::watch_together::Tick {
+                                            nonce: message["nonce"].as_i64(),
                                             seq, sender: participant.identity().to_string(), playing, pos: pos as i64,
                                         });
                                     });
@@ -1909,6 +2006,7 @@ async fn session(
             }
         }
     }
+    drop(drawing);
     drop(camera);
     drop(screen);
     if let Some(mic) = &mic { mic.mute(); }
@@ -2399,16 +2497,22 @@ async fn start_video(
     room: &Room,
     slot: &mut Option<Published>,
     selection: Source,
-    share_audio: Option<bool>,
+    share_audio: Option<super::desktop_audio::Sound>,
     config: &Config,
     state: &watch::Sender<Snapshot>,
     viewing: bool,
     try_gpu: bool,
 ) {
     let is_screen = selection.screen();
-    let wants_audio = is_screen && share_audio.unwrap_or_else(super::quality_prefs::desktop_audio);
+    let audio_route = if is_screen {
+        share_audio.unwrap_or_else(|| super::quality_prefs::desktop_audio().into())
+    } else {
+        super::desktop_audio::Sound::Off
+    };
+    let wants_audio = audio_route.enabled();
     let (limits, ceiling) = policy(config, is_screen).await;
-    if slot.as_mut().is_some_and(|p| p.selection == selection && p.limits == limits && p.media.audio() == wants_audio && !p.media.finished()) { return; }
+    if slot.as_mut().is_some_and(|p| p.selection == selection && p.limits == limits &&
+        p.audio_route == audio_route && p.media.audio() == wants_audio && !p.media.finished()) { return; }
     stop_video(room, slot, is_screen, config, state).await;
     let result = async {
         if connect_policy::use_screen_worker(is_screen, config.encrypted) {
@@ -2417,7 +2521,7 @@ async fn start_video(
             #[cfg(target_os = "macos")]
             if !capture::screen_access().await { return Err(capture::StartError::Permission); }
             if let Some(ticket) = screen_client::Ticket::open(room, config).await? {
-                if let Some(mut worker) = share_process::Worker::start(ticket, &selection, limits, ceiling, wants_audio, try_gpu).await? {
+                if let Some(mut worker) = share_process::Worker::start(ticket, &selection, limits, ceiling, audio_route.clone(), try_gpu).await? {
                     worker.view(viewing, room.local_participant().identity().to_string(), state);
                     return Ok((worker.sid.clone(), Media::Worker(Box::new(worker))));
                 }
@@ -2425,7 +2529,7 @@ async fn start_video(
             }
         }
         let (capture, track, publication) = publish_video(room, &selection, limits, ceiling, try_gpu && !config.encrypted).await?;
-        let audio = if wants_audio { publish_desktop_audio(room, std::process::id()).await } else { None };
+        let audio = if wants_audio { publish_desktop_audio(room, std::process::id(), audio_route.clone()).await } else { None };
         apply_capture_processing(config);
         Ok::<_, capture::StartError>((publication.sid(), Media::Local(Box::new(LocalMedia { capture, track, audio }))))
     }.await;
@@ -2434,7 +2538,7 @@ async fn start_video(
             media.preview_mode(viewing && config.show_own_screen, config.preview);
             let preview = (is_screen && config.preview).then(|| super::preview::Preview::start(media.local_track().rtc_track(), config.session.clone(), config.guild.clone(), config.channel.clone(), sid.to_string()));
             let audio_failed = wants_audio && !media.audio();
-            *slot = Some(Published { selection, limits, sid, preview, media });
+            *slot = Some(Published { selection, limits, sid, preview, media, audio_route });
             state.send_modify(|s| { if is_screen { s.screen = true; s.screen_limits = Some(limits); } else { s.camera = true; } s.error = audio_failed.then_some("voice.desktopAudioFailed"); });
             notify(config, is_screen, true).await;
         }

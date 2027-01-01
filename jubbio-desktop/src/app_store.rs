@@ -105,6 +105,18 @@ fn s(text: impl Into<String>) -> SharedString {
     SharedString::from(text.into())
 }
 
+pub(crate) fn store_name_row(app: &PublicApplication, scope: &str, label: gpui::Div) -> gpui::Div {
+    store_name_row_sized(app, scope, label, 14.0)
+}
+
+fn store_name_row_sized(app: &PublicApplication, scope: &str, label: gpui::Div, mark_size: f32) -> gpui::Div {
+    div().w_full().min_w_0().flex().items_center().gap(px(if scope == "hero" { 6.0 } else { 4.0 }))
+        .child(label.min_w_0().truncate())
+        .when(app.bot.is_some() && app.bot_verified == Some(true), |row| {
+            row.child(crate::ui::user_badges::verified_bot_mark(&format!("store-{scope}-{}", app.id), mark_size))
+        })
+}
+
 pub(crate) fn store_content_column(width: f32) -> gpui::Div {
     // A definite width keeps the scroll area's centred flex children from measuring at min-content.
     div().w(px(width)).max_w_full().min_w_0().flex_none().px(px(16.0))
@@ -1024,7 +1036,8 @@ impl HomeView {
         if let Some(hero) = hero_app {
             column = column.child({
             let block = crate::scroll_cull::page::cull(window, cx, "store-home-hero");
-            let body = block.visible.then(|| self.store_hero_card(&hero, cx));
+            let compact = f32::from(window.viewport_size().width) < 640.0;
+            let body = block.visible.then(|| self.store_hero_card(&hero, compact, cx));
             block.wrap(body)
         });
         }
@@ -1190,10 +1203,11 @@ impl HomeView {
         section.children(footer).into_any_element()
     }
 
-    /// The hero "app of the week" card (React `HeroCard`): a full-width 260px banner with a dark
-    /// gradient, a crown badge, and the app avatar + name + bio + server count at the bottom.
-    fn store_hero_card(&mut self, app: &PublicApplication, cx: &mut Context<Self>) -> AnyElement {
+    /// React HeroCard uses the same breakpoint for the banner, avatar, title and install action.
+    fn store_hero_card(&mut self, app: &PublicApplication, compact: bool, cx: &mut Context<Self>) -> AnyElement {
         let radius = px(24.0);
+        let avatar_size = if compact { 64.0 } else { 80.0 };
+        let title_size = if compact { 20.0 } else { 24.0 };
         let name = app_name(app);
         let bio = app_bio(app);
         let avatar_url = app_avatar_url(app);
@@ -1204,14 +1218,53 @@ impl HomeView {
                 .get_cover(url, 1152, 260, cx)
                 .map(|rendered| (url.to_owned(), rendered))
         });
-        let avatar = self.avatar_shaped(avatar_url.as_deref(), &name, 80.0, 16.0, Some(16.0), cx);
+        let avatar = if let Some(url) = avatar_url.as_deref().filter(|url| !url.is_empty()) {
+            self.avatar_shaped(Some(url), &name, avatar_size, 16.0, Some(16.0), cx)
+        } else {
+            let glyph = if app.gui_enabled == Some(true) {
+                "icons/solar-widget-bold-duotone.svg"
+            } else {
+                "icons/solar-bot-bold-duotone.svg"
+            };
+            div().size_full().rounded(px(16.0)).bg(Theme::surface_inset())
+                .flex().items_center().justify_center()
+                .child(icon(glyph, 32.0, Theme::text_secondary()))
+                .into_any_element()
+        };
         let count_text = server_count_label(app.guild_count);
+        let add = (!compact).then(|| {
+            let id = app_id.clone();
+            let gui = app.gui_enabled == Some(true);
+            jubbio_ui::focus::tabbable(crate::ui::Button::frame("bot-install"))
+                .debug_selector(|| "store-hero-add".into())
+                .flex_none()
+                .h(px(44.0))
+                .px(px(16.0))
+                .gap(px(12.0))
+                .rounded(px(12.0))
+                .cursor_pointer()
+                .bg(Theme::accent_primary())
+                .hover(|style| style.bg(alpha(Theme::accent_primary(), 0.9)))
+                .text_color(Theme::text_on_accent())
+                .text_size(px(14.0))
+                .font(crate::theme::inter(FontWeight::SEMIBOLD))
+                .child(icon("icons/lucide-plus.svg", 20.0, Theme::text_on_accent()))
+                .child(s(tr("store.add")))
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    cx.stop_propagation();
+                    if gui {
+                        this.open_store_detail(id.clone(), cx);
+                    } else {
+                        this.bot_install_menu(id.clone(), None, window, cx);
+                    }
+                }))
+        });
 
         div()
             .id(SharedString::from(format!("store-hero-{}", app.id)))
             .relative()
             .w_full()
-            .h(px(260.0))
+            .h(px(if compact { 220.0 } else { 260.0 }))
             .rounded(radius)
             .overflow_hidden()
             .cursor_pointer()
@@ -1264,7 +1317,8 @@ impl HomeView {
                             .text_size(px(12.0))
                             .font(crate::theme::inter(FontWeight::BOLD))
                             .text_color(Theme::text_on_accent())
-                            .child(s(tr("store.appOfTheWeek"))),
+                            .line_height(px(16.0))
+                            .child(s(tr("store.appOfTheWeek").to_uppercase())),
                     ),
             )
             // Bottom content.
@@ -1280,10 +1334,12 @@ impl HomeView {
                     .gap(px(16.0))
                     .child(
                         div()
-                            .rounded(px(16.0))
-                            .border(px(2.0))
-                            .border_color(Theme::border_default())
-                            .child(avatar),
+                            .relative()
+                            .flex_none()
+                            .size(px(avatar_size))
+                            .child(avatar)
+                            .child(div().absolute().inset(px(-2.0)).rounded(px(18.0))
+                                .border(px(2.0)).border_color(Theme::border_default())),
                     )
                     .child(
                         div()
@@ -1293,21 +1349,19 @@ impl HomeView {
                             .flex_col()
                             .gap(px(4.0))
                             .child(
-                                div()
-                                    .w_full()
-                                    .truncate()
-                                    .text_size(px(24.0))
+                                store_name_row_sized(app, "hero", div()
+                                    .text_size(px(title_size))
+                                    .line_height(px(title_size + 8.0))
                                     .font(crate::theme::inter(FontWeight::BOLD))
                                     .text_color(Theme::text_primary())
-                                    .child(s(name)),
+                                    .child(s(name)), title_size),
                             )
                             .children((!bio.is_empty()).then(|| {
                                 div()
                                     .w_full()
                                     .min_w_0()
                                     .whitespace_normal()
-                                    .h(px(40.0))
-                                    .overflow_hidden()
+                                    .line_clamp(2)
                                     .text_size(px(14.0))
                                     .line_height(px(20.0))
                                     .text_color(alpha(Theme::text_primary(), 0.7))
@@ -1320,6 +1374,7 @@ impl HomeView {
                                     .items_center()
                                     .gap(px(4.0))
                                     .text_size(px(14.0))
+                                    .line_height(px(20.0))
                                     .text_color(alpha(Theme::text_primary(), 0.6))
                                     .child(icon(
                                         "icons/solar-users-group-rounded-bold-duotone.svg",
@@ -1328,7 +1383,8 @@ impl HomeView {
                                     ))
                                     .child(s(count_text)),
                             ),
-                    ),
+                    )
+                    .children(add),
             )
             .on_click(cx.listener(move |this, _, _, cx| {
                 this.open_store_detail(app_id.clone(), cx);
@@ -1600,13 +1656,11 @@ impl HomeView {
                             .flex()
                             .flex_col()
                             .child(
-                                div()
-                                    .w_full()
-                                    .truncate()
+                                store_name_row(app, "featured", div()
                                     .text_size(px(16.0))
                                     .font(crate::theme::inter(FontWeight::BOLD))
                                     .text_color(Theme::text_primary())
-                                    .child(s(name)),
+                                    .child(s(name))),
                             )
                             .children((!bio.is_empty()).then(|| {
                                 // Single line + ellipsis. The DM-card approach (dm_cards.rs): clip
@@ -1643,6 +1697,7 @@ impl HomeView {
                             ),
                     ),
             )
+            .children(Self::store_install_shortcut(app, false, cx))
             .on_click(cx.listener(move |this, _, _, cx| {
                 this.open_store_detail(app_id.clone(), cx);
             }))
@@ -1727,6 +1782,20 @@ impl HomeView {
 
     /// A compact ranked list row (React `ListCard` with a rank): rank number, avatar, name, server
     /// count.
+    fn store_install_shortcut(app: &PublicApplication, inline: bool, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if app.gui_enabled == Some(true) { return None; }
+        let id = app.id.clone();
+        Some(div().id("bot-install").size(px(32.)).rounded_full().flex_none()
+            .when(!inline, |d| d.absolute().right(px(10.)).top(px(10.)))
+            .bg(Theme::surface_overlay()).flex().items_center().justify_center()
+            .cursor_pointer().hover(|d| d.bg(Theme::interactive_hover()))
+            .child(icon("icons/solar-add-circle-bold-duotone.svg", 20., Theme::accent_primary_text()))
+            .on_click(cx.listener(move |this, _, window, cx| {
+                cx.stop_propagation();
+                this.bot_install_menu(id.clone(), None, window, cx);
+            })).into_any_element())
+    }
+
     fn store_list_card(&mut self, app: &PublicApplication, rank: usize, cx: &mut Context<Self>) -> AnyElement {
         let name = app_name(app);
         let avatar_url = app_avatar_url(app);
@@ -1765,13 +1834,11 @@ impl HomeView {
                     .flex()
                     .flex_col()
                     .child(
-                        div()
-                            .w_full()
-                            .truncate()
+                        store_name_row(app, "charts", div()
                             .text_size(px(14.0))
                             .font(crate::theme::inter(FontWeight::SEMIBOLD))
                             .text_color(Theme::text_primary())
-                            .child(s(name)),
+                            .child(s(name))),
                     )
                     .child(
                         div()
@@ -1788,6 +1855,7 @@ impl HomeView {
                             .child(s(format_count(app.guild_count))),
                     ),
             )
+            .children(Self::store_install_shortcut(app, true, cx))
             .on_click(cx.listener(move |this, _, _, cx| {
                 this.open_store_detail(app_id.clone(), cx);
             }))
@@ -1850,14 +1918,12 @@ impl HomeView {
                                     .flex()
                                     .flex_col()
                                     .child(
-                                        div()
-                                            .w_full()
-                                            .truncate()
+                                        store_name_row(app, "staff", div()
                                             .text_size(px(14.0))
                                             .line_height(px(18.0))
                                             .font(crate::theme::inter(FontWeight::SEMIBOLD))
                                             .text_color(Theme::text_primary())
-                                            .child(s(name)),
+                                            .child(s(name))),
                                     )
                                     .child(
                                         div()
@@ -1894,6 +1960,7 @@ impl HomeView {
                             .tint(pink)
                             .hover_group(SharedString::from(format!("store-staff-{}", app.id))),
                     )
+                    .children(Self::store_install_shortcut(app, false, cx))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.open_store_detail(app_id.clone(), cx);
                     })),
@@ -2113,14 +2180,12 @@ impl HomeView {
                                     .child(s(type_label)),
                             )
                             .child(
-                                div()
-                                    .w_full()
-                                    .truncate()
+                                store_name_row(app, "grid", div()
                                     .text_size(px(14.0))
                                     .line_height(px(18.0))
                                     .font(crate::theme::inter(FontWeight::SEMIBOLD))
                                     .text_color(Theme::text_primary())
-                                    .child(s(name)),
+                                    .child(s(name))),
                             )
                             .child(
                                 div()
@@ -2153,6 +2218,7 @@ impl HomeView {
                     ),
             )
             .child(crate::ui::raised_edge(16.0))
+            .children(Self::store_install_shortcut(app, false, cx))
             .on_click(cx.listener(move |this, _, _, cx| {
                 this.open_store_detail(app_id.clone(), cx);
             }))

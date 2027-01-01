@@ -181,6 +181,9 @@ pub const AUDIT: &[(&str, fn(&serde_json::Value) -> Vec<String>)] = &[
     ("dm.getDMChannelByUserId#1", |value| {
         crate::rest::audit::check::<crate::rest::dm::GetDMChannelResponse>(value)
     }),
+    ("dm.getBlockedGroups#1", |value| {
+        crate::rest::audit::check::<Vec<crate::rest::dm::BlockedGroup>>(value)
+    }),
     ("dm.getDMPinnedMessages#1", |value| {
         crate::rest::audit::check::<Vec<crate::rest::dm::DMMessageItem>>(value)
     }),

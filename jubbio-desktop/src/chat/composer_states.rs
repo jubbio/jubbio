@@ -88,7 +88,7 @@ impl HomeView {
         let Fetch::Ready(categories) = &self.server.as_ref()?.channels else { return None };
         let seconds = categories.iter().flat_map(|category| &category.channels)
             .find(|row| row.id == channel)?.slowmode_seconds?.try_into().ok().filter(|seconds: &u64| *seconds > 0)?;
-        let exempt = self.guild_permission(&guild, super::message_policy::ADMINISTRATOR);
+        let exempt = self.guild_permission(&guild, super::message_policy::ADMINISTRATOR) || self.guild_slowmode_exempt(&guild);
         let ink = if exempt { Theme::text_tertiary() } else { Theme::text_secondary() };
         // React: the info icon opens a `HoverCard` (`w-72`, overlay surface) with the title in amber and the
         // sentence with its duration highlighted
@@ -136,6 +136,14 @@ impl HomeView {
     }
 
     fn composer_restriction(&self) -> Option<Restriction<'_>> {
+        const NO_SEND: Restriction<'static> = Restriction::Channel("chat.noPermissionSend", "chat.noPermissionSendDesc");
+        // Discovery has no member scope. Use the same denial for its composer and file drops.
+        if self.has_discovery_guest() {
+            return Some(Restriction::Channel("chat.noPermissionSend", "discoverGuest.description"));
+        }
+        if self.has_server_preview() {
+            return Some(NO_SEND);
+        }
         let (guild, channel) = self.open_scope()?;
         if let Some(kind) = self.moderation_composer_restriction(guild.as_deref(), guild.is_none()) {
             return Some(Restriction::Moderation(kind));
@@ -159,10 +167,11 @@ impl HomeView {
                     }
                 }
             }
-            if matches!(state.channels, Fetch::Ready(_))
-                && !self.message_channel_permission(super::message_policy::SEND_MESSAGES)
+            if self.message_thread_reply_denied(&channel)
+                || (matches!(state.channels, Fetch::Ready(_))
+                    && !self.message_channel_permission(super::message_policy::SEND_MESSAGES))
             {
-                return Some(Restriction::Channel("chat.noPermissionSend", "chat.noPermissionSendDesc"));
+                return Some(NO_SEND);
             }
             return None;
         }

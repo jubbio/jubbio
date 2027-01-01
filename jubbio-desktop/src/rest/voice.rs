@@ -207,7 +207,8 @@ pub struct WatchSnapshot {
     pub nonce: Option<i64>,
     #[serde(deserialize_with = "crate::rest::lenient::bool")]
     pub playing: bool,
-    #[serde(deserialize_with = "crate::rest::lenient::int")]
+    // The service includes elapsed fractional seconds in an active session.
+    #[serde(deserialize_with = "crate::rest::lenient::number")]
     pub pos: i64,
     #[serde(deserialize_with = "crate::rest::lenient::bool")]
     pub can_control: bool,
@@ -251,6 +252,8 @@ pub struct WatchActionBody3 {
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct WatchActionVariant {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub nonce: Option<i64>,
     #[serde(deserialize_with = "crate::rest::lenient::string")]
     pub action: String,
     #[serde(

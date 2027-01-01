@@ -129,10 +129,6 @@ impl HomeView {
                 avatar,
                 color,
                 owner: !row.is_role && owner,
-                primary: role
-                    .and_then(|v| v.get("is_primary"))
-                    .and_then(|v| v.as_bool())
-                    .unwrap_or(false),
                 removable: !(row.is_role && row.target_name == "all"),
                 allow: row.allow,
                 deny: row.deny,

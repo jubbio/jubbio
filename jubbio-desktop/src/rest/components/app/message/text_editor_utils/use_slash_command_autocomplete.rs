@@ -43,6 +43,10 @@ pub fn list_commands(
     api: &AppApi,
     args0: &UseSlashCommandAutocompleteProps,
 ) -> Result<Vec<crate::rest::developer::SlashCommand>, ApiError> {
+    if args0.guild_id.as_deref().unwrap_or_default().is_empty() {
+        let channel = args0.channel_id.as_deref().unwrap_or_default();
+        return api.silent_json(reqwest::Method::GET, &format!("/api/v1/dm/{channel}/commands"), None);
+    }
     let mut args = serde_json::Map::new();
     flatten(&mut args, args0);
     let response = api.execute_args_body(

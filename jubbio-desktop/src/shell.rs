@@ -17,8 +17,62 @@ pub struct Shell {
     home_ratio: Option<f32>,
     server_ratio: Option<f32>,
     /// While the handle is held: the distance between the pointer and the panel's right edge.
-    drag: Option<f32>,
+    drag: Option<SidebarDrag>,
     vertical: Option<bool>,
+}
+
+struct SidebarDrag {
+    offset: f32,
+    on_server: bool,
+}
+
+/// Listen from the initial press, including a release before the next paint.
+/// Capture runs before child controls and also receives events outside the panel.
+pub(crate) fn resize_events(
+    cx: &Context<HomeView>,
+    active: fn(&HomeView) -> bool,
+    resize: impl Fn(&mut HomeView, &MouseMoveEvent, &mut Window, &mut Context<HomeView>) + 'static,
+    finish: fn(&mut HomeView, &mut Context<HomeView>),
+) -> impl IntoElement {
+    let view = cx.weak_entity();
+    gpui::canvas(
+        |_, _, _| (),
+        move |_, _, window, _| {
+            let current = move |cx: &gpui::App| view.upgrade().filter(|view| active(view.read(cx)));
+            let moving = current.clone();
+            window.on_mouse_event(move |event: &MouseMoveEvent, phase, window, cx| {
+                if phase != gpui::DispatchPhase::Capture { return; }
+                let Some(view) = moving(cx) else { return };
+                view.update(cx, |this, cx| {
+                    if event.pressed_button == Some(MouseButton::Left) {
+                        resize(this, event, window, cx);
+                        cx.stop_propagation();
+                    } else {
+                        // A lost mouse-up must never contribute one last resize.
+                        finish(this, cx);
+                    }
+                });
+            });
+            let release = current.clone();
+            window.on_mouse_event(move |event: &gpui::MouseUpEvent, phase, _, cx| {
+                if phase == gpui::DispatchPhase::Capture && event.button == MouseButton::Left {
+                    if let Some(view) = release(cx) {
+                        view.update(cx, finish);
+                    }
+                }
+            });
+            // A fresh press elsewhere cannot resume an interrupted gesture.
+            window.on_mouse_event(move |event: &MouseDownEvent, phase, _, cx| {
+                if phase == gpui::DispatchPhase::Capture && event.button == MouseButton::Left {
+                    if let Some(view) = current(cx) {
+                        view.update(cx, finish);
+                    }
+                }
+            });
+        },
+    )
+    .absolute()
+    .size_0()
 }
 
 /// getSidebarLimits (components/ui/sidebar-resizable-panel.tsx). With navigation the panel also holds
@@ -55,6 +109,12 @@ impl HomeView {
         match ratio {
             Some(ratio) => (window_width * ratio).clamp(min, max.max(min)),
             None => preferred(window_width, vertical),
+        }
+    }
+
+    pub(crate) fn finish_sidebar_resize(&mut self, cx: &mut Context<Self>) {
+        if self.shell.drag.take().is_some() {
+            cx.notify();
         }
     }
 
@@ -123,6 +183,11 @@ impl HomeView {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let vertical = self.nav_vertical();
+        if full_width || self.shell.vertical != Some(vertical)
+            || self.shell.drag.as_ref().is_some_and(|drag| drag.on_server != on_server)
+        {
+            self.shell.drag = None;
+        }
         if self.shell.vertical != Some(vertical) {
             self.shell.vertical = Some(vertical);
             self.shell.home_ratio = None;
@@ -200,6 +265,7 @@ impl HomeView {
         };
         let handle = div()
             .id("sidebar-handle")
+            .debug_selector(|| "sidebar-handle".into())
             .group("sidebar-handle")
             .absolute()
             .top_0()
@@ -209,8 +275,13 @@ impl HomeView {
             .cursor(CursorStyle::ResizeLeftRight)
             .on_mouse_down(
                 MouseButton::Left,
-                cx.listener(move |this, event: &MouseDownEvent, _, cx| {
-                    this.shell.drag = Some(f32::from(event.position.x) - panel_width);
+                cx.listener(move |this, event: &MouseDownEvent, window, cx| {
+                    window.prevent_default();
+                    cx.stop_propagation();
+                    this.shell.drag = Some(SidebarDrag {
+                        offset: f32::from(event.position.x) - panel_width,
+                        on_server,
+                    });
                     cx.notify();
                 }),
             )
@@ -255,20 +326,17 @@ impl HomeView {
             .flex()
             .bg(Theme::surface_base())
             .when(dragging, |d| d.cursor(CursorStyle::ResizeLeftRight))
-            .on_mouse_move(cx.listener(move |this, event: &MouseMoveEvent, window, cx| {
-                if let Some(offset) = this.shell.drag {
-                    let width = f32::from(window.viewport_size().width);
-                    this.set_panel_width(f32::from(event.position.x) - offset, width, vertical, on_server, cx);
-                }
-            }))
-            .on_mouse_up(
-                MouseButton::Left,
-                cx.listener(|this, _, _, cx| {
-                    if this.shell.drag.take().is_some() {
-                        cx.notify();
+            .when(!full_width, |body| body.child(resize_events(
+                cx,
+                |view| view.shell.drag.is_some(),
+                move |this, event, window, cx| {
+                    if let Some(drag) = &this.shell.drag {
+                        let width = f32::from(window.viewport_size().width);
+                        this.set_panel_width(f32::from(event.position.x) - drag.offset, width, vertical, on_server, cx);
                     }
-                }),
-            )
+                },
+                Self::finish_sidebar_resize,
+            )))
             .child(left)
             .child(
                 // The shell owns the page frame. Full-width pages must not add a second border.
@@ -316,6 +384,7 @@ impl HomeView {
             })
             .unwrap_or_default();
         let face = self.avatar(avatar.as_deref(), &name, 36.0, 14.0, cx);
+        let face = crate::profile_effects::avatar(self.data().map_or(0, |d| d.me.id), 36.0, face, true);
         let strip = self.rail_strip(cx);
 
         // `ProfileHeader`: `hasVoiceSession` (the right area shows the room), `isInVoiceChannel` (joined), `isConnecting`.

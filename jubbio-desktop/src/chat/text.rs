@@ -3,7 +3,9 @@
 //! wrapping row: every word is its own element, emoji are small pictures.
 use crate::chat::emoji::{self, Segment};
 use crate::chat::markdown::{self, Token};
+use crate::app_api::Message;
 use crate::home::HomeView;
+use std::rc::Rc;
 use crate::theme::Theme;
 use gpui::{div, prelude::*, px, AnyElement, Context, ElementId, FontWeight, ObjectFit, Rgba, SharedString};
 use serde_json::Value;
@@ -15,6 +17,13 @@ const CODE_PINK: u32 = 0xe06c75;
 const CODE_TEXT: u32 = 0xd4d4d4;
 const ACCENT: u32 = 0x9ae600;
 const MAX_CODE_LINES: usize = 12;
+pub(super) const MAX_MARKDOWN_DEPTH: usize = 8;
+
+enum Fragment<'a> {
+    Markdown(&'a str),
+    Blocks(&'a str),
+    Plain(&'a str),
+}
 
 #[derive(Clone, Copy)]
 pub struct Style {
@@ -34,6 +43,7 @@ pub struct Style {
     pub link_hover: Option<Rgba>,
     /// `#` headings stay bold but keep the base size (bios, notifications).
     pub flat_headers: bool,
+    pub allow_guild_emojis: bool,
 }
 
 impl Style {
@@ -52,13 +62,19 @@ impl Style {
             link_color: None,
             link_hover: None,
             flat_headers: false,
+            allow_guild_emojis: true,
         }
+    }
+
+    pub fn bio() -> Self {
+        Self { flat_headers: true, allow_guild_emojis: false, ..Self::body() }
     }
 }
 
 #[derive(Default, Clone)]
 pub struct Mentions {
     pub users: Vec<(String, String)>,
+    pub labels: Vec<(String,String,String)>,
     pub roles: Vec<(String, String, u32)>,
     pub channels: Vec<(String, String)>,
     pub here: bool,
@@ -77,6 +93,9 @@ fn mentioned_username(view: &HomeView, mentions: &Mentions, id: &str) -> Option<
         .find(|name| !name.is_empty())
         .map(str::to_owned)
         .or_else(|| view.mention_user_name(user_id, true).filter(|name| !name.is_empty()))
+        // Older source-message previews may carry a display name but no username.
+        // Render the resolved label and omit the handle tooltip in that case.
+        .or_else(|| (!view.selected_mention_label(id, "", &mentions.labels).is_empty()).then(String::new))
 }
 
 fn id_of(value: &Value) -> Option<String> {
@@ -99,11 +118,13 @@ pub fn mentions_of(raw: &Value) -> Mentions {
     if raw.is_array() {
         return Mentions {
             users: users(raw),
+            labels: super::message_tools::mention_labels(raw),
             ..Default::default()
         };
     }
     Mentions {
         users: users(&raw["users"]),
+        labels: super::message_tools::mention_labels(&raw["users"]),
         roles: raw["roles"].as_array().map_or_else(Vec::new, |rows| {
             rows.iter()
                 .filter_map(|role| {
@@ -166,9 +187,11 @@ pub struct Flow<'a, 'c> {
     mentions: &'a Mentions,
     key: String,
     counter: usize,
+    markdown_depth: usize,
     emoji: f32,
     search_preview: bool,
     selection_text: String,
+    menu_message: Option<Rc<Message>>,
 }
 
 /// The elements of a message's text, to be children of a wrapping row.
@@ -179,7 +202,18 @@ pub fn render<'a, 'c>(
     content: &str,
     mentions: &'a Mentions,
 ) -> Vec<AnyElement> {
-    render_flow(view, cx, key, content, mentions, Style::body(), None, !key.contains(":component:"), false)
+    render_flow(view, cx, key, content, mentions, Style::body(), None, !key.contains(":component:"), false, None)
+}
+
+pub(super) fn render_message(
+    view: &mut HomeView,
+    cx: &mut Context<HomeView>,
+    message: &Message,
+    mentions: &Mentions,
+    wrap_plain: bool,
+    menu_message: Option<Rc<Message>>,
+) -> Vec<AnyElement> {
+    render_flow(view, cx, &message.id, &message.content, mentions, Style::body(), None, wrap_plain, false, menu_message)
 }
 
 /// [`render`] with its own base style (size and colour): bios and other small surfaces.
@@ -205,7 +239,7 @@ pub fn render_sized<'a, 'c>(
     base: Style,
     emoji_px: Option<f32>,
 ) -> Vec<AnyElement> {
-    render_flow(view, cx, key, content, mentions, base, emoji_px, false, false)
+    render_flow(view, cx, key, content, mentions, base, emoji_px, false, false, None)
 }
 
 pub fn search_preview(
@@ -217,9 +251,30 @@ pub fn search_preview(
     ink: Rgba,
     lines: usize,
 ) -> AnyElement {
+    excerpt(view, cx, key, content, mentions, ink, lines, 12., 17., 14.)
+}
+
+/// A noninteractive preview for the pin and Thread source. The parent button
+/// owns the jump even when its text contains links, emoji or mention chips.
+pub(super) fn message_excerpt(
+    view: &mut HomeView,
+    cx: &mut Context<HomeView>,
+    key: &str,
+    content: &str,
+    mentions: &Mentions,
+    ink: Rgba,
+    lines: usize,
+) -> AnyElement {
+    excerpt(view, cx, key, content, mentions, ink, lines, 13., 18., 16.)
+}
+
+fn excerpt(
+    view: &mut HomeView, cx: &mut Context<HomeView>, key: &str, content: &str,
+    mentions: &Mentions, ink: Rgba, lines: usize, size: f32, height: f32, emoji: f32,
+) -> AnyElement {
     let content = content.split_whitespace().collect::<Vec<_>>().join(" ");
-    let base = Style { size: 12.0, color: ink, ..Style::body() };
-    let row = div().min_w_0().w_full().mt(px(1.0)).text_size(px(12.0)).line_height(px(17.0)).text_color(ink);
+    let base = Style { size, color: ink, ..Style::body() };
+    let row = div().min_w_0().w_full().mt(px(1.0)).text_size(px(size)).line_height(px(height)).text_color(ink);
     if !content.contains(['@', '<', ':']) && plain_body(&content)
         && matches!(markdown::tokenize(&content).as_slice(), [Token::Text(_)])
     {
@@ -228,8 +283,10 @@ pub fn search_preview(
             .child(content)
             .into_any_element()
     } else {
-        row.max_h(px(17.0 * lines as f32)).overflow_hidden().flex().flex_wrap()
-            .children(render_flow(view, cx, key, &content, mentions, base, Some(14.0), false, true))
+        // Every word is its own flex item, so only the row may wrap. Flex can reuse a cached
+        // size after measuring a word at zero width, which would paint it letter by letter.
+        row.max_h(px(height * lines as f32)).overflow_hidden().flex().flex_wrap().whitespace_nowrap()
+            .children(render_flow(view, cx, key, &content, mentions, base, Some(emoji), false, true, None))
             .into_any_element()
     }
 }
@@ -244,6 +301,7 @@ fn render_flow<'a, 'c>(
     emoji_px: Option<f32>,
     wrap_plain: bool,
     search_preview: bool,
+    menu_message: Option<Rc<Message>>,
 ) -> Vec<AnyElement> {
     let normalized;
     let text = if content.contains('\r') {
@@ -268,13 +326,17 @@ fn render_flow<'a, 'c>(
         mentions,
         key: key.to_owned(),
         counter: 0,
+        markdown_depth: 0,
         emoji,
         search_preview,
         selection_text: String::new(),
+        menu_message,
     };
     let tokens = markdown::tokenize(text.trim());
     match tokens.as_slice() {
-        [Token::Text(plain)] if (wrap_plain || key.contains(":component:")) && plain_body(plain) => {
+        [Token::Text(plain)] if (wrap_plain || key.contains(":component:"))
+            && !(mentions.here && plain.contains("@here"))
+            && plain_body(plain) => {
             let element = flow.selectable_text(plain, base, true);
             flow.out.push(element);
         }
@@ -357,7 +419,7 @@ impl Flow<'_, '_> {
             element = element.line_through();
         }
         if style.mono {
-            element = element.font_family("Consolas");
+            element = element.font_family("Consolas").text_left();
         }
         if let Some(background) = style.chip {
             element = element.bg(background).rounded(px(4.0)).px(px(2.0));
@@ -401,10 +463,17 @@ impl Flow<'_, '_> {
     }
 
     fn selectable_text(&mut self, text: &str, style: Style, wrapped: bool) -> AnyElement {
+        let left = crate::i18n::rtl() && (style.link || style.mono || !crate::i18n::content_rtl(text));
         let message_key = self.key.split(":component:").next().unwrap_or_default();
         if message_key.is_empty() || !(message_key.bytes().all(|byte| byte.is_ascii_digit()) || message_key.starts_with("ephemeral-")) {
+            // A preview wraps between words only. Letting an ordinary word shrink or wrap inside
+            // itself is what painted it letter by letter; just the long ones (links) may break.
+            let whole = self.search_preview && !wrapped && text.chars().count() <= 24;
             return self.styled(text, style)
-                .max_w_full().min_w_0().whitespace_normal()
+                .when(left, |span| span.text_left())
+                .max_w_full()
+                .when(whole, |span| span.flex_none().whitespace_nowrap())
+                .when(!whole, |span| span.min_w_0().whitespace_normal())
                 .when(wrapped, |span| span.w_full().min_w_0())
                 .into_any_element();
         }
@@ -431,10 +500,15 @@ impl Flow<'_, '_> {
         let select_key = key.clone();
         let link = style.link;
         self.styled("", style).id(SharedString::from(format!("select-{key}-{start}")))
+            .when(left, |span| span.text_left())
             .max_w_full().min_w_0().whitespace_normal()
             .when(covered, |span| span.bg(Theme::selection()))
             .when(wrapped, |span| span.w_full().min_w_0())
-            .debug_selector(|| format!("message-text-{key}-{start}"))
+            .debug_selector(|| if style.chip.is_some() && text == "@here" {
+                format!("message-here-{key}-{start}")
+            } else {
+                format!("message-text-{key}-{start}")
+            })
             .cursor(if link {gpui::CursorStyle::PointingHand} else {gpui::CursorStyle::IBeam}).child(shaped)
             .on_mouse_down(gpui::MouseButton::Left, self.cx.listener(move |this, event: &gpui::MouseDownEvent, window, cx| {
                 let index = start + down_layout.index_for_position(event.position).unwrap_or_else(|index| index);
@@ -486,12 +560,15 @@ impl Flow<'_, '_> {
     /// belongs to (when the viewer has it).
     fn guild_picture(&mut self, id: &str, name: &str, animated: bool) {
         use crate::ui::tooltip::{RichLabel, Side, SimpleTooltip};
-        let url = emoji::guild_emoji_url(id, animated);
+        let source = self.view.stores.guild_emojis.iter()
+            .find(|(_, emojis)| emojis.get(id).is_some_and(|row| row["available"].as_bool().unwrap_or(true)));
+        let url = source.and_then(|(_, emojis)| emojis.get(id)?["image_url"].as_str())
+            .filter(|url| !url.is_empty()).map(str::to_owned)
+            .unwrap_or_else(|| emoji::guild_emoji_url(id, animated));
+        let guild_name = source
+            .and_then(|(guild, _)| self.view.data()?.guilds.iter().find(|item| &item.id == guild).map(|item| item.name.clone()));
         self.picture(&url, animated);
         let Some(inline) = self.out.pop() else { return };
-        let guild_name = self.view.stores.guild_emojis.iter()
-            .find(|(_, emojis)| emojis.get(id).is_some_and(|row| row["available"].as_bool().unwrap_or(true)))
-            .and_then(|(guild, _)| self.view.data()?.guilds.iter().find(|item| &item.id == guild).map(|item| item.name.clone()));
         // the line under `:name:` (as "… reacted with :x:" in the reaction card): whose emoji it is
         let origin = SharedString::from(match &guild_name {
             Some(guild) => crate::i18n::format("chat.serverEmojiFrom", &[("guild", guild)]),
@@ -539,7 +616,20 @@ impl Flow<'_, '_> {
             (card, width, height)
         });
         let title = SharedString::from(format!(":{name}:"));
-        self.out.push(div().id(key.clone()).flex_none().rich_tooltip(key, title, Side::Top, label).child(inline).into_any_element());
+        let picture = div().id(key.clone()).flex_none()
+            .debug_selector(|| format!("guild-emoji-{id}"))
+            .when_some(self.menu_message.clone(), |picture, message| {
+                let emoji_id = id.to_owned();
+                picture.on_mouse_down(gpui::MouseButton::Right, self.cx.listener(
+                    move |this, event: &gpui::MouseDownEvent, window, cx| {
+                        cx.stop_propagation();
+                        this.show_targeted_message_menu((*message).clone(), None, Some(&emoji_id), event.position, window, cx);
+                    },
+                ))
+            })
+            .rich_tooltip(key, title, Side::Top, label)
+            .child(inline);
+        self.out.push(picture.into_any_element());
         self.counter += 1;
     }
 
@@ -554,6 +644,10 @@ impl Flow<'_, '_> {
 
     /// Plain text with guild emoji, then Twemoji.
     fn emoji_text(&mut self, text: &str, style: Style) {
+        if !style.allow_guild_emojis {
+            self.unicode_text(text, style);
+            return;
+        }
         let mut rest = text;
         while let Some(open) = rest.find('<') {
             let candidate = &rest[open..];
@@ -630,7 +724,7 @@ impl Flow<'_, '_> {
         let label = format!("#{name}");
         let ink = gpui::rgb(BLUE_300);
         let bg = Rgba { a: 0.25, ..gpui::rgb(BLUE_500) };
-        if let Some((_, kind)) = target.as_ref().filter(|(_, kind)| !self.search_preview && matches!(kind.as_str(), "text" | "announcement" | "stage" | "forum" | "thread" | "url")) {
+        if let Some((_, kind)) = target.as_ref().filter(|(_, kind)| !self.search_preview && matches!(kind.as_str(), "rules" | "text" | "announcement" | "stage" | "forum" | "thread" | "url")) {
             let channel = id.to_owned();
             let key = format!("channel-mention-{}-{}", self.key, self.counter);
             self.counter += 1;
@@ -648,7 +742,9 @@ impl Flow<'_, '_> {
             };
             let kind = kind.clone();
             let element = label
-                .id(SharedString::from(key)).cursor_pointer().hover(|style| style.underline())
+                .id(SharedString::from(key))
+                .debug_selector(|| format!("channel-mention-{id}"))
+                .cursor_pointer().hover(|style| style.underline())
                 .on_click(self.cx.listener(move |this, _, _, cx| {
                     cx.stop_propagation();
                     match kind.as_str() {
@@ -665,6 +761,7 @@ impl Flow<'_, '_> {
 
     /// Mentions, channels and timestamps of a text token.
     fn rich_text(&mut self, text: &str, style: Style) {
+        use crate::ui::tooltip::SimpleTooltip;
         let accent = Rgba {
             a: 1.0,
             ..gpui::rgb(ACCENT)
@@ -687,6 +784,29 @@ impl Flow<'_, '_> {
                 break;
             };
             let tail = &rest[open..];
+            if let Some((id, _)) = tail.strip_prefix("<#").and_then(|body| body.split_once('>')) {
+                if let Some((guild, key)) = self.view.guild_destination(id) {
+                    self.emoji_text(&rest[..open],style);
+                    let label = format!("#{}",crate::i18n::tr(key));
+                    if self.search_preview || self.view.message_ui.read_only {
+                        self.chip(&label, accent, accent_bg, style);
+                    } else {
+                        let target=id.to_owned();
+                        let key=SharedString::from(format!("guild-destination-{}-{}",self.key,self.counter));
+                        self.counter+=1;
+                        self.selection_text.push_str(&label);
+                        self.out.push(self.styled(&label,Style {color:accent,chip:Some(accent_bg),weight:500,..style})
+                            .id(key).debug_selector(|| format!("guild-destination-{id}"))
+                            .cursor_pointer().hover(|s|s.underline())
+                            .on_click(self.cx.listener(move |view,_,_,cx|{
+                                cx.stop_propagation();
+                                view.go_to_destination(&guild,&target,cx);
+                            })).into_any_element());
+                    }
+                    rest=&tail[3+id.len()..];
+                    continue;
+                }
+            }
             if let Some((path, id, len)) = markdown::command_mention(tail) {
                 if rest[..open].ends_with('\\') {
                     self.emoji_text(&rest[..open - 1], style);
@@ -714,15 +834,18 @@ impl Flow<'_, '_> {
                 rest = &tail[len..];
                 continue;
             }
-            if tail.starts_with("@here") {
-                self.emoji_text(&rest[..open], style);
-                if self.mentions.here {
+            // A verified broadcast must not turn mail addresses or longer names into mentions.
+            if let Some(after) = tail.strip_prefix("@here") {
+                let before = &text[..text.len() - tail.len()];
+                if self.mentions.here
+                    && before.chars().next_back().is_none_or(char::is_whitespace)
+                    && after.chars().next().is_none_or(|c| c.is_whitespace() || ".,!?:;…،؟)]}".contains(c))
+                {
+                    self.emoji_text(&rest[..open], style);
                     self.chip("@here", accent, accent_bg, style);
-                } else {
-                    self.words("@here", style);
+                    rest = after;
+                    continue;
                 }
-                rest = &tail[5..];
-                continue;
             }
             let (kind, body) = if let Some(body) = tail.strip_prefix("<@&") {
                 ('r', body)
@@ -764,8 +887,7 @@ impl Flow<'_, '_> {
             match kind {
                 'u' => match mentioned_username(self.view, self.mentions, id) {
                     Some(name) => {
-                        // Keep the mention as one text run, without profile styling or a server tag.
-                        let label = format!("@{name}");
+                        let label = format!("@{}",self.view.selected_mention_label(id,&name,&self.mentions.labels));
                         if let Some(user) = id.parse::<i64>().ok().filter(|id| *id > 0 && !self.search_preview && !self.view.message_ui.read_only) {
                             let own = self.view.data().is_some_and(|data| data.me.id == user);
                             let key = format!("user-mention-{}-{}", self.key, self.counter);
@@ -777,7 +899,10 @@ impl Flow<'_, '_> {
                                 .on_click(self.cx.listener(move |this, event: &gpui::ClickEvent, _, cx| {
                                     cx.stop_propagation();
                                     this.open_user_popover(user, own, gpui::Bounds { origin: event.position(), size: gpui::size(px(0.0), px(0.0)) }, cx);
-                                })).into_any_element());
+                                }))
+                                .when(!name.trim().is_empty(), |el| el.simple_tooltip(
+                                    format!("mention-username-{user}-{}", self.counter), format!("@{name}")))
+                                .into_any_element());
                         } else {
                             self.chip(&label, accent, accent_bg, style);
                         }
@@ -789,7 +914,12 @@ impl Flow<'_, '_> {
                         style,
                     ),
                 },
-                'r' => match self.mentions.roles.iter().find(|role| role.0 == id).cloned() {
+                'r' => match self.mentions.roles.iter().find(|role| role.0 == id && !role.1.trim().is_empty()).cloned()
+                    .or_else(|| {
+                        let guild = self.view.open_scope()?.0?;
+                        let name = self.view.composer_role_name(&guild, id)?.trim();
+                        (!name.is_empty()).then(|| (id.to_owned(), name.to_owned(), 0))
+                    }) {
                     Some((role, name, color)) => {
                         let label = format!("@{name}");
                         let (ink, background) = if color == 0 { (accent, accent_bg) } else {
@@ -826,10 +956,24 @@ impl Flow<'_, '_> {
         self.emoji_text(rest, style);
     }
 
-    fn nested(&mut self, tokens: &[Token], style: Style) -> Vec<AnyElement> {
+    // Bound both recursive parsing and the element tree GPUI will lay out and paint.
+    // All child formats share the same limit, even when block and inline styles alternate.
+    fn child(&mut self, fragment: Fragment<'_>, style: Style) {
+        let tokens = match fragment {
+            Fragment::Plain(text) => return self.rich_text(text, style),
+            Fragment::Markdown(text) | Fragment::Blocks(text) if self.markdown_depth >= MAX_MARKDOWN_DEPTH => {
+                return self.words(text, style);
+            }
+            Fragment::Markdown(text) => markdown::tokenize(text),
+            Fragment::Blocks(text) => markdown::tokenize_blocks(text),
+        };
+        self.tokens(&tokens, style);
+    }
+
+    fn nested(&mut self, fragment: Fragment<'_>, style: Style) -> Vec<AnyElement> {
         let outer = std::mem::take(&mut self.out);
         let outer_line_break = self.last_line_break.take();
-        self.tokens(tokens, style);
+        self.child(fragment, style);
         self.last_line_break = outer_line_break;
         std::mem::replace(&mut self.out, outer)
     }
@@ -839,21 +983,23 @@ impl Flow<'_, '_> {
     }
 
     fn block(&mut self, content: &str, style: Style, top: f32, bottom: f32) {
-        let tokens = markdown::tokenize_blocks(content);
-        let children = self.nested(&tokens, style);
+        let children = self.nested(Fragment::Blocks(content), style);
         let element = self.row(children).mt(px(top)).mb(px(bottom)).into_any_element();
         self.out.push(element);
     }
 
     fn quote(&mut self, content: &str, style: Style, bar: f32, tinted: bool) {
-        let tokens = markdown::tokenize_blocks(content);
-        let children = self.nested(&tokens, style);
+        let children = self.nested(Fragment::Blocks(content), style);
         let mut element = div()
             .w_full()
             .flex()
+            .when(crate::i18n::content_rtl(content), |row| row.flex_row_reverse())
             .my(px(4.0))
             .child(div().w(px(bar)).flex_none().h_full().bg(Theme::border_default()))
-            .child(self.row(children).pl(px(12.0)).py(px(bar)));
+            .child(self.row(children)
+                .when(crate::i18n::content_rtl(content), |row| row.pr(px(12.0)))
+                .when(!crate::i18n::content_rtl(content), |row| row.pl(px(12.0)))
+                .py(px(bar)));
         if tinted {
             element = element
                 .bg(Rgba {
@@ -883,6 +1029,7 @@ impl Flow<'_, '_> {
             .map(|line| {
                 div()
                     .h(px(21.0))
+                    .text_left()
                     .whitespace_nowrap()
                     .child(SharedString::from(if line.is_empty() {
                         " ".to_owned()
@@ -1002,20 +1149,21 @@ impl Flow<'_, '_> {
     }
 
     fn tokens(&mut self, tokens: &[Token], style: Style) {
+        self.markdown_depth += 1;
         for token in tokens {
             match token {
                 Token::Text(text) => self.rich_text(text, style),
-                Token::Bold(content) => self.tokens(&markdown::tokenize(content), Style { bold: true, ..style }),
-                Token::Italic(content) => self.tokens(&markdown::tokenize(content), Style { italic: true, ..style }),
-                Token::Underline(content) => self.tokens(
-                    &markdown::tokenize(content),
+                Token::Bold(content) => self.child(Fragment::Markdown(content), Style { bold: true, ..style }),
+                Token::Italic(content) => self.child(Fragment::Markdown(content), Style { italic: true, ..style }),
+                Token::Underline(content) => self.child(
+                    Fragment::Markdown(content),
                     Style {
                         underline: true,
                         ..style
                     },
                 ),
-                Token::Strikethrough(content) => self.tokens(
-                    &markdown::tokenize(content),
+                Token::Strikethrough(content) => self.child(
+                    Fragment::Markdown(content),
                     Style {
                         strike: true,
                         color: Theme::text_tertiary(),
@@ -1026,31 +1174,26 @@ impl Flow<'_, '_> {
                     let key = format!("{}:{}", self.key, self.counter);
                     self.counter += 1;
                     let shown = self.view.revealed.contains(&key);
-                    let hidden = Style {
-                        chip: Some(if shown {
-                            Rgba {
-                                a: 0.5,
-                                ..Theme::surface_inset()
-                            }
-                        } else {
-                            Theme::interactive_active()
-                        }),
-                        color: if shown {
-                            style.color
-                        } else {
-                            Rgba { a: 0.0, ..style.color }
-                        },
+                    let chip = Style {
+                        chip: Some(Rgba { a: 0.5, ..Theme::surface_inset() }),
                         ..style
                     };
-                    let children = self.nested(&markdown::tokenize(content), hidden);
+                    let children = self.nested(Fragment::Markdown(content), chip);
+                    // Keep the text's layout, but let only the cover receive
+                    // pointer events until reveal, including over nested links.
                     let element = div()
                         .id(ElementId::Name(SharedString::from(format!("spoiler-{key}"))))
+                        .debug_selector({ let key = key.clone(); move || format!("spoiler-{key}") })
                         .cursor_pointer()
-                        .flex()
-                        .flex_wrap()
-                        .items_center()
-                        .children(children)
+                        .max_w_full()
+                        .min_w_0()
+                        .when(!shown, |cover| cover.rounded(px(4.0)).bg(Theme::interactive_active()))
+                        .child(div()
+                            .flex().flex_wrap().items_center().min_w_0()
+                            .when(!shown, |body| body.invisible())
+                            .children(children))
                         .on_click(self.cx.listener(move |this, _, _, cx| {
+                            cx.stop_propagation();
                             if !this.revealed.remove(&key) {
                                 this.revealed.insert(key.clone());
                             }
@@ -1111,23 +1254,24 @@ impl Flow<'_, '_> {
                     4.0,
                     true,
                 ),
-                Token::MdLink { text, url } => self.link(&markdown::tokenize(text), url, style),
-                Token::Url(url) => self.link(&[Token::Text(url.clone())], url, style),
+                Token::MdLink { text, url } => self.link(Fragment::Markdown(text), url, style),
+                Token::Url(url) => self.link(Fragment::Plain(url), url, style),
             }
         }
+        self.markdown_depth -= 1;
     }
 
-    fn link(&mut self, tokens: &[Token], url: &str, style: Style) {
+    fn link(&mut self, label: Fragment<'_>, url: &str, style: Style) {
         let safe = reqwest::Url::parse(url).ok().is_some_and(|url| {
             matches!(url.scheme(), "http" | "https") && url.host_str().is_some()
         });
         if !safe {
-            self.tokens(tokens, style);
+            self.child(label, style);
             return;
         }
         let ink = style.link_color.unwrap_or_else(|| gpui::rgb(BLUE_400));
         let children = self.nested(
-            tokens,
+            label,
             Style {
                 color: ink,
                 link: true,
