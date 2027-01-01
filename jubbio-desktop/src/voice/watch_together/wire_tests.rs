@@ -2,6 +2,17 @@ use super::{player_state, retire_player, Player, WatchSnapshot, PLAYER};
 use serde_json::json;
 
 #[test]
+fn watch_is_available_in_every_guild_voice_room() {
+    for social in [false, true] {
+        for guild in ["12", "123456789012345678", "568556917736087552"] {
+            assert!(super::enabled_in(guild, social));
+        }
+        assert!(!super::enabled_in("", social));
+        assert!(!super::enabled_in("dm-call-42", social));
+    }
+}
+
+#[test]
 fn service_fractional_clock_keeps_the_session_and_strict_nonce() {
     let mut snapshot = json!({
         "active": true, "video_id": "sample12345", "by": "135",

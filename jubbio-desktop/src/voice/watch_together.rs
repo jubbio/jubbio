@@ -18,10 +18,9 @@ use std::{
 };
 
 pub(super) fn enabled_in(guild: &str, _social: bool) -> bool {
-    !guild.is_empty() && !guild.starts_with("dm-call-") && (cfg!(debug_assertions) || guild == PILOT_GUILD)
+    !guild.is_empty() && !guild.starts_with("dm-call-")
 }
 pub(super) const TOPIC: &str = "jubbio.watch.v1";
-const PILOT_GUILD: &str = "568556917736087552";
 
 #[derive(Clone)]
 pub(super) struct Tick {
